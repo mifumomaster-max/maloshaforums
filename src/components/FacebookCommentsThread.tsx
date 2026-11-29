@@ -698,10 +698,12 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                   className={`inline-block max-w-full rounded-2xl px-3.5 py-2 text-left ${bubbleStyle}`}
                 >
                   <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                    <span className={`text-[13px] font-bold ${nameColor}`}>
-                      <AuthorName uid={reply.authorId} fallback={reply.authorName} />
+                    <span className="inline-flex flex-nowrap items-center gap-1 whitespace-nowrap">
+                      <span className={`text-[13px] font-bold ${nameColor}`}>
+                        <AuthorName uid={reply.authorId} fallback={reply.authorName} />
+                      </span>
+                      <AuthorVerificationBadge uid={reply.authorId} size="xs" />
                     </span>
-                    <AuthorVerificationBadge uid={reply.authorId} size="xs" />
                     <OnlineStatusPill uid={reply.authorId} />
                     {isOp && (
                       <span className="text-[11px] font-semibold text-[#1D4E89]">

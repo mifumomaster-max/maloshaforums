@@ -1205,8 +1205,8 @@ export const TopicList: React.FC<TopicListProps> = ({
                       }`}
                     >
                       {/* Mobile Top Author Row */}
-                      <div className="mb-2 flex items-center justify-between gap-2 text-xs text-slate-500 md:hidden">
-                        <div className="flex min-w-0 items-center gap-1.5">
+                      <div className="mb-2 flex items-start justify-between gap-2 text-xs text-slate-500 md:hidden">
+                        <div className="min-w-0 flex-1">
                           <button
                             type="button"
                             onClick={() =>
@@ -1216,7 +1216,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                                 photoURL: topic.authorPhoto,
                               })
                             }
-                            className="flex min-w-0 items-center gap-1.5 hover:underline"
+                            className="inline-flex max-w-full items-center gap-1.5 overflow-x-auto hover:underline [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                           >
                             <Avatar
                               name={topic.authorName}
@@ -1224,20 +1224,21 @@ export const TopicList: React.FC<TopicListProps> = ({
                               uid={topic.authorId}
                               size="sm"
                             />
-                            <span className="truncate font-semibold text-slate-800 hover:text-[#1D4E89]">
+                            <span className="whitespace-nowrap font-semibold text-slate-800 hover:text-[#1D4E89]">
                               <AuthorName uid={topic.authorId} fallback={topic.authorName} />
                             </span>
-                            <AuthorVerificationBadge uid={topic.authorId} size="xs" />
+                            <span className="inline-flex shrink-0 items-center">
+                              <AuthorVerificationBadge uid={topic.authorId} size="xs" />
+                            </span>
                           </button>
-                          <span aria-hidden="true">·</span>
-                          <span className="shrink-0">
+                          <div className="mt-0.5 pl-8 text-[11px] text-slate-500">
                             {formatTime(topic.lastActivityAt || topic.createdAt)}
-                          </span>
+                          </div>
                         </div>
                         <button
                           type="button"
                           onClick={() => handleBoardSelect(boardLabel)}
-                          className={`shrink-0 font-semibold ${
+                          className={`shrink-0 pt-0.5 font-semibold ${
                             boardLabel === 'Makala' ? 'text-[#B80000]' : 'text-[#1D4E89]'
                           }`}
                         >
@@ -1325,9 +1326,9 @@ export const TopicList: React.FC<TopicListProps> = ({
                                   photoURL: topic.authorPhoto,
                                 })
                               }
-                              className="inline-flex max-w-[240px] flex-nowrap items-center gap-1 font-medium text-slate-700 hover:text-[#1D4E89] hover:underline"
+                              className="inline-flex flex-nowrap items-center gap-1 font-medium text-slate-700 hover:text-[#1D4E89] hover:underline"
                             >
-                              <span className="truncate whitespace-nowrap">
+                              <span className="whitespace-nowrap">
                                 <AuthorName uid={topic.authorId} fallback={topic.authorName} />
                               </span>
                               <AuthorVerificationBadge uid={topic.authorId} size="xs" />

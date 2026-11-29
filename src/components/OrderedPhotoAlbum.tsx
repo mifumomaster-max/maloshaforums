@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import { useLanguage } from '../context/LanguageContext';
+import { isImagePreloaded } from '../utils/imagePreloader';
 import { downloadPhotoWithMaloshaWatermark } from '../utils/watermarkedDownload';
 
 interface OrderedPhotoAlbumProps {
@@ -24,6 +25,8 @@ interface OrderedPhotoAlbumProps {
   enableDoubleTapLike?: boolean;
   onDoubleTapLike?: () => void;
   enableWatermarkedDownload?: boolean;
+  eagerLoad?: boolean;
+  priorityLoad?: boolean;
   onToast?: (message: string, kind?: 'success' | 'error') => void;
 }
 
@@ -47,6 +50,8 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   enableDoubleTapLike = false,
   onDoubleTapLike,
   enableWatermarkedDownload = false,
+  eagerLoad = false,
+  priorityLoad = false,
   onToast,
 }) => {
   const { tr } = useLanguage();
@@ -64,8 +69,9 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     return true;
   });
   const [isPausedByPointer, setIsPausedByPointer] = useState(false);
+  const firstFeedUrl = optimizeCloudinaryUrl(images[0] || '', 900, { quality: 'ultra' });
   const [hasEnteredViewport, setHasEnteredViewport] = useState(
-    () => typeof IntersectionObserver === 'undefined'
+    () => eagerLoad || isImagePreloaded(firstFeedUrl) || typeof IntersectionObserver === 'undefined'
   );
   const [isInView, setIsInView] = useState(true);
   const [floatingHearts, setFloatingHearts] = useState<FloatingHeart[]>([]);
@@ -79,6 +85,13 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   const heartTimersRef = useRef<number[]>([]);
 
   const total = images.length;
+  const imagesSignature = images.join('|');
+
+  useEffect(() => {
+    if (eagerLoad || isImagePreloaded(firstFeedUrl)) {
+      setHasEnteredViewport(true);
+    }
+  }, [eagerLoad, firstFeedUrl]);
 
   useEffect(() => {
     const el = albumRootRef.current;
@@ -90,7 +103,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
           nearObserver.disconnect();
         }
       },
-      { rootMargin: '350px 0px' }
+      { rootMargin: '1400px 0px' }
     );
     nearObserver.observe(el);
 
@@ -109,7 +122,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
       nearObserver.disconnect();
       viewObserver.disconnect();
     };
-  }, [images]);
+  }, [imagesSignature]);
 
   useEffect(() => {
     return () => {
@@ -127,7 +140,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     setLightboxIdx(null);
     setFailedUrls(new Set());
     setActiveSlide(0);
-  }, [images]);
+  }, [imagesSignature]);
 
   useEffect(() => {
     if (
@@ -327,16 +340,17 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
           >
             {hasEnteredViewport ? (
               <img
-                src={optimizeCloudinaryUrl(images[0], 1440, { quality: 'ultra' })}
+                src={optimizeCloudinaryUrl(images[0], 900, { quality: 'ultra' })}
                 alt={altBase}
-                loading="lazy"
+                loading="eager"
+                fetchPriority={priorityLoad ? 'high' : 'auto'}
                 decoding="async"
                 referrerPolicy="no-referrer"
                 onError={() => setFailedUrls((prev) => new Set(prev).add(0))}
                 className="block h-auto w-full select-none"
               />
             ) : (
-              <div className="aspect-[4/3] w-full animate-pulse bg-slate-100" />
+              <div className="aspect-[4/3] w-full bg-slate-100" />
             )}
           </button>
           {renderFloatingHeartsOverlay()}
@@ -491,17 +505,19 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                 >
                   {hasEnteredViewport ? (
                     <img
-                      key={`${safeSlideIndex}-${currentSlideUrl}`}
-                      src={optimizeCloudinaryUrl(currentSlideUrl, 1440, { quality: 'ultra' })}
+                      src={optimizeCloudinaryUrl(currentSlideUrl, 900, {
+                        quality: 'ultra',
+                      })}
                       alt={`${altBase} #${safeSlideIndex + 1}`}
-                      loading="lazy"
+                      loading="eager"
+                      fetchPriority={priorityLoad ? 'high' : 'auto'}
                       decoding="async"
                       referrerPolicy="no-referrer"
                       onError={() => setFailedUrls((prev) => new Set(prev).add(safeSlideIndex))}
-                      className="block h-auto max-h-[82vh] w-full bg-slate-100 object-contain transition-opacity duration-300 select-none"
+                      className="block h-auto max-h-[82vh] w-full bg-slate-100 object-contain select-none"
                     />
                   ) : (
-                    <div className="aspect-[4/3] w-full animate-pulse bg-slate-100" />
+                    <div className="aspect-[4/3] w-full bg-slate-100" />
                   )}
                 </button>
               ) : (
@@ -614,7 +630,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                       <img
                         src={optimizeCloudinaryUrl(url, 128, { quality: 'eco' })}
                         alt={`#${idx + 1}`}
-                        loading="lazy"
+                        loading="eager"
                         decoding="async"
                         referrerPolicy="no-referrer"
                         onError={() => setFailedUrls((prev) => new Set(prev).add(idx))}

@@ -9,13 +9,14 @@ interface WhatsAppMessageRowProps {
   disableSwipe?: boolean;
   onSwipeReply: () => void;
   onSelect: () => void;
+  onLongPress?: () => void;
   className?: string;
   children: React.ReactNode;
 }
 
 const SWIPE_THRESHOLD = 46;
 const MAX_SWIPE_PX = 72;
-const LONG_PRESS_MS = 400;
+const LONG_PRESS_MS = 380;
 
 export const WhatsAppMessageRow: React.FC<WhatsAppMessageRowProps> = ({
   id,
@@ -25,6 +26,7 @@ export const WhatsAppMessageRow: React.FC<WhatsAppMessageRowProps> = ({
   disableSwipe = false,
   onSwipeReply,
   onSelect,
+  onLongPress,
   className = '',
   children,
 }) => {
@@ -37,7 +39,25 @@ export const WhatsAppMessageRow: React.FC<WhatsAppMessageRowProps> = ({
   const activePointerIdRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressFiredRef = useRef(false);
+  const lastLongPressAtRef = useRef(0);
   const thresholdBuzzedRef = useRef(false);
+
+  const triggerLongPressSelection = () => {
+    lastLongPressAtRef.current = Date.now();
+    longPressFiredRef.current = true;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(16);
+      } catch {
+        // Ignore vibrate failures
+      }
+    }
+    if (onLongPress) {
+      onLongPress();
+    } else {
+      onSelect();
+    }
+  };
 
   const clearLongPress = () => {
     if (longPressTimerRef.current !== null) {
@@ -56,7 +76,11 @@ export const WhatsAppMessageRow: React.FC<WhatsAppMessageRowProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button === 2) return;
+    if (e.button === 2 || e.isPrimary === false) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-message-menu-trigger="true"]')) {
+      return;
+    }
     activePointerIdRef.current = e.pointerId;
     startXRef.current = e.clientX;
     startYRef.current = e.clientY;
@@ -67,15 +91,7 @@ export const WhatsAppMessageRow: React.FC<WhatsAppMessageRowProps> = ({
     clearLongPress();
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTimerRef.current = null;
-      longPressFiredRef.current = true;
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        try {
-          navigator.vibrate(16);
-        } catch {
-          // Ignore vibrate failures
-        }
-      }
-      onSelect();
+      triggerLongPressSelection();
     }, LONG_PRESS_MS);
   };
 
@@ -86,18 +102,18 @@ export const WhatsAppMessageRow: React.FC<WhatsAppMessageRowProps> = ({
     const absX = Math.abs(dx);
     const absY = Math.abs(dy);
 
-    if (absX > 8 || absY > 8) {
+    if (absX > 16 || absY > 16) {
       clearLongPress();
     }
 
     if (disableSwipe || selectionActive) return;
 
     if (lockModeRef.current === 'none') {
-      if (absY > 10 && absY >= absX) {
+      if (absY > 12 && absY >= absX) {
         lockModeRef.current = 'vertical';
         return;
       }
-      if (dx > 10 && dx > absY * 1.15) {
+      if (dx > 12 && dx > absY * 1.15) {
         lockModeRef.current = 'horizontal';
         setDragging(true);
       } else {
@@ -134,7 +150,11 @@ export const WhatsAppMessageRow: React.FC<WhatsAppMessageRowProps> = ({
   };
 
   const handleClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (longPressFiredRef.current) {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-message-menu-trigger="true"]')) {
+      return;
+    }
+    if (longPressFiredRef.current || Date.now() - lastLongPressAtRef.current < 550) {
       longPressFiredRef.current = false;
       e.preventDefault();
       e.stopPropagation();
@@ -148,13 +168,13 @@ export const WhatsAppMessageRow: React.FC<WhatsAppMessageRowProps> = ({
   };
 
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement | null;
-    if (target && (target.closest('a') || target.tagName === 'IMG')) {
-      // Still allow WhatsApp-style context action on the message bubble itself
-    }
     e.preventDefault();
     clearLongPress();
-    onSelect();
+    // Mobile browsers fire contextmenu right after our 380ms long-press timer; ignore that duplicate event so selection never toggles back off.
+    if (Date.now() - lastLongPressAtRef.current < 900) {
+      return;
+    }
+    triggerLongPressSelection();
   };
 
   const replyProgress = Math.min(1, dragX / SWIPE_THRESHOLD);
@@ -168,7 +188,7 @@ export const WhatsAppMessageRow: React.FC<WhatsAppMessageRowProps> = ({
       onPointerCancel={resetGesture}
       onClickCapture={handleClickCapture}
       onContextMenu={handleContextMenu}
-      className={`group relative flex touch-pan-y select-none items-end gap-2 rounded-xl px-1 transition-colors ${
+      className={`group relative flex touch-pan-y select-none-touch items-end gap-2 rounded-xl px-1 transition-colors ${
         isOwn ? 'justify-end' : 'justify-start'
       } ${isSelected ? 'bg-[#00A884]/18 ring-1 ring-[#00A884]/35' : ''} ${className}`}
     >

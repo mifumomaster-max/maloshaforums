@@ -116,8 +116,8 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
     >
       {/* Post Header — Crisp X-Style Horizontal Author Line */}
       <div className="px-4 pt-4 sm:px-6 sm:pt-5">
-        <div className="flex items-start justify-between gap-2.5 border-b border-[#DFE5ED] pb-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <div className="border-b border-[#DFE5ED] pb-3">
+          <div className="flex items-start gap-2.5">
             <button
               type="button"
               onClick={() =>
@@ -138,131 +138,206 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                 size="md"
               />
             </button>
+
             <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 flex-nowrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onAuthorClick?.({
-                      uid: post.authorId,
-                      displayName: post.authorName,
-                      photoURL: post.authorPhoto,
-                    })
-                  }
-                  className="min-w-0 truncate whitespace-nowrap text-left text-[14.5px] font-bold text-[#0F1419] hover:text-[#1D4E89] hover:underline"
-                >
-                  <AuthorName uid={post.authorId} fallback={post.authorName} />
-                </button>
-                <span className="inline-flex shrink-0 items-center">
-                  <AuthorVerificationBadge uid={post.authorId} size="sm" />
-                </span>
-                <span className="hidden shrink-0 font-mono text-[11.5px] text-[#536471] sm:inline">
-                  @{formatMemberCode(post.authorId).toLowerCase()}
-                </span>
-                <span className="shrink-0 text-xs text-[#536471]">· {formatTime(post.createdAt)}</span>
+              {/* Row 1: Unobstructed Account Name + Verification Badge on One Horizontal Line */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <div className="inline-flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAuthorClick?.({
+                          uid: post.authorId,
+                          displayName: post.authorName,
+                          photoURL: post.authorPhoto,
+                        })
+                      }
+                      className="shrink-0 whitespace-nowrap text-left text-[14px] font-bold leading-snug text-[#0F1419] hover:text-[#1D4E89] hover:underline sm:text-[15px]"
+                    >
+                      <AuthorName uid={post.authorId} fallback={post.authorName} />
+                    </button>
+                    <span className="inline-flex shrink-0 items-center">
+                      <AuthorVerificationBadge uid={post.authorId} size="sm" />
+                    </span>
+                  </div>
+                </div>
+
+                {/* Desktop Management Actions (hidden on < sm so mobile account names have full horizontal width) */}
+                <div className="hidden shrink-0 items-center gap-1 sm:flex">
+                  {isAuthor && onTogglePrivate && post.status !== 'archived' && (!isSuspended || isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => onTogglePrivate(post)}
+                      aria-label={
+                        isPrivate
+                          ? tr('Fungua chapisho kwa wote', 'Make post public')
+                          : tr('Funga chapisho (lionekane kwenye akaunti yako tu)', 'Lock post private (only me)')
+                      }
+                      title={
+                        isPrivate
+                          ? tr('Fungua kwa Wote', 'Make Public')
+                          : tr('Funga (Yangu Tu)', 'Lock Private')
+                      }
+                      className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold transition-colors ${
+                        isPrivate
+                          ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100'
+                          : 'text-slate-600 hover:bg-amber-50 hover:text-amber-900'
+                      }`}
+                    >
+                      {isPrivate ? (
+                        <>
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{tr('Fungua', 'Unhide')}</span>
+                        </>
+                      ) : (
+                        <>
+                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{tr('Funga', 'Private')}</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                  {canManage && (post.status === 'open' || post.status === 'private') && (!isSuspended || isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => onEditTopic(post)}
+                      aria-label={tr('Hariri chapisho', 'Edit post')}
+                      title={tr('Hariri', 'Edit')}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  {canManage && (!isSuspended || isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteTopic(post)}
+                      aria-label={tr('Futa chapisho', 'Delete post')}
+                      title={tr('Futa', 'Delete')}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  {userUid && !isAuthor && !isSuspended && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenReport('topic', post.id, post.id)}
+                      aria-label={tr('Ripoti chapisho', 'Report post')}
+                      title={tr('Ripoti', 'Report')}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onOpenFullTopic(post.id)}
+                    aria-label={tr('Fungua chapisho kamili', 'Open full post')}
+                    title={tr('Fungua ukurasa kamili', 'Open full page')}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-[#1D4E89]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[#536471]">
-                <OnlineStatusPill uid={post.authorId} />
-                <span>{getBoardLabel('Kijiweni')}</span>
-                {excerpt.visibleLength > 280 && (
-                  <span>· {readingMinutes} {tr('dak. kusoma', 'min read')}</span>
-                )}
-                {isPrivate && (
-                  <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-900">
-                    <EyeOff className="h-3 w-3" aria-hidden="true" />
-                    <span>{tr('Akaunti Yako Tu', 'Private (Only You)')}</span>
+
+              {/* Row 2: Handle, Time, Status & Mobile Compact Actions */}
+              <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11.5px] text-[#536471]">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span className="font-mono text-[11px] text-[#536471]">
+                    @{formatMemberCode(post.authorId).toLowerCase()}
                   </span>
-                )}
-                {post.isPinned && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B45309]">
-                    · <Pin className="h-3 w-3" aria-hidden="true" /> {tr('Maalum', 'Pinned')}
-                  </span>
-                )}
-                {post.status === 'locked' && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
-                    · <Lock className="h-3 w-3" aria-hidden="true" /> {tr('Imefungwa', 'Locked')}
-                  </span>
-                )}
+                  <span>· {formatTime(post.createdAt)}</span>
+                  <OnlineStatusPill uid={post.authorId} />
+                  <span>· {getBoardLabel('Kijiweni')}</span>
+                  {excerpt.visibleLength > 280 && (
+                    <span>· {readingMinutes} {tr('dak. kusoma', 'min read')}</span>
+                  )}
+                  {isPrivate && (
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-900">
+                      <EyeOff className="h-3 w-3" aria-hidden="true" />
+                      <span>{tr('Akaunti Yako Tu', 'Private (Only You)')}</span>
+                    </span>
+                  )}
+                  {post.isPinned && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B45309]">
+                      · <Pin className="h-3 w-3" aria-hidden="true" /> {tr('Maalum', 'Pinned')}
+                    </span>
+                  )}
+                  {post.status === 'locked' && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                      · <Lock className="h-3 w-3" aria-hidden="true" /> {tr('Imefungwa', 'Locked')}
+                    </span>
+                  )}
+                </div>
+
+                {/* Mobile Management Actions */}
+                <div className="flex shrink-0 items-center gap-0.5 sm:hidden">
+                  {isAuthor && onTogglePrivate && post.status !== 'archived' && (!isSuspended || isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => onTogglePrivate(post)}
+                      aria-label={
+                        isPrivate
+                          ? tr('Fungua chapisho kwa wote', 'Make post public')
+                          : tr('Funga chapisho (lionekane kwenye akaunti yako tu)', 'Lock post private (only me)')
+                      }
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
+                        isPrivate
+                          ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
+                          : 'text-slate-500 hover:bg-amber-50 hover:text-amber-900'
+                      }`}
+                    >
+                      {isPrivate ? (
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+                  {canManage && (post.status === 'open' || post.status === 'private') && (!isSuspended || isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => onEditTopic(post)}
+                      aria-label={tr('Hariri chapisho', 'Edit post')}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  {canManage && (!isSuspended || isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteTopic(post)}
+                      aria-label={tr('Futa chapisho', 'Delete post')}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-500 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  {userUid && !isAuthor && !isSuspended && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenReport('topic', post.id, post.id)}
+                      aria-label={tr('Ripoti chapisho', 'Report post')}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-400 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Flag className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onOpenFullTopic(post.id)}
+                    aria-label={tr('Fungua chapisho kamili', 'Open full post')}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-[#1D4E89]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {isAuthor && onTogglePrivate && post.status !== 'archived' && (!isSuspended || isAdmin) && (
-              <button
-                type="button"
-                onClick={() => onTogglePrivate(post)}
-                aria-label={
-                  isPrivate
-                    ? tr('Fungua chapisho kwa wote', 'Make post public')
-                    : tr('Funga chapisho (lionekane kwenye akaunti yako tu)', 'Lock post private (only me)')
-                }
-                title={
-                  isPrivate
-                    ? tr('Fungua kwa Wote', 'Make Public')
-                    : tr('Funga (Yangu Tu)', 'Lock Private')
-                }
-                className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold transition-colors ${
-                  isPrivate
-                    ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100'
-                    : 'text-slate-600 hover:bg-amber-50 hover:text-amber-900'
-                }`}
-              >
-                {isPrivate ? (
-                  <>
-                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">{tr('Fungua', 'Unhide')}</span>
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">{tr('Funga', 'Private')}</span>
-                  </>
-                )}
-              </button>
-            )}
-            {canManage && (post.status === 'open' || post.status === 'private') && (!isSuspended || isAdmin) && (
-              <button
-                type="button"
-                onClick={() => onEditTopic(post)}
-                aria-label={tr('Hariri chapisho', 'Edit post')}
-                title={tr('Hariri', 'Edit')}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-              >
-                <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            )}
-            {canManage && (!isSuspended || isAdmin) && (
-              <button
-                type="button"
-                onClick={() => onDeleteTopic(post)}
-                aria-label={tr('Futa chapisho', 'Delete post')}
-                title={tr('Futa', 'Delete')}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-red-50 hover:text-red-700"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            )}
-            {userUid && !isAuthor && !isSuspended && (
-              <button
-                type="button"
-                onClick={() => onOpenReport('topic', post.id, post.id)}
-                aria-label={tr('Ripoti chapisho', 'Report post')}
-                title={tr('Ripoti', 'Report')}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-red-50 hover:text-red-700"
-              >
-                <Flag className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onOpenFullTopic(post.id)}
-              aria-label={tr('Fungua chapisho kamili', 'Open full post')}
-              title={tr('Fungua ukurasa kamili', 'Open full page')}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-[#1D4E89]"
-            >
-              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
           </div>
         </div>
 

@@ -18,6 +18,11 @@ if (typeof window !== 'undefined') {
   });
 }
 
+if (typeof window !== 'undefined' && 'caches' in window) {
+  void window.caches.delete('malosha-media-cache').catch(() => {});
+  void window.caches.delete('malosha-local-images').catch(() => {});
+}
+
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   registerSW({
     immediate: true,

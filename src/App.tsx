@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Lock, LogOut, Plus, ShieldAlert, Unlock } from 'lucide-react';
+import { AlertCircle, Bell, Lock, LogOut, Plus, ShieldAlert, Unlock, X } from 'lucide-react';
 import {
   User,
   onAuthStateChanged,
@@ -550,7 +550,7 @@ function ForumShell() {
     action: () => Promise<void>;
   } | null>(null);
 
-  const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [toast, setToast] = useState<{ id: number; kind: 'success' | 'error'; text: string } | null>(null);
   const [profileModalTarget, setProfileModalTarget] = useState<{
     uid: string;
     displayName: string;
@@ -606,12 +606,12 @@ function ForumShell() {
   const pwa = usePWAInstall();
 
   const showToast = useCallback((text: string, kind: 'success' | 'error' = 'success') => {
-    setToast({ text, kind });
+    setToast({ id: Date.now() + Math.random(), text, kind });
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 4000);
+    const timer = window.setTimeout(() => setToast(null), 4200);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -4123,6 +4123,13 @@ function ForumShell() {
       ? normalizeBoardCategory(selectedTopic.category) === 'Kijiweni'
       : activeTab === 'kijiweni' ||
         (activeTab === 'all' && selectedCategory === 'Kijiweni'));
+  const isMakalaView =
+    !isFullStageView &&
+    !isAuthView &&
+    (selectedTopic
+      ? normalizeBoardCategory(selectedTopic.category) === 'Makala'
+      : activeTab === 'makala' ||
+        (activeTab === 'all' && selectedCategory === 'Makala'));
   const lockViewportToScreen = isFullStageView || isAuthView;
   const { isKeyboardOpen: mobileKeyboardOpen, keyboardHeight } = useMobileKeyboardState();
 
@@ -4831,6 +4838,7 @@ function ForumShell() {
             !isFullStageView &&
             !isAuthView &&
             !isKijiweniView &&
+            !isMakalaView &&
             !isSuspended &&
             activeTab !== 'votes' &&
             !mobileKeyboardOpen
@@ -4838,8 +4846,8 @@ function ForumShell() {
         />
       )}
 
-      {/* Floating Add Topic / Post Action Icon (hidden on Kijiweni and for suspended accounts) */}
-      {!isFullStageView && !isAuthView && !isKijiweniView && !isSuspended && activeTab !== 'votes' && !mobileKeyboardOpen && (
+      {/* Floating Add Topic / Post Action Icon (hidden on Kijiweni, Makala, Mpoll, and for suspended accounts) */}
+      {!isFullStageView && !isAuthView && !isKijiweniView && !isMakalaView && !isSuspended && activeTab !== 'votes' && !mobileKeyboardOpen && (
         <button
           type="button"
           onClick={handleOpenNewTopic}
@@ -4947,15 +4955,74 @@ function ForumShell() {
 
       {toast && (
         <div
+          key={toast.id}
           role="status"
           aria-live="polite"
-          className={`fixed right-20 bottom-[calc(86px+env(safe-area-inset-bottom,0px))] z-50 max-w-sm rounded-lg border px-4 py-3 text-sm font-medium shadow-lg md:right-24 md:bottom-6 ${
+          className={`animate-malosha-toast-in fixed top-3 right-3 z-[95] w-[min(calc(100vw-24px),372px)] overflow-hidden rounded-2xl border shadow-[0_18px_42px_rgba(14,38,64,0.2)] backdrop-blur-md sm:top-4 sm:right-5 ${
             toast.kind === 'error'
-              ? 'border-red-200 bg-red-50 text-red-900'
-              : 'border-slate-200 bg-[#163A5F] text-white'
+              ? 'border-red-200 bg-white/97 text-slate-900'
+              : 'border-slate-200/90 bg-[#0E2640]/96 text-white'
           }`}
         >
-          {toast.text}
+          <div className="flex items-start gap-3 px-3.5 py-3">
+            <span
+              className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                toast.kind === 'error'
+                  ? 'bg-red-100 text-red-600'
+                  : 'bg-[#25D366]/18 text-[#25D366]'
+              }`}
+              aria-hidden="true"
+            >
+              {toast.kind === 'error' ? (
+                <AlertCircle className="h-4.5 w-4.5" />
+              ) : (
+                <Bell className="h-4.5 w-4.5" />
+              )}
+            </span>
+
+            <div className="min-w-0 flex-1 pt-0.5">
+              <p
+                className={`text-[10.5px] font-bold tracking-wide uppercase ${
+                  toast.kind === 'error' ? 'text-red-700' : 'text-amber-300'
+                }`}
+              >
+                {toast.kind === 'error'
+                  ? tr('Tahadhari', 'Notice')
+                  : tr('Arifa Mpya', 'Notification')}
+              </p>
+              <p
+                className={`mt-0.5 text-[13px] leading-snug font-medium break-words ${
+                  toast.kind === 'error' ? 'text-slate-800' : 'text-white/95'
+                }`}
+              >
+                {toast.text}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label={tr('Funga arifa', 'Dismiss notification')}
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                toast.kind === 'error'
+                  ? 'text-slate-400 hover:bg-red-50 hover:text-red-700'
+                  : 'text-white/60 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          <div
+            className={`h-[2.5px] w-full ${
+              toast.kind === 'error' ? 'bg-red-100' : 'bg-white/10'
+            }`}
+          >
+            <div
+              className={`animate-malosha-toast-progress h-full w-full ${
+                toast.kind === 'error' ? 'bg-red-500' : 'bg-[#25D366]'
+              }`}
+            />
+          </div>
         </div>
       )}
     </div>

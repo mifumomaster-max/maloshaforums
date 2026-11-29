@@ -591,7 +591,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
         /* ── KIJIWENI: Soft Eye-Friendly Standalone Post Card ───────────────── */
         <article className="-mx-3.5 overflow-hidden border-y border-[#D5DCE4] bg-[#F3F5F8] sm:mx-0 sm:rounded-lg sm:border">
           <div className="p-5 sm:p-6">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DFE5ED] pb-4">
+            <div className="flex flex-col gap-3 border-b border-[#DFE5ED] pb-4 sm:flex-row sm:items-start sm:justify-between">
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <button
                   type="button"
@@ -614,28 +614,30 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                   />
                 </button>
                 <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 flex-nowrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onAuthorClick?.({
-                          uid: topic.authorId,
-                          displayName: topic.authorName,
-                          photoURL: topic.authorPhoto,
-                        })
-                      }
-                      className="min-w-0 truncate whitespace-nowrap text-left text-[15px] font-bold text-[#0F1419] hover:text-[#1D4E89] hover:underline"
-                    >
-                      <AuthorName uid={topic.authorId} fallback={topic.authorName} />
-                    </button>
-                    <span className="inline-flex shrink-0 items-center">
-                      <AuthorVerificationBadge uid={topic.authorId} size="sm" />
-                    </span>
-                    <span className="shrink-0 text-xs text-[#536471]">· {formatTime(topic.createdAt)}</span>
+                  <div className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    <div className="inline-flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAuthorClick?.({
+                            uid: topic.authorId,
+                            displayName: topic.authorName,
+                            photoURL: topic.authorPhoto,
+                          })
+                        }
+                        className="shrink-0 whitespace-nowrap text-left text-[15px] font-bold text-[#0F1419] hover:text-[#1D4E89] hover:underline"
+                      >
+                        <AuthorName uid={topic.authorId} fallback={topic.authorName} />
+                      </button>
+                      <span className="inline-flex shrink-0 items-center">
+                        <AuthorVerificationBadge uid={topic.authorId} size="sm" />
+                      </span>
+                    </div>
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#536471]">
+                    <span>{formatTime(topic.createdAt)}</span>
                     <OnlineStatusPill uid={topic.authorId} />
-                    <span>{getBoardLabel('Kijiweni')}</span>
+                    <span>· {getBoardLabel('Kijiweni')}</span>
                     {topic.isPinned && (
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B45309]">
                         · <Pin className="h-3 w-3" aria-hidden="true" /> {tr('Maalum', 'Pinned')}

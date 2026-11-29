@@ -1261,7 +1261,12 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
       if (emojiRef.current && !emojiRef.current.contains(target)) {
         setEmojiOpen(false);
       }
-      if (selectionMenuRef.current && !selectionMenuRef.current.contains(target)) {
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        selectionMenuRef.current &&
+        !selectionMenuRef.current.contains(target) &&
+        !targetEl?.closest('[data-message-menu-trigger="true"]')
+      ) {
         setSelectionMenuOpen(false);
       }
       if (roomMenuRef.current && !roomMenuRef.current.contains(target)) {
@@ -2072,6 +2077,11 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                         setSelectionMenuOpen(false);
                         setRoomMenuOpen(false);
                       }}
+                      onLongPress={() => {
+                        setSelectedMsg(msg);
+                        setSelectionMenuOpen(false);
+                        setRoomMenuOpen(false);
+                      }}
                       className={isSameSenderAsPrev ? 'mt-0.5' : 'mt-2'}
                     >
                       <div
@@ -2081,20 +2091,31 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                             : `bg-white text-[#111B21] ${isSameSenderAsPrev ? '' : 'rounded-tl-xs'}`
                         } ${highlightedId === msg.id ? 'ring-2 ring-[#25D366] ring-offset-1' : ''}`}
                       >
-                        {/* Subtle Desktop Hover Chevron Trigger */}
+                        {/* Subtle Desktop Hover Chevron OR Visible 3-Dots Trigger When Long-Pressed */}
                         <button
                           type="button"
+                          data-message-menu-trigger="true"
                           onClick={(e) => {
                             e.stopPropagation();
                             setSelectedMsg(msg);
-                            setSelectionMenuOpen(true);
+                            setSelectionMenuOpen((prev) =>
+                              selectedMsg?.id === msg.id ? !prev : true
+                            );
                           }}
-                          aria-label={tr('Chaguzi za ujumbe', 'Message actions')}
-                          className={`absolute top-1 right-1 z-10 hidden h-6 w-6 items-center justify-center rounded-full shadow-xs sm:group-hover:flex ${
-                            isOwn ? 'bg-[#D9FDD3]/95 text-[#54656F]' : 'bg-white/95 text-[#54656F]'
-                          }`}
+                          aria-label={tr('Chaguzi za ujumbe', 'Message options')}
+                          className={
+                            selectedMsg?.id === msg.id
+                              ? 'absolute -top-2.5 right-1 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-[#075E54] text-white shadow-md ring-2 ring-white transition-transform active:scale-95'
+                              : `absolute top-1 right-1 z-10 hidden h-6 w-6 items-center justify-center rounded-full shadow-xs sm:group-hover:flex ${
+                                  isOwn ? 'bg-[#D9FDD3]/95 text-[#54656F]' : 'bg-white/95 text-[#54656F]'
+                                }`
+                          }
                         >
-                          <ChevronDown className="h-3.5 w-3.5" />
+                          {selectedMsg?.id === msg.id ? (
+                            <MoreVertical className="h-4 w-4" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
                         </button>
                         {msg.isDeleted ? (
                           <div className="flex items-center gap-1.5 py-0.5 text-xs italic text-slate-500">
