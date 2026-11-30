@@ -1646,4 +1646,38 @@ export interface NotificationSoundSettings {
   updatedAt: Timestamp | null;
 }
 
+export type NotificationPopSource =
+  | 'mchart_group'
+  | 'mchart_dm'
+  | 'mchart_note'
+  | 'kijiweni'
+  | 'makala'
+  | 'fursa'
+  | 'mpoll'
+  | 'video'
+  | 'reply'
+  | 'moderation';
 
+export interface NotificationPopItem {
+  id: string;
+  source: NotificationPopSource;
+  platform: 'whatsapp' | 'facebook';
+  title: string;
+  sourceLabel: string;
+  body: string;
+  avatarName: string;
+  avatarPhoto?: string;
+  actorUid?: string;
+  thumbnailUrl?: string;
+  timestampMs: number;
+  unreadCount?: number;
+  target: {
+    tab: NavTab;
+    topicId?: string;
+    pollId?: string;
+    videoId?: string;
+    chatId?: string;
+    mchartSubTab?: 'direct' | 'messages' | 'notes';
+    notificationId?: string;
+  };
+}

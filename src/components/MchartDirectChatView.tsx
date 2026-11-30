@@ -625,11 +625,17 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
                   )
               );
 
+              const hasGroupUnread = groupUnreadCount > 0 && !isKickedFromGroup;
+
               return (
                 <button
                   type="button"
                   onClick={openGroupHandler}
-                  className="flex w-full items-center gap-3.5 bg-white px-4 py-3 text-left transition-colors hover:bg-slate-50"
+                  className={`flex w-full items-center gap-3.5 px-4 py-3 text-left transition-colors ${
+                    hasGroupUnread
+                      ? 'bg-emerald-50/45 hover:bg-emerald-50/75'
+                      : 'bg-white hover:bg-slate-50'
+                  }`}
                 >
                   <div className="relative h-12 w-12 shrink-0">
                     {groupSettings.groupPhotoUrl ? (
@@ -643,6 +649,12 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
                       <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#075E54] text-white">
                         <Users className="h-5 w-5 text-[#25D366]" aria-hidden="true" />
                       </div>
+                    )}
+                    {hasGroupUnread && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -top-0.5 -right-0.5 h-3.5 w-3.5 rounded-full bg-[#25D366] ring-2 ring-white"
+                      />
                     )}
                   </div>
 
@@ -661,7 +673,7 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
                       </div>
                       <span
                         className={`shrink-0 text-[11px] tabular-nums ${
-                          groupUnreadCount > 0 && !isKickedFromGroup
+                          hasGroupUnread
                             ? 'font-bold text-[#1DAB61]'
                             : 'text-[#667781]'
                         }`}
@@ -680,7 +692,11 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
                           {groupTypingLabel}
                         </p>
                       ) : (
-                        <p className="flex min-w-0 items-center gap-1 truncate text-[13px] text-[#667781]">
+                        <p
+                          className={`flex min-w-0 items-center gap-1 truncate text-[13px] ${
+                            hasGroupUnread ? 'font-semibold text-[#111B21]' : 'text-[#667781]'
+                          }`}
+                        >
                           {isOwnLatestGroup &&
                             (groupMsgWasReadBySomeone ? (
                               <CheckCheck className="h-4 w-4 shrink-0 text-[#53BDEB]" aria-hidden="true" />
@@ -704,8 +720,8 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
                         </p>
                       )}
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {groupUnreadCount > 0 && !isKickedFromGroup && (
-                          <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#1DAB61] px-1.5 text-[11px] font-bold text-white tabular-nums">
+                        {hasGroupUnread && (
+                          <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#1DAB61] px-1.5 text-[11px] font-bold text-white tabular-nums shadow-xs">
                             {groupUnreadCount > 99 ? '99+' : groupUnreadCount}
                           </span>
                         )}

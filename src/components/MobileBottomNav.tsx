@@ -125,7 +125,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       <div className={`grid h-[58px] items-center ${gridColsClass}`}>
         {items.map((item) => {
           const active = activeTab === item.id;
-          const showBadge = item.unread > 0 && !active;
+          const showBadge = item.unread > 0;
           return (
             <button
               key={item.id}

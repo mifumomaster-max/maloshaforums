@@ -18,14 +18,18 @@ import {
   Sparkles,
   User as UserIcon,
   UserPlus,
+  Users,
   Volume2,
   VolumeX,
+  Vote,
   X,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import {
   NavTab,
   NavUnreadCounts,
+  Poll,
+  PrimaryBoard,
   Topic,
   UserNotification,
   UserProfile,
@@ -67,9 +71,22 @@ interface HeaderProps {
   onToast?: (message: string, kind?: 'success' | 'error') => void;
   unreadCounts?: NavUnreadCounts;
   unreadChatCount?: number;
+  groupUnreadCount?: number;
+  unreadDirectCount?: number;
+  unreadNotesCount?: number;
+  polls?: Poll[];
+  readTopicIds?: Set<string>;
+  readPollIds?: Set<string>;
+  boardLastSeen?: Record<PrimaryBoard, number>;
+  votesLastSeenMs?: number;
   userNotifications?: UserNotification[];
   onMarkNotificationRead?: (notificationId: string) => void | Promise<void>;
   onMarkAllNotificationsRead?: (notificationIds: string[]) => void | Promise<void>;
+  onOpenPoll?: (pollId?: string) => void;
+  onOpenMchart?: (subTab: 'direct' | 'messages' | 'notes') => void;
+  onMarkTopicBellRead?: (topicId: string) => void;
+  onMarkPollBellRead?: (pollId: string) => void;
+  onClearAllBellAlerts?: () => void;
   hideVideoTab?: boolean;
   hideMpollTab?: boolean;
   recentSignups?: UserProfile[];
@@ -127,9 +144,22 @@ export const Header: React.FC<HeaderProps> = ({
   onToast,
   unreadCounts,
   unreadChatCount = 0,
+  groupUnreadCount = 0,
+  unreadDirectCount = 0,
+  unreadNotesCount = 0,
+  polls = [],
+  readTopicIds,
+  readPollIds,
+  boardLastSeen,
+  votesLastSeenMs = 0,
   userNotifications = [],
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
+  onOpenPoll,
+  onOpenMchart,
+  onMarkTopicBellRead,
+  onMarkPollBellRead,
+  onClearAllBellAlerts,
   hideVideoTab = false,
   hideMpollTab = false,
   recentSignups = [],
@@ -145,7 +175,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [showUsersCount, setShowUsersCount] = useState(false);
-  const [notifFilter, setNotifFilter] = useState<'replies' | 'news' | 'signups' | 'all'>('replies');
+  const [notifFilter, setNotifFilter] = useState<'replies' | 'news' | 'mchart' | 'signups' | 'all'>('all');
   const [notifPermission, setNotifPermission] = useState<PhoneNotificationPermission>(() =>
     getNotificationPermission()
   );
@@ -311,10 +341,15 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   const getTopicReadAtMs = (topic: Topic): number | null => {
+    if (userUid && topic.authorId === userUid) return topic.createdAt ? topic.createdAt.toMillis() : nowMs;
+    if (readTopicIds?.has(topic.id)) return nowMs;
     const explicit = readTimestamps[topic.id];
     if (typeof explicit === 'number' && explicit > 0) return explicit;
     const createdMs = topic.createdAt ? topic.createdAt.toMillis() : nowMs;
-    if (clearedAtMs > 0 && createdMs <= clearedAtMs) return clearedAtMs;
+    const board = normalizeBoardCategory(topic.category);
+    const boardSeenMs = boardLastSeen?.[board] || 0;
+    const effectiveCleared = Math.max(clearedAtMs, boardSeenMs);
+    if (effectiveCleared > 0 && createdMs <= effectiveCleared) return effectiveCleared;
     return null;
   };
 
@@ -333,7 +368,7 @@ export const Header: React.FC<HeaderProps> = ({
       .filter(
         (t) =>
           t.status !== 'private' &&
-          normalizeBoardCategory(t.category) === 'Makala' &&
+          t.status !== 'archived' &&
           !isExpiredReadTopic(t)
       )
       .sort((a, b) => {
@@ -341,14 +376,14 @@ export const Header: React.FC<HeaderProps> = ({
         const bm = b.createdAt ? b.createdAt.toMillis() : Date.now();
         return bm - am;
       })
-      .slice(0, 20);
+      .slice(0, 24);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topics, readTimestamps, clearedAtMs, nowMs, isRestrictedSuspended]);
+  }, [topics, readTimestamps, clearedAtMs, nowMs, isRestrictedSuspended, readTopicIds, boardLastSeen, userUid]);
 
   const allNotifications = useMemo(() => {
     return topics
       .filter((t) => {
-        if (t.status === 'private' || isExpiredReadTopic(t)) return false;
+        if (t.status === 'private' || t.status === 'archived' || isExpiredReadTopic(t)) return false;
         if (isRestrictedSuspended && normalizeBoardCategory(t.category) !== 'Kijiweni') {
           return false;
         }
@@ -359,9 +394,29 @@ export const Header: React.FC<HeaderProps> = ({
         const bm = b.createdAt ? b.createdAt.toMillis() : Date.now();
         return bm - am;
       })
-      .slice(0, 20);
+      .slice(0, 24);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topics, readTimestamps, clearedAtMs, nowMs, isRestrictedSuspended]);
+  }, [topics, readTimestamps, clearedAtMs, nowMs, isRestrictedSuspended, readTopicIds, boardLastSeen, userUid]);
+
+  const recentOpenPolls = useMemo(() => {
+    if (isRestrictedSuspended) return [];
+    return polls
+      .filter((p) => p.status === 'open')
+      .sort((a, b) => {
+        const am = a.createdAt ? a.createdAt.toMillis() : 0;
+        const bm = b.createdAt ? b.createdAt.toMillis() : 0;
+        return bm - am;
+      })
+      .slice(0, 10);
+  }, [polls, isRestrictedSuspended]);
+
+  const isPollUnreadInBell = (poll: Poll): boolean => {
+    if (userUid && poll.createdBy === userUid) return false;
+    if (readPollIds?.has(poll.id)) return false;
+    const ms = poll.createdAt ? poll.createdAt.toMillis() : 0;
+    const effectiveCutoff = Math.max(clearedAtMs, votesLastSeenMs);
+    return ms > effectiveCutoff;
+  };
 
   const visibleUserNotifications = useMemo(() => {
     return userNotifications.filter((n) => {
@@ -385,9 +440,15 @@ export const Header: React.FC<HeaderProps> = ({
   }, [userNotifications, nowMs, isRestrictedSuspended]);
 
   const unreadNewsCount = useMemo(() => {
-    return newsNotifications.filter((t) => isUnread(t)).length;
+    const unreadTopics = allNotifications.filter((t) => isUnread(t)).length;
+    const unreadPolls = recentOpenPolls.filter((p) => isPollUnreadInBell(p)).length;
+    return unreadTopics + unreadPolls;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newsNotifications, readTimestamps, clearedAtMs]);
+  }, [allNotifications, recentOpenPolls, readTimestamps, clearedAtMs, readTopicIds, readPollIds, boardLastSeen, votesLastSeenMs, userUid]);
+
+  const unreadMchartBellCount = isRestrictedSuspended
+    ? 0
+    : groupUnreadCount + unreadDirectCount + unreadNotesCount;
 
   const unreadReplyIds = useMemo(
     () => visibleUserNotifications.filter((n) => !n.isRead).map((n) => n.id),
@@ -395,7 +456,8 @@ export const Header: React.FC<HeaderProps> = ({
   );
   const unreadRepliesCount = unreadReplyIds.length;
   const activeUnreadSignupCount = isAdmin ? unreadSignupCount : 0;
-  const totalBellUnreadCount = unreadRepliesCount + unreadNewsCount + activeUnreadSignupCount;
+  const totalBellUnreadCount =
+    unreadRepliesCount + unreadNewsCount + unreadMchartBellCount + activeUnreadSignupCount;
 
   const visibleNewsOrTopics = notifFilter === 'news' ? newsNotifications : allNotifications;
 
@@ -411,6 +473,7 @@ export const Header: React.FC<HeaderProps> = ({
       }
       return next;
     });
+    onMarkTopicBellRead?.(topicId);
   };
 
   const markAllRead = () => {
@@ -433,6 +496,7 @@ export const Header: React.FC<HeaderProps> = ({
     if (isAdmin && onMarkSignupsSeen) {
       onMarkSignupsSeen();
     }
+    onClearAllBellAlerts?.();
   };
 
   const handleEnablePhoneAlerts = async () => {
@@ -671,7 +735,7 @@ export const Header: React.FC<HeaderProps> = ({
         >
           {navItems.map((item) => {
             const active = activeTab === item.id;
-            const showBadge = item.unread > 0 && !active;
+            const showBadge = item.unread > 0;
             return (
               <button
                 key={item.id}
@@ -718,12 +782,16 @@ export const Header: React.FC<HeaderProps> = ({
                   const next = !prev;
                   if (next) {
                     setBellSoundMuted(isChatSoundMuted());
-                    if (isAdmin && activeUnreadSignupCount > 0 && unreadRepliesCount === 0) {
+                    if (isAdmin && activeUnreadSignupCount > 0 && unreadRepliesCount === 0 && unreadNewsCount === 0 && unreadMchartBellCount === 0) {
                       setNotifFilter('signups');
-                    } else if (unreadRepliesCount > 0 || (userUid && userNotifications.length > 0)) {
+                    } else if (unreadMchartBellCount > 0 && unreadRepliesCount === 0 && unreadNewsCount === 0) {
+                      setNotifFilter('mchart');
+                    } else if (unreadRepliesCount > 0 && unreadNewsCount === 0 && unreadMchartBellCount === 0) {
                       setNotifFilter('replies');
-                    } else if (unreadNewsCount > 0) {
+                    } else if (unreadNewsCount > 0 && unreadRepliesCount === 0 && unreadMchartBellCount === 0) {
                       setNotifFilter('news');
+                    } else {
+                      setNotifFilter('all');
                     }
                   }
                   return next;
@@ -820,8 +888,19 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
                 </div>
 
-                {/* Filter Tabs: Majibu (Replies) vs Habari vs Usajili (Owner) vs Zote */}
+                {/* Filter Tabs: Zote | Majibu | Machapisho | Mchart | Usajili */}
                 <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 bg-white px-4 py-2">
+                  <button
+                    type="button"
+                    onClick={() => setNotifFilter('all')}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      notifFilter === 'all'
+                        ? 'bg-[#163A5F] text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {tr('Zote', 'All')}
+                  </button>
                   <button
                     type="button"
                     onClick={() => setNotifFilter('replies')}
@@ -854,7 +933,7 @@ export const Header: React.FC<HeaderProps> = ({
                           : 'text-slate-600 hover:bg-slate-100'
                       }`}
                     >
-                      <span>{tr('Habari', 'News')}</span>
+                      <span>{tr('Machapisho', 'Posts & Polls')}</span>
                       {unreadNewsCount > 0 && (
                         <span
                           className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${
@@ -864,6 +943,30 @@ export const Header: React.FC<HeaderProps> = ({
                           }`}
                         >
                           {unreadNewsCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                  {!isRestrictedSuspended && (
+                    <button
+                      type="button"
+                      onClick={() => setNotifFilter('mchart')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        notifFilter === 'mchart'
+                          ? 'bg-[#075E54] text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>Mchart</span>
+                      {unreadMchartBellCount > 0 && (
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${
+                            notifFilter === 'mchart'
+                              ? 'bg-white text-[#075E54]'
+                              : 'bg-[#1DAB61] text-white'
+                          }`}
+                        >
+                          {unreadMchartBellCount}
                         </span>
                       )}
                     </button>
@@ -893,17 +996,6 @@ export const Header: React.FC<HeaderProps> = ({
                       )}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setNotifFilter('all')}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
-                      notifFilter === 'all'
-                        ? 'bg-[#163A5F] text-white'
-                        : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    {tr('Zote', 'All')}
-                  </button>
                 </div>
 
                 {/* Native Phone Notification Enable / Toggle Bar */}
@@ -1208,23 +1300,320 @@ export const Header: React.FC<HeaderProps> = ({
                         );
                       })
                     )
-                  ) : visibleNewsOrTopics.length === 0 && !(notifFilter === 'all' && isAdmin && recentSignups.length > 0) ? (
+                  ) : notifFilter === 'mchart' && !isRestrictedSuspended ? (
+                    unreadMchartBellCount === 0 ? (
+                      <div className="px-5 py-9 text-center">
+                        <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-emerald-50 text-[#075E54]">
+                          <MessageSquare className="h-5 w-5" aria-hidden="true" />
+                        </div>
+                        <p className="mt-3 text-sm font-semibold text-slate-800">
+                          {tr('Hakuna ujumbe mpya wa Mchart', 'No unread Mchart messages')}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {tr(
+                            'Ujumbe mpya wa Kundi, Binafsi (DM), au Slide utaonekana hapa papo hapo.',
+                            'New Group, Private DM, and Slide messages will appear here immediately.'
+                          )}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNotifOpen(false);
+                            onOpenMchart?.('messages');
+                          }}
+                          className="mt-3 inline-flex min-h-[36px] items-center rounded-lg bg-[#075E54] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#064E46]"
+                        >
+                          {tr('Fungua Kundi la Mchart', 'Open Mchart Group')}
+                        </button>
+                      </div>
+                    ) : (
+                      <div>
+                        {groupUnreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNotifOpen(false);
+                              onOpenMchart?.('messages');
+                            }}
+                            className="flex w-full items-center gap-3 bg-emerald-50/75 px-4 py-3 text-left transition-colors hover:bg-emerald-50"
+                          >
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-[#25D366]">
+                              <Users className="h-5 w-5" aria-hidden="true" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-[13px] font-bold text-slate-900">
+                                {tr('Kundi Kuu la Mchart', 'Mchart Group Chat')}
+                              </p>
+                              <p className="mt-0.5 text-xs text-slate-600">
+                                {tr(
+                                  `Kuna jumbe ${groupUnreadCount} mpya ambazo hujazisoma · Gusa kufungua.`,
+                                  `${groupUnreadCount} unread group messages · Tap to read.`
+                                )}
+                              </p>
+                            </div>
+                            <span className="flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-[#1DAB61] px-1.5 text-[11px] font-bold text-white tabular-nums">
+                              {groupUnreadCount > 99 ? '99+' : groupUnreadCount}
+                            </span>
+                          </button>
+                        )}
+                        {unreadDirectCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNotifOpen(false);
+                              onOpenMchart?.('direct');
+                            }}
+                            className="flex w-full items-center gap-3 bg-emerald-50/60 px-4 py-3 text-left transition-colors hover:bg-emerald-50"
+                          >
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#1DAB61] text-white">
+                              <Lock className="h-5 w-5" aria-hidden="true" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-[13px] font-bold text-slate-900">
+                                {tr('Ujumbe Binafsi (DM)', 'Private Messages (DM)')}
+                              </p>
+                              <p className="mt-0.5 text-xs text-slate-600">
+                                {tr(
+                                  `Kuna jumbe ${unreadDirectCount} binafsi · Gusa kuzisoma.`,
+                                  `${unreadDirectCount} unread private messages · Tap to open.`
+                                )}
+                              </p>
+                            </div>
+                            <span className="flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-[#1DAB61] px-1.5 text-[11px] font-bold text-white tabular-nums">
+                              {unreadDirectCount > 99 ? '99+' : unreadDirectCount}
+                            </span>
+                          </button>
+                        )}
+                        {unreadNotesCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNotifOpen(false);
+                              onOpenMchart?.('notes');
+                            }}
+                            className="flex w-full items-center gap-3 bg-teal-50/60 px-4 py-3 text-left transition-colors hover:bg-teal-50"
+                          >
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-teal-700 text-white">
+                              <Sparkles className="h-5 w-5" aria-hidden="true" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-[13px] font-bold text-slate-900">
+                                {tr('Mchart Slide Mpya', 'New Mchart Slides')}
+                              </p>
+                              <p className="mt-0.5 text-xs text-slate-600">
+                                {tr(
+                                  `Kuna Slide ${unreadNotesCount} mpya · Gusa kusoma.`,
+                                  `${unreadNotesCount} new slides · Tap to read.`
+                                )}
+                              </p>
+                            </div>
+                            <span className="flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-[#1DAB61] px-1.5 text-[11px] font-bold text-white tabular-nums">
+                              {unreadNotesCount > 99 ? '99+' : unreadNotesCount}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    )
+                  ) : visibleNewsOrTopics.length === 0 &&
+                    recentOpenPolls.length === 0 &&
+                    !(notifFilter === 'all' && ((isAdmin && recentSignups.length > 0) || unreadMchartBellCount > 0 || visibleUserNotifications.some((n) => !n.isRead))) ? (
                     <div className="px-5 py-9 text-center">
                       <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
                         <Bell className="h-5 w-5" aria-hidden="true" />
                       </div>
                       <p className="mt-3 text-sm font-semibold text-slate-800">
-                        {tr('Hakuna arifa mpya za habari', 'No news notifications yet')}
+                        {tr('Hakuna arifa mpya kwa sasa', 'No new alerts right now')}
                       </p>
                       <p className="mt-1 text-xs text-slate-500">
                         {tr(
-                          'Habari na makala mpya zinapochapishwa zitaonekana hapa papo hapo.',
-                          'When new news articles are published, alerts will appear here immediately.'
+                          'Machapisho mapya ya Kijiweni, Makala, Fursa, Mpoll, na Mchart yataonekana hapa papo hapo.',
+                          'New Kijiweni, Articles, Jobs, Mpoll, and Mchart updates will appear here right away.'
                         )}
                       </p>
                     </div>
                   ) : (
                     <>
+                      {notifFilter === 'all' && !isRestrictedSuspended && (
+                        <>
+                          {groupUnreadCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotifOpen(false);
+                                onOpenMchart?.('messages');
+                              }}
+                              className="flex w-full items-center gap-3 bg-emerald-50/80 px-4 py-3 text-left transition-colors hover:bg-emerald-50"
+                            >
+                              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-[#25D366]">
+                                <Users className="h-5 w-5" aria-hidden="true" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-[13px] font-bold text-slate-900">
+                                  {tr('Mchart Kundi Kuu', 'Mchart Group Chat')}
+                                </p>
+                                <p className="mt-0.5 text-xs text-slate-600">
+                                  {tr(
+                                    `Jumbe ${groupUnreadCount} mpya kwenye kundi · Gusa kusoma`,
+                                    `${groupUnreadCount} new group messages · Tap to read`
+                                  )}
+                                </p>
+                              </div>
+                              <span className="flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-[#1DAB61] px-1.5 text-[11px] font-bold text-white tabular-nums">
+                                {groupUnreadCount > 99 ? '99+' : groupUnreadCount}
+                              </span>
+                            </button>
+                          )}
+                          {unreadDirectCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotifOpen(false);
+                                onOpenMchart?.('direct');
+                              }}
+                              className="flex w-full items-center gap-3 bg-emerald-50/70 px-4 py-3 text-left transition-colors hover:bg-emerald-50"
+                            >
+                              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#1DAB61] text-white">
+                                <Lock className="h-5 w-5" aria-hidden="true" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-[13px] font-bold text-slate-900">
+                                  {tr('Mchart Binafsi (DM)', 'Mchart Private DM')}
+                                </p>
+                                <p className="mt-0.5 text-xs text-slate-600">
+                                  {tr(
+                                    `Jumbe ${unreadDirectCount} binafsi ambazo hazijasomwa · Gusa`,
+                                    `${unreadDirectCount} unread private messages · Tap`
+                                  )}
+                                </p>
+                              </div>
+                              <span className="flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-[#1DAB61] px-1.5 text-[11px] font-bold text-white tabular-nums">
+                                {unreadDirectCount > 99 ? '99+' : unreadDirectCount}
+                              </span>
+                            </button>
+                          )}
+                        </>
+                      )}
+
+                      {notifFilter === 'all' &&
+                        visibleUserNotifications
+                          .filter((n) => !n.isRead)
+                          .slice(0, 5)
+                          .map((notif) => {
+                            const isModerationAlert =
+                              notif.type === 'account_moderation' ||
+                              notif.type === 'video_moderation' ||
+                              notif.type === 'post_moderation';
+                            return (
+                              <button
+                                key={`all-reply-${notif.id}`}
+                                type="button"
+                                onClick={() => {
+                                  void onMarkNotificationRead?.(notif.id);
+                                  setNotifOpen(false);
+                                  if (isModerationAlert) {
+                                    onSelectTab('safety');
+                                  } else {
+                                    onOpenTopic(notif.topicId);
+                                  }
+                                }}
+                                className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50 ${
+                                  isModerationAlert ? 'bg-rose-50/80' : 'bg-sky-50/75'
+                                }`}
+                              >
+                                <div className="relative shrink-0">
+                                  <Avatar
+                                    name={notif.actorName}
+                                    photoURL={notif.actorPhoto}
+                                    size="md"
+                                    uid={notif.actorId}
+                                  />
+                                  <span
+                                    className={`absolute -right-1 -bottom-1 flex h-5 w-5 items-center justify-center rounded-full text-white ring-2 ring-white ${
+                                      isModerationAlert ? 'bg-rose-600' : 'bg-[#1877F2]'
+                                    }`}
+                                    aria-hidden="true"
+                                  >
+                                    {isModerationAlert ? (
+                                      <ShieldAlert className="h-3 w-3" />
+                                    ) : (
+                                      <CornerDownRight className="h-3 w-3" />
+                                    )}
+                                  </span>
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-[13px] leading-snug text-slate-800">
+                                    <span className="font-bold text-slate-900">{notif.actorName}</span>{' '}
+                                    <span>
+                                      {isModerationAlert
+                                        ? notif.topicTitle || tr('Taarifa ya Usalama', 'Moderation Notice')
+                                        : notif.type === 'comment_reply'
+                                          ? tr('alijibu maoni yako', 'replied to your comment')
+                                          : tr('alitoa maoni kwenye chapisho lako', 'commented on your post')}
+                                    </span>
+                                  </p>
+                                  {notif.replyPreview && (
+                                    <p className="mt-1 line-clamp-1 text-xs text-slate-600">
+                                      {notif.replyPreview}
+                                    </p>
+                                  )}
+                                  <p className="mt-1 text-[11px] font-semibold text-[#1877F2]">
+                                    {formatTime(notif.createdAt)}
+                                  </p>
+                                </div>
+                                <span
+                                  aria-label={tr('Haijasomwa', 'Unread')}
+                                  className="mt-2 h-2.5 w-2.5 shrink-0 rounded-full bg-[#1877F2]"
+                                />
+                              </button>
+                            );
+                          })}
+
+                      {!isRestrictedSuspended &&
+                        recentOpenPolls.map((poll) => {
+                          const pollUnread = isPollUnreadInBell(poll);
+                          return (
+                            <button
+                              key={`bell-poll-${poll.id}`}
+                              type="button"
+                              onClick={() => {
+                                onMarkPollBellRead?.(poll.id);
+                                setNotifOpen(false);
+                                if (onOpenPoll) onOpenPoll(poll.id);
+                                else onSelectTab('votes');
+                              }}
+                              className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50 ${
+                                pollUnread ? 'bg-blue-50/70' : 'bg-white'
+                              }`}
+                            >
+                              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#1D4E89]/10 text-[#1D4E89]">
+                                <Vote className="h-5 w-5" aria-hidden="true" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="font-bold text-[#1D4E89]">
+                                    Mpoll · {poll.category}
+                                  </span>
+                                  <span className="shrink-0 text-slate-400">
+                                    {formatTime(poll.createdAt)}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 line-clamp-2 text-[13px] font-semibold leading-snug text-slate-900">
+                                  {poll.question}
+                                </p>
+                                <p className="mt-1 text-[11px] text-slate-500">
+                                  {poll.createdByName} · {tr('Gusa kupiga kura', 'Tap to vote')}
+                                </p>
+                              </div>
+                              {pollUnread && (
+                                <span
+                                  aria-label={tr('Haijasomwa', 'Unread')}
+                                  className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#1877F2]"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+
                       {notifFilter === 'all' &&
                         isAdmin &&
                         recentSignups.slice(0, 6).map((member) => {

@@ -802,7 +802,7 @@ export const TopicList: React.FC<TopicListProps> = ({
               </span>
             </button>
             {FORUM_BOARDS.map((board) => {
-              const unread = effectiveCategory === board.id ? 0 : getBoardUnread(board.id);
+              const unread = getBoardUnread(board.id);
               return (
                 <button
                   key={board.id}
@@ -848,7 +848,7 @@ export const TopicList: React.FC<TopicListProps> = ({
               >
                 <NavSectionIcon section="votes" className="h-4 w-4 shrink-0" />
                 <span>Mpoll</span>
-                {(unreadCounts?.votes || 0) > 0 && activeTab !== 'votes' && (
+                {(unreadCounts?.votes || 0) > 0 && (
                   <span className="flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[#E11D48] px-1 text-[10px] font-bold leading-none text-white tabular-nums">
                     {(unreadCounts?.votes || 0) > 99 ? '99+' : unreadCounts?.votes}
                   </span>
@@ -1505,7 +1505,7 @@ export const TopicList: React.FC<TopicListProps> = ({
               </button>
               {FORUM_BOARDS.map((board) => {
                 const active = effectiveCategory === board.id;
-                const unread = active ? 0 : getBoardUnread(board.id);
+                const unread = getBoardUnread(board.id);
                 return (
                   <button
                     key={board.id}
