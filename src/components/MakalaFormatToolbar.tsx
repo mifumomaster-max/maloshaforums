@@ -13,6 +13,7 @@ import {
   Palette,
   Quote,
   Sparkles,
+  Table,
   Type,
   Underline,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ interface MakalaFormatToolbarProps {
   onAutoFormat: () => void;
   showCodeAction?: boolean;
   showDividerAction?: boolean;
+  onOpenTableBuilder?: () => void;
 }
 
 export const MakalaFormatToolbar: React.FC<MakalaFormatToolbarProps> = ({
@@ -39,6 +41,7 @@ export const MakalaFormatToolbar: React.FC<MakalaFormatToolbarProps> = ({
   onAutoFormat,
   showCodeAction = false,
   showDividerAction = false,
+  onOpenTableBuilder,
 }) => {
   const { tr } = useLanguage();
   const [openMenu, setOpenMenu] = useState<'color' | 'bg' | 'case' | null>(null);
@@ -81,6 +84,17 @@ export const MakalaFormatToolbar: React.FC<MakalaFormatToolbarProps> = ({
                 className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-bold text-[#25D366] hover:bg-slate-800"
               >
                 {tr('Code / Amri', 'Code / Cmd')}
+              </button>
+            )}
+            {onOpenTableBuilder && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onOpenTableBuilder}
+                className="inline-flex items-center gap-1 rounded border border-emerald-400 bg-emerald-50 px-2 py-0.5 font-bold text-emerald-900 hover:bg-emerald-100"
+              >
+                <Table className="h-3 w-3 text-emerald-700" />
+                <span>{tr('Jedwali (@@)', 'Table (@@)')}</span>
               </button>
             )}
             <button
@@ -333,6 +347,22 @@ export const MakalaFormatToolbar: React.FC<MakalaFormatToolbarProps> = ({
             className={btnCls}
           >
             <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
+
+        {onOpenTableBuilder && (
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onOpenTableBuilder}
+            title={tr(
+              'Weka au panga jedwali (au andika @@ popote)',
+              'Insert or build table (or type @@)'
+            )}
+            className="inline-flex min-h-[30px] items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-900 hover:border-emerald-500 hover:bg-emerald-100"
+          >
+            <Table className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+            <span>{tr('Jedwali (@@)', 'Table (@@)')}</span>
           </button>
         )}
 

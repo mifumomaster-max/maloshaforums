@@ -24,6 +24,7 @@ type NoteBlock =
   | { type: 'numbered'; items: { num: string; text: string }[] }
   | { type: 'quote'; lines: string[] }
   | { type: 'code'; language: string; code: string }
+  | { type: 'table'; headers: string[]; rows: string[][] }
   | { type: 'image'; url: string; caption?: string }
   | { type: 'video'; url: string; caption?: string }
   | { type: 'divider' };
@@ -206,7 +207,34 @@ function parseNoteBlocks(rawBody: string): NoteBlock[] {
       continue;
     }
 
-    // 8. Narrative Paragraph
+    // 8. Markdown Table Block
+    if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
+      flushAll();
+      const tableLines: string[] = [];
+      while (idx < lines.length && lines[idx].trim().startsWith('|')) {
+        tableLines.push(lines[idx].trim());
+        idx++;
+      }
+      if (tableLines.length >= 2) {
+        const parseRow = (line: string) =>
+          line
+            .replace(/^\||\|$/g, '')
+            .split('|')
+            .map((c) => c.trim());
+        const headers = parseRow(tableLines[0]);
+        const startRowIdx = /^[\|\-\s:]+$/.test(tableLines[1]) ? 2 : 1;
+        const rows: string[][] = [];
+        for (let r = startRowIdx; r < tableLines.length; r++) {
+          if (!/^[\|\-\s:]+$/.test(tableLines[r])) {
+            rows.push(parseRow(tableLines[r]));
+          }
+        }
+        blocks.push({ type: 'table', headers, rows });
+        continue;
+      }
+    }
+
+    // 9. Narrative Paragraph
     flushAll();
     blocks.push({ type: 'paragraph', text: trimmed });
     idx++;
@@ -643,6 +671,35 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
                   </figcaption>
                 )}
               </figure>
+            );
+          }
+
+          if (block.type === 'table') {
+            return (
+              <div key={`table-${idx}`} className="my-4 overflow-x-auto rounded-xl border border-slate-300 bg-white shadow-2xs">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-[#0E2640] text-white">
+                      {block.headers.map((h, hi) => (
+                        <th key={hi} className="border-b border-slate-300 px-3.5 py-2.5 font-extrabold tracking-wider">
+                          {renderRichNoteInline(h, onCopyCodeSuccess)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {block.rows.map((row, ri) => (
+                      <tr key={ri} className={ri % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
+                        {row.map((cell, ci) => (
+                          <td key={ci} className="px-3.5 py-2.5 text-slate-800">
+                            {renderRichNoteInline(cell, onCopyCodeSuccess)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             );
           }
 

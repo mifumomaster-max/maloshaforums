@@ -113,6 +113,7 @@ interface TopicListProps {
   onClearSharedKijiweniPayload?: (id: number) => void;
   onEditTopic: (topic: Topic) => void;
   onTogglePrivate?: (topic: Topic) => void;
+  onToggleLock?: (topic: Topic) => void;
   onToggleArchive?: (topic: Topic) => void;
   onDeleteTopic: (topic: Topic) => void;
   onOpenReport: (targetType: 'topic' | 'reply', targetId: string, topicId: string) => void;
@@ -178,6 +179,7 @@ export const TopicList: React.FC<TopicListProps> = ({
   onClearSharedKijiweniPayload,
   onEditTopic,
   onTogglePrivate,
+  onToggleLock,
   onToggleArchive,
   onDeleteTopic,
   onOpenReport,
@@ -1141,6 +1143,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                   onOpenFullTopic={onOpenTopic}
                   onEditTopic={onEditTopic}
                   onTogglePrivate={onTogglePrivate}
+                  onToggleLock={onToggleLock}
                   onDeleteTopic={onDeleteTopic}
                   onOpenReport={onOpenReport}
                   onAuthorClick={onAuthorClick}

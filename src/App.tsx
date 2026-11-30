@@ -5487,6 +5487,7 @@ function ForumShell() {
               setComposerOpen(true);
             }}
             onTogglePrivate={handleTogglePrivateTopic}
+            onToggleLock={handleToggleLock}
             onToggleArchive={handleToggleArchive}
             onDeleteTopic={handleDeleteTopic}
             onOpenReport={(targetType, targetId, topicId) => {

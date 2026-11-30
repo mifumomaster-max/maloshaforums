@@ -79,6 +79,7 @@ import {
   NoteFormattedRenderer,
 } from './NoteFormattedRenderer';
 import { NoteLockManageModal } from './NoteLockManageModal';
+import { MchartTableBuilderModal } from './MchartTableBuilderModal';
 
 type NoteFileFilter = 'all' | 'pinned' | 'private' | 'code' | 'pdf' | 'archived';
 
@@ -194,6 +195,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const [inlineMediaPicker, setInlineMediaPicker] = useState<{
     atIndex: number;
     replaceAt: boolean;
+  } | null>(null);
+  const [tableBuilderState, setTableBuilderState] = useState<{
+    isOpen: boolean;
+    selectedText: string;
+    replaceRange: { start: number; end: number };
   } | null>(null);
 
   // Access & Protected Content State
@@ -548,6 +554,42 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         'Slides structured cleanly with code & commands isolated!'
       )
     );
+  };
+
+  const handleOpenTableBuilder = () => {
+    setShowPreview(false);
+    const el = noteBodyTextareaRef.current;
+    const start = el?.selectionStart ?? rawText.length;
+    const end = el?.selectionEnd ?? rawText.length;
+    const sel = rawText.slice(start, end);
+    setTableBuilderState({
+      isOpen: true,
+      selectedText: sel,
+      replaceRange: { start, end },
+    });
+  };
+
+  const handleInsertMarkdownTable = (mdTable: string) => {
+    const range = tableBuilderState?.replaceRange || {
+      start: rawText.length,
+      end: rawText.length,
+    };
+    const before = rawText.slice(0, range.start);
+    const after = rawText.slice(range.end);
+    const sepBefore = before && !before.endsWith('\n') ? '\n' : '';
+    const sepAfter = after && !after.startsWith('\n') ? '\n' : '';
+    const newFullText = `${before}${sepBefore}${mdTable.trim()}${sepAfter}${after}`;
+    setRawText(newFullText);
+    setTableBuilderState(null);
+    onToast(tr('Jedwali limechomekwa kikamilifu!', 'Table inserted successfully!'), 'success');
+    window.setTimeout(() => {
+      const el = noteBodyTextareaRef.current;
+      if (el) {
+        el.focus();
+        const cursor = before.length + sepBefore.length + mdTable.trim().length;
+        el.setSelectionRange(cursor, cursor);
+      }
+    }, 60);
   };
 
   const resetComposer = () => {
@@ -1948,6 +1990,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     showCodeAction
                     showDividerAction
                     onApplyFormat={handleApplyFormat}
+                    onOpenTableBuilder={handleOpenTableBuilder}
                     onOpenInlineMedia={() => {
                       setShowPreview(false);
                       setInlineMediaPicker({
@@ -1996,6 +2039,26 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     onChange={(e) => {
                       const nextVal = e.target.value;
                       const cursor = e.target.selectionStart ?? nextVal.length;
+
+                      // Check for @@ table shortcut
+                      const isDoubleAt =
+                        nextVal.length > rawText.length &&
+                        cursor >= 2 &&
+                        nextVal.slice(cursor - 2, cursor) === '@@';
+
+                      if (isDoubleAt) {
+                        setInlineMediaPicker(null);
+                        const before = nextVal.slice(0, cursor - 2);
+                        const after = nextVal.slice(cursor);
+                        setRawText(before + after);
+                        setTableBuilderState({
+                          isOpen: true,
+                          selectedText: '',
+                          replaceRange: { start: cursor - 2, end: cursor - 2 },
+                        });
+                        return;
+                      }
+
                       const wasAtTyped =
                         nextVal.length > rawText.length &&
                         nextVal.length - rawText.length <= 2 &&
@@ -2007,8 +2070,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       }
                     }}
                     placeholder={tr(
-                      'Andika au bandika notes ndefu bila kikomo... Highlight maneno kuweka Angaza, Rangi, Nukuu, Orodha, Herufi Kubwa au Code/Amri. Andika @ popote kupakia picha au video.',
-                      'Write or paste unlimited notes... Highlight words to format highlights, colors, quotes, lists, case, or Code/Commands. Type @ anywhere to insert media.'
+                      'Andika au bandika notes ndefu bila kikomo... Andika @@ kuweka au kupanga jedwali, @ kupakia picha au video, au chagua maneno kuweka nukuu, orodha, angaza, na amri.',
+                      'Write or paste notes... Type @@ to build/insert table, @ for media, or highlight text to format quotes, lists, highlights, or code.'
                     )}
                     className="w-full rounded-b-xl border border-slate-300 bg-white p-3 text-sm leading-relaxed text-slate-900 focus:border-[#075E54] focus:outline-none"
                   />
@@ -2636,6 +2699,15 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           </section>
         )}
       </div>
+
+      {tableBuilderState?.isOpen && (
+        <MchartTableBuilderModal
+          isOpen={tableBuilderState.isOpen}
+          onClose={() => setTableBuilderState(null)}
+          initialSelectedText={tableBuilderState.selectedText}
+          onInsertTable={handleInsertMarkdownTable}
+        />
+      )}
     </div>
   );
 };
