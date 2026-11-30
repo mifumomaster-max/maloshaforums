@@ -1,17 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
   AtSign,
   BadgeCheck,
+  BookmarkPlus,
+  Camera,
   Check,
   ChevronDown,
   ChevronUp,
   CirclePlus,
+  Clipboard,
   Copy,
   Download,
   ExternalLink,
+  Film,
+  FlipHorizontal2,
   Globe,
   Hand,
   ImagePlus,
+  Italic,
   LayoutGrid,
   Loader2,
   Lock,
@@ -19,20 +29,31 @@ import {
   Move,
   Newspaper,
   Palette,
+  Pause,
+  Play,
   RotateCcw,
   Save,
   Send,
   Share2,
+  ShieldAlert,
   Shuffle,
   SlidersHorizontal,
   Sparkles,
+  Square,
+  Stamp,
   Trash2,
   Type,
+  Undo2,
   Unlock,
   UserCircle2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
-import { uploadImageToCloudinary } from '../services/cloudinaryService';
+import {
+  uploadImageToCloudinary,
+  uploadVideoToCloudinary,
+} from '../services/cloudinaryService';
 import { PrimaryBoard, TopicCategory } from '../types';
 import { parseTagsInput } from '../utils/formatters';
 import {
@@ -46,6 +67,13 @@ import {
   saveStudioMakalaSnapshot,
   setPendingStudioMakalaImportId,
 } from '../utils/studioMakalaBridge';
+import {
+  exportPosterVideoWithAudio,
+  formatVideoClock,
+} from './posterStudioVideoExport';
+
+type PosterTemplateId = 'poster_1' | 'poster_2';
+type PosterMediaMode = 'image' | 'video';
 
 type PosterLayoutId =
   | 'bbc_classic'
@@ -58,14 +86,90 @@ type PosterLayoutId =
 
 type PosterAspect = '5:6' | '3:4' | '1:1' | '4:5' | '4:3' | '16:9';
 type HeadlineSize = 'small' | 'normal' | 'large' | 'xlarge';
-type FontStyleId = 'sans' | 'serif';
+type FontStyleId =
+  | 'sans'
+  | 'montserrat'
+  | 'oswald'
+  | 'bebas'
+  | 'anton'
+  | 'space'
+  | 'serif'
+  | 'playfair'
+  | 'merriweather'
+  | 'cormorant'
+  | 'lora'
+  | 'caveat';
+type HeadlineAlign = 'left' | 'center' | 'right' | 'justify';
+type HeadlineBoxStyle =
+  | 'classic'
+  | 'highlight_strips'
+  | 'double_rule'
+  | 'quote_accent'
+  | 'solid_accent'
+  | 'pill_badge'
+  | 'floating_shadow'
+  | 'split_divider';
+type HeadlineLineSpacing = 'tight' | 'normal' | 'relaxed';
+type HeadlineTracking = 'tight' | 'normal' | 'wide';
+type SocialIconStyle = 'color' | 'white_circle';
+type MediaFilterPreset = 'none' | 'vivid' | 'cinema' | 'bw';
+type MediaFitMode = 'cover' | 'contain_blur' | 'contain_solid';
+type FactStampStyle = 'grunge_stamp' | 'solid_banner' | 'outline_box' | 'circular_seal';
+type ExportScale = 1 | 2;
 type PublishMode = 'image_only' | 'with_text';
 type XVerifyType = 'blue' | 'gold' | 'gray' | 'none';
 type XCardTheme = 'light' | 'dark' | 'dim';
-type StudioTabId = 'design' | 'media' | 'xcard' | 'text' | 'publish';
+type StudioTabId = 'design' | 'media' | 'xcard' | 'stamp' | 'text' | 'publish';
 type SocialPlatformKey = 'x' | 'facebook' | 'instagram' | 'youtube' | 'whatsapp';
 type StampSealId = 'none' | 'verified' | 'exclusive' | 'breaking';
 type HeadlineBgMode = 'solid' | 'transparent';
+
+interface FactStampConfig {
+  enabled: boolean;
+  text: string;
+  subtitle: string;
+  style: FactStampStyle;
+  color: string;
+  scalePct: number;
+  rotationDeg: number;
+  opacityPct: number;
+  xPct: number;
+  yPct: number;
+}
+
+interface SavedPosterPreset {
+  id: string;
+  name: string;
+  posterTemplate: PosterTemplateId;
+  layoutId: PosterLayoutId;
+  aspect: PosterAspect;
+  fontStyle: FontStyleId;
+  headlineAlign: HeadlineAlign;
+  headlineStyle?: HeadlineBoxStyle;
+  headlineItalic?: boolean;
+  headlineFirstLineAccent?: boolean;
+  headlineLineSpacing?: HeadlineLineSpacing;
+  headlineLetterSpacing?: HeadlineTracking;
+  headlineTextShadow?: boolean;
+  headlineUppercase: boolean;
+  mastheadUppercase: boolean;
+  socialIconStyle: SocialIconStyle;
+  paletteId: string;
+  colors: PosterPalette;
+  showMonogram: boolean;
+  monogramText: string;
+  channelLabel: string;
+  showVerifiedMasthead: boolean;
+  showHeaderBar: boolean;
+  showLivePill: boolean;
+  showRibbon: boolean;
+  ribbonText: string;
+  showResultsBanner: boolean;
+  showOuterBorder: boolean;
+  outerBorderColor: string;
+  outerBorderWidth: number;
+  headlineBgMode: HeadlineBgMode;
+}
 
 interface PosterPalette {
   id: string;
@@ -122,12 +226,39 @@ interface XCardConfig {
 }
 
 const POSTER_DRAFT_KEY = 'poster_studio_draft_v1';
+const POSTER_VIDEO_BLOB_KEY = 'poster_studio_video_blob_v1';
+const SAVED_POSTER_PRESETS_KEY = 'malosha_poster_saved_presets_v1';
 
 interface PosterStudioDraftPayload {
+  posterTemplate?: PosterTemplateId;
+  mediaMode?: PosterMediaMode;
   activeTab: StudioTabId;
   layoutId: PosterLayoutId;
   aspect: PosterAspect;
   fontStyle: FontStyleId;
+  headlineAlign?: HeadlineAlign;
+  headlineStyle?: HeadlineBoxStyle;
+  headlineItalic?: boolean;
+  headlineFirstLineAccent?: boolean;
+  headlineLineSpacing?: HeadlineLineSpacing;
+  headlineLetterSpacing?: HeadlineTracking;
+  headlineTextShadow?: boolean;
+  headlineUppercase?: boolean;
+  mastheadUppercase?: boolean;
+  socialIconStyle?: SocialIconStyle;
+  bylineText?: string;
+  photoCredit?: string;
+  showOuterBorder?: boolean;
+  outerBorderColor?: string;
+  outerBorderWidth?: number;
+  mediaFilterPreset?: MediaFilterPreset;
+  mediaBrightness?: number;
+  mediaContrast?: number;
+  mediaSaturation?: number;
+  mediaFitMode?: MediaFitMode;
+  mediaFlipX?: boolean;
+  mediaVignette?: number;
+  exportScale?: ExportScale;
   paletteId: string;
   colors: PosterPalette;
   showMonogram: boolean;
@@ -169,6 +300,7 @@ interface PosterStudioDraftPayload {
     caption: string;
   }[];
   xCard: Omit<XCardConfig, 'avatarUrl' | 'avatarImg'> & { avatarBlob: Blob | null };
+  factStamp?: FactStampConfig;
   dragModeEnabled: boolean;
   positionsLocked: boolean;
   publishBoard: PrimaryBoard;
@@ -273,6 +405,27 @@ const PALETTE_PRESETS: PosterPalette[] = [
     studioBgTop: '#450A0A',
     studioBgBottom: '#090D16',
     promoBg: '#141B2D',
+    promoText: '#FACC15',
+  },
+  {
+    id: 'malosha_press_navy',
+    nameSw: 'Malosha Press (Navy & Gold)',
+    nameEn: 'Malosha Press (Navy & Gold)',
+    topBarBg: '#082147',
+    topBarText: '#FFFFFF',
+    blockBg: '#F5A623',
+    blockText: '#082147',
+    ribbonBg: '#F5A623',
+    ribbonText: '#FFFFFF',
+    accentColor: '#F5A623',
+    cardSurfaceBg: '#FFFFFF',
+    headlineColor: '#0F172A',
+    subheadlineColor: '#475569',
+    footerBg: '#082147',
+    footerText: '#FFFFFF',
+    studioBgTop: '#0B2B5C',
+    studioBgBottom: '#061633',
+    promoBg: '#05152E',
     promoText: '#FACC15',
   },
   {
@@ -425,6 +578,7 @@ const PALETTE_PRESETS: PosterPalette[] = [
 ];
 
 const RIBBON_PRESETS = [
+  'HABARI',
   'BREAKING NEWS',
   'HABARI MPYA',
   'TAARIFA MAALUM',
@@ -434,7 +588,38 @@ const RIBBON_PRESETS = [
   'FURSA MPYA',
 ];
 
+const OUTER_FRAME_COLORS = ['#FFFFFF', '#F5A623', '#082147', '#BB1919', '#10B981', '#0F172A'];
+
 const CIRCLE_RING_COLORS = ['#FFFFFF', '#FACC15', '#DC2626', '#1D9BF0', '#10B981', '#0E2640'];
+
+const FACT_STAMP_PRESETS: {
+  text: string;
+  subtitle: string;
+  color: string;
+  labelSw: string;
+}[] = [
+  { text: 'FAKE', subtitle: 'TAARIFA YA UONGO', color: '#DC2626', labelSw: 'FAKE (Uongo)' },
+  { text: 'UZUSHI', subtitle: 'SI KWELI', color: '#B91C1C', labelSw: 'UZUSHI' },
+  { text: 'IMEPOTOSHWA', subtitle: 'FACT CHECK', color: '#EA580C', labelSw: 'IMEPOTOSHWA' },
+  { text: 'UONGO', subtitle: 'KANUSHO RASMI', color: '#DC2626', labelSw: 'UONGO' },
+  { text: 'UKWELI', subtitle: 'IMETHIBITISHWA', color: '#15803D', labelSw: 'UKWELI ✓' },
+  { text: 'RASMI ✓', subtitle: 'TAARIFA HALALI', color: '#082147', labelSw: 'RASMI' },
+];
+
+const STAMP_COLOR_SWATCHES = ['#DC2626', '#B91C1C', '#EA580C', '#15803D', '#082147', '#0F172A'];
+
+const DEFAULT_FACT_STAMP: FactStampConfig = {
+  enabled: false,
+  text: 'FAKE',
+  subtitle: 'TAARIFA YA UONGO',
+  style: 'grunge_stamp',
+  color: '#DC2626',
+  scalePct: 110,
+  rotationDeg: -14,
+  opacityPct: 95,
+  xPct: 50,
+  yPct: 38,
+};
 
 const SOCIAL_PLATFORMS: { id: SocialPlatformKey; label: string }[] = [
   { id: 'x', label: 'X' },
@@ -442,6 +627,190 @@ const SOCIAL_PLATFORMS: { id: SocialPlatformKey; label: string }[] = [
   { id: 'instagram', label: 'Instagram' },
   { id: 'youtube', label: 'YouTube' },
   { id: 'whatsapp', label: 'WhatsApp' },
+];
+
+const FONT_STYLE_OPTIONS: {
+  id: FontStyleId;
+  labelSw: string;
+  labelEn: string;
+  tagSw?: string;
+  tagEn?: string;
+  fontFamily: string;
+  weight: string;
+}[] = [
+  {
+    id: 'sans',
+    labelSw: 'Plus Jakarta (Primary)',
+    labelEn: 'Plus Jakarta (Primary)',
+    tagSw: 'Primary',
+    tagEn: 'Primary',
+    fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+    weight: '800',
+  },
+  {
+    id: 'montserrat',
+    labelSw: 'Montserrat',
+    labelEn: 'Montserrat',
+    tagSw: 'Bango',
+    tagEn: 'Poster',
+    fontFamily: '"Montserrat", system-ui, sans-serif',
+    weight: '800',
+  },
+  {
+    id: 'oswald',
+    labelSw: 'Oswald',
+    labelEn: 'Oswald',
+    tagSw: 'Habari',
+    tagEn: 'Newsroom',
+    fontFamily: '"Oswald", system-ui, sans-serif',
+    weight: '700',
+  },
+  {
+    id: 'bebas',
+    labelSw: 'Bebas Neue',
+    labelEn: 'Bebas Neue',
+    tagSw: 'Ndefu',
+    tagEn: 'Tall',
+    fontFamily: '"Bebas Neue", system-ui, sans-serif',
+    weight: '400',
+  },
+  {
+    id: 'anton',
+    labelSw: 'Anton',
+    labelEn: 'Anton',
+    tagSw: 'Nzito',
+    tagEn: 'Impact',
+    fontFamily: '"Anton", system-ui, sans-serif',
+    weight: '400',
+  },
+  {
+    id: 'space',
+    labelSw: 'Space Grotesk',
+    labelEn: 'Space Grotesk',
+    tagSw: 'Kisasa',
+    tagEn: 'Modern',
+    fontFamily: '"Space Grotesk", system-ui, sans-serif',
+    weight: '700',
+  },
+  {
+    id: 'serif',
+    labelSw: 'Fraunces',
+    labelEn: 'Fraunces',
+    tagSw: 'Jarida',
+    tagEn: 'Editorial',
+    fontFamily: '"Fraunces", Georgia, serif',
+    weight: '800',
+  },
+  {
+    id: 'playfair',
+    labelSw: 'Playfair Display',
+    labelEn: 'Playfair Display',
+    tagSw: 'Kawaida',
+    tagEn: 'Classic',
+    fontFamily: '"Playfair Display", Georgia, serif',
+    weight: '800',
+  },
+  {
+    id: 'merriweather',
+    labelSw: 'Merriweather',
+    labelEn: 'Merriweather',
+    tagSw: 'Gazeti',
+    tagEn: 'Press',
+    fontFamily: '"Merriweather", Georgia, serif',
+    weight: '900',
+  },
+  {
+    id: 'cormorant',
+    labelSw: 'Cormorant',
+    labelEn: 'Cormorant',
+    tagSw: 'Kifahari',
+    tagEn: 'Luxury',
+    fontFamily: '"Cormorant Garamond", Georgia, serif',
+    weight: '700',
+  },
+  {
+    id: 'lora',
+    labelSw: 'Lora',
+    labelEn: 'Lora',
+    tagSw: 'Laini',
+    tagEn: 'Book',
+    fontFamily: '"Lora", Georgia, serif',
+    weight: '700',
+  },
+  {
+    id: 'caveat',
+    labelSw: 'Caveat',
+    labelEn: 'Caveat',
+    tagSw: 'Mkono',
+    tagEn: 'Script',
+    fontFamily: '"Caveat", cursive',
+    weight: '700',
+  },
+];
+
+const HEADLINE_STYLE_OPTIONS: {
+  id: HeadlineBoxStyle;
+  labelSw: string;
+  labelEn: string;
+  descSw: string;
+  descEn: string;
+}[] = [
+  {
+    id: 'classic',
+    labelSw: 'Kawaida',
+    labelEn: 'Classic',
+    descSw: 'Mpangilio safi wa kawaida',
+    descEn: 'Clean standard box',
+  },
+  {
+    id: 'highlight_strips',
+    labelSw: 'Mistari ya Rangi',
+    labelEn: 'Highlight Strips',
+    descSw: 'Kila mstari una utepe wake',
+    descEn: 'Per-line color strips',
+  },
+  {
+    id: 'double_rule',
+    labelSw: 'Fremu Mistari',
+    labelEn: 'Double Rule',
+    descSw: 'Mistari juu na chini ya maneno',
+    descEn: 'Top & bottom accent rules',
+  },
+  {
+    id: 'quote_accent',
+    labelSw: 'Nukuu “ ”',
+    labelEn: 'Editorial Quote',
+    descSw: 'Alama kubwa ya nukuu na mshale',
+    descEn: 'Quote mark & side accent bar',
+  },
+  {
+    id: 'solid_accent',
+    labelSw: 'Bango Zito',
+    labelEn: 'Bold Banner',
+    descSw: 'Kadi yenye rangi nzito ya habari',
+    descEn: 'Full bold accent card',
+  },
+  {
+    id: 'pill_badge',
+    labelSw: 'Kadi Mviringo',
+    labelEn: 'Capsule Card',
+    descSw: 'Kona za mviringo za kisasa',
+    descEn: 'Rounded editorial capsule',
+  },
+  {
+    id: 'floating_shadow',
+    labelSw: 'Angavu Shadow',
+    labelEn: 'Floating Pop',
+    descSw: 'Maneno yanayoelea na kivuli kizito',
+    descEn: 'Borderless high-contrast shadow',
+  },
+  {
+    id: 'split_divider',
+    labelSw: 'Mstari Kati',
+    labelEn: 'Split Divider',
+    descSw: 'Mstari wa pambo kati ya kichwa na maelezo',
+    descEn: 'Ornate divider under headline',
+  },
 ];
 
 function wrapCanvasText(
@@ -488,6 +857,143 @@ function wrapCanvasText(
   return lines;
 }
 
+function getTrackingPx(tracking: HeadlineTracking, fontSize: number): number {
+  if (tracking === 'tight') return Math.max(-2.2, -0.025 * fontSize);
+  if (tracking === 'wide') return Math.min(5.5, 0.085 * fontSize);
+  return 0;
+}
+
+function getLineHeightFactor(spacing: HeadlineLineSpacing): number {
+  if (spacing === 'tight') return 1.04;
+  if (spacing === 'relaxed') return 1.32;
+  return 1.16;
+}
+
+function measureTrackedLineWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  trackingPx: number
+): number {
+  if (!text) return 0;
+  if (Math.abs(trackingPx) < 0.05) return ctx.measureText(text).width;
+  const chars = Array.from(text);
+  let total = 0;
+  for (let i = 0; i < chars.length; i++) {
+    total += ctx.measureText(chars[i]).width;
+    if (i < chars.length - 1) total += trackingPx;
+  }
+  return Math.max(0, total);
+}
+
+function wrapCanvasTextTracked(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  trackingPx: number
+): string[] {
+  if (Math.abs(trackingPx) < 0.05) {
+    return wrapCanvasText(ctx, text, maxWidth);
+  }
+  const paragraphs = text.split('\n');
+  const lines: string[] = [];
+
+  for (const para of paragraphs) {
+    const clean = para.trim();
+    if (!clean) {
+      if (lines.length > 0 && lines[lines.length - 1] !== '') lines.push('');
+      continue;
+    }
+    const words = clean.split(/\s+/);
+    let current = '';
+    for (const word of words) {
+      const test = current ? `${current} ${word}` : word;
+      if (measureTrackedLineWidth(ctx, test, trackingPx) <= maxWidth) {
+        current = test;
+      } else {
+        if (current) lines.push(current);
+        if (measureTrackedLineWidth(ctx, word, trackingPx) > maxWidth) {
+          let chunk = '';
+          for (const ch of Array.from(word)) {
+            if (measureTrackedLineWidth(ctx, chunk + ch, trackingPx) <= maxWidth) {
+              chunk += ch;
+            } else {
+              if (chunk) lines.push(chunk);
+              chunk = ch;
+            }
+          }
+          current = chunk;
+        } else {
+          current = word;
+        }
+      }
+    }
+    if (current) lines.push(current);
+  }
+
+  return lines;
+}
+
+function drawStyledHeadlineLine(
+  ctx: CanvasRenderingContext2D,
+  line: string,
+  boxLeftX: number,
+  boxWidth: number,
+  y: number,
+  align: HeadlineAlign,
+  trackingPx: number,
+  allowJustify: boolean,
+  strokeWidth = 0
+) {
+  if (!line) return;
+  const words = line.trim().split(/\s+/);
+  const canJustify = align === 'justify' && allowJustify && words.length >= 2;
+
+  const drawSegment = (seg: string, x: number, segAlign: 'left' | 'center' | 'right') => {
+    if (Math.abs(trackingPx) < 0.05) {
+      ctx.textAlign = segAlign;
+      if (strokeWidth > 0) ctx.strokeText(seg, x, y, boxWidth);
+      ctx.fillText(seg, x, y, boxWidth);
+      return;
+    }
+    const segW = measureTrackedLineWidth(ctx, seg, trackingPx);
+    let cursorX =
+      segAlign === 'center'
+        ? x - segW / 2
+        : segAlign === 'right'
+          ? x - segW
+          : x;
+    ctx.textAlign = 'left';
+    for (const ch of Array.from(seg)) {
+      if (strokeWidth > 0) ctx.strokeText(ch, cursorX, y);
+      ctx.fillText(ch, cursorX, y);
+      cursorX += ctx.measureText(ch).width + trackingPx;
+    }
+  };
+
+  if (canJustify) {
+    const wordWidths = words.map((w) => measureTrackedLineWidth(ctx, w, trackingPx));
+    const wordsTotal = wordWidths.reduce((sum, w) => sum + w, 0);
+    const remaining = Math.max(0, boxWidth - wordsTotal);
+    const spaceGap = Math.min(boxWidth * 0.24, remaining / (words.length - 1));
+    let cursorX = boxLeftX;
+    for (let i = 0; i < words.length; i++) {
+      drawSegment(words[i], cursorX, 'left');
+      cursorX += wordWidths[i] + spaceGap;
+    }
+    return;
+  }
+
+  const effectiveAlign: 'left' | 'center' | 'right' =
+    align === 'center' ? 'center' : align === 'right' ? 'right' : 'left';
+  const anchorX =
+    effectiveAlign === 'center'
+      ? boxLeftX + boxWidth / 2
+      : effectiveAlign === 'right'
+        ? boxLeftX + boxWidth
+        : boxLeftX;
+  drawSegment(line, anchorX, effectiveAlign);
+}
+
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -512,17 +1018,83 @@ function drawRoundedRect(
 
 function drawCoverImageInRect(
   ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
+  media: HTMLImageElement | HTMLVideoElement,
   rx: number,
   ry: number,
   rw: number,
   rh: number,
   zoom = 1,
   offsetXPct = 0,
-  offsetYPct = 0
+  offsetYPct = 0,
+  canvasFilter = 'none',
+  fitMode: MediaFitMode = 'cover',
+  flipX = false,
+  solidFillColor = '#090D16'
 ) {
-  const imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
+  const natW = media instanceof HTMLVideoElement ? media.videoWidth : media.naturalWidth;
+  const natH = media instanceof HTMLVideoElement ? media.videoHeight : media.naturalHeight;
+  if (!natW || !natH) return;
+
+  const imgRatio = natW / Math.max(1, natH);
   const boxRatio = rw / Math.max(1, rh);
+
+  const drawSingle = (
+    targetW: number,
+    targetH: number,
+    dx: number,
+    dy: number,
+    filterCss: string
+  ) => {
+    ctx.save();
+    if (filterCss && filterCss !== 'none') {
+      ctx.filter = filterCss;
+    }
+    if (flipX) {
+      const cx = dx + targetW / 2;
+      ctx.translate(cx, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(media, -targetW / 2, dy, targetW, targetH);
+    } else {
+      ctx.drawImage(media, dx, dy, targetW, targetH);
+    }
+    ctx.restore();
+  };
+
+  if (fitMode === 'contain_blur' || fitMode === 'contain_solid') {
+    if (fitMode === 'contain_blur') {
+      let bgW: number;
+      let bgH: number;
+      if (imgRatio > boxRatio) {
+        bgH = rh * 1.12;
+        bgW = bgH * imgRatio;
+      } else {
+        bgW = rw * 1.12;
+        bgH = bgW / imgRatio;
+      }
+      const bgDx = rx + (rw - bgW) / 2;
+      const bgDy = ry + (rh - bgH) / 2;
+      drawSingle(bgW, bgH, bgDx, bgDy, 'blur(24px) brightness(0.68)');
+    } else {
+      ctx.fillStyle = solidFillColor;
+      ctx.fillRect(rx, ry, rw, rh);
+    }
+
+    let fitW: number;
+    let fitH: number;
+    if (imgRatio > boxRatio) {
+      fitW = rw * zoom;
+      fitH = fitW / imgRatio;
+    } else {
+      fitH = rh * zoom;
+      fitW = fitH * imgRatio;
+    }
+    const maxPanX = Math.max(40, Math.abs(fitW - rw) / 2 + 50);
+    const maxPanY = Math.max(40, Math.abs(fitH - rh) / 2 + 50);
+    const dx = rx + (rw - fitW) / 2 + (offsetXPct / 100) * maxPanX;
+    const dy = ry + (rh - fitH) / 2 + (offsetYPct / 100) * maxPanY;
+    drawSingle(fitW, fitH, dx, dy, canvasFilter);
+    return;
+  }
 
   let drawW: number;
   let drawH: number;
@@ -539,7 +1111,7 @@ function drawCoverImageInRect(
   const dx = rx + (rw - drawW) / 2 + (offsetXPct / 100) * maxPanX;
   const dy = ry + (rh - drawH) / 2 + (offsetYPct / 100) * maxPanY;
 
-  ctx.drawImage(img, dx, dy, drawW, drawH);
+  drawSingle(drawW, drawH, dx, dy, canvasFilter);
 }
 
 function drawXVerifiedBadge(
@@ -686,6 +1258,89 @@ function drawSocialGlyph(
   ctx.restore();
 }
 
+function drawWhiteCircleSocialGlyph(
+  ctx: CanvasRenderingContext2D,
+  platform: SocialPlatformKey,
+  cx: number,
+  cy: number,
+  size: number,
+  glyphColor = '#082147'
+) {
+  const r = size / 2;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = glyphColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  if (platform === 'facebook') {
+    ctx.font = `800 ${Math.round(size * 0.62)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.fillText('f', 0.4, 1);
+  } else if (platform === 'instagram') {
+    ctx.font = `800 ${Math.round(size * 0.4)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.fillText('IG', 0, 0.5);
+  } else if (platform === 'x') {
+    ctx.font = `800 ${Math.round(size * 0.54)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.fillText('x', 0, 0);
+  } else if (platform === 'youtube') {
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.14, -size * 0.18);
+    ctx.lineTo(size * 0.2, 0);
+    ctx.lineTo(-size * 0.14, size * 0.18);
+    ctx.closePath();
+    ctx.fill();
+  } else if (platform === 'whatsapp') {
+    ctx.font = `800 ${Math.round(size * 0.38)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.fillText('WA', 0, 0.5);
+  }
+  ctx.restore();
+}
+
+function drawVectorClockIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+  ctx.save();
+  ctx.fillStyle = '#E2E8F0';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#64748B';
+  ctx.lineWidth = Math.max(1.2, r * 0.16);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = Math.max(1.4, r * 0.18);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r * 0.52);
+  ctx.lineTo(cx, cy);
+  ctx.lineTo(cx + r * 0.42, cy + r * 0.24);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawVectorLocationPin(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+  ctx.save();
+  ctx.fillStyle = '#EF4444';
+  ctx.beginPath();
+  ctx.arc(cx, cy - r * 0.25, r * 0.72, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = Math.max(1.4, r * 0.18);
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + r * 0.42);
+  ctx.lineTo(cx, cy + r * 1.02);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.65)';
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.2, cy - r * 0.42, r * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 function getFormattedTodayStamp(): string {
   try {
     const d = new Date();
@@ -694,6 +1349,30 @@ function getFormattedTodayStamp(): string {
     return `${day} ${months[d.getMonth()]} ${d.getFullYear()}`;
   } catch {
     return 'LEO';
+  }
+}
+
+function getFormattedSwahiliTodayStamp(): string {
+  try {
+    const d = new Date();
+    const day = d.getDate();
+    const months = [
+      'Januari',
+      'Februari',
+      'Machi',
+      'Aprili',
+      'Mei',
+      'Juni',
+      'Julai',
+      'Agosti',
+      'Septemba',
+      'Oktoba',
+      'Novemba',
+      'Desemba',
+    ];
+    return `${day} ${months[d.getMonth()]} ${d.getFullYear()}`;
+  } catch {
+    return '30 Novemba 2026';
   }
 }
 
@@ -744,10 +1423,37 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
   const [studioExpanded, setStudioExpanded] = useState(true);
   const [activeTab, setActiveTab] = useState<StudioTabId>('design');
 
+  // Primary Poster Template (1 = BBC/Studio 7-Layout, 2 = Malosha Navy Press Card)
+  const [posterTemplate, setPosterTemplate] = useState<PosterTemplateId>('poster_1');
+  const [mediaMode, setMediaMode] = useState<PosterMediaMode>('image');
+
   // Layout, Size, Font & Customizable Palette State
   const [layoutId, setLayoutId] = useState<PosterLayoutId>('bbc_classic');
   const [aspect, setAspect] = useState<PosterAspect>('5:6');
   const [fontStyle, setFontStyle] = useState<FontStyleId>('sans');
+  const [headlineAlign, setHeadlineAlign] = useState<HeadlineAlign>('left');
+  const [headlineStyle, setHeadlineStyle] = useState<HeadlineBoxStyle>('classic');
+  const [headlineItalic, setHeadlineItalic] = useState(false);
+  const [headlineFirstLineAccent, setHeadlineFirstLineAccent] = useState(false);
+  const [headlineLineSpacing, setHeadlineLineSpacing] = useState<HeadlineLineSpacing>('normal');
+  const [headlineLetterSpacing, setHeadlineLetterSpacing] = useState<HeadlineTracking>('normal');
+  const [headlineTextShadow, setHeadlineTextShadow] = useState(false);
+  const [headlineUppercase, setHeadlineUppercase] = useState(false);
+  const [mastheadUppercase, setMastheadUppercase] = useState(true);
+  const [socialIconStyle, setSocialIconStyle] = useState<SocialIconStyle>('color');
+  const [bylineText, setBylineText] = useState('');
+  const [photoCredit, setPhotoCredit] = useState('');
+  const [showOuterBorder, setShowOuterBorder] = useState(false);
+  const [outerBorderColor, setOuterBorderColor] = useState('#F5A623');
+  const [outerBorderWidth, setOuterBorderWidth] = useState(6);
+  const [mediaFilterPreset, setMediaFilterPreset] = useState<MediaFilterPreset>('none');
+  const [mediaBrightness, setMediaBrightness] = useState(100);
+  const [mediaContrast, setMediaContrast] = useState(100);
+  const [mediaSaturation, setMediaSaturation] = useState(100);
+  const [mediaFitMode, setMediaFitMode] = useState<MediaFitMode>('cover');
+  const [mediaFlipX, setMediaFlipX] = useState(false);
+  const [mediaVignette, setMediaVignette] = useState(0);
+  const [exportScale, setExportScale] = useState<ExportScale>(1);
   const [paletteId, setPaletteId] = useState<string>('bbc_crimson');
   const [colors, setColors] = useState<PosterPalette>(PALETTE_PRESETS[0]);
 
@@ -799,6 +1505,19 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
   const [photoOffsetX, setPhotoOffsetX] = useState(0);
   const [photoOffsetY, setPhotoOffsetY] = useState(0);
 
+  // Main Background Video State (used when mediaMode === 'video')
+  const [videoObjectUrl, setVideoObjectUrl] = useState<string | null>(null);
+  const [videoLoaded, setVideoLoaded] = useState(false);
+  const [videoPlaying, setVideoPlaying] = useState(true);
+  const [videoMuted, setVideoMuted] = useState(true);
+  const [videoDuration, setVideoDuration] = useState(0);
+  const [videoCurrentTime, setVideoCurrentTime] = useState(0);
+  const [videoFileName, setVideoFileName] = useState('');
+  const [exportingVideo, setExportingVideo] = useState(false);
+  const [videoExportProgress, setVideoExportProgress] = useState(0);
+  const [publishRawVideoFallback, setPublishRawVideoFallback] = useState(false);
+  const videoExportAbortRef = useRef<AbortController | null>(null);
+
   // Draggable Circular Cutout Photos State
   const [circlePhotos, setCirclePhotos] = useState<CirclePhotoItem[]>([]);
   const [selectedCircleId, setSelectedCircleId] = useState<string | null>(null);
@@ -824,20 +1543,74 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     widthPct: 76,
   });
 
+  // Big Resizable & Draggable Verification / Refutation Stamp (FAKE, UZUSHI, UKWELI, etc.)
+  const [factStamp, setFactStamp] = useState<FactStampConfig>(DEFAULT_FACT_STAMP);
+
+  // Saved Custom Studio Presets & Undo Stack
+  const [savedPresets, setSavedPresets] = useState<SavedPosterPreset[]>(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_POSTER_PRESETS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [presetSaveName, setPresetSaveName] = useState('');
+  const [copiedImage, setCopiedImage] = useState(false);
+  const [undoCount, setUndoCount] = useState(0);
+  const undoStackRef = useRef<
+    {
+      posterTemplate: PosterTemplateId;
+      layoutId: PosterLayoutId;
+      aspect: PosterAspect;
+      fontStyle: FontStyleId;
+      headlineAlign: HeadlineAlign;
+      headlineStyle: HeadlineBoxStyle;
+      headlineItalic: boolean;
+      headlineFirstLineAccent: boolean;
+      headlineLineSpacing: HeadlineLineSpacing;
+      headlineLetterSpacing: HeadlineTracking;
+      headlineTextShadow: boolean;
+      headlineUppercase: boolean;
+      mastheadUppercase: boolean;
+      socialIconStyle: SocialIconStyle;
+      paletteId: string;
+      colors: PosterPalette;
+      headline: string;
+      subheadline: string;
+      ribbonText: string;
+      showRibbon: boolean;
+      headlineBgMode: HeadlineBgMode;
+      showResultsBanner: boolean;
+      factStamp: FactStampConfig;
+    }[]
+  >([]);
+
   // Canvas Drag Interaction State
   const [dragModeEnabled, setDragModeEnabled] = useState(true);
   const [positionsLocked, setPositionsLocked] = useState(false);
-  const [selectedTarget, setSelectedTarget] = useState<'xcard' | string | null>(null);
+  const [selectedTarget, setSelectedTarget] = useState<'xcard' | 'factstamp' | string | null>(null);
   const [isDraggingCanvas, setIsDraggingCanvas] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const previewVideoRef = useRef<HTMLVideoElement>(null);
   const mainFileInputRef = useRef<HTMLInputElement>(null);
+  const mainVideoInputRef = useRef<HTMLInputElement>(null);
   const circleFileInputRef = useRef<HTMLInputElement>(null);
   const xAvatarFileInputRef = useRef<HTMLInputElement>(null);
 
   // Keep latest hitboxes & stage bounds in refs for exact 1:1 pointer dragging
   const circleHitboxesRef = useRef<{ id: string; cx: number; cy: number; r: number }[]>([]);
   const xCardHitboxRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const factStampHitboxRef = useRef<{
+    cx: number;
+    cy: number;
+    w: number;
+    h: number;
+    angleRad: number;
+  } | null>(null);
   const stageBoundsRef = useRef<{ top: number; bottom: number; width: number; height: number }>({
     top: 84,
     bottom: 1056,
@@ -845,7 +1618,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     height: 1152,
   });
   const dragSessionRef = useRef<{
-    target: 'xcard' | string;
+    target: 'xcard' | 'factstamp' | string;
     startXPct: number;
     startYPct: number;
     startClientX: number;
@@ -880,6 +1653,18 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl);
+    };
+  }, [videoObjectUrl]);
+
+  useEffect(() => {
+    return () => {
+      videoExportAbortRef.current?.abort();
+    };
+  }, []);
+
   // Publish State
   const [publishBoard, setPublishBoard] = useState<PrimaryBoard>('Kijiweni');
   const [publishMode, setPublishMode] = useState<PublishMode>('with_text');
@@ -899,6 +1684,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
   // Persistent Draft State & File Blob Refs (survives tab switching and phone restart)
   const mainPhotoBlobRef = useRef<Blob | null>(null);
+  const mainVideoBlobRef = useRef<File | Blob | null>(null);
   const circleBlobsRef = useRef<Map<string, Blob>>(new Map());
   const xAvatarBlobRef = useRef<Blob | null>(null);
   const draftHydratedRef = useRef(false);
@@ -906,10 +1692,35 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
   const buildDraftPayload = useCallback(
     (): PosterStudioDraftPayload => ({
+      posterTemplate,
+      mediaMode,
       activeTab,
       layoutId,
       aspect,
       fontStyle,
+      headlineAlign,
+      headlineStyle,
+      headlineItalic,
+      headlineFirstLineAccent,
+      headlineLineSpacing,
+      headlineLetterSpacing,
+      headlineTextShadow,
+      headlineUppercase,
+      mastheadUppercase,
+      socialIconStyle,
+      bylineText,
+      photoCredit,
+      showOuterBorder,
+      outerBorderColor,
+      outerBorderWidth,
+      mediaFilterPreset,
+      mediaBrightness,
+      mediaContrast,
+      mediaSaturation,
+      mediaFitMode,
+      mediaFlipX,
+      mediaVignette,
+      exportScale,
       paletteId,
       colors,
       showMonogram,
@@ -968,6 +1779,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         widthPct: xCard.widthPct,
         avatarBlob: xAvatarBlobRef.current,
       },
+      factStamp,
       dragModeEnabled,
       positionsLocked,
       publishBoard,
@@ -978,10 +1790,35 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       savedAt: Date.now(),
     }),
     [
+      posterTemplate,
+      mediaMode,
       activeTab,
       layoutId,
       aspect,
       fontStyle,
+      headlineAlign,
+      headlineStyle,
+      headlineItalic,
+      headlineFirstLineAccent,
+      headlineLineSpacing,
+      headlineLetterSpacing,
+      headlineTextShadow,
+      headlineUppercase,
+      mastheadUppercase,
+      socialIconStyle,
+      bylineText,
+      photoCredit,
+      showOuterBorder,
+      outerBorderColor,
+      outerBorderWidth,
+      mediaFilterPreset,
+      mediaBrightness,
+      mediaContrast,
+      mediaSaturation,
+      mediaFitMode,
+      mediaFlipX,
+      mediaVignette,
+      exportScale,
       paletteId,
       colors,
       showMonogram,
@@ -1013,6 +1850,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       photoOffsetY,
       circlePhotos,
       xCard,
+      factStamp,
       dragModeEnabled,
       positionsLocked,
       publishBoard,
@@ -1033,15 +1871,56 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     let cancelled = false;
     void (async () => {
       try {
-        const draft = await loadStudioDraft<PosterStudioDraftPayload>(POSTER_DRAFT_KEY);
-        if (cancelled || !draft) {
+        const [draft, savedVideo] = await Promise.all([
+          loadStudioDraft<PosterStudioDraftPayload>(POSTER_DRAFT_KEY),
+          loadStudioDraft<{ blob: Blob; fileName: string }>(POSTER_VIDEO_BLOB_KEY),
+        ]);
+        if (cancelled) return;
+
+        if (savedVideo?.blob && savedVideo.blob.size > 0) {
+          mainVideoBlobRef.current = savedVideo.blob;
+          setVideoFileName(savedVideo.fileName || 'video-ya-poster.mp4');
+          setVideoObjectUrl(URL.createObjectURL(savedVideo.blob));
+        }
+
+        if (!draft) {
           draftHydratedRef.current = true;
           return;
         }
+        if (draft.posterTemplate) setPosterTemplate(draft.posterTemplate);
+        if (draft.mediaMode) setMediaMode(draft.mediaMode);
         setActiveTab(draft.activeTab || 'design');
         setLayoutId(draft.layoutId || 'bbc_classic');
         setAspect(draft.aspect || '5:6');
         setFontStyle(draft.fontStyle || 'sans');
+        if (draft.headlineAlign) setHeadlineAlign(draft.headlineAlign);
+        if (draft.headlineStyle) setHeadlineStyle(draft.headlineStyle);
+        if (typeof draft.headlineItalic === 'boolean') setHeadlineItalic(draft.headlineItalic);
+        if (typeof draft.headlineFirstLineAccent === 'boolean') {
+          setHeadlineFirstLineAccent(draft.headlineFirstLineAccent);
+        }
+        if (draft.headlineLineSpacing) setHeadlineLineSpacing(draft.headlineLineSpacing);
+        if (draft.headlineLetterSpacing) setHeadlineLetterSpacing(draft.headlineLetterSpacing);
+        if (typeof draft.headlineTextShadow === 'boolean') {
+          setHeadlineTextShadow(draft.headlineTextShadow);
+        }
+        if (typeof draft.headlineUppercase === 'boolean') setHeadlineUppercase(draft.headlineUppercase);
+        if (typeof draft.mastheadUppercase === 'boolean') setMastheadUppercase(draft.mastheadUppercase);
+        if (draft.socialIconStyle) setSocialIconStyle(draft.socialIconStyle);
+        if (typeof draft.bylineText === 'string') setBylineText(draft.bylineText);
+        if (typeof draft.photoCredit === 'string') setPhotoCredit(draft.photoCredit);
+        if (typeof draft.showOuterBorder === 'boolean') setShowOuterBorder(draft.showOuterBorder);
+        if (typeof draft.outerBorderColor === 'string') setOuterBorderColor(draft.outerBorderColor);
+        if (typeof draft.outerBorderWidth === 'number') setOuterBorderWidth(draft.outerBorderWidth);
+        if (draft.mediaFilterPreset) setMediaFilterPreset(draft.mediaFilterPreset);
+        if (typeof draft.mediaBrightness === 'number') setMediaBrightness(draft.mediaBrightness);
+        if (typeof draft.mediaContrast === 'number') setMediaContrast(draft.mediaContrast);
+        if (typeof draft.mediaSaturation === 'number') setMediaSaturation(draft.mediaSaturation);
+        if (draft.mediaFitMode) setMediaFitMode(draft.mediaFitMode);
+        if (typeof draft.mediaFlipX === 'boolean') setMediaFlipX(draft.mediaFlipX);
+        if (typeof draft.mediaVignette === 'number') setMediaVignette(draft.mediaVignette);
+        if (draft.exportScale === 1 || draft.exportScale === 2) setExportScale(draft.exportScale);
+        if (draft.factStamp) setFactStamp({ ...DEFAULT_FACT_STAMP, ...draft.factStamp });
         setPaletteId(draft.paletteId || 'bbc_crimson');
         if (draft.colors) setColors(draft.colors);
         setShowMonogram(Boolean(draft.showMonogram));
@@ -1056,7 +1935,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         setShowRibbon(draft.showRibbon !== false);
         if (typeof draft.ribbonText === 'string') setRibbonText(draft.ribbonText);
         if (typeof draft.locationTag === 'string') setLocationTag(draft.locationTag);
-        if (typeof draft.headline === 'string') setHeadline(draft.headline);
+        if (typeof draft.headline === 'string') {
+          setHeadline(draft.headline.replace(/\s*\n+\s*/g, ' '));
+        }
         if (typeof draft.subheadline === 'string') setSubheadline(draft.subheadline);
         setHeadlineSize(draft.headlineSize || 'normal');
         if (typeof draft.scrimStrength === 'number') setScrimStrength(draft.scrimStrength);
@@ -1174,21 +2055,414 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     };
   }, []);
 
+  const applyPoster2SignatureLook = (force = false) => {
+    const pressNavy = PALETTE_PRESETS.find((p) => p.id === 'malosha_press_navy') || PALETTE_PRESETS[1];
+    applyPalettePreset(pressNavy);
+    setAspect('5:6');
+    setFontStyle('sans');
+    setHeadlineAlign('center');
+    setHeadlineUppercase(true);
+    setMastheadUppercase(false);
+    setSocialIconStyle('white_circle');
+    setEnabledSocials(['facebook', 'instagram', 'x']);
+    setShowMonogram(false);
+    setShowLivePill(false);
+    setShowVerifiedMasthead(false);
+    setShowHeaderBar(true);
+    setShowRibbon(true);
+    setHeadlineBgMode('solid');
+    setShowResultsBanner(false);
+    setShowOuterBorder(false);
+    setStampSeal('none');
+    setShowWatermarkMark(false);
+
+    const isDefaultHeadline =
+      headline.trim() ===
+      'Taarifa Muhimu: Fursa Mpya za Kidijitali na Elimu kwa Vijana Zazinduliwa Rasmi';
+    const isDefaultSubheadline =
+      subheadline.trim() ===
+      'Fuata uchambuzi kamili na majadiliano ya wadau moja kwa moja ndani ya jukwaa.';
+    const isEnglishCapDate = /^\d{2}\s[A-Z]{3}\s\d{4}$/.test(dateStamp.trim());
+
+    if (force || channelLabel === 'MALOSHA FORUMS') setChannelLabel('maloshaforums.com');
+    if (force || footerLink === 'https://maloshaforums.web.app') setFooterLink('maloshaforums.com');
+    if (force || ribbonText === 'BREAKING NEWS') setRibbonText('HABARI');
+    if (force || locationTag === 'TANZANIA') setLocationTag('Pwani, Tanzania');
+    if (force || isEnglishCapDate) setDateStamp(getFormattedSwahiliTodayStamp());
+    if (force || isDefaultHeadline) {
+      setHeadline('RAIS SAMIA AZINDUA MRADI MKUBWA WA MAJI MKURANGA LEO');
+    }
+    if (force || isDefaultSubheadline) {
+      setSubheadline('');
+    }
+  };
+
+  const handleSelectPosterTemplate = (next: PosterTemplateId) => {
+    if (next === posterTemplate) return;
+    setPosterTemplate(next);
+    if (next === 'poster_2') {
+      applyPoster2SignatureLook(false);
+      onToast(
+        tr(
+          'Poster 2 (Malosha Press Card) imewashwa — hariri kila kipengele unavyotaka!',
+          'Poster 2 (Malosha Press Card) active — fully editable!'
+        )
+      );
+    } else {
+      if (paletteId === 'malosha_press_navy') {
+        applyPalettePreset(PALETTE_PRESETS[0]);
+        setHeadlineAlign('left');
+        setHeadlineUppercase(false);
+        setMastheadUppercase(true);
+        setSocialIconStyle('color');
+        setEnabledSocials(['x', 'facebook', 'instagram', 'youtube', 'whatsapp']);
+        setShowMonogram(true);
+        setShowLivePill(true);
+        setShowVerifiedMasthead(true);
+        if (channelLabel === 'maloshaforums.com') setChannelLabel('MALOSHA FORUMS');
+        if (footerLink === 'maloshaforums.com') setFooterLink('https://maloshaforums.web.app');
+        if (ribbonText === 'HABARI') setRibbonText('BREAKING NEWS');
+        if (locationTag === 'Pwani, Tanzania') setLocationTag('TANZANIA');
+        if (/^\d{1,2}\s[A-Za-z]+\s\d{4}$/.test(dateStamp.trim())) {
+          setDateStamp(getFormattedTodayStamp());
+        }
+        if (
+          headline.trim().replace(/\s*\n+\s*/g, ' ') ===
+          'RAIS SAMIA AZINDUA MRADI MKUBWA WA MAJI MKURANGA LEO'
+        ) {
+          setHeadline('Taarifa Muhimu: Fursa Mpya za Kidijitali na Elimu kwa Vijana Zazinduliwa Rasmi');
+        }
+        if (!subheadline.trim()) {
+          setSubheadline('Fuata uchambuzi kamili na majadiliano ya wadau moja kwa moja ndani ya jukwaa.');
+        }
+        setShowResultsBanner(true);
+      }
+      onToast(
+        tr(
+          'Poster 1 (Studio ya Awali · Miundo 7) imewashwa.',
+          'Poster 1 (Classic Studio · 7 Layouts) active.'
+        )
+      );
+    }
+  };
+
+  const applyFilterPreset = (preset: MediaFilterPreset) => {
+    setMediaFilterPreset(preset);
+    if (preset === 'none') {
+      setMediaBrightness(100);
+      setMediaContrast(100);
+      setMediaSaturation(100);
+    } else if (preset === 'vivid') {
+      setMediaBrightness(104);
+      setMediaContrast(114);
+      setMediaSaturation(126);
+    } else if (preset === 'cinema') {
+      setMediaBrightness(96);
+      setMediaContrast(118);
+      setMediaSaturation(88);
+    } else if (preset === 'bw') {
+      setMediaBrightness(104);
+      setMediaContrast(120);
+      setMediaSaturation(0);
+    }
+  };
+
+  const pushUndoSnapshot = () => {
+    undoStackRef.current = [
+      ...undoStackRef.current.slice(-14),
+      {
+        posterTemplate,
+        layoutId,
+        aspect,
+        fontStyle,
+        headlineAlign,
+        headlineStyle,
+        headlineItalic,
+        headlineFirstLineAccent,
+        headlineLineSpacing,
+        headlineLetterSpacing,
+        headlineTextShadow,
+        headlineUppercase,
+        mastheadUppercase,
+        socialIconStyle,
+        paletteId,
+        colors,
+        headline,
+        subheadline,
+        ribbonText,
+        showRibbon,
+        headlineBgMode,
+        showResultsBanner,
+        factStamp,
+      },
+    ];
+    setUndoCount(undoStackRef.current.length);
+  };
+
+  const handleUndoDesign = () => {
+    const prev = undoStackRef.current.pop();
+    setUndoCount(undoStackRef.current.length);
+    if (!prev) return;
+    setPosterTemplate(prev.posterTemplate);
+    setLayoutId(prev.layoutId);
+    setAspect(prev.aspect);
+    setFontStyle(prev.fontStyle);
+    setHeadlineAlign(prev.headlineAlign);
+    setHeadlineStyle(prev.headlineStyle);
+    setHeadlineItalic(prev.headlineItalic);
+    setHeadlineFirstLineAccent(prev.headlineFirstLineAccent);
+    setHeadlineLineSpacing(prev.headlineLineSpacing);
+    setHeadlineLetterSpacing(prev.headlineLetterSpacing);
+    setHeadlineTextShadow(prev.headlineTextShadow);
+    setHeadlineUppercase(prev.headlineUppercase);
+    setMastheadUppercase(prev.mastheadUppercase);
+    setSocialIconStyle(prev.socialIconStyle);
+    setPaletteId(prev.paletteId);
+    setColors(prev.colors);
+    setHeadline(prev.headline);
+    setSubheadline(prev.subheadline);
+    setRibbonText(prev.ribbonText);
+    setShowRibbon(prev.showRibbon);
+    setHeadlineBgMode(prev.headlineBgMode);
+    setShowResultsBanner(prev.showResultsBanner);
+    setFactStamp(prev.factStamp);
+    onToast(tr('Hatua iliyopita imerudishwa.', 'Previous design restored.'));
+  };
+
+  const handleToggleQuickFakeStamp = () => {
+    pushUndoSnapshot();
+    setFactStamp((prev) => {
+      const nextEnabled = !prev.enabled;
+      if (nextEnabled) {
+        setSelectedTarget('factstamp');
+        setPositionsLocked(false);
+        setDragModeEnabled(true);
+        setActiveTab('stamp');
+      } else if (selectedTarget === 'factstamp') {
+        setSelectedTarget(null);
+      }
+      return {
+        ...prev,
+        enabled: nextEnabled,
+        text: prev.text.trim() ? prev.text : 'FAKE',
+        color: prev.color || '#DC2626',
+      };
+    });
+  };
+
+  const applyQuickStudioScenario = (
+    scenario: 'breaking' | 'fake_factcheck' | 'press_card' | 'sports' | 'urgent'
+  ) => {
+    pushUndoSnapshot();
+    if (scenario === 'breaking') {
+      setPosterTemplate('poster_1');
+      setLayoutId('bbc_classic');
+      setAspect('5:6');
+      setFontStyle('sans');
+      setHeadlineAlign('left');
+      setHeadlineUppercase(false);
+      setHeadlineBgMode('solid');
+      applyPalettePreset(PALETTE_PRESETS[0]);
+      setShowHeaderBar(true);
+      setShowLivePill(true);
+      setShowRibbon(true);
+      setRibbonText('BREAKING NEWS');
+      setFactStamp((p) => ({ ...p, enabled: false }));
+      onToast(tr('Muonekano wa Breaking Kuu umewekwa.', 'Breaking News look applied.'));
+    } else if (scenario === 'fake_factcheck') {
+      setPosterTemplate('poster_2');
+      applyPoster2SignatureLook(false);
+      setRibbonText('UKANUSHO');
+      setFactStamp({
+        ...DEFAULT_FACT_STAMP,
+        enabled: true,
+        text: 'FAKE',
+        subtitle: 'TAARIFA YA UONGO',
+        style: 'grunge_stamp',
+        color: '#DC2626',
+        scalePct: 120,
+        rotationDeg: -15,
+        opacityPct: 95,
+        xPct: 50,
+        yPct: 36,
+      });
+      setSelectedTarget('factstamp');
+      setPositionsLocked(false);
+      setDragModeEnabled(true);
+      setActiveTab('stamp');
+      onToast(tr('Studio ya Ukanusho (FAKE) imeamilishwa!', 'Fake Fact-Check studio active!'));
+    } else if (scenario === 'press_card') {
+      setPosterTemplate('poster_2');
+      applyPoster2SignatureLook(true);
+      setFactStamp((p) => ({ ...p, enabled: false }));
+      onToast(tr('Malosha Press Card imewekwa.', 'Malosha Press Card applied.'));
+    } else if (scenario === 'sports') {
+      const sport = PALETTE_PRESETS.find((p) => p.id === 'gold_sport') || PALETTE_PRESETS[8];
+      setPosterTemplate('poster_1');
+      setLayoutId('diagonal_magazine');
+      applyPalettePreset(sport);
+      setHeadlineUppercase(true);
+      setHeadlineAlign('left');
+      setRibbonText('MATOKEO');
+      setShowRibbon(true);
+      setFactStamp((p) => ({ ...p, enabled: false }));
+      onToast(tr('Muonekano wa Michezo & Matokeo umewekwa.', 'Sports & Results look applied.'));
+    } else if (scenario === 'urgent') {
+      setPosterTemplate('poster_1');
+      setLayoutId('urgent_ticker');
+      applyPalettePreset(PALETTE_PRESETS[0]);
+      setHeadlineUppercase(true);
+      setRibbonText('TAARIFA MAALUM');
+      setShowRibbon(true);
+      setShowLivePill(true);
+      setFactStamp((p) => ({ ...p, enabled: false }));
+      onToast(tr('Muonekano wa Tahadhari umewekwa.', 'Urgent Alert look applied.'));
+    }
+  };
+
+  const handleSaveCustomPreset = () => {
+    const name = presetSaveName.trim() || `${posterTemplate === 'poster_2' ? 'Press Card' : 'Studio'} ${savedPresets.length + 1}`;
+    const item: SavedPosterPreset = {
+      id: `preset-${Date.now()}`,
+      name: name.slice(0, 28),
+      posterTemplate,
+      layoutId,
+      aspect,
+      fontStyle,
+      headlineAlign,
+      headlineStyle,
+      headlineItalic,
+      headlineFirstLineAccent,
+      headlineLineSpacing,
+      headlineLetterSpacing,
+      headlineTextShadow,
+      headlineUppercase,
+      mastheadUppercase,
+      socialIconStyle,
+      paletteId,
+      colors,
+      showMonogram,
+      monogramText,
+      channelLabel,
+      showVerifiedMasthead,
+      showHeaderBar,
+      showLivePill,
+      showRibbon,
+      ribbonText,
+      showResultsBanner,
+      showOuterBorder,
+      outerBorderColor,
+      outerBorderWidth,
+      headlineBgMode,
+    };
+    const next = [item, ...savedPresets].slice(0, 6);
+    setSavedPresets(next);
+    setPresetSaveName('');
+    try {
+      localStorage.setItem(SAVED_POSTER_PRESETS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota issues
+    }
+    onToast(tr(`Kiolezo "${item.name}" kimehifadhiwa!`, `Preset "${item.name}" saved!`));
+  };
+
+  const handleApplySavedPreset = (preset: SavedPosterPreset) => {
+    pushUndoSnapshot();
+    setPosterTemplate(preset.posterTemplate);
+    setLayoutId(preset.layoutId);
+    setAspect(preset.aspect);
+    setFontStyle(preset.fontStyle);
+    setHeadlineAlign(preset.headlineAlign);
+    setHeadlineStyle(preset.headlineStyle || 'classic');
+    setHeadlineItalic(Boolean(preset.headlineItalic));
+    setHeadlineFirstLineAccent(Boolean(preset.headlineFirstLineAccent));
+    setHeadlineLineSpacing(preset.headlineLineSpacing || 'normal');
+    setHeadlineLetterSpacing(preset.headlineLetterSpacing || 'normal');
+    setHeadlineTextShadow(Boolean(preset.headlineTextShadow));
+    setHeadlineUppercase(preset.headlineUppercase);
+    setMastheadUppercase(preset.mastheadUppercase);
+    setSocialIconStyle(preset.socialIconStyle);
+    setPaletteId(preset.paletteId);
+    setColors(preset.colors);
+    setShowMonogram(preset.showMonogram);
+    setMonogramText(preset.monogramText);
+    setChannelLabel(preset.channelLabel);
+    setShowVerifiedMasthead(preset.showVerifiedMasthead);
+    setShowHeaderBar(preset.showHeaderBar);
+    setShowLivePill(preset.showLivePill);
+    setShowRibbon(preset.showRibbon);
+    setRibbonText(preset.ribbonText);
+    setShowResultsBanner(preset.showResultsBanner);
+    setShowOuterBorder(preset.showOuterBorder);
+    setOuterBorderColor(preset.outerBorderColor);
+    setOuterBorderWidth(preset.outerBorderWidth);
+    setHeadlineBgMode(preset.headlineBgMode);
+    onToast(tr(`Kiolezo "${preset.name}" kimetumika!`, `Preset "${preset.name}" applied!`));
+  };
+
+  const handleDeleteSavedPreset = (id: string) => {
+    const next = savedPresets.filter((p) => p.id !== id);
+    setSavedPresets(next);
+    try {
+      localStorage.setItem(SAVED_POSTER_PRESETS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore
+    }
+  };
+
   const handleResetPosterDraft = async () => {
-    await clearStudioDraft(POSTER_DRAFT_KEY);
+    await Promise.all([
+      clearStudioDraft(POSTER_DRAFT_KEY),
+      clearStudioDraft(POSTER_VIDEO_BLOB_KEY),
+    ]);
     mainPhotoBlobRef.current = null;
+    mainVideoBlobRef.current = null;
     circleBlobsRef.current.clear();
     xAvatarBlobRef.current = null;
     if (photoObjectUrl) URL.revokeObjectURL(photoObjectUrl);
+    if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl);
     setPhotoObjectUrl(null);
     setLoadedPhoto(null);
+    setVideoObjectUrl(null);
+    setVideoLoaded(false);
+    setVideoDuration(0);
+    setVideoCurrentTime(0);
+    setVideoFileName('');
+    setMediaMode('image');
+    setMediaFitMode('cover');
+    setMediaFlipX(false);
+    setMediaVignette(0);
+    setPhotoCredit('');
     setCirclePhotos([]);
     setSelectedCircleId(null);
+    setFactStamp(DEFAULT_FACT_STAMP);
     setSelectedTarget(null);
+    setPosterTemplate('poster_1');
     setLayoutId('bbc_classic');
     setAspect('5:6');
     setFontStyle('sans');
+    setHeadlineAlign('left');
+    setHeadlineStyle('classic');
+    setHeadlineItalic(false);
+    setHeadlineFirstLineAccent(false);
+    setHeadlineLineSpacing('normal');
+    setHeadlineLetterSpacing('normal');
+    setHeadlineTextShadow(false);
+    setHeadlineUppercase(false);
+    setMastheadUppercase(true);
+    setSocialIconStyle('color');
+    setBylineText('');
+    setShowOuterBorder(false);
+    applyFilterPreset('none');
     applyPalettePreset(PALETTE_PRESETS[0]);
+    setShowMonogram(true);
+    setShowLivePill(true);
+    setShowVerifiedMasthead(true);
+    setChannelLabel('MALOSHA FORUMS');
+    setFooterLink('https://maloshaforums.web.app');
+    setRibbonText('BREAKING NEWS');
+    setLocationTag('TANZANIA');
+    setShowResultsBanner(true);
     setHeadline('Taarifa Muhimu: Fursa Mpya za Kidijitali na Elimu kwa Vijana Zazinduliwa Rasmi');
     setSubheadline('Fuata uchambuzi kamili na majadiliano ya wadau moja kwa moja ndani ya jukwaa.');
     setHasCustomPostTitle(false);
@@ -1196,6 +2470,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setPostTitle('');
     setPostBody('');
     setDraftSavedAt(null);
+    undoStackRef.current = [];
+    setUndoCount(0);
     onToast(tr('Rasimu imefutwa — umeanza ukurasa mpya wa Poster Studio.', 'Draft cleared — fresh poster ready.'));
   };
 
@@ -1210,19 +2486,28 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
   };
 
   const handleRandomizeDesign = () => {
-    const otherLayouts = LAYOUT_OPTIONS.filter((l) => l.id !== layoutId);
-    const nextLayout = otherLayouts[Math.floor(Math.random() * otherLayouts.length)] || LAYOUT_OPTIONS[0];
     const otherPalettes = PALETTE_PRESETS.filter((p) => p.id !== paletteId);
     const nextPalette = otherPalettes[Math.floor(Math.random() * otherPalettes.length)] || PALETTE_PRESETS[0];
-    setLayoutId(nextLayout.id);
     applyPalettePreset(nextPalette);
-    setFontStyle((prev) => (nextLayout.id === 'diagonal_magazine' || nextLayout.id === 'split_editorial' ? 'serif' : prev));
-    onToast(
-      tr(
-        `Muonekano umebadilishwa: ${nextLayout.nameSw} (${nextPalette.nameSw})`,
-        `Switched look: ${nextLayout.nameEn} (${nextPalette.nameEn})`
-      )
-    );
+    if (posterTemplate === 'poster_1') {
+      const otherLayouts = LAYOUT_OPTIONS.filter((l) => l.id !== layoutId);
+      const nextLayout = otherLayouts[Math.floor(Math.random() * otherLayouts.length)] || LAYOUT_OPTIONS[0];
+      setLayoutId(nextLayout.id);
+      setFontStyle((prev) => (nextLayout.id === 'diagonal_magazine' || nextLayout.id === 'split_editorial' ? 'serif' : prev));
+      onToast(
+        tr(
+          `Muonekano umebadilishwa: ${nextLayout.nameSw} (${nextPalette.nameSw})`,
+          `Switched look: ${nextLayout.nameEn} (${nextPalette.nameEn})`
+        )
+      );
+    } else {
+      onToast(
+        tr(
+          `Rangi ya Poster 2 imebadilishwa: ${nextPalette.nameSw}`,
+          `Poster 2 palette changed: ${nextPalette.nameEn}`
+        )
+      );
+    }
   };
 
   // Load main background photo cleanly
@@ -1259,6 +2544,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     if (photoObjectUrl) URL.revokeObjectURL(photoObjectUrl);
     mainPhotoBlobRef.current = file;
     setPhotoObjectUrl(URL.createObjectURL(file));
+    setMediaMode('image');
     setPhotoZoom(1);
     setPhotoOffsetX(0);
     setPhotoOffsetY(0);
@@ -1273,6 +2559,54 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setPhotoZoom(1);
     setPhotoOffsetX(0);
     setPhotoOffsetY(0);
+  };
+
+  const handleSelectMainVideo = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const isVideo =
+      file.type.startsWith('video/') ||
+      ['mp4', 'webm', 'mov', 'm4v', '3gp', 'mkv', 'mpeg', 'avi'].includes(ext);
+    if (!isVideo) {
+      onToast(
+        tr('Tafadhali chagua faili la video (MP4, MOV, WEBM).', 'Please choose a video file (MP4, MOV, WEBM).'),
+        'error'
+      );
+      return;
+    }
+    if (file.size > 95 * 1024 * 1024) {
+      onToast(tr('Video ni kubwa sana. Ukubwa usizidi MB 95.', 'Video exceeds 95MB limit.'), 'error');
+      return;
+    }
+    if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl);
+    mainVideoBlobRef.current = file;
+    setVideoFileName(file.name);
+    setVideoLoaded(false);
+    setVideoCurrentTime(0);
+    setVideoDuration(0);
+    setVideoPlaying(true);
+    setVideoObjectUrl(URL.createObjectURL(file));
+    setMediaMode('video');
+    setPhotoZoom(1);
+    setPhotoOffsetX(0);
+    setPhotoOffsetY(0);
+    setPublishedResult(null);
+    void saveStudioDraft(POSTER_VIDEO_BLOB_KEY, { blob: file, fileName: file.name });
+    onToast(tr('Video imepakiwa ndani ya Poster Studio!', 'Video loaded inside Poster Studio!'));
+  };
+
+  const handleClearMainVideo = () => {
+    if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl);
+    mainVideoBlobRef.current = null;
+    setVideoObjectUrl(null);
+    setVideoLoaded(false);
+    setVideoDuration(0);
+    setVideoCurrentTime(0);
+    setVideoFileName('');
+    setMediaMode('image');
+    void clearStudioDraft(POSTER_VIDEO_BLOB_KEY);
   };
 
   // Add Draggable Circular Photo
@@ -1369,9 +2703,14 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     );
   };
 
-  // Master Canvas Renderer (supports separate offscreen canvas for 100% identical zero-shift PNG export)
+  // Master Canvas Renderer (supports offscreen 2x HD export & live/recorded Video frames)
   const renderPosterToCanvas = useCallback(
-    (showSelectionGuide = false, targetCanvas?: HTMLCanvasElement) => {
+    (
+      showSelectionGuide = false,
+      targetCanvas?: HTMLCanvasElement,
+      overrideVideoEl?: HTMLVideoElement | null,
+      scaleMultiplier = 1
+    ) => {
       const canvas = targetCanvas || canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
@@ -1381,363 +2720,53 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       const aspectCfg = ASPECT_OPTIONS.find((a) => a.id === aspect) || ASPECT_OPTIONS[0];
       const W = aspectCfg.width;
       const H = aspectCfg.height;
-      if (canvas.width !== W) canvas.width = W;
-      if (canvas.height !== H) canvas.height = H;
+      const targetW = Math.round(W * scaleMultiplier);
+      const targetH = Math.round(H * scaleMultiplier);
+      if (canvas.width !== targetW) canvas.width = targetW;
+      if (canvas.height !== targetH) canvas.height = targetH;
+
+      ctx.save();
+      if (scaleMultiplier !== 1) {
+        ctx.scale(scaleMultiplier, scaleMultiplier);
+      }
 
       const isCompactH = H <= 810;
       const padX = W >= 1150 ? 54 : 42;
-      const topBarH = showHeaderBar ? (isCompactH ? 70 : 78) : 0;
-      const promoBarH = showResultsBanner ? (isCompactH ? 32 : 36) : 0;
-      const mainFooterH = isCompactH ? 48 : 54;
-      const footerH = mainFooterH + promoBarH;
 
-      const displayFont =
-        fontStyle === 'serif'
-          ? '"Fraunces", Georgia, serif'
-          : '"Plus Jakarta Sans", system-ui, sans-serif';
+      const mediaFilterCss =
+        mediaBrightness !== 100 || mediaContrast !== 100 || mediaSaturation !== 100
+          ? `brightness(${mediaBrightness}%) contrast(${mediaContrast}%) saturate(${mediaSaturation}%)`
+          : 'none';
+
+      const activeVideoEl =
+        mediaMode === 'video'
+          ? overrideVideoEl ||
+            (videoLoaded && previewVideoRef.current && previewVideoRef.current.readyState >= 2
+              ? previewVideoRef.current
+              : null)
+          : null;
+      const activeMedia: HTMLImageElement | HTMLVideoElement | null =
+        mediaMode === 'video' ? activeVideoEl : loadedPhoto;
+
+      const activeFontCfg =
+        FONT_STYLE_OPTIONS.find((f) => f.id === fontStyle) || FONT_STYLE_OPTIONS[0];
+      const displayFont = activeFontCfg.fontFamily;
+      const displayFontWeight = activeFontCfg.weight;
+      const displayFontStylePrefix = headlineItalic ? 'italic ' : '';
+      const headlineLineFactor = getLineHeightFactor(headlineLineSpacing);
       const sansFont = '"Plus Jakarta Sans", system-ui, sans-serif';
       const monoFont = '"JetBrains Mono", monospace';
 
-      // 1. Studio Backdrop
-      const studioGrad = ctx.createLinearGradient(0, 0, W, H);
-      studioGrad.addColorStop(0, colors.studioBgTop);
-      studioGrad.addColorStop(1, colors.studioBgBottom);
-      ctx.fillStyle = studioGrad;
-      ctx.fillRect(0, 0, W, H);
-
-      // Subtle architectural grid when no background photo or framed layout
-      if (!loadedPhoto || layoutId === 'framed_spotlight' || layoutId === 'social_quote_stage') {
-        ctx.save();
-        ctx.strokeStyle = isLightHex(colors.studioBgTop)
-          ? 'rgba(15, 23, 42, 0.06)'
-          : 'rgba(255, 255, 255, 0.055)';
-        ctx.lineWidth = 1.5;
-        const step = 64;
-        for (let gx = 0; gx < W; gx += step) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, H);
-          ctx.stroke();
-        }
-        for (let gy = 0; gy < H; gy += step) {
-          ctx.beginPath();
-          ctx.moveTo(0, gy);
-          ctx.lineTo(W, gy);
-          ctx.stroke();
-        }
-        const rad = ctx.createRadialGradient(W * 0.72, H * 0.28, 30, W * 0.72, H * 0.28, W * 0.65);
-        rad.addColorStop(0, 'rgba(255,255,255,0.12)');
-        rad.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = rad;
-        ctx.fillRect(0, 0, W, H);
-        ctx.restore();
-      }
-
-      // 2. Layout-Specific Background Photo & FIXED Headline Zone Geometry
-      const stageTop = topBarH;
-      const stageBottom = H - footerH;
-      const stageH = stageBottom - stageTop;
-      if (!isExportCanvas) {
-        stageBoundsRef.current = { top: stageTop, bottom: stageBottom, width: W, height: H };
-      }
-
-      // Fixed headline card geometry — centered with clear left, right & bottom margins so it never touches edges or footer
-      const fixedZoneH = Math.round(stageH * (isCompactH ? 0.35 : 0.31));
-      const headlineZoneBottom = stageBottom;
-      const headlineZoneTop = headlineZoneBottom - fixedZoneH;
-      const cardMarginX = Math.max(26, Math.round(padX * 0.68));
-      const cardMarginBottom = 16;
-      const headlineCardX = cardMarginX;
-      const headlineCardW = W - cardMarginX * 2;
-      const headlineCardY = headlineZoneTop + 4;
-      const headlineCardH = Math.max(120, fixedZoneH - cardMarginBottom - 4);
-      const headlineCardRadius = 20;
-
-      const splitTopY = headlineZoneTop - 8;
-      const frameTop = stageTop + 16;
-      const frameH = Math.max(180, headlineCardY - frameTop - 14);
-      const framePadX = 24;
-
-      const effectiveTransparent = headlineBgMode === 'transparent';
-
-      if (layoutId === 'split_editorial') {
-        // Photo fills stage above centered headline card in Solid mode, or full stage in Transparent mode
-        const photoH = effectiveTransparent ? stageH : splitTopY - stageTop;
-        if (loadedPhoto) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(0, stageTop, W, photoH);
-          ctx.clip();
-          drawCoverImageInRect(ctx, loadedPhoto, 0, stageTop, W, photoH, photoZoom, photoOffsetX, photoOffsetY);
-          ctx.restore();
-        }
-        const edge = ctx.createLinearGradient(0, splitTopY - 32, 0, splitTopY);
-        edge.addColorStop(0, 'rgba(0,0,0,0)');
-        edge.addColorStop(1, 'rgba(0,0,0,0.28)');
-        ctx.fillStyle = edge;
-        ctx.fillRect(0, splitTopY - 32, W, 32);
-      } else if (layoutId === 'framed_spotlight') {
-        const frameW = W - framePadX * 2;
-
-        ctx.save();
-        ctx.shadowColor = 'rgba(0,0,0,0.35)';
-        ctx.shadowBlur = 24;
-        ctx.shadowOffsetY = 10;
-        ctx.fillStyle = colors.cardSurfaceBg;
-        drawRoundedRect(ctx, framePadX, frameTop, frameW, frameH, 20);
-        ctx.fill();
-        ctx.restore();
-
-        if (loadedPhoto) {
-          ctx.save();
-          drawRoundedRect(ctx, framePadX, frameTop, frameW, frameH, 20);
-          ctx.clip();
-          drawCoverImageInRect(
-            ctx,
-            loadedPhoto,
-            framePadX,
-            frameTop,
-            frameW,
-            frameH,
-            photoZoom,
-            photoOffsetX,
-            photoOffsetY
-          );
-          ctx.restore();
-        }
-        ctx.strokeStyle = colors.accentColor;
-        ctx.lineWidth = 3;
-        drawRoundedRect(ctx, framePadX, frameTop, frameW, frameH, 20);
-        ctx.stroke();
-      } else {
-        // Full-bleed stage photo for bbc_classic, portrait_transparent, diagonal_magazine, urgent_ticker, social_quote_stage
-        if (loadedPhoto) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(0, stageTop, W, stageH);
-          ctx.clip();
-          drawCoverImageInRect(ctx, loadedPhoto, 0, stageTop, W, stageH, photoZoom, photoOffsetX, photoOffsetY);
-          ctx.restore();
-        }
-
-        if (effectiveTransparent && scrimStrength > 0) {
-          const alphaStrong = Math.min(0.88, Math.max(0, scrimStrength / 100));
-          const scrimStart = Math.round(headlineZoneTop - 48);
-          const scrim = ctx.createLinearGradient(0, scrimStart, 0, stageBottom);
-          scrim.addColorStop(0, 'rgba(6,10,18,0)');
-          scrim.addColorStop(0.35, `rgba(6,10,18,${alphaStrong * 0.45})`);
-          scrim.addColorStop(1, `rgba(6,10,18,${alphaStrong})`);
-          ctx.fillStyle = scrim;
-          ctx.fillRect(0, scrimStart, W, stageBottom - scrimStart);
-        }
-      }
-
-      // Subtle Brand Watermark on Stage (without "RASMI" / "OFFICIAL" label)
-      if (showWatermarkMark) {
-        ctx.save();
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-        ctx.font = `800 18px ${sansFont}`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillText('MALOSHA FORUMS', padX, stageTop + 18);
-        ctx.restore();
-      }
-
-      // Optional Corner Verification Stamp / Seal (MALOSHA FORUMS RASMI removed)
-      if (stampSeal !== 'none') {
-        const sealMap: Record<Exclude<StampSealId, 'none'>, { label: string; badge: XVerifyType }> = {
-          verified: { label: 'TAARIFA YA KWELI', badge: 'blue' },
-          exclusive: { label: 'EXCLUSIVE DESK', badge: 'gold' },
-          breaking: { label: 'HABARI KUU', badge: 'gold' },
-        };
-        const sealCfg = sealMap[stampSeal];
-        if (sealCfg) {
-          ctx.save();
-          ctx.font = `800 14px ${sansFont}`;
-          const labelW = ctx.measureText(sealCfg.label).width;
-          const sealW = labelW + 46;
-          const sealH = 32;
-          const sealX = W - padX - sealW;
-          const sealY = stageTop + 16;
-
-          ctx.fillStyle = 'rgba(9, 17, 32, 0.72)';
-          drawRoundedRect(ctx, sealX, sealY, sealW, sealH, 999);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-
-          drawXVerifiedBadge(ctx, sealX + 18, sealY + sealH / 2, 18, sealCfg.badge);
-          ctx.fillStyle = '#FFFFFF';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(sealCfg.label, sealX + 33, sealY + sealH / 2 + 0.5);
-          ctx.restore();
-        }
-      }
-
-      // 3. Top Broadcast Header Bar
-      if (showHeaderBar) {
-        ctx.fillStyle = colors.topBarBg;
-        ctx.fillRect(0, 0, W, topBarH);
-        ctx.fillStyle = 'rgba(255,255,255,0.16)';
-        ctx.fillRect(0, topBarH - 2, W, 2);
-
-        let cursorX = padX;
-        const cleanMono = monogramText.trim().toUpperCase().slice(0, 3);
-        if (showMonogram && cleanMono.length > 0) {
-          const letters = cleanMono.split('');
-          const blockSize = isCompactH ? 32 : 36;
-          const blockGap = 5;
-          const blockY = (topBarH - blockSize) / 2;
-          ctx.textBaseline = 'middle';
-          ctx.textAlign = 'center';
-          for (const ch of letters) {
-            ctx.fillStyle = colors.blockBg;
-            drawRoundedRect(ctx, cursorX, blockY, blockSize, blockSize, 4);
-            ctx.fill();
-            ctx.fillStyle = colors.blockText;
-            ctx.font = `800 ${isCompactH ? 19 : 22}px ${sansFont}`;
-            ctx.fillText(ch, cursorX + blockSize / 2, topBarH / 2 + 1);
-            cursorX += blockSize + blockGap;
-          }
-          cursorX += 10;
-        }
-
-        const cleanChannel = (channelLabel.trim() || 'MALOSHA FORUMS').toUpperCase();
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = colors.topBarText;
-        ctx.font = `800 ${isCompactH ? 21 : 24}px ${sansFont}`;
-        ctx.fillText(cleanChannel, cursorX, topBarH / 2 + 1);
-
-        if (showVerifiedMasthead) {
-          const chanW = ctx.measureText(cleanChannel).width;
-          drawXVerifiedBadge(ctx, cursorX + chanW + 16, topBarH / 2, 20, 'blue');
-        }
-
-        // Right Side: Date + LIVE
-        let rightEdge = W - padX;
-        if (showLivePill) {
-          const liveText = 'LIVE';
-          ctx.font = `800 ${isCompactH ? 17 : 19}px ${sansFont}`;
-          const pillW = ctx.measureText(liveText).width + 38;
-          const pillH = isCompactH ? 30 : 34;
-          const pillX = rightEdge - pillW;
-          const pillY = (topBarH - pillH) / 2;
-
-          ctx.fillStyle = colors.topBarBg.toUpperCase() === '#BB1919' ? '#111827' : '#DC2626';
-          drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 6);
-          ctx.fill();
-
-          ctx.beginPath();
-          ctx.arc(pillX + 15, topBarH / 2, 4.8, 0, Math.PI * 2);
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fill();
-
-          ctx.fillStyle = '#FFFFFF';
-          ctx.textAlign = 'left';
-          ctx.fillText(liveText, pillX + 26, topBarH / 2 + 1);
-          rightEdge = pillX - 16;
-        }
-
-        if (dateStamp.trim()) {
-          ctx.textAlign = 'right';
-          ctx.fillStyle = isLightHex(colors.topBarBg) ? 'rgba(15,23,42,0.8)' : 'rgba(255,255,255,0.88)';
-          ctx.font = `600 ${isCompactH ? 17 : 19}px ${monoFont}`;
-          ctx.fillText(dateStamp.trim().toUpperCase(), rightEdge, topBarH / 2 + 1);
-        }
-      }
-
-      // 4. FIXED Centered Headline Card, Ribbon & Subheadline Rendering (locked height, centered with margins)
-      const contentWidth = headlineCardW;
-      const cleanHeadline = headline.trim();
-      const cleanSub = subheadline.trim();
-
-      const isUrgentCard = layoutId === 'urgent_ticker';
-      const cardInnerPadX = 26;
-      const textWrapWidth = contentWidth - cardInnerPadX * 2;
-
-      const bandPadTop = 18;
-      const bandPadBottom = 14;
-      const bandContentTop = headlineCardY + bandPadTop;
-      const bandContentBottom = headlineCardY + headlineCardH - bandPadBottom;
-
-      const ribbonH = showRibbon ? (isCompactH ? 38 : 42) : 0;
-      const gapRibbonToHead = showRibbon && cleanHeadline.length > 0 ? 12 : 0;
-      const gapHeadToSub = cleanHeadline.length > 0 && cleanSub.length > 0 ? 10 : 0;
-      const availTextH = Math.max(
-        72,
-        bandContentBottom - bandContentTop - ribbonH - gapRibbonToHead
-      );
-
-      let fitFontSize =
-        headlineSize === 'xlarge'
-          ? 56
-          : headlineSize === 'large'
-            ? 48
-            : headlineSize === 'normal'
-              ? 40
-              : 32;
-      if (isCompactH) fitFontSize = Math.round(fitFontSize * 0.84);
-
-      let headlineFont = `800 ${fitFontSize}px ${displayFont}`;
-      let lineHeight = Math.round(fitFontSize * 1.16);
-      let headlineLines: string[] = [];
-      let subFontSize = isCompactH ? 18 : 21;
-      let subLineHeight = Math.round(subFontSize * 1.28);
-      let subLines: string[] = [];
-
-      // Fit headline + optional subheadline cleanly inside the fixed headline zone height
-      while (fitFontSize >= 22) {
-        headlineFont = `800 ${fitFontSize}px ${displayFont}`;
-        lineHeight = Math.round(fitFontSize * 1.16);
-        ctx.font = headlineFont;
-        headlineLines = cleanHeadline ? wrapCanvasText(ctx, cleanHeadline, textWrapWidth) : [];
-
-        subFontSize = Math.max(15, Math.min(isCompactH ? 19 : 22, Math.round(fitFontSize * 0.56)));
-        subLineHeight = Math.round(subFontSize * 1.28);
-        ctx.font = `500 ${subFontSize}px ${sansFont}`;
-        subLines = cleanSub ? wrapCanvasText(ctx, cleanSub, textWrapWidth).slice(0, 2) : [];
-
-        const neededH =
-          headlineLines.length * lineHeight +
-          (subLines.length > 0 ? gapHeadToSub + subLines.length * subLineHeight : 0);
-        if (neededH <= availTextH || fitFontSize <= 22) break;
-        fitFontSize -= 2;
-      }
-
-      // Clamp any overflow if text is exceptionally long so box stays 100% fixed
-      const reserveSubH = subLines.length > 0 ? gapHeadToSub + subLines.length * subLineHeight : 0;
-      const maxHeadRows = Math.max(1, Math.floor((availTextH - reserveSubH) / lineHeight));
-      if (headlineLines.length > maxHeadRows) {
-        headlineLines = headlineLines.slice(0, maxHeadRows);
-        const last = headlineLines[maxHeadRows - 1];
-        headlineLines[maxHeadRows - 1] = `${last.slice(0, Math.max(0, last.length - 3))}...`;
-      }
-      const actualHeadH = headlineLines.length * lineHeight;
-      const maxSubRows = Math.max(
-        0,
-        Math.floor((availTextH - actualHeadH - (actualHeadH > 0 ? gapHeadToSub : 0)) / subLineHeight)
-      );
-      if (subLines.length > maxSubRows) {
-        subLines = subLines.slice(0, maxSubRows);
-        if (maxSubRows > 0) {
-          const lastSub = subLines[maxSubRows - 1];
-          subLines[maxSubRows - 1] = `${lastSub.slice(0, Math.max(0, lastSub.length - 3))}...`;
-        }
-      }
-
-      // Optional layer order: circle cutouts behind headline zone
-      const drawCircleCutoutsLayer = () => {
+      // Shared helper: Draggable Circular Cutout Photos Layer
+      const drawCircleCutoutsLayer = (minBoundY: number, maxBoundY: number) => {
         const nextHitboxes: { id: string; cx: number; cy: number; r: number }[] = [];
         for (const item of circlePhotos) {
           if (!item.img) continue;
           const r = Math.round(((item.sizePct / 100) * Math.min(W, H)) / 2);
           const minCx = r + 12;
           const maxCx = W - r - 12;
-          const minCy = stageTop + r + 10;
-          const maxCy = stageBottom - r - 10;
+          const minCy = minBoundY + r + 10;
+          const maxCy = Math.max(minCy, maxBoundY - r - 10);
           const cx = Math.max(minCx, Math.min(maxCx, Math.round((item.xPct / 100) * W)));
           const cy = Math.max(minCy, Math.min(maxCy, Math.round((item.yPct / 100) * H)));
 
@@ -1803,46 +2832,1572 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         }
       };
 
-      if (circlesBehindText) {
-        drawCircleCutoutsLayer();
+      // Shared helper: Draggable Authentic X (Twitter) Comment Card
+      const drawXCardOverlay = (minBoundY: number, maxBoundY: number) => {
+        if (xCard.enabled) {
+          const cardW = Math.round((xCard.widthPct / 100) * W);
+          const cardPad = 26;
+          const avatarSize = 56;
+          const isDark = xCard.theme !== 'light';
+          const cardBg =
+            xCard.theme === 'dark' ? '#000000' : xCard.theme === 'dim' ? '#15202B' : '#FFFFFF';
+          const cardBorder =
+            xCard.theme === 'dark' ? '#2F3336' : xCard.theme === 'dim' ? '#38444D' : '#E2E8F0';
+          const primaryText = isDark ? '#F7F9F9' : '#0F1419';
+          const mutedText = isDark ? '#8B98A5' : '#536471';
+
+          const bodyFontSize = cardW < 620 ? 22 : 25;
+          const bodyLineH = Math.round(bodyFontSize * 1.38);
+          ctx.font = `400 ${bodyFontSize}px ${sansFont}`;
+          const xBodyLines = wrapCanvasText(
+            ctx,
+            xCard.body.trim() || 'Andika maoni au ujumbe wa akaunti ya X hapa...',
+            cardW - cardPad * 2
+          ).slice(0, 6);
+
+          const headerH = avatarSize + 14;
+          const bodyH = xBodyLines.length * bodyLineH;
+          const timeH = xCard.timestamp.trim() ? 32 : 0;
+          const metricsH = xCard.showMetrics ? 42 : 0;
+          const cardH = cardPad * 2 + headerH + bodyH + timeH + metricsH + 8;
+
+          const cx = Math.max(
+            20,
+            Math.min(W - cardW - 20, Math.round((xCard.xPct / 100) * W - cardW / 2))
+          );
+          const cy = Math.max(
+            minBoundY + 14,
+            Math.min(Math.max(minBoundY + 14, maxBoundY - cardH - 14), Math.round((xCard.yPct / 100) * H - cardH / 2))
+          );
+
+          if (!isExportCanvas) {
+            xCardHitboxRef.current = { x: cx, y: cy, w: cardW, h: cardH };
+          }
+
+          ctx.save();
+          ctx.shadowColor = 'rgba(0,0,0,0.38)';
+          ctx.shadowBlur = 26;
+          ctx.shadowOffsetY = 10;
+          ctx.fillStyle = cardBg;
+          drawRoundedRect(ctx, cx, cy, cardW, cardH, 22);
+          ctx.fill();
+          ctx.restore();
+
+          ctx.strokeStyle = cardBorder;
+          ctx.lineWidth = 2;
+          drawRoundedRect(ctx, cx, cy, cardW, cardH, 22);
+          ctx.stroke();
+
+          const avX = cx + cardPad;
+          const avY = cy + cardPad;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(avX + avatarSize / 2, avY + avatarSize / 2, avatarSize / 2, 0, Math.PI * 2);
+          ctx.clip();
+          if (xCard.avatarImg) {
+            drawCoverImageInRect(ctx, xCard.avatarImg, avX, avY, avatarSize, avatarSize, 1, 0, 0);
+          } else {
+            ctx.fillStyle = '#0E2640';
+            ctx.fillRect(avX, avY, avatarSize, avatarSize);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = `800 24px ${sansFont}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const initial = (xCard.displayName.trim()[0] || 'M').toUpperCase();
+            ctx.fillText(initial, avX + avatarSize / 2, avY + avatarSize / 2 + 1);
+          }
+          ctx.restore();
+
+          const nameX = avX + avatarSize + 14;
+          const nameText = xCard.displayName.trim() || 'Malosha Official';
+          ctx.font = `800 22px ${sansFont}`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = primaryText;
+
+          const maxNameW = cardW - cardPad * 2 - avatarSize - 64;
+          let renderedName = nameText;
+          while (ctx.measureText(renderedName).width > maxNameW && renderedName.length > 3) {
+            renderedName = `${renderedName.slice(0, -4)}...`;
+          }
+          ctx.fillText(renderedName, nameX, avY + 18);
+
+          if (xCard.verifyType !== 'none') {
+            const nameW = ctx.measureText(renderedName).width;
+            drawXVerifiedBadge(ctx, nameX + nameW + 15, avY + 18, 22, xCard.verifyType);
+          }
+
+          const cleanHandle = xCard.handle.trim()
+            ? xCard.handle.trim().startsWith('@')
+              ? xCard.handle.trim()
+              : `@${xCard.handle.trim()}`
+            : '@maloshaforums';
+          ctx.font = `500 18px ${sansFont}`;
+          ctx.fillStyle = mutedText;
+          ctx.fillText(cleanHandle, nameX, avY + 43);
+
+          ctx.fillStyle = primaryText;
+          ctx.font = `800 26px ${sansFont}`;
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'top';
+          ctx.fillText('𝕏', cx + cardW - cardPad, avY + 4);
+
+          let xBodyY = avY + headerH;
+          ctx.font = `400 ${bodyFontSize}px ${sansFont}`;
+          ctx.fillStyle = primaryText;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          for (const line of xBodyLines) {
+            ctx.fillText(line, cx + cardPad, xBodyY);
+            xBodyY += bodyLineH;
+          }
+
+          if (xCard.timestamp.trim()) {
+            xBodyY += 10;
+            ctx.font = `500 17px ${sansFont}`;
+            ctx.fillStyle = mutedText;
+            ctx.fillText(xCard.timestamp.trim(), cx + cardPad, xBodyY);
+            xBodyY += 26;
+          }
+
+          if (xCard.showMetrics) {
+            xBodyY += 6;
+            ctx.fillStyle = cardBorder;
+            ctx.fillRect(cx + cardPad, xBodyY, cardW - cardPad * 2, 1.5);
+            xBodyY += 12;
+
+            const items = [
+              { icon: '💬', val: xCard.replies || '0' },
+              { icon: '🔁', val: xCard.reposts || '0' },
+              { icon: '♥', val: xCard.likes || '0' },
+              { icon: '📊', val: xCard.views || '0' },
+            ];
+            ctx.font = `600 17px ${sansFont}`;
+            ctx.textBaseline = 'top';
+            let mx = cx + cardPad;
+            const colStep = Math.floor((cardW - cardPad * 2) / 4);
+            for (const it of items) {
+              ctx.fillStyle = it.icon === '♥' ? '#F91880' : mutedText;
+              ctx.fillText(`${it.icon} ${it.val}`, mx, xBodyY);
+              mx += colStep;
+            }
+          }
+
+          if (showSelectionGuide && !positionsLocked && selectedTarget === 'xcard') {
+            ctx.save();
+            ctx.strokeStyle = '#38BDF8';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([10, 6]);
+            drawRoundedRect(ctx, cx - 5, cy - 5, cardW + 10, cardH + 10, 26);
+            ctx.stroke();
+            ctx.restore();
+          }
+        } else if (!isExportCanvas) {
+          xCardHitboxRef.current = null;
+        }
+      };
+
+      // Shared helper: Watermark & Corner Seal
+      const drawStageWatermarkAndStamp = (stageStartTop: number) => {
+        if (showWatermarkMark) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+          ctx.font = `800 18px ${sansFont}`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillText('MALOSHA FORUMS', padX, stageStartTop + 18);
+          ctx.restore();
+        }
+
+        if (stampSeal !== 'none') {
+          const sealMap: Record<Exclude<StampSealId, 'none'>, { label: string; badge: XVerifyType }> = {
+            verified: { label: 'TAARIFA YA KWELI', badge: 'blue' },
+            exclusive: { label: 'EXCLUSIVE DESK', badge: 'gold' },
+            breaking: { label: 'HABARI KUU', badge: 'gold' },
+          };
+          const sealCfg = sealMap[stampSeal];
+          if (sealCfg) {
+            ctx.save();
+            ctx.font = `800 14px ${sansFont}`;
+            const labelW = ctx.measureText(sealCfg.label).width;
+            const sealW = labelW + 46;
+            const sealH = 32;
+            const sealX = W - padX - sealW;
+            const sealY = stageStartTop + 16;
+
+            ctx.fillStyle = 'rgba(9, 17, 32, 0.76)';
+            drawRoundedRect(ctx, sealX, sealY, sealW, sealH, 999);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            drawXVerifiedBadge(ctx, sealX + 18, sealY + sealH / 2, 18, sealCfg.badge);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(sealCfg.label, sealX + 33, sealY + sealH / 2 + 0.5);
+            ctx.restore();
+          }
+        }
+      };
+
+      // Shared helper: Vignette & Photo Credit inside active media box
+      const drawMediaStageOverlays = (
+        rx: number,
+        ry: number,
+        rw: number,
+        rh: number,
+        creditBottomPad = 14
+      ) => {
+        if (mediaVignette > 0 && activeMedia) {
+          ctx.save();
+          const cx = rx + rw / 2;
+          const cy = ry + rh / 2;
+          const outerR = Math.hypot(rw, rh) * 0.56;
+          const innerR = Math.min(rw, rh) * 0.24;
+          const vig = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+          const alpha = Math.min(0.86, (mediaVignette / 100) * 0.85);
+          vig.addColorStop(0, 'rgba(0,0,0,0)');
+          vig.addColorStop(0.6, `rgba(0,0,0,${(alpha * 0.35).toFixed(3)})`);
+          vig.addColorStop(1, `rgba(0,0,0,${alpha.toFixed(3)})`);
+          ctx.fillStyle = vig;
+          ctx.fillRect(rx, ry, rw, rh);
+          ctx.restore();
+        }
+
+        const cleanCredit = photoCredit.trim();
+        if (cleanCredit) {
+          ctx.save();
+          ctx.font = `600 13px ${sansFont}`;
+          const label = cleanCredit.startsWith('📷') ? cleanCredit : `📷 ${cleanCredit}`;
+          const tw = ctx.measureText(label).width;
+          const bw = Math.min(rw - 24, tw + 20);
+          const bh = 24;
+          const bx = rx + rw - bw - 14;
+          const by = ry + rh - bh - creditBottomPad;
+          ctx.fillStyle = 'rgba(6, 12, 24, 0.72)';
+          drawRoundedRect(ctx, bx, by, bw, bh, 6);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.9)';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, bx + bw / 2, by + bh / 2 + 0.5, bw - 12);
+          ctx.restore();
+        }
+      };
+
+      // Shared helper: Big Resizable & Draggable Verification / Refutation Stamp (FAKE, UZUSHI, UKWELI, etc.)
+      const drawFactStampOverlay = (showGuide: boolean) => {
+        if (!factStamp.enabled) {
+          if (!isExportCanvas) factStampHitboxRef.current = null;
+          return;
+        }
+        const mainText = (factStamp.text.trim() || 'FAKE').toUpperCase();
+        const subText = factStamp.subtitle.trim().toUpperCase();
+        const scale = Math.max(0.35, Math.min(1.8, factStamp.scalePct / 100));
+        const cx = Math.round((W * Math.max(6, Math.min(94, factStamp.xPct))) / 100);
+        const cy = Math.round((H * Math.max(8, Math.min(92, factStamp.yPct))) / 100);
+        const angleRad = (factStamp.rotationDeg * Math.PI) / 180;
+        const alpha = Math.max(0.2, Math.min(1, factStamp.opacityPct / 100));
+        const stampColor = factStamp.color || '#DC2626';
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angleRad);
+        ctx.globalAlpha = alpha;
+
+        let hitW = 320;
+        let hitH = 140;
+
+        if (factStamp.style === 'circular_seal') {
+          const baseRadius = Math.round(108 * scale);
+          const outerR = Math.min(Math.round(W * 0.44), baseRadius);
+          const innerR = Math.round(outerR * 0.84);
+          hitW = outerR * 2;
+          hitH = outerR * 2;
+
+          // Subtle dark frosted disc so stamp pops over busy photos
+          ctx.beginPath();
+          ctx.arc(0, 0, outerR, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+          ctx.fill();
+
+          ctx.shadowColor = 'rgba(0,0,0,0.35)';
+          ctx.shadowBlur = 14;
+          ctx.strokeStyle = stampColor;
+          ctx.lineWidth = Math.max(6, Math.round(10 * scale));
+          ctx.beginPath();
+          ctx.arc(0, 0, outerR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.shadowBlur = 0;
+          ctx.lineWidth = Math.max(2, Math.round(3.5 * scale));
+          ctx.setLineDash([Math.max(5, Math.round(8 * scale)), Math.max(3, Math.round(5 * scale))]);
+          ctx.beginPath();
+          ctx.arc(0, 0, innerR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Solid center band for main label
+          const bandH = Math.round(outerR * (subText ? 0.62 : 0.72));
+          const bandW = Math.round(outerR * 2.08);
+          ctx.fillStyle = stampColor;
+          drawRoundedRect(ctx, -bandW / 2, -bandH / 2, bandW, bandH, Math.round(10 * scale));
+          ctx.fill();
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = Math.max(2, Math.round(3 * scale));
+          ctx.stroke();
+
+          let fSize = Math.round(54 * scale);
+          ctx.font = `900 ${fSize}px ${sansFont}`;
+          while (ctx.measureText(mainText).width > bandW - 24 * scale && fSize > 18) {
+            fSize -= 2;
+            ctx.font = `900 ${fSize}px ${sansFont}`;
+          }
+          ctx.fillStyle = '#FFFFFF';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(mainText, 0, subText ? -Math.round(4 * scale) : 1);
+
+          if (subText) {
+            const subFont = Math.max(11, Math.round(16 * scale));
+            ctx.font = `800 ${subFont}px ${sansFont}`;
+            ctx.fillStyle = '#FEF08A';
+            ctx.fillText(subText, 0, Math.round(bandH * 0.28), bandW - 20);
+          }
+        } else {
+          let fontSize = Math.round(74 * scale);
+          ctx.font = `900 ${fontSize}px ${sansFont}`;
+          const maxAllowW = W * 0.88;
+          while (ctx.measureText(mainText).width > maxAllowW - 60 && fontSize > 22) {
+            fontSize -= 2;
+            ctx.font = `900 ${fontSize}px ${sansFont}`;
+          }
+          const textW = ctx.measureText(mainText).width;
+          const padH = Math.round(28 * scale);
+          const padV = Math.round(16 * scale);
+          const subFontSize = Math.max(11, Math.round(18 * scale));
+          const subGap = subText ? Math.round(10 * scale) + subFontSize : 0;
+
+          hitW = Math.max(Math.round(190 * scale), Math.round(textW + padH * 2));
+          hitH = Math.round(fontSize * 1.05 + padV * 2 + subGap);
+
+          const rx = -hitW / 2;
+          const ry = -hitH / 2;
+
+          if (factStamp.style === 'solid_banner') {
+            ctx.shadowColor = 'rgba(0,0,0,0.42)';
+            ctx.shadowBlur = 18;
+            ctx.shadowOffsetY = 6;
+            ctx.fillStyle = stampColor;
+            drawRoundedRect(ctx, rx, ry, hitW, hitH, Math.round(12 * scale));
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            ctx.shadowOffsetY = 0;
+
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = Math.max(2.5, Math.round(4 * scale));
+            drawRoundedRect(
+              ctx,
+              rx + Math.round(6 * scale),
+              ry + Math.round(6 * scale),
+              hitW - Math.round(12 * scale),
+              hitH - Math.round(12 * scale),
+              Math.round(8 * scale)
+            );
+            ctx.stroke();
+
+            ctx.fillStyle = '#FFFFFF';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const mainY = subText ? -Math.round(subGap * 0.42) : 2;
+            ctx.font = `900 ${fontSize}px ${sansFont}`;
+            ctx.fillText(mainText, 0, mainY);
+
+            if (subText) {
+              ctx.font = `800 ${subFontSize}px ${sansFont}`;
+              ctx.fillStyle = '#FEF08A';
+              ctx.fillText(subText, 0, hitH / 2 - Math.round(padV * 0.85) - subFontSize * 0.3, hitW - 24);
+            }
+          } else if (factStamp.style === 'outline_box') {
+            ctx.shadowColor = 'rgba(0,0,0,0.38)';
+            ctx.shadowBlur = 14;
+            ctx.fillStyle = 'rgba(8, 12, 22, 0.72)';
+            drawRoundedRect(ctx, rx, ry, hitW, hitH, Math.round(12 * scale));
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            ctx.strokeStyle = stampColor;
+            ctx.lineWidth = Math.max(4, Math.round(8 * scale));
+            ctx.stroke();
+
+            ctx.fillStyle = '#FFFFFF';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const mainY = subText ? -Math.round(subGap * 0.42) : 2;
+            ctx.font = `900 ${fontSize}px ${sansFont}`;
+            ctx.fillText(mainText, 0, mainY);
+
+            if (subText) {
+              ctx.font = `800 ${subFontSize}px ${sansFont}`;
+              ctx.fillStyle = stampColor;
+              ctx.fillText(subText, 0, hitH / 2 - Math.round(padV * 0.8) - subFontSize * 0.3, hitW - 24);
+            }
+          } else {
+            // 'grunge_stamp' — bold double-frame rubber stamp (deterministic marks, no Math.random)
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+            drawRoundedRect(ctx, rx, ry, hitW, hitH, Math.round(10 * scale));
+            ctx.fill();
+
+            ctx.shadowColor = 'rgba(0,0,0,0.32)';
+            ctx.shadowBlur = 10;
+            ctx.strokeStyle = stampColor;
+            ctx.lineWidth = Math.max(5, Math.round(9 * scale));
+            drawRoundedRect(ctx, rx, ry, hitW, hitH, Math.round(10 * scale));
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+
+            const inset = Math.round(10 * scale);
+            ctx.lineWidth = Math.max(2, Math.round(3 * scale));
+            drawRoundedRect(
+              ctx,
+              rx + inset,
+              ry + inset,
+              hitW - inset * 2,
+              hitH - inset * 2,
+              Math.round(5 * scale)
+            );
+            ctx.stroke();
+
+            const mainY = subText ? -Math.round(subGap * 0.42) : 2;
+            ctx.font = `900 ${fontSize}px ${sansFont}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.lineWidth = Math.max(3, Math.round(5 * scale));
+            ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+            ctx.strokeText(mainText, 0, mainY);
+            ctx.fillStyle = stampColor;
+            ctx.fillText(mainText, 0, mainY);
+
+            if (subText) {
+              ctx.font = `800 ${subFontSize}px ${sansFont}`;
+              ctx.fillStyle = stampColor;
+              ctx.fillText(subText, 0, hitH / 2 - Math.round(padV * 0.78) - subFontSize * 0.3, hitW - 28);
+            }
+
+            // Deterministic subtle ink distress slashes across stamp corners
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+            ctx.lineWidth = Math.max(1.5, Math.round(2.5 * scale));
+            for (let k = -3; k <= 3; k++) {
+              const sx = (k * hitW) / 8;
+              ctx.beginPath();
+              ctx.moveTo(sx - 10 * scale, ry + 2);
+              ctx.lineTo(sx + 6 * scale, ry + 14 * scale);
+              ctx.stroke();
+            }
+          }
+        }
+
+        if (showGuide && !positionsLocked && selectedTarget === 'factstamp') {
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = '#38BDF8';
+          ctx.lineWidth = 3;
+          ctx.setLineDash([10, 6]);
+          drawRoundedRect(ctx, -hitW / 2 - 8, -hitH / 2 - 8, hitW + 16, hitH + 16, 14);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+
+        if (!isExportCanvas) {
+          factStampHitboxRef.current = { cx, cy, w: hitW, h: hitH, angleRad };
+        }
+      };
+
+      // =========================================================================
+      // POSTER 2: MALOSHA PRESS CARD (100% Editable Replica of Reference Design)
+      // =========================================================================
+      if (posterTemplate === 'poster_2') {
+        const topBarH = showHeaderBar ? (isCompactH ? 66 : 82) : 0;
+        const goldStripeH = showHeaderBar ? 5 : 0;
+        const promoBarH = showResultsBanner ? (isCompactH ? 30 : 34) : 0;
+        const footerBarH = isCompactH ? 52 : 66;
+        const totalFooterH = footerBarH + promoBarH;
+        const footerY = H - totalFooterH;
+
+        const lowerZoneH = Math.round(H * (isCompactH ? 0.29 : 0.235));
+        const lowerZoneTop = footerY - lowerZoneH;
+        const stageTop = topBarH + goldStripeH;
+        const overlapPx = isCompactH ? 30 : 58;
+        const effectiveTransparent =
+          headlineBgMode === 'transparent' || headlineStyle === 'floating_shadow';
+        const mediaBottomY = effectiveTransparent ? footerY : lowerZoneTop + overlapPx;
+
+        if (!isExportCanvas) {
+          stageBoundsRef.current = { top: stageTop, bottom: footerY, width: W, height: H };
+        }
+
+        // 1. Studio / Stage Background
+        const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+        bgGrad.addColorStop(0, colors.studioBgTop);
+        bgGrad.addColorStop(1, colors.studioBgBottom);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        // Clean light/studio subtle grid if no photo or video loaded
+        if (!activeMedia) {
+          ctx.save();
+          ctx.fillStyle = '#F8FAFC';
+          ctx.fillRect(0, stageTop, W, Math.max(80, mediaBottomY - stageTop));
+          ctx.strokeStyle = 'rgba(8, 33, 71, 0.06)';
+          ctx.lineWidth = 1.5;
+          for (let gx = 0; gx < W; gx += 64) {
+            ctx.beginPath();
+            ctx.moveTo(gx, stageTop);
+            ctx.lineTo(gx, mediaBottomY);
+            ctx.stroke();
+          }
+          for (let gy = stageTop; gy < mediaBottomY; gy += 64) {
+            ctx.beginPath();
+            ctx.moveTo(0, gy);
+            ctx.lineTo(W, gy);
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(0, stageTop, W, Math.max(40, mediaBottomY - stageTop));
+          ctx.clip();
+          drawCoverImageInRect(
+            ctx,
+            activeMedia,
+            0,
+            stageTop,
+            W,
+            Math.max(40, mediaBottomY - stageTop),
+            photoZoom,
+            photoOffsetX,
+            photoOffsetY,
+            mediaFilterCss,
+            mediaFitMode,
+            mediaFlipX,
+            colors.studioBgBottom
+          );
+          drawMediaStageOverlays(
+            0,
+            stageTop,
+            W,
+            Math.max(40, mediaBottomY - stageTop),
+            effectiveTransparent ? 14 : overlapPx + 14
+          );
+          ctx.restore();
+        }
+
+        if (scrimStrength > 0 && (effectiveTransparent || scrimStrength > 55)) {
+          const alphaStrong = Math.min(0.84, Math.max(0, scrimStrength / 100));
+          const scrimStart = Math.round(lowerZoneTop - 70);
+          const scrim = ctx.createLinearGradient(0, scrimStart, 0, footerY);
+          scrim.addColorStop(0, 'rgba(4,12,28,0)');
+          scrim.addColorStop(0.45, `rgba(4,12,28,${alphaStrong * 0.48})`);
+          scrim.addColorStop(1, `rgba(4,12,28,${alphaStrong})`);
+          ctx.fillStyle = scrim;
+          ctx.fillRect(0, scrimStart, W, footerY - scrimStart);
+        }
+
+        // 2. Top Navy Masthead Bar + Crisp Golden Underline
+        if (showHeaderBar) {
+          ctx.fillStyle = colors.topBarBg;
+          ctx.fillRect(0, 0, W, topBarH);
+
+          // Bottom gold stripe directly under masthead
+          ctx.fillStyle = colors.accentColor;
+          ctx.fillRect(0, topBarH, W, goldStripeH);
+
+          const rawChannel = channelLabel.trim() || 'maloshaforums.com';
+          const cleanChannel = mastheadUppercase ? rawChannel.toUpperCase() : rawChannel;
+
+          ctx.save();
+          ctx.font = `800 ${isCompactH ? 28 : 35}px ${sansFont}`;
+          const chanW = ctx.measureText(cleanChannel).width;
+          const cleanMono = monogramText.trim().toUpperCase().slice(0, 3);
+          const monoBlockSize = isCompactH ? 26 : 30;
+          const monoGap = 4;
+          const monoTotalW =
+            showMonogram && cleanMono.length > 0
+              ? cleanMono.length * monoBlockSize + (cleanMono.length - 1) * monoGap + 12
+              : 0;
+          const badgeW = showVerifiedMasthead ? 28 : 0;
+          const groupW = monoTotalW + chanW + badgeW;
+          let groupX = Math.max(padX, Math.round((W - groupW) / 2));
+
+          if (showLivePill && groupX + groupW > W - padX - 96) {
+            groupX = Math.max(padX, W - padX - 96 - groupW);
+          }
+
+          if (showMonogram && cleanMono.length > 0) {
+            const by = (topBarH - monoBlockSize) / 2;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            for (const ch of cleanMono.split('')) {
+              ctx.fillStyle = colors.blockBg;
+              drawRoundedRect(ctx, groupX, by, monoBlockSize, monoBlockSize, 4);
+              ctx.fill();
+              ctx.fillStyle = colors.blockText;
+              ctx.font = `800 ${isCompactH ? 16 : 18}px ${sansFont}`;
+              ctx.fillText(ch, groupX + monoBlockSize / 2, topBarH / 2 + 1);
+              groupX += monoBlockSize + monoGap;
+            }
+            groupX += 8;
+          }
+
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = colors.topBarText;
+          ctx.font = `800 ${isCompactH ? 28 : 35}px ${sansFont}`;
+          ctx.fillText(cleanChannel, groupX, topBarH / 2 + 1);
+
+          if (showVerifiedMasthead) {
+            drawXVerifiedBadge(ctx, groupX + chanW + 16, topBarH / 2, 20, 'blue');
+          }
+
+          if (showLivePill) {
+            const liveText = 'LIVE';
+            ctx.font = `800 ${isCompactH ? 15 : 17}px ${sansFont}`;
+            const pillW = ctx.measureText(liveText).width + 34;
+            const pillH = isCompactH ? 28 : 32;
+            const pillX = W - padX - pillW;
+            const pillY = (topBarH - pillH) / 2;
+            ctx.fillStyle = '#DC2626';
+            drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 6);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(pillX + 13, topBarH / 2, 4.4, 0, Math.PI * 2);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillText(liveText, pillX + 24, topBarH / 2 + 1);
+          }
+          ctx.restore();
+        }
+
+        drawStageWatermarkAndStamp(stageTop);
+
+        // 3. Lower Navy Editorial Zone + Floating White Headline Card + Overlapping Gold Ribbon
+        if (!effectiveTransparent) {
+          ctx.fillStyle = colors.footerBg;
+          ctx.fillRect(0, lowerZoneTop, W, footerY - lowerZoneTop);
+        }
+
+        const cardX = Math.round(W * 0.042);
+        const cardW = W - cardX * 2;
+        const metaRowH = isCompactH ? 40 : 58;
+        const cardY = lowerZoneTop - overlapPx;
+        const cardH = Math.max(isCompactH ? 116 : 172, footerY - metaRowH - 4 - cardY);
+
+        if (circlesBehindText) {
+          drawCircleCutoutsLayer(stageTop, footerY);
+        }
+
+        // Card background + Left Vertical Gold Bar / Style-aware card frame
+        const leftBarW = isCompactH ? 9 : 11;
+        const p2SolidCardBg =
+          headlineStyle === 'solid_accent' ? colors.ribbonBg : colors.cardSurfaceBg;
+        const p2Radius = headlineStyle === 'pill_badge' ? 28 : 0;
+
+        if (!effectiveTransparent) {
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+          ctx.shadowBlur = 18;
+          ctx.shadowOffsetY = 6;
+          ctx.fillStyle = p2SolidCardBg;
+          if (p2Radius > 0) {
+            drawRoundedRect(ctx, cardX, cardY, cardW, cardH, p2Radius);
+            ctx.fill();
+          } else {
+            ctx.fillRect(cardX, cardY, cardW, cardH);
+          }
+          ctx.restore();
+
+          if (p2Radius > 0) {
+            ctx.save();
+            drawRoundedRect(ctx, cardX, cardY, cardW, cardH, p2Radius);
+            ctx.strokeStyle = colors.accentColor;
+            ctx.lineWidth = 3;
+            ctx.stroke();
+            ctx.restore();
+          } else {
+            ctx.fillStyle =
+              headlineStyle === 'solid_accent' ? colors.accentColor : colors.accentColor;
+            ctx.fillRect(cardX, cardY, leftBarW, cardH);
+          }
+        } else if (textBackdropOpacity > 2 && headlineStyle !== 'floating_shadow') {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(0.85, textBackdropOpacity / 100));
+          ctx.fillStyle = colors.cardSurfaceBg;
+          drawRoundedRect(ctx, cardX, cardY, cardW, cardH, p2Radius || 12);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Overlapping top-left gold category badge (e.g. "HABARI")
+        const ribH = showRibbon ? (isCompactH ? 38 : 48) : 0;
+        if (showRibbon) {
+          const cleanRibbon = (ribbonText.trim() || 'HABARI').toUpperCase();
+          ctx.font = `800 ${isCompactH ? 19 : 23}px ${sansFont}`;
+          const ribW = Math.min(cardW * 0.65, ctx.measureText(cleanRibbon).width + 48);
+          const ribX = cardX - 2;
+          const ribY = cardY - Math.round(ribH * 0.66);
+
+          ctx.save();
+          ctx.shadowColor = 'rgba(0,0,0,0.22)';
+          ctx.shadowBlur = 10;
+          ctx.shadowOffsetY = 3;
+          ctx.fillStyle = colors.ribbonBg;
+          ctx.fillRect(ribX, ribY, ribW, ribH);
+          ctx.restore();
+
+          ctx.fillStyle = colors.ribbonText;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(cleanRibbon, ribX + ribW / 2, ribY + ribH / 2 + 1);
+        }
+
+        // Headline, Subheadline & Optional Byline neatly fitted inside white/styled card
+        const rawHeadline = headline.trim().replace(/\s*\n+\s*/g, ' ');
+        const cleanHeadline = headlineUppercase ? rawHeadline.toUpperCase() : rawHeadline;
+        const cleanSub = subheadline.trim().replace(/\s*\n+\s*/g, ' ');
+        const cleanByline = bylineText.trim();
+
+        const isQuoteStyle = headlineStyle === 'quote_accent';
+        const isRuleStyle = headlineStyle === 'double_rule';
+        const isStripStyle = headlineStyle === 'highlight_strips';
+        const isDividerStyle = headlineStyle === 'split_divider';
+        const extraQuoteIndent = isQuoteStyle ? 34 : 0;
+        const leftStripePad =
+          (effectiveTransparent || p2Radius > 0 ? 22 : leftBarW + 18) +
+          (headlineAlign !== 'right' ? extraQuoteIndent : 0);
+        const rightPad = 24 + (isQuoteStyle && headlineAlign === 'right' ? extraQuoteIndent : 0);
+        const innerTextW = Math.max(120, cardW - leftStripePad - rightPad);
+        const rulePad = isRuleStyle ? 10 : 0;
+        const stripPadY = isStripStyle ? 4 : 0;
+        const dividerReserve = isDividerStyle && (cleanSub || cleanByline) ? 14 : 0;
+        const textTopPad = (showRibbon ? Math.round(ribH * 0.34) + 12 : 18) + rulePad;
+        const textBotPad = 14 + rulePad;
+        const availTextH = Math.max(64, cardH - textTopPad - textBotPad - dividerReserve);
+
+        let fitSize =
+          headlineSize === 'xlarge'
+            ? 60
+            : headlineSize === 'large'
+              ? 54
+              : headlineSize === 'normal'
+                ? 48
+                : 38;
+        if (isCompactH) fitSize = Math.round(fitSize * 0.84);
+        if (isStripStyle) fitSize = Math.round(fitSize * 0.92);
+
+        let hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
+        let hLineH = Math.round(fitSize * headlineLineFactor) + stripPadY * 2;
+        let hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
+        let hLines: string[] = [];
+        let subSize = isCompactH ? 17 : 20;
+        let subLineH = Math.round(subSize * 1.24);
+        let sLines: string[] = [];
+        const gapHeadSub = cleanHeadline && cleanSub ? 8 : 0;
+        const bylineH = cleanByline ? 24 : 0;
+
+        while (fitSize >= 20) {
+          hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
+          hLineH = Math.round(fitSize * headlineLineFactor) + stripPadY * 2;
+          hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
+          ctx.font = hFont;
+          const wrapW = isStripStyle ? Math.max(100, innerTextW - 28) : innerTextW;
+          hLines = cleanHeadline ? wrapCanvasTextTracked(ctx, cleanHeadline, wrapW, hTrackingPx) : [];
+
+          subSize = Math.max(14, Math.min(isCompactH ? 18 : 21, Math.round(fitSize * 0.44)));
+          subLineH = Math.round(subSize * 1.24);
+          ctx.font = `500 ${subSize}px ${sansFont}`;
+          sLines = cleanSub ? wrapCanvasText(ctx, cleanSub, innerTextW).slice(0, 2) : [];
+
+          const needed =
+            hLines.length * hLineH +
+            (sLines.length > 0 ? gapHeadSub + sLines.length * subLineH : 0) +
+            bylineH;
+          if (needed <= availTextH || fitSize <= 20) break;
+          fitSize -= 2;
+        }
+
+        const reserveSub = (sLines.length > 0 ? gapHeadSub + sLines.length * subLineH : 0) + bylineH;
+        const maxRows = Math.max(1, Math.floor((availTextH - reserveSub) / hLineH));
+        if (hLines.length > maxRows) {
+          hLines = hLines.slice(0, maxRows);
+          const last = hLines[maxRows - 1];
+          hLines[maxRows - 1] = `${last.slice(0, Math.max(0, last.length - 3))}...`;
+        }
+
+        const totalBlockH =
+          hLines.length * hLineH +
+          dividerReserve +
+          (sLines.length > 0 ? gapHeadSub + sLines.length * subLineH : 0) +
+          bylineH;
+        const usableCenterTop = cardY + textTopPad;
+        const usableCenterH = cardH - textTopPad - textBotPad;
+        let textCursorY = usableCenterTop + Math.max(0, Math.round((usableCenterH - totalBlockH) / 2));
+
+        const solidIsLight = !effectiveTransparent && isLightHex(p2SolidCardBg);
+        const headColor = effectiveTransparent
+          ? isLightHex(colors.headlineColor)
+            ? colors.headlineColor
+            : '#FFFFFF'
+          : headlineStyle === 'solid_accent'
+            ? isLightHex(p2SolidCardBg)
+              ? '#0F172A'
+              : '#FFFFFF'
+            : solidIsLight && isLightHex(colors.headlineColor)
+              ? '#0F172A'
+              : !solidIsLight && !isLightHex(colors.headlineColor)
+                ? '#FFFFFF'
+                : colors.headlineColor;
+        const subColor = effectiveTransparent
+          ? isLightHex(colors.subheadlineColor)
+            ? colors.subheadlineColor
+            : '#E2E8F0'
+          : headlineStyle === 'solid_accent'
+            ? isLightHex(p2SolidCardBg)
+              ? '#1E293B'
+              : '#F1F5F9'
+            : solidIsLight && isLightHex(colors.subheadlineColor)
+              ? '#475569'
+              : !solidIsLight && !isLightHex(colors.subheadlineColor)
+                ? '#E2E8F0'
+                : colors.subheadlineColor;
+
+        const firstLineAccentColor =
+          solidIsLight && isLightHex(colors.accentColor)
+            ? colors.ribbonBg === p2SolidCardBg || isLightHex(colors.ribbonBg)
+              ? '#B45309'
+              : colors.ribbonBg
+            : isLightHex(colors.accentColor) || !solidIsLight
+              ? colors.accentColor
+              : colors.ribbonBg;
+
+        const boxLeftX = cardX + leftStripePad;
+
+        if (isRuleStyle && hLines.length > 0) {
+          ctx.save();
+          ctx.fillStyle = colors.accentColor;
+          const ruleW = Math.min(innerTextW, Math.round(innerTextW * 0.92));
+          const ruleX =
+            headlineAlign === 'center'
+              ? boxLeftX + (innerTextW - ruleW) / 2
+              : headlineAlign === 'right'
+                ? boxLeftX + innerTextW - ruleW
+                : boxLeftX;
+          ctx.fillRect(ruleX, textCursorY - 7, ruleW, 3.5);
+          ctx.fillRect(ruleX, textCursorY + hLines.length * hLineH + 3, ruleW, 3.5);
+          ctx.restore();
+        }
+
+        if (isQuoteStyle && hLines.length > 0) {
+          ctx.save();
+          ctx.fillStyle = colors.accentColor;
+          const barX = headlineAlign === 'right' ? boxLeftX + innerTextW + 14 : boxLeftX - 22;
+          drawRoundedRect(ctx, barX, textCursorY + 2, 5, Math.max(28, hLines.length * hLineH - 4), 2.5);
+          ctx.fill();
+          ctx.font = `900 ${Math.max(42, Math.round(fitSize * 1.15))}px Georgia, serif`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.globalAlpha = 0.9;
+          ctx.fillText('“', headlineAlign === 'right' ? boxLeftX + innerTextW + 2 : boxLeftX - 30, textCursorY - 12);
+          ctx.restore();
+        }
+
+        if (hLines.length > 0) {
+          ctx.font = hFont;
+          ctx.textBaseline = 'top';
+          const useShadow = effectiveTransparent || headlineTextShadow;
+          const useStroke =
+            headlineStyle === 'floating_shadow' ||
+            (effectiveTransparent && textBackdropOpacity <= 12 && !isStripStyle);
+
+          for (let idx = 0; idx < hLines.length; idx++) {
+            const line = hLines[idx];
+            const isLastOrSingle = idx === hLines.length - 1 || line === '';
+
+            if (isStripStyle && line.trim()) {
+              const lineW = Math.min(
+                innerTextW,
+                measureTrackedLineWidth(ctx, line, hTrackingPx) + 28
+              );
+              const stripX =
+                headlineAlign === 'center'
+                  ? boxLeftX + (innerTextW - lineW) / 2
+                  : headlineAlign === 'right'
+                    ? boxLeftX + innerTextW - lineW
+                    : boxLeftX;
+              const stripFill =
+                idx === 0 && headlineFirstLineAccent
+                  ? colors.accentColor
+                  : effectiveTransparent
+                    ? colors.topBarBg
+                    : solidIsLight
+                      ? colors.topBarBg
+                      : colors.ribbonBg;
+              const stripTextCol = isLightHex(stripFill) ? '#0F172A' : '#FFFFFF';
+              ctx.save();
+              ctx.shadowColor = 'rgba(0,0,0,0.28)';
+              ctx.shadowBlur = 10;
+              ctx.shadowOffsetY = 3;
+              ctx.fillStyle = stripFill;
+              drawRoundedRect(
+                ctx,
+                stripX,
+                textCursorY + 1,
+                lineW,
+                Math.max(24, hLineH - 4),
+                7
+              );
+              ctx.fill();
+              ctx.restore();
+
+              ctx.fillStyle = stripTextCol;
+              drawStyledHeadlineLine(
+                ctx,
+                line,
+                stripX + 14,
+                Math.max(40, lineW - 28),
+                textCursorY + stripPadY + 2,
+                headlineAlign === 'justify' ? 'left' : headlineAlign,
+                hTrackingPx,
+                false,
+                0
+              );
+              textCursorY += hLineH;
+              continue;
+            }
+
+            if (useShadow) {
+              ctx.shadowColor =
+                headlineStyle === 'floating_shadow' ? 'rgba(0,0,0,0.92)' : 'rgba(0,0,0,0.82)';
+              ctx.shadowBlur = headlineStyle === 'floating_shadow' ? 18 : 12;
+              ctx.shadowOffsetY = headlineStyle === 'floating_shadow' ? 4 : 2;
+            } else {
+              ctx.shadowColor = 'transparent';
+              ctx.shadowBlur = 0;
+              ctx.shadowOffsetY = 0;
+            }
+            if (useStroke) {
+              ctx.strokeStyle = 'rgba(0,0,0,0.72)';
+              ctx.lineWidth = headlineStyle === 'floating_shadow' ? 4.5 : 3;
+              ctx.lineJoin = 'round';
+            }
+            ctx.fillStyle =
+              idx === 0 && headlineFirstLineAccent ? firstLineAccentColor : headColor;
+            drawStyledHeadlineLine(
+              ctx,
+              line,
+              boxLeftX,
+              innerTextW,
+              textCursorY,
+              headlineAlign,
+              hTrackingPx,
+              !isLastOrSingle,
+              useStroke ? ctx.lineWidth : 0
+            );
+            textCursorY += hLineH;
+          }
+          ctx.shadowColor = 'transparent';
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+        }
+
+        if (isDividerStyle && (sLines.length > 0 || cleanByline)) {
+          const divY = textCursorY + 5;
+          const divW = Math.min(innerTextW, 210);
+          const divX =
+            headlineAlign === 'center'
+              ? boxLeftX + (innerTextW - divW) / 2
+              : headlineAlign === 'right'
+                ? boxLeftX + innerTextW - divW
+                : boxLeftX;
+          ctx.save();
+          ctx.fillStyle = colors.accentColor;
+          ctx.fillRect(divX, divY, divW, 3);
+          const dotX =
+            headlineAlign === 'center'
+              ? boxLeftX + innerTextW / 2
+              : headlineAlign === 'right'
+                ? boxLeftX + innerTextW - 6
+                : boxLeftX + 6;
+          ctx.translate(dotX, divY + 1.5);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillRect(-5, -5, 10, 10);
+          ctx.restore();
+          textCursorY += dividerReserve;
+        }
+
+        const subAlignStyle: 'left' | 'center' | 'right' =
+          headlineAlign === 'center' ? 'center' : headlineAlign === 'right' ? 'right' : 'left';
+        const subAnchorX =
+          subAlignStyle === 'center'
+            ? boxLeftX + innerTextW / 2
+            : subAlignStyle === 'right'
+              ? boxLeftX + innerTextW
+              : boxLeftX;
+
+        if (sLines.length > 0) {
+          textCursorY += gapHeadSub;
+          ctx.font = `500 ${subSize}px ${sansFont}`;
+          ctx.textAlign = subAlignStyle;
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = subColor;
+          if (effectiveTransparent || headlineTextShadow) {
+            ctx.shadowColor = 'rgba(0,0,0,0.82)';
+            ctx.shadowBlur = 10;
+            ctx.shadowOffsetY = 2;
+          }
+          for (const sl of sLines) {
+            ctx.fillText(sl, subAnchorX, textCursorY, innerTextW);
+            textCursorY += subLineH;
+          }
+          ctx.shadowColor = 'transparent';
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+        }
+
+        if (cleanByline) {
+          textCursorY += 4;
+          ctx.font = `700 ${isCompactH ? 13 : 15}px ${sansFont}`;
+          ctx.textAlign = subAlignStyle;
+          ctx.textBaseline = 'top';
+          ctx.fillStyle =
+            headlineStyle === 'solid_accent' && !isLightHex(p2SolidCardBg)
+              ? '#FDE68A'
+              : colors.accentColor;
+          ctx.fillText(cleanByline, subAnchorX, textCursorY, innerTextW);
+        }
+
+        // 4. Metadata Row Directly Below White Card (Clock + Date | Pin + Location)
+        const rowInsetX = cardX + (isCompactH ? 24 : 32);
+        const metaMidY = cardY + cardH + Math.round((footerY - (cardY + cardH)) * 0.56);
+        const cleanDate = dateStamp.trim();
+        const cleanLoc = locationTag.trim();
+        if (cleanDate || cleanLoc) {
+          const metaFontSize = isCompactH ? 17 : 20;
+          const metaTextColor = isLightHex(colors.footerBg) ? '#0F172A' : '#F8FAFC';
+          ctx.save();
+          ctx.font = `700 ${metaFontSize}px ${sansFont}`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          let mx = rowInsetX;
+
+          if (cleanDate) {
+            drawVectorClockIcon(ctx, mx + 10, metaMidY, isCompactH ? 9 : 11);
+            mx += isCompactH ? 25 : 30;
+            ctx.fillStyle = metaTextColor;
+            ctx.fillText(cleanDate, mx, metaMidY + 0.5);
+            mx += ctx.measureText(cleanDate).width;
+          }
+
+          if (cleanDate && cleanLoc) {
+            mx += 15;
+            ctx.fillStyle = isLightHex(colors.footerBg)
+              ? 'rgba(15,23,42,0.55)'
+              : 'rgba(255,255,255,0.65)';
+            ctx.fillRect(mx, metaMidY - 10, 2, 20);
+            mx += 17;
+          }
+
+          if (cleanLoc) {
+            drawVectorLocationPin(ctx, mx + 8, metaMidY, isCompactH ? 9 : 11);
+            mx += isCompactH ? 22 : 26;
+            ctx.fillStyle = metaTextColor;
+            ctx.fillText(cleanLoc, mx, metaMidY + 0.5);
+          }
+          ctx.restore();
+        }
+
+        // Draggable X card & front circle cutouts
+        drawXCardOverlay(stageTop, footerY);
+        if (!circlesBehindText) {
+          drawCircleCutoutsLayer(stageTop, footerY);
+        }
+
+        // 5. Footer Social Circles + Centered Domain + Optional Results Promo
+        ctx.fillStyle = colors.footerBg;
+        ctx.fillRect(0, footerY, W, footerBarH);
+        const midFooterY = footerY + Math.round(footerBarH * 0.44);
+        const cleanWebUrl = footerLink.trim() || 'maloshaforums.com';
+
+        let socialX = rowInsetX;
+        if (enabledSocials.length > 0) {
+          const iconSize = isCompactH ? 28 : 32;
+          const iconGap = 12;
+          for (const sp of enabledSocials) {
+            const icx = socialX + iconSize / 2;
+            if (socialIconStyle === 'white_circle') {
+              drawWhiteCircleSocialGlyph(ctx, sp, icx, midFooterY, iconSize, colors.footerBg);
+            } else {
+              drawSocialGlyph(ctx, sp, icx, midFooterY, iconSize);
+            }
+            socialX += iconSize + iconGap;
+          }
+        }
+
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = colors.footerText;
+        ctx.font = `700 ${isCompactH ? 20 : 23}px ${sansFont}`;
+        const linkW = ctx.measureText(cleanWebUrl).width;
+        const centeredX =
+          W / 2 - linkW / 2 > socialX + 16
+            ? W / 2
+            : Math.min(W - cardX - linkW / 2, socialX + 16 + linkW / 2);
+        const maxLinkW = Math.max(180, W - cardX - socialX - 24);
+        ctx.fillText(cleanWebUrl, centeredX, midFooterY, maxLinkW);
+
+        if (footerHandle.trim()) {
+          ctx.textAlign = 'right';
+          ctx.font = `600 ${isCompactH ? 15 : 17}px ${sansFont}`;
+          ctx.fillStyle = isLightHex(colors.footerBg)
+            ? 'rgba(15,23,42,0.75)'
+            : 'rgba(255,255,255,0.85)';
+          ctx.fillText(footerHandle.trim(), W - cardX, midFooterY);
+        }
+        ctx.restore();
+
+        if (showResultsBanner) {
+          const promoY = footerY + footerBarH;
+          ctx.fillStyle = colors.promoBg;
+          ctx.fillRect(0, promoY, W, promoBarH);
+          ctx.fillStyle = 'rgba(255,255,255,0.12)';
+          ctx.fillRect(0, promoY, W, 1);
+          const promoMidY = promoY + promoBarH / 2 + 1;
+          const cleanPromo =
+            resultsPromoText.trim() ||
+            'Powered by Malosha Results System — Mfumo wa Matokeo Mtandaoni';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = colors.promoText;
+          ctx.font = `700 ${isCompactH ? 14 : 15}px ${sansFont}`;
+          ctx.fillText(`⚡  ${cleanPromo.toUpperCase()}`, W / 2, promoMidY, W - padX * 2);
+        }
+
+        drawFactStampOverlay(showSelectionGuide);
+
+        if (showOuterBorder && outerBorderWidth > 0) {
+          ctx.save();
+          ctx.strokeStyle = outerBorderColor;
+          ctx.lineWidth = outerBorderWidth;
+          ctx.strokeRect(
+            outerBorderWidth / 2,
+            outerBorderWidth / 2,
+            W - outerBorderWidth,
+            H - outerBorderWidth
+          );
+          ctx.restore();
+        }
+
+        ctx.restore();
+        return;
       }
 
-      // Draw Centered FIXED Headline Card Backdrop: SOLID vs TRANSPARENT (with margins separating left, right & bottom)
+      // =========================================================================
+      // POSTER 1: CLASSIC / PRO STUDIO (7 STRUCTURAL LAYOUTS)
+      // =========================================================================
+      const topBarH = showHeaderBar ? (isCompactH ? 70 : 78) : 0;
+      const promoBarH = showResultsBanner ? (isCompactH ? 32 : 36) : 0;
+      const mainFooterH = isCompactH ? 48 : 54;
+      const footerH = mainFooterH + promoBarH;
+
+      // 1. Studio Backdrop
+      const studioGrad = ctx.createLinearGradient(0, 0, W, H);
+      studioGrad.addColorStop(0, colors.studioBgTop);
+      studioGrad.addColorStop(1, colors.studioBgBottom);
+      ctx.fillStyle = studioGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Subtle architectural grid when no background media or framed layout
+      if (!activeMedia || layoutId === 'framed_spotlight' || layoutId === 'social_quote_stage') {
+        ctx.save();
+        ctx.strokeStyle = isLightHex(colors.studioBgTop)
+          ? 'rgba(15, 23, 42, 0.06)'
+          : 'rgba(255, 255, 255, 0.055)';
+        ctx.lineWidth = 1.5;
+        const step = 64;
+        for (let gx = 0; gx < W; gx += step) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, H);
+          ctx.stroke();
+        }
+        for (let gy = 0; gy < H; gy += step) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(W, gy);
+          ctx.stroke();
+        }
+        const rad = ctx.createRadialGradient(W * 0.72, H * 0.28, 30, W * 0.72, H * 0.28, W * 0.65);
+        rad.addColorStop(0, 'rgba(255,255,255,0.12)');
+        rad.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = rad;
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
+
+      // 2. Layout-Specific Background Media & FIXED Headline Zone Geometry
+      const stageTop = topBarH;
+      const stageBottom = H - footerH;
+      const stageH = stageBottom - stageTop;
+      if (!isExportCanvas) {
+        stageBoundsRef.current = { top: stageTop, bottom: stageBottom, width: W, height: H };
+      }
+
+      const fixedZoneH = Math.round(stageH * (isCompactH ? 0.35 : 0.31));
+      const headlineZoneBottom = stageBottom;
+      const headlineZoneTop = headlineZoneBottom - fixedZoneH;
+      const cardMarginX = Math.max(26, Math.round(padX * 0.68));
+      const cardMarginBottom = 16;
+      const headlineCardX = cardMarginX;
+      const headlineCardW = W - cardMarginX * 2;
+      const headlineCardY = headlineZoneTop + 4;
+      const headlineCardH = Math.max(120, fixedZoneH - cardMarginBottom - 4);
+      const headlineCardRadius = 20;
+
+      const splitTopY = headlineZoneTop - 8;
+      const frameTop = stageTop + 16;
+      const frameH = Math.max(180, headlineCardY - frameTop - 14);
+      const framePadX = 24;
+
+      const effectiveTransparent =
+        headlineBgMode === 'transparent' || headlineStyle === 'floating_shadow';
+
+      if (layoutId === 'split_editorial') {
+        const photoH = effectiveTransparent ? stageH : splitTopY - stageTop;
+        if (activeMedia) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(0, stageTop, W, photoH);
+          ctx.clip();
+          drawCoverImageInRect(
+            ctx,
+            activeMedia,
+            0,
+            stageTop,
+            W,
+            photoH,
+            photoZoom,
+            photoOffsetX,
+            photoOffsetY,
+            mediaFilterCss,
+            mediaFitMode,
+            mediaFlipX,
+            colors.studioBgBottom
+          );
+          drawMediaStageOverlays(0, stageTop, W, photoH, 16);
+          ctx.restore();
+        }
+        const edge = ctx.createLinearGradient(0, splitTopY - 32, 0, splitTopY);
+        edge.addColorStop(0, 'rgba(0,0,0,0)');
+        edge.addColorStop(1, 'rgba(0,0,0,0.28)');
+        ctx.fillStyle = edge;
+        ctx.fillRect(0, splitTopY - 32, W, 32);
+      } else if (layoutId === 'framed_spotlight') {
+        const frameW = W - framePadX * 2;
+
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.35)';
+        ctx.shadowBlur = 24;
+        ctx.shadowOffsetY = 10;
+        ctx.fillStyle = colors.cardSurfaceBg;
+        drawRoundedRect(ctx, framePadX, frameTop, frameW, frameH, 20);
+        ctx.fill();
+        ctx.restore();
+
+        if (activeMedia) {
+          ctx.save();
+          drawRoundedRect(ctx, framePadX, frameTop, frameW, frameH, 20);
+          ctx.clip();
+          drawCoverImageInRect(
+            ctx,
+            activeMedia,
+            framePadX,
+            frameTop,
+            frameW,
+            frameH,
+            photoZoom,
+            photoOffsetX,
+            photoOffsetY,
+            mediaFilterCss,
+            mediaFitMode,
+            mediaFlipX,
+            colors.studioBgBottom
+          );
+          drawMediaStageOverlays(framePadX, frameTop, frameW, frameH, 12);
+          ctx.restore();
+        }
+        ctx.strokeStyle = colors.accentColor;
+        ctx.lineWidth = 3;
+        drawRoundedRect(ctx, framePadX, frameTop, frameW, frameH, 20);
+        ctx.stroke();
+      } else {
+        if (activeMedia) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(0, stageTop, W, stageH);
+          ctx.clip();
+          drawCoverImageInRect(
+            ctx,
+            activeMedia,
+            0,
+            stageTop,
+            W,
+            stageH,
+            photoZoom,
+            photoOffsetX,
+            photoOffsetY,
+            mediaFilterCss,
+            mediaFitMode,
+            mediaFlipX,
+            colors.studioBgBottom
+          );
+          drawMediaStageOverlays(0, stageTop, W, stageH, fixedZoneH + 14);
+          ctx.restore();
+        }
+
+        if (effectiveTransparent && scrimStrength > 0) {
+          const alphaStrong = Math.min(0.88, Math.max(0, scrimStrength / 100));
+          const scrimStart = Math.round(headlineZoneTop - 48);
+          const scrim = ctx.createLinearGradient(0, scrimStart, 0, stageBottom);
+          scrim.addColorStop(0, 'rgba(6,10,18,0)');
+          scrim.addColorStop(0.35, `rgba(6,10,18,${alphaStrong * 0.45})`);
+          scrim.addColorStop(1, `rgba(6,10,18,${alphaStrong})`);
+          ctx.fillStyle = scrim;
+          ctx.fillRect(0, scrimStart, W, stageBottom - scrimStart);
+        }
+      }
+
+      drawStageWatermarkAndStamp(stageTop);
+
+      // 3. Top Broadcast Header Bar
+      if (showHeaderBar) {
+        ctx.fillStyle = colors.topBarBg;
+        ctx.fillRect(0, 0, W, topBarH);
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.fillRect(0, topBarH - 2, W, 2);
+
+        let cursorX = padX;
+        const cleanMono = monogramText.trim().toUpperCase().slice(0, 3);
+        if (showMonogram && cleanMono.length > 0) {
+          const letters = cleanMono.split('');
+          const blockSize = isCompactH ? 32 : 36;
+          const blockGap = 5;
+          const blockY = (topBarH - blockSize) / 2;
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'center';
+          for (const ch of letters) {
+            ctx.fillStyle = colors.blockBg;
+            drawRoundedRect(ctx, cursorX, blockY, blockSize, blockSize, 4);
+            ctx.fill();
+            ctx.fillStyle = colors.blockText;
+            ctx.font = `800 ${isCompactH ? 19 : 22}px ${sansFont}`;
+            ctx.fillText(ch, cursorX + blockSize / 2, topBarH / 2 + 1);
+            cursorX += blockSize + blockGap;
+          }
+          cursorX += 10;
+        }
+
+        const rawChannel = channelLabel.trim() || 'MALOSHA FORUMS';
+        const cleanChannel = mastheadUppercase ? rawChannel.toUpperCase() : rawChannel;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = colors.topBarText;
+        ctx.font = `800 ${isCompactH ? 21 : 24}px ${sansFont}`;
+        ctx.fillText(cleanChannel, cursorX, topBarH / 2 + 1);
+
+        if (showVerifiedMasthead) {
+          const chanW = ctx.measureText(cleanChannel).width;
+          drawXVerifiedBadge(ctx, cursorX + chanW + 16, topBarH / 2, 20, 'blue');
+        }
+
+        let rightEdge = W - padX;
+        if (showLivePill) {
+          const liveText = 'LIVE';
+          ctx.font = `800 ${isCompactH ? 17 : 19}px ${sansFont}`;
+          const pillW = ctx.measureText(liveText).width + 38;
+          const pillH = isCompactH ? 30 : 34;
+          const pillX = rightEdge - pillW;
+          const pillY = (topBarH - pillH) / 2;
+
+          ctx.fillStyle = colors.topBarBg.toUpperCase() === '#BB1919' ? '#111827' : '#DC2626';
+          drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 6);
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(pillX + 15, topBarH / 2, 4.8, 0, Math.PI * 2);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fill();
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.textAlign = 'left';
+          ctx.fillText(liveText, pillX + 26, topBarH / 2 + 1);
+          rightEdge = pillX - 16;
+        }
+
+        if (dateStamp.trim()) {
+          ctx.textAlign = 'right';
+          ctx.fillStyle = isLightHex(colors.topBarBg) ? 'rgba(15,23,42,0.8)' : 'rgba(255,255,255,0.88)';
+          ctx.font = `600 ${isCompactH ? 17 : 19}px ${monoFont}`;
+          ctx.fillText(dateStamp.trim().toUpperCase(), rightEdge, topBarH / 2 + 1);
+        }
+      }
+
+      // 4. FIXED Centered Headline Card, Ribbon & Subheadline Rendering
+      const contentWidth = headlineCardW;
+      const rawHeadline = headline.trim().replace(/\s*\n+\s*/g, ' ');
+      const cleanHeadline = headlineUppercase ? rawHeadline.toUpperCase() : rawHeadline;
+      const cleanSub = subheadline.trim().replace(/\s*\n+\s*/g, ' ');
+      const cleanByline = bylineText.trim();
+
+      const isUrgentCard = layoutId === 'urgent_ticker';
+      const isQuoteStyle = headlineStyle === 'quote_accent';
+      const isRuleStyle = headlineStyle === 'double_rule';
+      const isStripStyle = headlineStyle === 'highlight_strips';
+      const isDividerStyle = headlineStyle === 'split_divider';
+      const activeCardRadius = headlineStyle === 'pill_badge' ? 30 : headlineCardRadius;
+      const p1SolidCardBg =
+        headlineStyle === 'solid_accent' ? colors.ribbonBg : colors.cardSurfaceBg;
+
+      const cardInnerPadX = 26;
+      const quoteIndent = isQuoteStyle ? 30 : 0;
+      const textWrapWidth = Math.max(120, contentWidth - cardInnerPadX * 2 - quoteIndent);
+
+      const bandPadTop = 18;
+      const bandPadBottom = 14;
+      const bandContentTop = headlineCardY + bandPadTop;
+      const bandContentBottom = headlineCardY + headlineCardH - bandPadBottom;
+
+      const ribbonH = showRibbon ? (isCompactH ? 38 : 42) : 0;
+      const gapRibbonToHead = showRibbon && cleanHeadline.length > 0 ? 12 : 0;
+      const gapHeadToSub = cleanHeadline.length > 0 && cleanSub.length > 0 ? 10 : 0;
+      const bylineReserve = cleanByline ? 24 : 0;
+      const ruleReserve = isRuleStyle ? 16 : 0;
+      const dividerReserve = isDividerStyle && (cleanSub || cleanByline) ? 14 : 0;
+      const stripPadY = isStripStyle ? 4 : 0;
+      const availTextH = Math.max(
+        72,
+        bandContentBottom -
+          bandContentTop -
+          ribbonH -
+          gapRibbonToHead -
+          bylineReserve -
+          ruleReserve -
+          dividerReserve
+      );
+
+      let fitFontSize =
+        headlineSize === 'xlarge'
+          ? 56
+          : headlineSize === 'large'
+            ? 48
+            : headlineSize === 'normal'
+              ? 40
+              : 32;
+      if (isCompactH) fitFontSize = Math.round(fitFontSize * 0.84);
+      if (isStripStyle) fitFontSize = Math.round(fitFontSize * 0.92);
+
+      let headlineFont = `${displayFontStylePrefix}${displayFontWeight} ${fitFontSize}px ${displayFont}`;
+      let lineHeight = Math.round(fitFontSize * headlineLineFactor) + stripPadY * 2;
+      let hTrackingPx = getTrackingPx(headlineLetterSpacing, fitFontSize);
+      let headlineLines: string[] = [];
+      let subFontSize = isCompactH ? 18 : 21;
+      let subLineHeight = Math.round(subFontSize * 1.28);
+      let subLines: string[] = [];
+
+      while (fitFontSize >= 20) {
+        headlineFont = `${displayFontStylePrefix}${displayFontWeight} ${fitFontSize}px ${displayFont}`;
+        lineHeight = Math.round(fitFontSize * headlineLineFactor) + stripPadY * 2;
+        hTrackingPx = getTrackingPx(headlineLetterSpacing, fitFontSize);
+        ctx.font = headlineFont;
+        const wrapW = isStripStyle ? Math.max(100, textWrapWidth - 28) : textWrapWidth;
+        headlineLines = cleanHeadline
+          ? wrapCanvasTextTracked(ctx, cleanHeadline, wrapW, hTrackingPx)
+          : [];
+
+        subFontSize = Math.max(15, Math.min(isCompactH ? 19 : 22, Math.round(fitFontSize * 0.56)));
+        subLineHeight = Math.round(subFontSize * 1.28);
+        ctx.font = `500 ${subFontSize}px ${sansFont}`;
+        subLines = cleanSub ? wrapCanvasText(ctx, cleanSub, textWrapWidth).slice(0, 2) : [];
+
+        const neededH =
+          headlineLines.length * lineHeight +
+          (subLines.length > 0 ? gapHeadToSub + subLines.length * subLineHeight : 0);
+        if (neededH <= availTextH || fitFontSize <= 20) break;
+        fitFontSize -= 2;
+      }
+
+      const reserveSubH = subLines.length > 0 ? gapHeadToSub + subLines.length * subLineHeight : 0;
+      const maxHeadRows = Math.max(1, Math.floor((availTextH - reserveSubH) / lineHeight));
+      if (headlineLines.length > maxHeadRows) {
+        headlineLines = headlineLines.slice(0, maxHeadRows);
+        const last = headlineLines[maxHeadRows - 1];
+        headlineLines[maxHeadRows - 1] = `${last.slice(0, Math.max(0, last.length - 3))}...`;
+      }
+      const actualHeadH = headlineLines.length * lineHeight;
+      const maxSubRows = Math.max(
+        0,
+        Math.floor((availTextH - actualHeadH - (actualHeadH > 0 ? gapHeadToSub : 0)) / subLineHeight)
+      );
+      if (subLines.length > maxSubRows) {
+        subLines = subLines.slice(0, maxSubRows);
+        if (maxSubRows > 0) {
+          const lastSub = subLines[maxSubRows - 1];
+          subLines[maxSubRows - 1] = `${lastSub.slice(0, Math.max(0, lastSub.length - 3))}...`;
+        }
+      }
+
+      if (circlesBehindText) {
+        drawCircleCutoutsLayer(stageTop, stageBottom);
+      }
+
       if (!effectiveTransparent) {
         ctx.save();
         ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
         ctx.shadowBlur = 22;
         ctx.shadowOffsetY = 8;
-        ctx.fillStyle = colors.cardSurfaceBg;
-        drawRoundedRect(ctx, headlineCardX, headlineCardY, headlineCardW, headlineCardH, headlineCardRadius);
+        ctx.fillStyle = p1SolidCardBg;
+        drawRoundedRect(ctx, headlineCardX, headlineCardY, headlineCardW, headlineCardH, activeCardRadius);
         ctx.fill();
         ctx.restore();
 
-        // Top accent stripe neatly clipped inside the rounded card
         ctx.save();
-        drawRoundedRect(ctx, headlineCardX, headlineCardY, headlineCardW, headlineCardH, headlineCardRadius);
+        drawRoundedRect(ctx, headlineCardX, headlineCardY, headlineCardW, headlineCardH, activeCardRadius);
         ctx.clip();
-        ctx.fillStyle = isUrgentCard ? colors.accentColor : colors.ribbonBg;
+        ctx.fillStyle =
+          headlineStyle === 'solid_accent' || isUrgentCard ? colors.accentColor : colors.ribbonBg;
         ctx.fillRect(headlineCardX, headlineCardY, headlineCardW, 5);
         ctx.restore();
 
-        // Crisp separation border around centered card
         ctx.save();
-        drawRoundedRect(ctx, headlineCardX, headlineCardY, headlineCardW, headlineCardH, headlineCardRadius);
-        ctx.strokeStyle = isUrgentCard
-          ? colors.accentColor
-          : isLightHex(colors.cardSurfaceBg)
-            ? 'rgba(15, 23, 42, 0.14)'
-            : 'rgba(255, 255, 255, 0.2)';
-        ctx.lineWidth = isUrgentCard ? 2.8 : 1.5;
+        drawRoundedRect(ctx, headlineCardX, headlineCardY, headlineCardW, headlineCardH, activeCardRadius);
+        ctx.strokeStyle =
+          headlineStyle === 'pill_badge' || isUrgentCard
+            ? colors.accentColor
+            : isLightHex(p1SolidCardBg)
+              ? 'rgba(15, 23, 42, 0.14)'
+              : 'rgba(255, 255, 255, 0.24)';
+        ctx.lineWidth = headlineStyle === 'pill_badge' || isUrgentCard ? 2.8 : 1.5;
         ctx.stroke();
         ctx.restore();
-      } else if (textBackdropOpacity > 2) {
+      } else if (textBackdropOpacity > 2 && headlineStyle !== 'floating_shadow') {
         const panelAlpha = Math.max(0, Math.min(0.85, textBackdropOpacity / 100));
         ctx.save();
         ctx.globalAlpha = panelAlpha;
         ctx.fillStyle = colors.cardSurfaceBg;
-        drawRoundedRect(ctx, headlineCardX, headlineCardY, headlineCardW, headlineCardH, headlineCardRadius);
+        drawRoundedRect(ctx, headlineCardX, headlineCardY, headlineCardW, headlineCardH, activeCardRadius);
         ctx.fill();
         ctx.globalAlpha = Math.min(0.45, panelAlpha + 0.14);
         ctx.strokeStyle = 'rgba(255,255,255,0.42)';
@@ -1851,52 +4406,55 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         ctx.restore();
       }
 
-      // Safe-zone guide during active drag so user avoids overlapping headline
       if (showSelectionGuide && isDraggingCanvas) {
         ctx.save();
         ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
         ctx.lineWidth = 2;
         ctx.setLineDash([8, 6]);
-        drawRoundedRect(ctx, headlineCardX - 4, headlineCardY - 4, headlineCardW + 8, headlineCardH + 8, headlineCardRadius + 2);
+        drawRoundedRect(ctx, headlineCardX - 4, headlineCardY - 4, headlineCardW + 8, headlineCardH + 8, activeCardRadius + 2);
         ctx.stroke();
         ctx.restore();
       }
 
-      const contentStartX = headlineCardX + cardInnerPadX;
+      const contentStartX =
+        headlineCardX + cardInnerPadX + (isQuoteStyle && headlineAlign !== 'right' ? quoteIndent : 0);
       const blockTopY = bandContentTop;
 
-      // Ribbon + Location Tag at fixed top of Headline Zone
       if (showRibbon) {
         const cleanRibbon = (ribbonText.trim() || 'BREAKING NEWS').toUpperCase();
         ctx.font = `800 ${isCompactH ? 18 : 21}px ${sansFont}`;
         const ribbonW = Math.min(textWrapWidth, ctx.measureText(cleanRibbon).width + 44);
+        const ribStartX = headlineCardX + cardInnerPadX;
 
         ctx.save();
         ctx.fillStyle = colors.ribbonBg;
         ctx.beginPath();
-        ctx.moveTo(contentStartX, blockTopY);
-        ctx.lineTo(contentStartX + ribbonW, blockTopY);
-        ctx.lineTo(contentStartX + ribbonW - 10, blockTopY + ribbonH);
-        ctx.lineTo(contentStartX, blockTopY + ribbonH);
+        ctx.moveTo(ribStartX, blockTopY);
+        ctx.lineTo(ribStartX + ribbonW, blockTopY);
+        ctx.lineTo(ribStartX + ribbonW - 10, blockTopY + ribbonH);
+        ctx.lineTo(ribStartX, blockTopY + ribbonH);
         ctx.closePath();
         ctx.fill();
 
         ctx.fillStyle = colors.accentColor;
-        ctx.fillRect(contentStartX, blockTopY, 7, ribbonH);
+        ctx.fillRect(ribStartX, blockTopY, 7, ribbonH);
 
         ctx.fillStyle = colors.ribbonText;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(cleanRibbon, contentStartX + 18, blockTopY + ribbonH / 2 + 1);
+        ctx.fillText(cleanRibbon, ribStartX + 18, blockTopY + ribbonH / 2 + 1);
         ctx.restore();
 
         if (locationTag.trim()) {
           const locText = locationTag.trim().toUpperCase();
           ctx.font = `700 ${isCompactH ? 16 : 18}px ${sansFont}`;
-          const locX = contentStartX + ribbonW + 12;
-          const locW = Math.min(contentStartX + textWrapWidth - locX, ctx.measureText(locText).width + 26);
+          const locX = ribStartX + ribbonW + 12;
+          const locW = Math.min(
+            headlineCardX + contentWidth - cardInnerPadX - locX,
+            ctx.measureText(locText).width + 26
+          );
           if (locW > 60) {
-            const lightSurface = !effectiveTransparent && isLightHex(colors.cardSurfaceBg);
+            const lightSurface = !effectiveTransparent && isLightHex(p1SolidCardBg);
             ctx.fillStyle = lightSurface ? '#F1F5F9' : 'rgba(15, 23, 42, 0.85)';
             drawRoundedRect(ctx, locX, blockTopY + 3, locW, ribbonH - 6, 6);
             ctx.fill();
@@ -1912,46 +4470,167 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         }
       }
 
-      // Headline & Subheadline Colors (guarantee contrast in both Solid & Transparent modes)
-      const solidIsLight = !effectiveTransparent && isLightHex(colors.cardSurfaceBg);
+      const solidIsLight = !effectiveTransparent && isLightHex(p1SolidCardBg);
       const headColor = effectiveTransparent
         ? isLightHex(colors.headlineColor)
           ? colors.headlineColor
           : '#FFFFFF'
-        : solidIsLight && isLightHex(colors.headlineColor)
-          ? '#0F172A'
-          : !solidIsLight && !isLightHex(colors.headlineColor)
-            ? '#FFFFFF'
-            : colors.headlineColor;
+        : headlineStyle === 'solid_accent'
+          ? isLightHex(p1SolidCardBg)
+            ? '#0F172A'
+            : '#FFFFFF'
+          : solidIsLight && isLightHex(colors.headlineColor)
+            ? '#0F172A'
+            : !solidIsLight && !isLightHex(colors.headlineColor)
+              ? '#FFFFFF'
+              : colors.headlineColor;
 
       const subColor = effectiveTransparent
         ? isLightHex(colors.subheadlineColor)
           ? colors.subheadlineColor
           : '#E2E8F0'
-        : solidIsLight && isLightHex(colors.subheadlineColor)
-          ? '#475569'
-          : !solidIsLight && !isLightHex(colors.subheadlineColor)
-            ? '#E2E8F0'
-            : colors.subheadlineColor;
+        : headlineStyle === 'solid_accent'
+          ? isLightHex(p1SolidCardBg)
+            ? '#1E293B'
+            : '#F1F5F9'
+          : solidIsLight && isLightHex(colors.subheadlineColor)
+            ? '#475569'
+            : !solidIsLight && !isLightHex(colors.subheadlineColor)
+              ? '#E2E8F0'
+              : colors.subheadlineColor;
 
-      let yCursor = blockTopY + ribbonH + gapRibbonToHead;
-      if (headlineLines.length > 0) {
-        ctx.font = headlineFont;
+      const firstLineAccentColor =
+        solidIsLight && isLightHex(colors.accentColor)
+          ? colors.ribbonBg === p1SolidCardBg || isLightHex(colors.ribbonBg)
+            ? '#B45309'
+            : colors.ribbonBg
+          : isLightHex(colors.accentColor) || !solidIsLight
+            ? colors.accentColor
+            : colors.ribbonBg;
+
+      let yCursor = blockTopY + ribbonH + gapRibbonToHead + (isRuleStyle ? 8 : 0);
+
+      if (isRuleStyle && headlineLines.length > 0) {
+        ctx.save();
+        ctx.fillStyle = colors.accentColor;
+        const ruleW = Math.min(textWrapWidth, Math.round(textWrapWidth * 0.94));
+        const ruleX =
+          headlineAlign === 'center'
+            ? contentStartX + (textWrapWidth - ruleW) / 2
+            : headlineAlign === 'right'
+              ? contentStartX + textWrapWidth - ruleW
+              : contentStartX;
+        ctx.fillRect(ruleX, yCursor - 7, ruleW, 3.5);
+        ctx.fillRect(ruleX, yCursor + headlineLines.length * lineHeight + 3, ruleW, 3.5);
+        ctx.restore();
+      }
+
+      if (isQuoteStyle && headlineLines.length > 0) {
+        ctx.save();
+        ctx.fillStyle = colors.accentColor;
+        const barX = headlineAlign === 'right' ? contentStartX + textWrapWidth + 14 : contentStartX - 20;
+        drawRoundedRect(ctx, barX, yCursor + 2, 5, Math.max(28, headlineLines.length * lineHeight - 4), 2.5);
+        ctx.fill();
+        ctx.font = `900 ${Math.max(40, Math.round(fitFontSize * 1.15))}px Georgia, serif`;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
-        if (effectiveTransparent) {
-          ctx.shadowColor = 'rgba(0,0,0,0.88)';
-          ctx.shadowBlur = 16;
-          ctx.shadowOffsetY = 3;
-        }
-        ctx.fillStyle = headColor;
-        for (const line of headlineLines) {
-          if (effectiveTransparent && textBackdropOpacity <= 12) {
-            ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-            ctx.lineWidth = 3;
-            ctx.strokeText(line, contentStartX, yCursor);
+        ctx.globalAlpha = 0.9;
+        ctx.fillText('“', headlineAlign === 'right' ? contentStartX + textWrapWidth + 2 : contentStartX - 28, yCursor - 12);
+        ctx.restore();
+      }
+
+      if (headlineLines.length > 0) {
+        ctx.font = headlineFont;
+        ctx.textBaseline = 'top';
+        const useShadow = effectiveTransparent || headlineTextShadow;
+        const useStroke =
+          headlineStyle === 'floating_shadow' ||
+          (effectiveTransparent && textBackdropOpacity <= 12 && !isStripStyle);
+
+        for (let idx = 0; idx < headlineLines.length; idx++) {
+          const line = headlineLines[idx];
+          const isLastOrSingle = idx === headlineLines.length - 1 || line === '';
+
+          if (isStripStyle && line.trim()) {
+            const lineW = Math.min(
+              textWrapWidth,
+              measureTrackedLineWidth(ctx, line, hTrackingPx) + 28
+            );
+            const stripX =
+              headlineAlign === 'center'
+                ? contentStartX + (textWrapWidth - lineW) / 2
+                : headlineAlign === 'right'
+                  ? contentStartX + textWrapWidth - lineW
+                  : contentStartX;
+            const stripFill =
+              idx === 0 && headlineFirstLineAccent
+                ? colors.accentColor
+                : effectiveTransparent
+                  ? colors.topBarBg
+                  : solidIsLight
+                    ? colors.topBarBg
+                    : colors.ribbonBg;
+            const stripTextCol = isLightHex(stripFill) ? '#0F172A' : '#FFFFFF';
+            ctx.save();
+            ctx.shadowColor = 'rgba(0,0,0,0.32)';
+            ctx.shadowBlur = 10;
+            ctx.shadowOffsetY = 3;
+            ctx.fillStyle = stripFill;
+            drawRoundedRect(
+              ctx,
+              stripX,
+              yCursor + 1,
+              lineW,
+              Math.max(24, lineHeight - 4),
+              7
+            );
+            ctx.fill();
+            ctx.restore();
+
+            ctx.fillStyle = stripTextCol;
+            drawStyledHeadlineLine(
+              ctx,
+              line,
+              stripX + 14,
+              Math.max(40, lineW - 28),
+              yCursor + stripPadY + 2,
+              headlineAlign === 'justify' ? 'left' : headlineAlign,
+              hTrackingPx,
+              false,
+              0
+            );
+            yCursor += lineHeight;
+            continue;
           }
-          ctx.fillText(line, contentStartX, yCursor);
+
+          if (useShadow) {
+            ctx.shadowColor =
+              headlineStyle === 'floating_shadow' ? 'rgba(0,0,0,0.92)' : 'rgba(0,0,0,0.84)';
+            ctx.shadowBlur = headlineStyle === 'floating_shadow' ? 18 : 14;
+            ctx.shadowOffsetY = headlineStyle === 'floating_shadow' ? 4 : 3;
+          } else {
+            ctx.shadowColor = 'transparent';
+            ctx.shadowBlur = 0;
+            ctx.shadowOffsetY = 0;
+          }
+          if (useStroke) {
+            ctx.strokeStyle = 'rgba(0,0,0,0.72)';
+            ctx.lineWidth = headlineStyle === 'floating_shadow' ? 4.5 : 3;
+            ctx.lineJoin = 'round';
+          }
+          ctx.fillStyle =
+            idx === 0 && headlineFirstLineAccent ? firstLineAccentColor : headColor;
+          drawStyledHeadlineLine(
+            ctx,
+            line,
+            contentStartX,
+            textWrapWidth,
+            yCursor,
+            headlineAlign,
+            hTrackingPx,
+            !isLastOrSingle,
+            useStroke ? ctx.lineWidth : 0
+          );
           yCursor += lineHeight;
         }
         ctx.shadowColor = 'transparent';
@@ -1959,19 +4638,57 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         ctx.shadowOffsetY = 0;
       }
 
+      if (isRuleStyle && headlineLines.length > 0) {
+        yCursor += 6;
+      }
+
+      if (isDividerStyle && (subLines.length > 0 || cleanByline)) {
+        const divY = yCursor + 5;
+        const divW = Math.min(textWrapWidth, 210);
+        const divX =
+          headlineAlign === 'center'
+            ? contentStartX + (textWrapWidth - divW) / 2
+            : headlineAlign === 'right'
+              ? contentStartX + textWrapWidth - divW
+              : contentStartX;
+        ctx.save();
+        ctx.fillStyle = colors.accentColor;
+        ctx.fillRect(divX, divY, divW, 3);
+        const dotX =
+          headlineAlign === 'center'
+            ? contentStartX + textWrapWidth / 2
+            : headlineAlign === 'right'
+              ? contentStartX + textWrapWidth - 6
+              : contentStartX + 6;
+        ctx.translate(dotX, divY + 1.5);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillRect(-5, -5, 10, 10);
+        ctx.restore();
+        yCursor += dividerReserve;
+      }
+
+      const subAlignStyle: 'left' | 'center' | 'right' =
+        headlineAlign === 'center' ? 'center' : headlineAlign === 'right' ? 'right' : 'left';
+      const anchorX =
+        subAlignStyle === 'center'
+          ? contentStartX + textWrapWidth / 2
+          : subAlignStyle === 'right'
+            ? contentStartX + textWrapWidth
+            : contentStartX;
+
       if (subLines.length > 0) {
         yCursor += gapHeadToSub;
         ctx.font = `500 ${subFontSize}px ${sansFont}`;
         ctx.fillStyle = subColor;
-        ctx.textAlign = 'left';
+        ctx.textAlign = subAlignStyle;
         ctx.textBaseline = 'top';
-        if (effectiveTransparent) {
+        if (effectiveTransparent || headlineTextShadow) {
           ctx.shadowColor = 'rgba(0,0,0,0.82)';
           ctx.shadowBlur = 12;
           ctx.shadowOffsetY = 2;
         }
         for (const sLine of subLines) {
-          ctx.fillText(sLine, contentStartX, yCursor);
+          ctx.fillText(sLine, anchorX, yCursor, textWrapWidth);
           yCursor += subLineHeight;
         }
         ctx.shadowColor = 'transparent';
@@ -1979,193 +4696,34 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         ctx.shadowOffsetY = 0;
       }
 
-      // 5. Draggable Authentic X (Twitter) Comment Card
-      if (xCard.enabled) {
-        const cardW = Math.round((xCard.widthPct / 100) * W);
-        const cardPad = 26;
-        const avatarSize = 56;
-        const isDark = xCard.theme !== 'light';
-        const cardBg =
-          xCard.theme === 'dark' ? '#000000' : xCard.theme === 'dim' ? '#15202B' : '#FFFFFF';
-        const cardBorder =
-          xCard.theme === 'dark' ? '#2F3336' : xCard.theme === 'dim' ? '#38444D' : '#E2E8F0';
-        const primaryText = isDark ? '#F7F9F9' : '#0F1419';
-        const mutedText = isDark ? '#8B98A5' : '#536471';
-
-        const bodyFontSize = cardW < 620 ? 22 : 25;
-        const bodyLineH = Math.round(bodyFontSize * 1.38);
-        ctx.font = `400 ${bodyFontSize}px ${sansFont}`;
-        const xBodyLines = wrapCanvasText(
-          ctx,
-          xCard.body.trim() || 'Andika maoni au ujumbe wa akaunti ya X hapa...',
-          cardW - cardPad * 2
-        ).slice(0, 6);
-
-        const headerH = avatarSize + 14;
-        const bodyH = xBodyLines.length * bodyLineH;
-        const timeH = xCard.timestamp.trim() ? 32 : 0;
-        const metricsH = xCard.showMetrics ? 42 : 0;
-        const cardH = cardPad * 2 + headerH + bodyH + timeH + metricsH + 8;
-
-        const cx = Math.max(
-          20,
-          Math.min(W - cardW - 20, Math.round((xCard.xPct / 100) * W - cardW / 2))
-        );
-        const cy = Math.max(
-          stageTop + 14,
-          Math.min(stageBottom - cardH - 14, Math.round((xCard.yPct / 100) * H - cardH / 2))
-        );
-
-        if (!isExportCanvas) {
-          xCardHitboxRef.current = { x: cx, y: cy, w: cardW, h: cardH };
-        }
-
-        // Card container
-        ctx.save();
-        ctx.shadowColor = 'rgba(0,0,0,0.38)';
-        ctx.shadowBlur = 26;
-        ctx.shadowOffsetY = 10;
-        ctx.fillStyle = cardBg;
-        drawRoundedRect(ctx, cx, cy, cardW, cardH, 22);
-        ctx.fill();
-        ctx.restore();
-
-        ctx.strokeStyle = cardBorder;
-        ctx.lineWidth = 2;
-        drawRoundedRect(ctx, cx, cy, cardW, cardH, 22);
-        ctx.stroke();
-
-        // Avatar circle
-        const avX = cx + cardPad;
-        const avY = cy + cardPad;
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(avX + avatarSize / 2, avY + avatarSize / 2, avatarSize / 2, 0, Math.PI * 2);
-        ctx.clip();
-        if (xCard.avatarImg) {
-          drawCoverImageInRect(ctx, xCard.avatarImg, avX, avY, avatarSize, avatarSize, 1, 0, 0);
-        } else {
-          ctx.fillStyle = '#0E2640';
-          ctx.fillRect(avX, avY, avatarSize, avatarSize);
-          ctx.fillStyle = '#FFFFFF';
-          ctx.font = `800 24px ${sansFont}`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          const initial = (xCard.displayName.trim()[0] || 'M').toUpperCase();
-          ctx.fillText(initial, avX + avatarSize / 2, avY + avatarSize / 2 + 1);
-        }
-        ctx.restore();
-
-        // Display Name + Verified Badge + Handle
-        const nameX = avX + avatarSize + 14;
-        const nameText = xCard.displayName.trim() || 'Malosha Official';
-        ctx.font = `800 22px ${sansFont}`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = primaryText;
-
-        const maxNameW = cardW - cardPad * 2 - avatarSize - 64;
-        let renderedName = nameText;
-        while (ctx.measureText(renderedName).width > maxNameW && renderedName.length > 3) {
-          renderedName = `${renderedName.slice(0, -4)}...`;
-        }
-        ctx.fillText(renderedName, nameX, avY + 18);
-
-        if (xCard.verifyType !== 'none') {
-          const nameW = ctx.measureText(renderedName).width;
-          drawXVerifiedBadge(ctx, nameX + nameW + 15, avY + 18, 22, xCard.verifyType);
-        }
-
-        const cleanHandle = xCard.handle.trim()
-          ? xCard.handle.trim().startsWith('@')
-            ? xCard.handle.trim()
-            : `@${xCard.handle.trim()}`
-          : '@maloshaforums';
-        ctx.font = `500 18px ${sansFont}`;
-        ctx.fillStyle = mutedText;
-        ctx.fillText(cleanHandle, nameX, avY + 43);
-
-        // X Logo top-right
-        ctx.fillStyle = primaryText;
-        ctx.font = `800 26px ${sansFont}`;
-        ctx.textAlign = 'right';
+      if (cleanByline) {
+        yCursor += 5;
+        ctx.font = `700 ${isCompactH ? 13 : 15}px ${sansFont}`;
+        ctx.fillStyle =
+          headlineStyle === 'solid_accent' && !isLightHex(p1SolidCardBg)
+            ? '#FDE68A'
+            : colors.accentColor;
+        ctx.textAlign = subAlignStyle;
         ctx.textBaseline = 'top';
-        ctx.fillText('𝕏', cx + cardW - cardPad, avY + 4);
-
-        // Body lines
-        let xBodyY = avY + headerH;
-        ctx.font = `400 ${bodyFontSize}px ${sansFont}`;
-        ctx.fillStyle = primaryText;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        for (const line of xBodyLines) {
-          ctx.fillText(line, cx + cardPad, xBodyY);
-          xBodyY += bodyLineH;
-        }
-
-        // Timestamp
-        if (xCard.timestamp.trim()) {
-          xBodyY += 10;
-          ctx.font = `500 17px ${sansFont}`;
-          ctx.fillStyle = mutedText;
-          ctx.fillText(xCard.timestamp.trim(), cx + cardPad, xBodyY);
-          xBodyY += 26;
-        }
-
-        // Engagement Metrics Row
-        if (xCard.showMetrics) {
-          xBodyY += 6;
-          ctx.fillStyle = cardBorder;
-          ctx.fillRect(cx + cardPad, xBodyY, cardW - cardPad * 2, 1.5);
-          xBodyY += 12;
-
-          const items = [
-            { icon: '💬', val: xCard.replies || '0' },
-            { icon: '🔁', val: xCard.reposts || '0' },
-            { icon: '♥', val: xCard.likes || '0' },
-            { icon: '📊', val: xCard.views || '0' },
-          ];
-          ctx.font = `600 17px ${sansFont}`;
-          ctx.textBaseline = 'top';
-          let mx = cx + cardPad;
-          const colStep = Math.floor((cardW - cardPad * 2) / 4);
-          for (const it of items) {
-            ctx.fillStyle = it.icon === '♥' ? '#F91880' : mutedText;
-            ctx.fillText(`${it.icon} ${it.val}`, mx, xBodyY);
-            mx += colStep;
-          }
-        }
-
-        if (showSelectionGuide && !positionsLocked && selectedTarget === 'xcard') {
-          ctx.save();
-          ctx.strokeStyle = '#38BDF8';
-          ctx.lineWidth = 3;
-          ctx.setLineDash([10, 6]);
-          drawRoundedRect(ctx, cx - 5, cy - 5, cardW + 10, cardH + 10, 26);
-          ctx.stroke();
-          ctx.restore();
-        }
-      } else if (!isExportCanvas) {
-        xCardHitboxRef.current = null;
+        ctx.fillText(cleanByline, anchorX, yCursor, textWrapWidth);
       }
 
-      // 6. Draggable Circular Cutout Photos (if set in front of headline)
+      drawXCardOverlay(stageTop, stageBottom);
+
       if (!circlesBehindText) {
-        drawCircleCutoutsLayer();
+        drawCircleCutoutsLayer(stageTop, stageBottom);
       }
 
-      // 7. Bottom Footer Bar: https://maloshaforums.web.app + Social Media Icons + Malosha Results System Promo
+      // 7. Bottom Footer Bar
       const footerY = H - footerH;
       ctx.fillStyle = colors.footerBg;
       ctx.fillRect(0, footerY, W, mainFooterH);
 
-      // Thin top accent line on footer
       ctx.fillStyle = colors.ribbonBg;
       ctx.fillRect(0, footerY, W, 3.5);
 
       const midFooterY = footerY + mainFooterH / 2 + 2;
 
-      // Left side of footer: Web URL
       const cleanWebUrl = footerLink.trim() || 'https://maloshaforums.web.app';
       ctx.save();
       const globeX = padX + 10;
@@ -2190,11 +4748,12 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       ctx.font = `700 ${isCompactH ? 18 : 20}px ${monoFont}`;
       ctx.fillText(cleanWebUrl, padX + 28, midFooterY);
 
-      // Right side of footer: Social Media Icons + Optional Handle
       let socialRightX = W - padX;
       if (footerHandle.trim()) {
         ctx.textAlign = 'right';
-        ctx.fillStyle = 'rgba(255,255,255,0.88)';
+        ctx.fillStyle = isLightHex(colors.footerBg)
+          ? 'rgba(15,23,42,0.78)'
+          : 'rgba(255,255,255,0.88)';
         ctx.font = `600 ${isCompactH ? 17 : 18}px ${sansFont}`;
         ctx.fillText(footerHandle.trim(), socialRightX, midFooterY);
         socialRightX -= ctx.measureText(footerHandle.trim()).width + 16;
@@ -2205,12 +4764,15 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         const iconGap = 8;
         for (let i = enabledSocials.length - 1; i >= 0; i--) {
           const iconCx = socialRightX - iconSize / 2;
-          drawSocialGlyph(ctx, enabledSocials[i], iconCx, midFooterY, iconSize);
+          if (socialIconStyle === 'white_circle') {
+            drawWhiteCircleSocialGlyph(ctx, enabledSocials[i], iconCx, midFooterY, iconSize, colors.footerBg);
+          } else {
+            drawSocialGlyph(ctx, enabledSocials[i], iconCx, midFooterY, iconSize);
+          }
           socialRightX -= iconSize + iconGap;
         }
       }
 
-      // Powered by Malosha Results System Sub-Banner
       if (showResultsBanner) {
         const promoY = footerY + mainFooterH;
         ctx.fillStyle = colors.promoBg;
@@ -2229,11 +4791,52 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         ctx.font = `700 ${isCompactH ? 15 : 16}px ${sansFont}`;
         ctx.fillText(`⚡  ${cleanPromo.toUpperCase()}`, W / 2, promoMidY, W - padX * 2);
       }
+
+      drawFactStampOverlay(showSelectionGuide);
+
+      if (showOuterBorder && outerBorderWidth > 0) {
+        ctx.save();
+        ctx.strokeStyle = outerBorderColor;
+        ctx.lineWidth = outerBorderWidth;
+        ctx.strokeRect(
+          outerBorderWidth / 2,
+          outerBorderWidth / 2,
+          W - outerBorderWidth,
+          H - outerBorderWidth
+        );
+        ctx.restore();
+      }
+
+      ctx.restore();
     },
     [
+      posterTemplate,
+      mediaMode,
+      videoLoaded,
       aspect,
       layoutId,
       fontStyle,
+      headlineAlign,
+      headlineStyle,
+      headlineItalic,
+      headlineFirstLineAccent,
+      headlineLineSpacing,
+      headlineLetterSpacing,
+      headlineTextShadow,
+      headlineUppercase,
+      mastheadUppercase,
+      socialIconStyle,
+      bylineText,
+      showOuterBorder,
+      outerBorderColor,
+      outerBorderWidth,
+      mediaBrightness,
+      mediaContrast,
+      mediaSaturation,
+      mediaFitMode,
+      mediaFlipX,
+      mediaVignette,
+      photoCredit,
       colors,
       showHeaderBar,
       showMonogram,
@@ -2260,6 +4863,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       photoOffsetY,
       circlePhotos,
       xCard,
+      factStamp,
       footerLink,
       footerHandle,
       enabledSocials,
@@ -2275,18 +4879,77 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     renderPosterToCanvas(Boolean(selectedTarget) && !positionsLocked);
   }, [renderPosterToCanvas, selectedTarget, positionsLocked]);
 
-  // Redraw once web fonts finish loading so Fraunces & Plus Jakarta Sans render crisply
+  // Smooth real-time canvas video playback loop when Video Mode is active
+  useEffect(() => {
+    if (mediaMode !== 'video' || !videoLoaded || !videoPlaying) return;
+    let rafId = 0;
+    let lastTimeSync = 0;
+
+    const tick = (now: number) => {
+      const vid = previewVideoRef.current;
+      if (vid && vid.readyState >= 2) {
+        renderPosterToCanvas(Boolean(selectedTarget) && !positionsLocked, undefined, vid, 1);
+        if (now - lastTimeSync > 220) {
+          lastTimeSync = now;
+          setVideoCurrentTime(vid.currentTime || 0);
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [mediaMode, videoLoaded, videoPlaying, renderPosterToCanvas, selectedTarget, positionsLocked]);
+
+  // Redraw once web fonts finish loading so all 12 display fonts render crisply on canvas
   useEffect(() => {
     let active = true;
-    if (typeof document !== 'undefined' && document.fonts?.ready) {
-      document.fonts.ready.then(() => {
+    const cfg = FONT_STYLE_OPTIONS.find((f) => f.id === fontStyle) || FONT_STYLE_OPTIONS[0];
+    if (typeof document !== 'undefined' && document.fonts) {
+      const spec = `${headlineItalic ? 'italic ' : ''}${cfg.weight} 44px ${cfg.fontFamily}`;
+      Promise.all([
+        document.fonts.ready,
+        document.fonts.load(spec).catch(() => []),
+      ]).then(() => {
         if (active) renderPosterToCanvas(Boolean(selectedTarget) && !positionsLocked);
       });
     }
     return () => {
       active = false;
     };
-  }, [renderPosterToCanvas, selectedTarget, positionsLocked]);
+  }, [fontStyle, headlineItalic, renderPosterToCanvas, selectedTarget, positionsLocked]);
+
+  const handleToggleVideoPlay = () => {
+    const vid = previewVideoRef.current;
+    if (!vid || !videoLoaded) return;
+    if (vid.paused) {
+      void vid.play().catch(() => {});
+      setVideoPlaying(true);
+    } else {
+      vid.pause();
+      setVideoPlaying(false);
+    }
+  };
+
+  const handleToggleVideoMute = () => {
+    const vid = previewVideoRef.current;
+    const nextMuted = !videoMuted;
+    setVideoMuted(nextMuted);
+    if (vid) {
+      vid.muted = nextMuted;
+    }
+  };
+
+  const handleSeekVideo = (nextTime: number) => {
+    const vid = previewVideoRef.current;
+    setVideoCurrentTime(nextTime);
+    if (vid && Number.isFinite(nextTime)) {
+      vid.currentTime = nextTime;
+      window.setTimeout(() => {
+        renderPosterToCanvas(Boolean(selectedTarget) && !positionsLocked, undefined, vid, 1);
+      }, 60);
+    }
+  };
 
   // Guarantee drag state cleans up even if finger/mouse releases outside canvas
   useEffect(() => {
@@ -2326,7 +4989,41 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     if (!coords) return;
     const bounds = stageBoundsRef.current;
 
-    // Hit-test circular photos first (topmost rendered last)
+    // Hit-test Big Verification / Refutation Stamp first (renders topmost, supports rotation)
+    const stampBox = factStampHitboxRef.current;
+    if (factStamp.enabled && stampBox) {
+      const dx = coords.x - stampBox.cx;
+      const dy = coords.y - stampBox.cy;
+      const cosA = Math.cos(-stampBox.angleRad);
+      const sinA = Math.sin(-stampBox.angleRad);
+      const localX = dx * cosA - dy * sinA;
+      const localY = dx * sinA + dy * cosA;
+      if (Math.abs(localX) <= stampBox.w / 2 + 16 && Math.abs(localY) <= stampBox.h / 2 + 16) {
+        const exactXPct = (stampBox.cx / coords.w) * 100;
+        const exactYPct = (stampBox.cy / coords.h) * 100;
+        setSelectedTarget('factstamp');
+        setIsDraggingCanvas(true);
+        dragSessionRef.current = {
+          target: 'factstamp',
+          startXPct: exactXPct,
+          startYPct: exactYPct,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          minXPct: 6,
+          maxXPct: 94,
+          minYPct: 8,
+          maxYPct: 92,
+        };
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore on browsers without pointer capture
+        }
+        return;
+      }
+    }
+
+    // Hit-test circular photos next (topmost rendered last)
     for (let i = circleHitboxesRef.current.length - 1; i >= 0; i--) {
       const box = circleHitboxesRef.current[i];
       const dist = Math.hypot(coords.x - box.cx, coords.y - box.cy);
@@ -2422,6 +5119,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
     if (session.target === 'xcard') {
       setXCard((prev) => ({ ...prev, xPct: nextX, yPct: nextY }));
+    } else if (session.target === 'factstamp') {
+      setFactStamp((prev) => ({ ...prev, xPct: nextX, yPct: nextY }));
     } else {
       setCirclePhotos((prev) =>
         prev.map((c) => (c.id === session.target ? { ...c, xPct: nextX, yPct: nextY } : c))
@@ -2443,14 +5142,15 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     }
   };
 
-  // Offscreen clean export — NEVER mutates the live preview canvas or shifts any dragged layer
-  const exportPosterBlob = async (): Promise<Blob> => {
+  // Offscreen clean PNG export — supports 1x & 2x Ultra HD and live/paused Video frame
+  const exportPosterBlob = async (scaleOverride?: ExportScale): Promise<Blob> => {
     const liveCanvas = canvasRef.current;
     if (!liveCanvas) throw new Error('Canvas haipo.');
+    const scale = scaleOverride ?? exportScale;
     const exportCanvas = document.createElement('canvas');
-    exportCanvas.width = liveCanvas.width;
-    exportCanvas.height = liveCanvas.height;
-    renderPosterToCanvas(false, exportCanvas);
+    const activeVid =
+      mediaMode === 'video' && videoLoaded ? previewVideoRef.current : null;
+    renderPosterToCanvas(false, exportCanvas, activeVid, scale);
     return await new Promise<Blob>((resolve, reject) => {
       exportCanvas.toBlob(
         (b) => {
@@ -2463,13 +5163,80 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     });
   };
 
-  const makeSafeFileName = (): string => {
+  const makeSafeFileName = (ext: 'png' | 'mp4' | 'webm' = 'png'): string => {
     const slug = (headline.trim() || 'breaking-news')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 36);
-    return `malosha-${slug || 'poster'}.png`;
+    return `malosha-${slug || 'poster'}.${ext}`;
+  };
+
+  const handleDownloadPosterVideo = async () => {
+    if (exportingVideo) return;
+    if (!videoObjectUrl) {
+      onToast(tr('Pakia video kwanza kwenye tab ya Media.', 'Upload a video first in Media tab.'), 'error');
+      return;
+    }
+
+    const aspectCfg = ASPECT_OPTIONS.find((a) => a.id === aspect) || ASPECT_OPTIONS[0];
+    const evenW = aspectCfg.width - (aspectCfg.width % 2);
+    const evenH = aspectCfg.height - (aspectCfg.height % 2);
+
+    const controller = new AbortController();
+    videoExportAbortRef.current = controller;
+    setExportingVideo(true);
+    setVideoExportProgress(1);
+
+    try {
+      const result = await exportPosterVideoWithAudio({
+        videoUrl: videoObjectUrl,
+        width: evenW,
+        height: evenH,
+        maxDurationSec: 60,
+        renderFrame: (offCanvas, vidEl) => {
+          renderPosterToCanvas(false, offCanvas, vidEl, 1);
+        },
+        onProgress: (pct) => setVideoExportProgress(pct),
+        signal: controller.signal,
+      });
+
+      const fileName = makeSafeFileName(result.extension);
+      const url = URL.createObjectURL(result.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+      onToast(
+        tr(
+          `Video ya Poster (${result.extension.toUpperCase()}) imepakuliwa kikamilifu!`,
+          `Poster Video (${result.extension.toUpperCase()}) downloaded!`
+        )
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        onToast(tr('Kurekodi video kumesitishwa.', 'Video export cancelled.'));
+      } else {
+        onToast(
+          err instanceof Error
+            ? err.message
+            : tr('Imeshindwa kurekodi video ya poster.', 'Failed to export poster video.'),
+          'error'
+        );
+      }
+    } finally {
+      videoExportAbortRef.current = null;
+      setExportingVideo(false);
+      setVideoExportProgress(0);
+    }
+  };
+
+  const handleCancelVideoExport = () => {
+    videoExportAbortRef.current?.abort();
   };
 
   const buildAutoTopTitle = useCallback(
@@ -2520,7 +5287,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
-          const blob = await exportPosterBlob();
+          const blob = await exportPosterBlob(1);
           const finalTitle = (postTitle.trim() || buildAutoTopTitle()).slice(0, 140);
           const makalaBody = hasCustomPostBody && postBody.trim()
             ? postBody.trim()
@@ -2545,8 +5312,19 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    posterTemplate,
+    mediaMode,
     headline,
     subheadline,
+    bylineText,
+    headlineAlign,
+    headlineStyle,
+    headlineItalic,
+    headlineFirstLineAccent,
+    headlineLineSpacing,
+    headlineLetterSpacing,
+    headlineTextShadow,
+    headlineUppercase,
     ribbonText,
     showRibbon,
     locationTag,
@@ -2559,11 +5337,20 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     postTagsRaw,
     layoutId,
     aspect,
+    fontStyle,
     paletteId,
     colors,
     loadedPhoto,
+    videoLoaded,
     circlePhotos,
+    factStamp,
+    mediaFitMode,
+    mediaFlipX,
+    mediaVignette,
+    photoCredit,
     footerLink,
+    socialIconStyle,
+    showOuterBorder,
     showResultsBanner,
     resultsPromoText,
   ]);
@@ -2583,11 +5370,11 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
   const handleDownloadPoster = async () => {
     try {
-      const blob = await exportPosterBlob();
+      const blob = await exportPosterBlob(exportScale);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = makeSafeFileName();
+      a.download = makeSafeFileName('png');
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -2607,7 +5394,12 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         },
         { saveHistory: true }
       );
-      onToast(tr('Poster imepakuliwa kwenye kifaa chako!', 'Poster saved to your device!'));
+      onToast(
+        tr(
+          `Poster (${exportScale}x PNG) imepakuliwa kwenye kifaa chako!`,
+          `Poster (${exportScale}x PNG) saved to your device!`
+        )
+      );
     } catch (err) {
       onToast(
         err instanceof Error ? err.message : tr('Imeshindwa kupakua poster.', 'Failed to download poster.'),
@@ -2640,6 +5432,43 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     }
   };
 
+  const handleCopyPosterImage = async () => {
+    try {
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.clipboard?.write ||
+        typeof ClipboardItem === 'undefined'
+      ) {
+        onToast(
+          tr(
+            'Kivinjari hakiruhusu kunakili picha moja kwa moja — tumia "Pakua Picha".',
+            'Browser does not support copying images directly — use Download PNG.'
+          ),
+          'error'
+        );
+        return;
+      }
+      const blob = await exportPosterBlob(exportScale);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      setCopiedImage(true);
+      window.setTimeout(() => setCopiedImage(false), 2200);
+      onToast(
+        tr(
+          'Picha ya Poster imenakiliwa! Paste moja kwa moja WhatsApp, X au Facebook.',
+          'Poster PNG copied! Paste directly into WhatsApp, X or Facebook.'
+        )
+      );
+    } catch {
+      onToast(
+        tr(
+          'Imeshindwa kunakili picha kwenye clipboard — tumia "Pakua Picha".',
+          'Could not copy image to clipboard — please use Download PNG.'
+        ),
+        'error'
+      );
+    }
+  };
+
   const handleShareToPlatformIntent = async (platform: 'whatsapp' | 'x' | 'facebook') => {
     const caption = buildSocialShareCaption();
     const linkUrl = footerLink.trim() || 'https://maloshaforums.web.app';
@@ -2664,8 +5493,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
   const handleShareToSocial = async () => {
     setSharing(true);
     try {
-      const blob = await exportPosterBlob();
-      const fileName = makeSafeFileName();
+      const blob = await exportPosterBlob(exportScale);
+      const fileName = makeSafeFileName('png');
       const posterFile = new File([blob], fileName, { type: 'image/png' });
       const caption = buildSocialShareCaption();
 
@@ -2733,7 +5562,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     if (sendingToMakala) return;
     setSendingToMakala(true);
     try {
-      const blob = await exportPosterBlob();
+      const blob = await exportPosterBlob(exportScale);
       const finalTitle = (postTitle.trim() || buildAutoTopTitle()).slice(0, 140);
       const makalaBody = hasCustomPostBody && postBody.trim()
         ? postBody.trim()
@@ -2776,16 +5605,21 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
   const handlePublishPosterToForum = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanTitle = (postTitle.trim() || buildAutoTopTitle()).slice(0, 140);
+    const isVideoModeActive = mediaMode === 'video' && Boolean(videoObjectUrl);
+    const cleanTitle = (postTitle.trim() || buildAutoTopTitle() || headline.trim()).slice(0, 140);
     const cleanBody =
       postBody.trim() || buildAutoTopBody(publishBoard === 'Makala');
 
-    if (publishBoard === 'Makala') {
+    if (publishBoard === 'Makala' || isVideoModeActive) {
       if (cleanTitle.length < 5 || cleanBody.length < 10) {
         onToast(
           tr(
-            'Kwa Makala, weka headline (angalau herufi 5) na maelezo (angalau herufi 10) hapo juu.',
-            'For Makala articles, enter a headline (min 5 chars) and details (min 10 chars) above.'
+            isVideoModeActive
+              ? 'Kwa chapisho la Video, weka kichwa (angalau herufi 5) na maelezo (angalau herufi 10).'
+              : 'Kwa Makala, weka headline (angalau herufi 5) na maelezo (angalau herufi 10) hapo juu.',
+            isVideoModeActive
+              ? 'Video posts require a title (min 5 chars) and description (min 10 chars).'
+              : 'For Makala articles, enter a headline (min 5 chars) and details (min 10 chars) above.'
           ),
           'error'
         );
@@ -2793,7 +5627,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       }
       if (cleanBody.length > 16000) {
         onToast(
-          tr('Matini ya Makala yasizidi herufi 16000.', 'Makala body cannot exceed 16000 characters.'),
+          tr('Matini yasizidi herufi 16000.', 'Body cannot exceed 16000 characters.'),
           'error'
         );
         return;
@@ -2818,8 +5652,103 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setPublishing(true);
     setPublishedResult(null);
     try {
-      const blob = await exportPosterBlob();
-      const posterFile = new File([blob], makeSafeFileName(), { type: 'image/png' });
+      if (isVideoModeActive && videoObjectUrl) {
+        let videoFileToUpload: File;
+
+        if (!publishRawVideoFallback) {
+          const aspectCfg = ASPECT_OPTIONS.find((a) => a.id === aspect) || ASPECT_OPTIONS[0];
+          const evenW = aspectCfg.width - (aspectCfg.width % 2);
+          const evenH = aspectCfg.height - (aspectCfg.height % 2);
+          const controller = new AbortController();
+          videoExportAbortRef.current = controller;
+          setExportingVideo(true);
+          setVideoExportProgress(2);
+
+          try {
+            const rendered = await exportPosterVideoWithAudio({
+              videoUrl: videoObjectUrl,
+              width: evenW,
+              height: evenH,
+              maxDurationSec: 60,
+              renderFrame: (offCanvas, vidEl) => {
+                renderPosterToCanvas(false, offCanvas, vidEl, 1);
+              },
+              onProgress: (pct) => setVideoExportProgress(Math.min(70, Math.round(pct * 0.7))),
+              signal: controller.signal,
+            });
+            videoFileToUpload = new File(
+              [rendered.blob],
+              makeSafeFileName(rendered.extension),
+              { type: rendered.mimeType }
+            );
+          } finally {
+            videoExportAbortRef.current = null;
+            setExportingVideo(false);
+          }
+        } else {
+          const rawBlob = mainVideoBlobRef.current;
+          if (!rawBlob) throw new Error(tr('Faili la video halipo.', 'Video file missing.'));
+          videoFileToUpload =
+            rawBlob instanceof File
+              ? rawBlob
+              : new File([rawBlob], videoFileName || 'malosha-video.mp4', {
+                  type: rawBlob.type || 'video/mp4',
+                });
+        }
+
+        const uploadedVideoUrl = await uploadVideoToCloudinary(videoFileToUpload, (upPct) => {
+          setVideoExportProgress(70 + Math.round(upPct * 0.3));
+        });
+
+        let coverPngUrl = '';
+        const snapBlob = await exportPosterBlob(1);
+        if (publishBoard !== 'Kijiweni') {
+          const coverFile = new File([snapBlob], makeSafeFileName('png'), { type: 'image/png' });
+          coverPngUrl = await uploadImageToCloudinary(coverFile);
+        }
+
+        const safeCaption = cleanTitle.replace(/[[\]()]/g, '').trim() || 'Video ya Habari';
+        const videoMarkdown = `[video:${safeCaption}](${uploadedVideoUrl})`;
+        const finalVideoBody = `${cleanBody}\n\n${videoMarkdown}`.slice(0, 16000);
+
+        const createdId = await onPublishToPlatform({
+          title: cleanTitle,
+          body: finalVideoBody,
+          category: publishBoard,
+          tags: parseTagsInput(postTagsRaw),
+          coverImage: coverPngUrl,
+        });
+
+        await saveStudioMakalaSnapshot(
+          {
+            id: 'latest_poster',
+            source: 'poster',
+            title: cleanTitle,
+            subheadline: subheadline.trim(),
+            bodyDraft: finalVideoBody,
+            ribbonText: showRibbon ? ribbonText.trim() : '',
+            locationTag: locationTag.trim(),
+            tags: parseTagsInput(postTagsRaw),
+            imageBlob: snapBlob,
+            uploadedImageUrl: coverPngUrl,
+            updatedAt: Date.now(),
+          },
+          { saveHistory: true }
+        );
+
+        setPublishedResult({ topicId: createdId, board: publishBoard });
+        onToast(
+          tr(
+            `Video ya Poster imechapishwa moja kwa moja kwenye ${publishBoard}!`,
+            `Poster Video published to ${publishBoard}!`
+          )
+        );
+        return;
+      }
+
+      // Standard PNG Poster Publish
+      const blob = await exportPosterBlob(exportScale);
+      const posterFile = new File([blob], makeSafeFileName('png'), { type: 'image/png' });
       const uploadedUrl = await uploadImageToCloudinary(posterFile);
 
       const isKijiweniImageOnly =
@@ -2863,33 +5792,75 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             : tr('Poster imechapishwa kwenye Makala!', 'Poster published to Makala!')
       );
     } catch (err) {
-      onToast(
-        err instanceof Error
-          ? err.message
-          : tr('Imeshindwa kuchapisha poster ndani ya mfumo.', 'Failed to publish poster.'),
-        'error'
-      );
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        onToast(tr('Uchapishaji wa video umesitishwa.', 'Video publishing cancelled.'));
+      } else {
+        onToast(
+          err instanceof Error
+            ? err.message
+            : tr('Imeshindwa kuchapisha poster ndani ya mfumo.', 'Failed to publish poster.'),
+          'error'
+        );
+      }
     } finally {
       setPublishing(false);
+      setExportingVideo(false);
+      setVideoExportProgress(0);
     }
   };
 
   const selectedCircle = circlePhotos.find((c) => c.id === selectedCircleId) || null;
-  const hasDraggables = circlePhotos.length > 0 || xCard.enabled;
+  const hasDraggables = circlePhotos.length > 0 || xCard.enabled || factStamp.enabled;
 
   const studioTabs: { id: StudioTabId; labelSw: string; labelEn: string; icon: React.ReactNode }[] = [
     { id: 'design', labelSw: 'Muundo & Rangi', labelEn: 'Design & Color', icon: <Palette className="h-3.5 w-3.5" /> },
-    { id: 'media', labelSw: 'Picha & Duara', labelEn: 'Photos & Circles', icon: <ImagePlus className="h-3.5 w-3.5" /> },
+    { id: 'media', labelSw: 'Picha / Video', labelEn: 'Media & Filters', icon: <ImagePlus className="h-3.5 w-3.5" /> },
     { id: 'xcard', labelSw: 'Kadi ya X', labelEn: 'X Post Card', icon: <MessageSquareQuote className="h-3.5 w-3.5" /> },
+    { id: 'stamp', labelSw: 'Muhuri / FAKE', labelEn: 'Stamp / FAKE', icon: <Stamp className="h-3.5 w-3.5" /> },
     { id: 'text', labelSw: 'Maandishi & Chini', labelEn: 'Text & Footer', icon: <Type className="h-3.5 w-3.5" /> },
     { id: 'publish', labelSw: 'Post / Kijiweni', labelEn: 'Publish', icon: <Send className="h-3.5 w-3.5" /> },
   ];
+
+  const hasActiveBackgroundMedia =
+    mediaMode === 'video' ? Boolean(videoObjectUrl) : Boolean(loadedPhoto);
 
   return (
     <section
       aria-label={tr('Studio Kamili ya Poster za Mmiliki', 'Owner Complete Poster Studio')}
       className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
     >
+      {/* Hidden video element driving real-time canvas video mode */}
+      <video
+        ref={previewVideoRef}
+        src={videoObjectUrl || undefined}
+        muted={videoMuted}
+        loop
+        playsInline
+        preload="auto"
+        onLoadedMetadata={(e) => {
+          const vid = e.currentTarget;
+          if (Number.isFinite(vid.duration)) {
+            setVideoDuration(vid.duration);
+          }
+        }}
+        onLoadedData={(e) => {
+          const vid = e.currentTarget;
+          setVideoLoaded(true);
+          if (videoPlaying) {
+            void vid.play().catch(() => {});
+          }
+          renderPosterToCanvas(Boolean(selectedTarget) && !positionsLocked, undefined, vid, 1);
+        }}
+        onTimeUpdate={(e) => {
+          if (!videoPlaying) {
+            setVideoCurrentTime(e.currentTarget.currentTime || 0);
+          }
+        }}
+        onPlay={() => setVideoPlaying(true)}
+        onPause={() => setVideoPlaying(false)}
+        className="pointer-events-none fixed -left-[9999px] h-px w-px opacity-0"
+      />
+
       {/* Top Studio Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#8B0000] via-[#0E2640] to-[#0A1929] px-5 py-4 text-white">
         <div className="flex items-start gap-3">
@@ -2907,8 +5878,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             </div>
             <p className="mt-0.5 text-xs text-slate-200">
               {tr(
-                'Buni miundo tofauti, weka Kadi ya X, picha za duara za kuburuta, linki ya maloshaforums.web.app na Malosha Results System.',
-                'Create varied layouts, add authentic X comment cards, draggable circle photos, web link and promo footer.'
+                'Chagua kati ya Poster 2 za kitaalamu, pakia picha au video, weka Kadi ya X, rangi, vichujio na uchapishe moja kwa moja.',
+                'Choose between 2 pro poster templates, upload photo or video, customize colors, filters & publish.'
               )}
             </p>
           </div>
@@ -2920,6 +5891,17 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
               <Save className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{tr('Imehifadhiwa', 'Auto-saved')}</span>
             </span>
+          )}
+
+          {undoCount > 0 && (
+            <button
+              type="button"
+              onClick={handleUndoDesign}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-sky-300/40 bg-sky-400/15 px-3 py-1.5 text-xs font-bold text-sky-100 transition-colors hover:bg-sky-400/25"
+            >
+              <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tr(`Tengua (${undoCount})`, `Undo (${undoCount})`)}</span>
+            </button>
           )}
 
           <button
@@ -2957,7 +5939,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
       {studioExpanded && (
         <div className="grid grid-cols-1 gap-6 p-4 sm:p-6 lg:grid-cols-12 lg:items-start">
-          {/* LEFT COLUMN: Interactive Live Canvas + Direct Export/Share */}
+          {/* LEFT COLUMN: Interactive Live Canvas + Video Player + Direct Export/Share */}
           <div className="space-y-3.5 lg:sticky lg:top-[128px] lg:col-span-6">
             <div className="rounded-xl border border-slate-200 bg-slate-950 p-3 sm:p-4">
               {hasDraggables && (
@@ -2967,7 +5949,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                     {positionsLocked
                       ? tr('Nafasi zimefungwa — hazitahama wakati wa kupakua', 'Positions locked — zero shift on export')
                       : dragModeEnabled
-                        ? tr('Gusa na buruta picha ya duara au kadi ya X popote', 'Touch & drag circle photos or X card anywhere')
+                        ? tr('Gusa na buruta duara, kadi ya X au muhuri wa FAKE popote', 'Touch & drag circle photos, X card or FAKE stamp anywhere')
                         : tr('Kuburuta kumefungwa ili kusogeza ukurasa', 'Dragging paused for page scroll')}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -3019,17 +6001,118 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                     : ''
                 }`}
               />
+
+              {/* Live Video Playback & Scrub Bar when Video Mode is active */}
+              {mediaMode === 'video' && videoObjectUrl && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-white">
+                  <button
+                    type="button"
+                    onClick={handleToggleVideoPlay}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-amber-400 text-[#082147] hover:bg-amber-300"
+                    aria-label={videoPlaying ? tr('Simamisha video', 'Pause video') : tr('Cheza video', 'Play video')}
+                  >
+                    {videoPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleVideoMute}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                    aria-label={videoMuted ? tr('Washa sauti', 'Unmute') : tr('Zima sauti', 'Mute')}
+                  >
+                    {videoMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4 text-emerald-400" />}
+                  </button>
+
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(1, videoDuration || 1)}
+                    step={0.1}
+                    value={Math.min(videoCurrentTime, videoDuration || 1)}
+                    onChange={(e) => handleSeekVideo(Number(e.target.value))}
+                    className="min-w-[110px] flex-1 accent-amber-400"
+                    aria-label={tr('Sogeza muda wa video', 'Seek video')}
+                  />
+
+                  <span className="font-mono text-[11px] text-slate-300 tabular-nums">
+                    {formatVideoClock(videoCurrentTime)} / {formatVideoClock(videoDuration)}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadPoster()}
+                    title={tr('Pakua picha ya fremu hii ya sasa', 'Download current frame as PNG')}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
+                  >
+                    <Camera className="h-3 w-3 text-amber-300" aria-hidden="true" />
+                    <span>{tr('Fremu PNG', 'Snap PNG')}</span>
+                  </button>
+                </div>
+              )}
             </div>
+
+            {/* Video Recording Progress Banner */}
+            {exportingVideo && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                <div className="flex items-center justify-between gap-2 font-bold">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Loader2 className="h-4 w-4 animate-spin text-amber-700" aria-hidden="true" />
+                    <span>
+                      {tr(
+                        `Inarekodi Video ya Poster na Sauti... ${videoExportProgress}%`,
+                        `Rendering Branded Poster Video... ${videoExportProgress}%`
+                      )}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCancelVideoExport}
+                    className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-50"
+                  >
+                    <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                    <span>{tr('Sitisha', 'Cancel')}</span>
+                  </button>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-amber-200">
+                  <div
+                    className="h-full bg-[#082147] transition-all duration-200"
+                    style={{ width: `${Math.max(4, videoExportProgress)}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Primary Download & Social Share Row */}
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {mediaMode === 'video' && videoObjectUrl ? (
+                <button
+                  type="button"
+                  disabled={exportingVideo}
+                  onClick={() => void handleDownloadPosterVideo()}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-extrabold text-[#082147] transition-colors hover:bg-amber-400 disabled:opacity-60 sm:col-span-2 sm:text-sm"
+                >
+                  {exportingVideo ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Film className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>
+                    {exportingVideo
+                      ? tr(`Inatayarisha Video (${videoExportProgress}%)...`, `Exporting Video (${videoExportProgress}%)...`)
+                      : tr('Pakua Video ya Poster (MP4 / WebM)', 'Download Poster Video (MP4 / WebM)')}
+                  </span>
+                </button>
+              ) : null}
+
               <button
                 type="button"
                 onClick={() => void handleDownloadPoster()}
                 className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 sm:text-sm"
               >
                 <Download className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
-                <span>{tr('Pakua Picha (PNG)', 'Download PNG')}</span>
+                <span>
+                  {tr(`Pakua Picha (${exportScale}x PNG)`, `Download ${exportScale}x PNG`)}
+                </span>
               </button>
 
               <button
@@ -3047,6 +6130,23 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                   {sharing
                     ? tr('Inaandaa...', 'Preparing...')
                     : tr('Shiriki Mitandaoni (Picha)', 'Share Poster Image')}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleCopyPosterImage()}
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-4 py-2 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-100 sm:col-span-2 sm:text-sm"
+              >
+                {copiedImage ? (
+                  <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                ) : (
+                  <Clipboard className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />
+                )}
+                <span>
+                  {copiedImage
+                    ? tr('Picha Imenakiliwa — Paste Popote!', 'Image Copied — Paste Anywhere!')
+                    : tr('Nakili Picha ya Poster (Paste WhatsApp / X)', 'Copy Poster PNG to Clipboard')}
                 </span>
               </button>
               <button
@@ -3111,9 +6211,77 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             </div>
           </div>
 
-          {/* RIGHT COLUMN: Fixed Headline Card + Tabbed Studio Controls */}
+          {/* RIGHT COLUMN: 2-Poster Picker + Fixed Headline Card + Tabbed Studio Controls */}
           <div className="space-y-4 lg:col-span-6">
-            {/* FIXED HEADLINE EDITOR: Always pinned at top, fixed height, never shifts when adding photos or X comments */}
+            {/* PRIMARY 2-POSTER TEMPLATE SWITCHER */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold tracking-wide text-slate-700 uppercase">
+                  {tr('Chagua Aina ya Poster (2)', 'Choose Poster Template (2)')}
+                </span>
+                {posterTemplate === 'poster_2' && (
+                  <button
+                    type="button"
+                    onClick={() => applyPoster2SignatureLook(true)}
+                    className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-900 hover:bg-amber-100"
+                  >
+                    {tr('Mtindo Halisi wa Navy & Gold', 'Reset Navy & Gold Look')}
+                  </button>
+                )}
+              </div>
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => handleSelectPosterTemplate('poster_1')}
+                  className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-all ${
+                    posterTemplate === 'poster_1'
+                      ? 'border-[#BB1919] bg-white text-slate-900 ring-2 ring-[#BB1919]/25'
+                      : 'border-slate-200 bg-white/70 text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  <span className="flex h-9 w-9 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200">
+                    <span className="h-2.5 bg-[#BB1919]" />
+                    <span className="flex-1 bg-slate-800" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-extrabold">
+                      {tr('Poster 1 · Studio ya Awali', 'Poster 1 · Classic Studio')}
+                    </div>
+                    <div className="truncate text-[10px] text-slate-500">
+                      {tr('Miundo 7 ya habari na jarida', '7 news & magazine layouts')}
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectPosterTemplate('poster_2')}
+                  className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-all ${
+                    posterTemplate === 'poster_2'
+                      ? 'border-[#082147] bg-white text-[#082147] ring-2 ring-[#082147]/25'
+                      : 'border-slate-200 bg-white/70 text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  <span className="flex h-9 w-9 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200">
+                    <span className="h-2.5 border-b-2 border-[#F5A623] bg-[#082147]" />
+                    <span className="flex-1 bg-white px-1 py-0.5">
+                      <span className="block h-full w-1 bg-[#F5A623]" />
+                    </span>
+                    <span className="h-2 bg-[#082147]" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-extrabold">
+                      {tr('Poster 2 · Malosha Press Card', 'Poster 2 · Malosha Press Card')}
+                    </div>
+                    <div className="truncate text-[10px] text-slate-500">
+                      {tr('Navy, kadi nyeupe, mstari dhahabu & mahali', 'Navy, white headline card & gold badge')}
+                    </div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* FIXED HEADLINE EDITOR */}
             <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs sm:p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
@@ -3123,7 +6291,94 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                   {tr('Sehemu ya Headline (Fixed)', 'Headline Box (Fixed)')}
                 </label>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {/* 4 Alignments: Left / Center / Right / Justify */}
+                  <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setHeadlineAlign('left')}
+                      title={tr('Pangilia Kushoto', 'Align Left')}
+                      className={`rounded p-1 ${
+                        headlineAlign === 'left' ? 'bg-[#0E2640] text-white' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <AlignLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHeadlineAlign('center')}
+                      title={tr('Pangilia Katikati', 'Align Center')}
+                      className={`rounded p-1 ${
+                        headlineAlign === 'center' ? 'bg-[#0E2640] text-white' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <AlignCenter className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHeadlineAlign('right')}
+                      title={tr('Pangilia Kulia', 'Align Right')}
+                      className={`rounded p-1 ${
+                        headlineAlign === 'right' ? 'bg-[#0E2640] text-white' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <AlignRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHeadlineAlign('justify')}
+                      title={tr('Sawazisha Pande Zote (Justify)', 'Justify Headline')}
+                      className={`rounded p-1 ${
+                        headlineAlign === 'justify' ? 'bg-[#0E2640] text-white' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <AlignJustify className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  {/* Quick FAKE / Fact-Check Stamp Shortcut */}
+                  <button
+                    type="button"
+                    onClick={handleToggleQuickFakeStamp}
+                    title={tr('Washa au zima muhuri wa FAKE', 'Toggle FAKE Refutation Stamp')}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-extrabold transition-colors ${
+                      factStamp.enabled
+                        ? 'border-red-700 bg-red-600 text-white shadow-2xs'
+                        : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                    }`}
+                  >
+                    <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                    <span>{factStamp.enabled ? `${factStamp.text || 'FAKE'} ✓` : 'FAKE'}</span>
+                  </button>
+
+                  {/* Uppercase Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => setHeadlineUppercase((v) => !v)}
+                    title={tr('Herufi Kubwa Zote', 'ALL CAPS Headline')}
+                    className={`rounded-md border px-2 py-1 text-[10px] font-extrabold ${
+                      headlineUppercase
+                        ? 'border-[#082147] bg-[#082147] text-amber-300'
+                        : 'border-slate-200 bg-slate-50 text-slate-600'
+                    }`}
+                  >
+                    AA
+                  </button>
+
+                  {/* Italic Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => setHeadlineItalic((v) => !v)}
+                    title={tr('Mwandiko wa Mlazo (Italic)', 'Italic Headline')}
+                    className={`rounded-md border p-1 ${
+                      headlineItalic
+                        ? 'border-[#082147] bg-[#082147] text-amber-300'
+                        : 'border-slate-200 bg-slate-50 text-slate-600'
+                    }`}
+                  >
+                    <Italic className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+
                   {/* Solid vs Transparent Headline Mode Selector */}
                   <div
                     role="group"
@@ -3133,7 +6388,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                     <button
                       type="button"
                       onClick={() => setHeadlineBgMode('solid')}
-                      className={`rounded-md px-2.5 py-1 transition-colors ${
+                      className={`rounded-md px-2 py-0.5 transition-colors ${
                         headlineBgMode === 'solid'
                           ? 'bg-[#0E2640] text-white shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -3144,7 +6399,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                     <button
                       type="button"
                       onClick={() => setHeadlineBgMode('transparent')}
-                      className={`rounded-md px-2.5 py-1 transition-colors ${
+                      className={`rounded-md px-2 py-0.5 transition-colors ${
                         headlineBgMode === 'transparent'
                           ? 'bg-[#1D4E89] text-white shadow-2xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -3168,7 +6423,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                         key={sz.id}
                         type="button"
                         onClick={() => setHeadlineSize(sz.id)}
-                        className={`rounded px-2 py-0.5 ${
+                        className={`rounded px-1.5 py-0.5 ${
                           headlineSize === sz.id ? 'bg-[#0E2640] text-white' : 'text-slate-600'
                         }`}
                       >
@@ -3187,13 +6442,180 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                 placeholder={tr('Andika kichwa kikuu hapa...', 'Enter main headline here...')}
                 className="mt-2 h-[84px] w-full resize-none overflow-y-auto rounded-lg border border-slate-300 bg-slate-50/50 p-2.5 text-sm font-bold text-slate-900 focus:border-[#BB1919] focus:bg-white focus:outline-none"
               />
+
+              {/* Headline Word Arrangement Styles (8) + Spacing + Primary & Expanded Fonts (12) */}
+              <div className="mt-3 space-y-2.5 border-t border-slate-100 pt-2.5">
+                {/* 8 Visual Word & Layout Arrangement Styles */}
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
+                      {tr('Mpangilio wa Maneno Kwenye Headline (8):', 'Headline Word & Visual Styles (8):')}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setHeadlineFirstLineAccent((v) => !v)}
+                        className={`rounded border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                          headlineFirstLineAccent
+                            ? 'border-[#082147] bg-[#082147] text-amber-300'
+                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {tr('Mstari 1 Rangi', '1st Line Accent')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHeadlineTextShadow((v) => !v)}
+                        className={`rounded border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                          headlineTextShadow
+                            ? 'border-[#0E2640] bg-[#0E2640] text-white'
+                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {tr('Kivuli (Shadow)', 'Text Shadow')}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                    {HEADLINE_STYLE_OPTIONS.map((hs) => {
+                      const active = headlineStyle === hs.id;
+                      return (
+                        <button
+                          key={hs.id}
+                          type="button"
+                          onClick={() => setHeadlineStyle(hs.id)}
+                          title={tr(hs.descSw, hs.descEn)}
+                          className={`rounded-lg border px-2 py-1.5 text-left transition-all ${
+                            active
+                              ? 'border-[#082147] bg-[#082147] text-white shadow-2xs ring-1 ring-[#082147]'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <div className="truncate text-[10px] font-extrabold">
+                            {tr(hs.labelSw, hs.labelEn)}
+                          </div>
+                          <div
+                            className={`truncate text-[9px] ${
+                              active ? 'text-amber-200/90' : 'text-slate-500'
+                            }`}
+                          >
+                            {tr(hs.descSw, hs.descEn)}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Line Spacing & Letter Tracking + Font Selector (12 Fonts, Primary Kept First) */}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5">
+                    <span className="text-[10px] font-bold text-slate-600">
+                      {tr('Mistari:', 'Lines:')}
+                    </span>
+                    {(
+                      [
+                        { id: 'tight', labelSw: 'Bana', labelEn: 'Tight' },
+                        { id: 'normal', labelSw: 'Wastani', labelEn: 'Normal' },
+                        { id: 'relaxed', labelSw: 'Pana', labelEn: 'Loose' },
+                      ] as { id: HeadlineLineSpacing; labelSw: string; labelEn: string }[]
+                    ).map((ls) => (
+                      <button
+                        key={ls.id}
+                        type="button"
+                        onClick={() => setHeadlineLineSpacing(ls.id)}
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          headlineLineSpacing === ls.id
+                            ? 'bg-[#0E2640] text-white'
+                            : 'bg-white text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {tr(ls.labelSw, ls.labelEn)}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5">
+                    <span className="text-[10px] font-bold text-slate-600">
+                      {tr('Herufi:', 'Track:')}
+                    </span>
+                    {(
+                      [
+                        { id: 'tight', labelSw: 'Karibu', labelEn: 'Tight' },
+                        { id: 'normal', labelSw: 'Kawaida', labelEn: 'Normal' },
+                        { id: 'wide', labelSw: 'Pana', labelEn: 'Wide' },
+                      ] as { id: HeadlineTracking; labelSw: string; labelEn: string }[]
+                    ).map((trOpt) => (
+                      <button
+                        key={trOpt.id}
+                        type="button"
+                        onClick={() => setHeadlineLetterSpacing(trOpt.id)}
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          headlineLetterSpacing === trOpt.id
+                            ? 'bg-[#0E2640] text-white'
+                            : 'bg-white text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {tr(trOpt.labelSw, trOpt.labelEn)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Font Picker (Mwandiko — Primary Kept First + 11 More Fonts) */}
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="headline-font-select"
+                      className="text-[10px] font-extrabold tracking-wide text-slate-600 uppercase"
+                    >
+                      {tr('Mwandiko wa Headline (12 · Asili = Primary):', 'Headline Font (12 · Default = Primary):')}
+                    </label>
+                    <select
+                      id="headline-font-select"
+                      value={fontStyle}
+                      onChange={(e) => setFontStyle(e.target.value as FontStyleId)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-[#082147] focus:border-[#082147] focus:outline-none"
+                    >
+                      {FONT_STYLE_OPTIONS.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {tr(f.labelSw, f.labelEn)}
+                          {f.tagSw && f.id !== 'sans' ? ` · ${tr(f.tagSw, f.tagEn || f.tagSw)}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-1">
+                    {FONT_STYLE_OPTIONS.map((f) => {
+                      const active = fontStyle === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setFontStyle(f.id)}
+                          style={{ fontFamily: f.fontFamily }}
+                          className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-all ${
+                            active
+                              ? 'border-[#082147] bg-[#082147] text-amber-300 shadow-2xs'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span>{f.id === 'sans' ? tr('Primary (Asili)', 'Primary') : tr(f.labelSw, f.labelEn)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* Studio Navigation Tabs */}
             <div
               role="tablist"
               aria-label={tr('Zana za Studio', 'Studio tools')}
-              className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5 sm:grid-cols-5"
+              className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5 sm:grid-cols-3"
             >
               {studioTabs.map((tab) => {
                 const active = activeTab === tab.id;
@@ -3217,15 +6639,35 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
               })}
             </div>
 
-            {/* TAB 1: DESIGN, LAYOUT, SIZE & CUSTOM COLORS */}
+            {/* TAB 1: DESIGN, LAYOUT, SIZE, TYPOGRAPHY, BORDER & CUSTOM COLORS */}
             {activeTab === 'design' && (
               <div className="space-y-4">
-                {/* Aspect Ratio / Compact Social Sizes */}
+                {/* Aspect Ratio & PNG Quality */}
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-xs font-bold tracking-wide text-slate-800 uppercase">
-                      {tr('Ukubwa wa Mitandao ya Kijamii (Isijikate)', 'Social Media Aspect Ratio (No Crop)')}
+                      {tr('Ukubwa wa Mitandao ya Kijamii', 'Social Media Aspect Ratio')}
                     </h3>
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setExportScale(1)}
+                        className={`rounded-md px-2 py-0.5 ${
+                          exportScale === 1 ? 'bg-[#0E2640] text-white' : 'text-slate-600'
+                        }`}
+                      >
+                        1x PNG
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExportScale(2)}
+                        className={`rounded-md px-2 py-0.5 ${
+                          exportScale === 2 ? 'bg-[#082147] text-amber-300' : 'text-slate-600'
+                        }`}
+                      >
+                        2x Ultra HD
+                      </button>
+                    </div>
                   </div>
                   <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
                     {ASPECT_OPTIONS.map((opt) => {
@@ -3251,92 +6693,139 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                   </div>
                 </div>
 
-                {/* 7 Distinct Structural Layout Designs */}
-                <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-xs font-bold tracking-wide text-slate-800 uppercase">
-                      {tr('Chagua Muundo wa Template (Miundo 7 Tofauti)', 'Choose Structural Layout (7 Designs)')}
-                    </h3>
-                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                {/* Structural Sub-Layouts (Poster 1) OR Poster 2 Quick Card Info */}
+                {posterTemplate === 'poster_1' ? (
+                  <div className="rounded-xl border border-slate-200 bg-white p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-xs font-bold tracking-wide text-slate-800 uppercase">
+                        {tr('Miundo 7 ya Poster 1', 'Poster 1 Structural Layouts (7)')}
+                      </h3>
+                      <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setHeadlineBgMode('solid')}
+                          className={`rounded-md px-2.5 py-1 transition-colors ${
+                            headlineBgMode === 'solid'
+                              ? 'bg-[#0E2640] text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {tr('Headline: Solid', 'Headline: Solid')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHeadlineBgMode('transparent')}
+                          className={`rounded-md px-2.5 py-1 transition-colors ${
+                            headlineBgMode === 'transparent'
+                              ? 'bg-[#1D4E89] text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {tr('Transparent', 'Transparent')}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {LAYOUT_OPTIONS.map((lay) => {
+                        const active = layoutId === lay.id;
+                        return (
+                          <button
+                            key={lay.id}
+                            type="button"
+                            onClick={() => {
+                              setLayoutId(lay.id);
+                              if (lay.id === 'portrait_transparent') {
+                                setHeadlineBgMode('transparent');
+                              }
+                            }}
+                            className={`rounded-lg border p-2.5 text-left transition-all ${
+                              active
+                                ? 'border-[#0E2640] bg-sky-50 text-[#0E2640] ring-1 ring-[#0E2640]'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="text-xs font-bold">{tr(lay.nameSw, lay.nameEn)}</div>
+                            <div className="mt-0.5 text-[10px] leading-tight text-slate-500">
+                              {tr(lay.descSw, lay.descEn)}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-[#082147]/20 bg-[#082147]/5 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs font-extrabold tracking-wide text-[#082147] uppercase">
+                          {tr('Poster 2: Malosha Press Card', 'Poster 2: Malosha Press Card')}
+                        </h3>
+                        <p className="mt-0.5 text-[11px] text-slate-600">
+                          {tr(
+                            'Imewashwa kikamilifu — badili rangi, fonti, utepe wa HABARI, tarehe, mahali, kadi ya X, picha au video.',
+                            'Fully editable — customize colors, typography, ribbon, date, location, X card, photo or video.'
+                          )}
+                        </p>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => setHeadlineBgMode('solid')}
-                        className={`rounded-md px-2.5 py-1 transition-colors ${
-                          headlineBgMode === 'solid'
-                            ? 'bg-[#0E2640] text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
+                        onClick={() => applyPoster2SignatureLook(true)}
+                        className="rounded-lg bg-[#082147] px-3 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-[#0B2B5C]"
                       >
-                        {tr('Headline: Solid', 'Headline: Solid')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setHeadlineBgMode('transparent')}
-                        className={`rounded-md px-2.5 py-1 transition-colors ${
-                          headlineBgMode === 'transparent'
-                            ? 'bg-[#1D4E89] text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {tr('Transparent', 'Transparent')}
+                        {tr('Weka Rangi Halisi', 'Apply Classic Navy')}
                       </button>
                     </div>
                   </div>
-                  <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {LAYOUT_OPTIONS.map((lay) => {
-                      const active = layoutId === lay.id;
-                      return (
-                        <button
-                          key={lay.id}
-                          type="button"
-                          onClick={() => {
-                            setLayoutId(lay.id);
-                            if (lay.id === 'portrait_transparent') {
-                              setHeadlineBgMode('transparent');
-                            }
-                          }}
-                          className={`rounded-lg border p-2.5 text-left transition-all ${
-                            active
-                              ? 'border-[#0E2640] bg-sky-50 text-[#0E2640] ring-1 ring-[#0E2640]'
-                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                          }`}
-                        >
-                          <div className="text-xs font-bold">{tr(lay.nameSw, lay.nameEn)}</div>
-                          <div className="mt-0.5 text-[10px] leading-tight text-slate-500">
-                            {tr(lay.descSw, lay.descEn)}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                )}
 
-                {/* Color Presets + Custom Color Pickers + Font Switch */}
+                {/* Color Presets + Custom Color Pickers + 12 Fonts + Outer Frame Border */}
                 <div className="space-y-3.5 rounded-xl border border-slate-200 bg-white p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-xs font-bold tracking-wide text-slate-800 uppercase">
-                      {tr('Rangi & Fonti ya Maandishi', 'Colors & Typography')}
+                      {tr('Rangi & Fonti (12)', 'Colors & Typography (12)')}
                     </h3>
-                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
-                      <button
-                        type="button"
-                        onClick={() => setFontStyle('sans')}
-                        className={`rounded-md px-2.5 py-1 ${
-                          fontStyle === 'sans' ? 'bg-[#0E2640] text-white' : 'text-slate-600'
-                        }`}
-                      >
-                        Sans (Kisasa)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFontStyle('serif')}
-                        className={`rounded-md px-2.5 py-1 font-serif ${
-                          fontStyle === 'serif' ? 'bg-[#0E2640] text-white' : 'text-slate-600'
-                        }`}
-                      >
-                        Serif (Jarida)
-                      </button>
-                    </div>
+                    <select
+                      aria-label={tr('Chagua Fonti ya Mwandiko', 'Choose Typography Font')}
+                      value={fontStyle}
+                      onChange={(e) => setFontStyle(e.target.value as FontStyleId)}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-[#0E2640]"
+                    >
+                      {FONT_STYLE_OPTIONS.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {tr(f.labelSw, f.labelEn)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                    {FONT_STYLE_OPTIONS.map((f) => {
+                      const active = fontStyle === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setFontStyle(f.id)}
+                          style={{ fontFamily: f.fontFamily }}
+                          className={`flex items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-bold transition-all ${
+                            active
+                              ? 'border-[#0E2640] bg-[#0E2640] text-amber-300 ring-1 ring-[#0E2640]'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span className="truncate">{tr(f.labelSw, f.labelEn)}</span>
+                          {f.tagSw && (
+                            <span
+                              className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-sans ${
+                                active ? 'bg-white/15 text-white' : 'bg-slate-200/80 text-slate-600'
+                              }`}
+                            >
+                              {tr(f.tagSw, f.tagEn || f.tagSw)}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -3376,7 +6865,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                         [
                           { key: 'topBarBg', labelSw: 'Baa ya Juu', labelEn: 'Top Bar' },
                           { key: 'ribbonBg', labelSw: 'Utepe (Ribbon)', labelEn: 'Ribbon' },
-                          { key: 'accentColor', labelSw: 'Alama (Accent)', labelEn: 'Accent' },
+                          { key: 'accentColor', labelSw: 'Alama / Dhahabu', labelEn: 'Accent' },
                           { key: 'cardSurfaceBg', labelSw: 'Kadi / Mandhari', labelEn: 'Card Bg' },
                           { key: 'headlineColor', labelSw: 'Kichwa Kikuu', labelEn: 'Headline' },
                           { key: 'footerBg', labelSw: 'Chini (Footer)', labelEn: 'Footer Bg' },
@@ -3397,109 +6886,499 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                       ))}
                     </div>
                   </div>
+
+                  {/* Outer Editorial Poster Border */}
+                  <div className="space-y-2 border-t border-slate-100 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
+                        <input
+                          type="checkbox"
+                          checked={showOuterBorder}
+                          onChange={(e) => setShowOuterBorder(e.target.checked)}
+                          className="h-4 w-4 rounded accent-[#082147]"
+                        />
+                        <span>{tr('Fremu ya Nje ya Poster (Outer Frame)', 'Outer Poster Frame Border')}</span>
+                      </label>
+                      {showOuterBorder && (
+                        <span className="font-mono text-[11px] font-bold text-slate-600 tabular-nums">
+                          {outerBorderWidth}px
+                        </span>
+                      )}
+                    </div>
+                    {showOuterBorder && (
+                      <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                        <div className="flex items-center gap-1.5">
+                          {OUTER_FRAME_COLORS.map((fc) => (
+                            <button
+                              key={fc}
+                              type="button"
+                              onClick={() => setOuterBorderColor(fc)}
+                              className={`h-5 w-5 rounded-full border ${
+                                outerBorderColor === fc ? 'ring-2 ring-[#082147] ring-offset-1' : 'border-slate-300'
+                              }`}
+                              style={{ backgroundColor: fc }}
+                              aria-label={fc}
+                            />
+                          ))}
+                          <input
+                            type="color"
+                            value={outerBorderColor}
+                            onChange={(e) => setOuterBorderColor(e.target.value)}
+                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </div>
+                        <input
+                          type="range"
+                          min={2}
+                          max={20}
+                          step={1}
+                          value={outerBorderWidth}
+                          onChange={(e) => setOuterBorderWidth(Number(e.target.value))}
+                          className="min-w-[100px] flex-1 accent-[#082147]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Quick Newsroom Scenarios & Saved Custom Presets */}
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                  <div>
+                    <h3 className="text-xs font-bold tracking-wide text-slate-800 uppercase">
+                      {tr('Miundo ya Haraka (Quick Studio Presets)', 'One-Click Newsroom Scenarios')}
+                    </h3>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          { id: 'breaking', labelSw: 'Breaking Kuu', labelEn: 'Breaking News' },
+                          { id: 'fake_factcheck', labelSw: 'Ukanusho (FAKE)', labelEn: 'Fake / Fact-Check' },
+                          { id: 'press_card', labelSw: 'Malosha Press Card', labelEn: 'Press Card' },
+                          { id: 'sports', labelSw: 'Michezo & Matokeo', labelEn: 'Sports & Results' },
+                          { id: 'urgent', labelSw: 'Tahadhari Maalum', labelEn: 'Urgent Alert' },
+                        ] as const
+                      ).map((sc) => (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() => applyQuickStudioScenario(sc.id)}
+                          className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
+                            sc.id === 'fake_factcheck'
+                              ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100'
+                              : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                          }`}
+                        >
+                          {tr(sc.labelSw, sc.labelEn)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Save Current Design as Reusable Custom Preset */}
+                  <div className="border-t border-slate-100 pt-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        maxLength={28}
+                        value={presetSaveName}
+                        onChange={(e) => setPresetSaveName(e.target.value)}
+                        placeholder={tr('Jina la kiolezo chako (mfano: Habari Jioni)...', 'Preset name (e.g. Evening News)...')}
+                        className="min-h-[34px] min-w-[160px] flex-1 rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:border-[#0E2640] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSaveCustomPreset}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#0E2640] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#163A5F]"
+                      >
+                        <BookmarkPlus className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                        <span>{tr('Hifadhi Kiolezo', 'Save Preset')}</span>
+                      </button>
+                    </div>
+
+                    {savedPresets.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {savedPresets.map((sp) => (
+                          <div
+                            key={sp.id}
+                            className="inline-flex items-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleApplySavedPreset(sp)}
+                              className="px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                            >
+                              {sp.name}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSavedPreset(sp.id)}
+                              aria-label={tr(`Futa ${sp.name}`, `Delete ${sp.name}`)}
+                              className="border-l border-slate-200 px-1.5 py-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            >
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
 
-            {/* TAB 2: BACKGROUND PHOTO + DRAGGABLE CIRCULAR CUTOUT PHOTOS */}
+            {/* TAB 2: PHOTO OR VIDEO MEDIA + COLOR GRADING FILTERS + DRAGGABLE CIRCLES */}
             {activeTab === 'media' && (
               <div className="space-y-4">
-                {/* Main Background Photo */}
+                {/* Main Background Media (Photo or Video) */}
                 <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-xs font-bold tracking-wide text-slate-800 uppercase">
-                      {tr('Picha Kuu ya Nyuma (Background)', 'Main Background Photo')}
+                      {tr('Picha au Video Kuu (Background)', 'Main Media: Photo or Video')}
                     </h3>
-                    <div className="flex items-center gap-2">
-                      <input
-                        ref={mainFileInputRef}
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp,image/gif"
-                        onChange={handleSelectMainPhoto}
-                        className="hidden"
-                      />
+
+                    {/* Photo vs Video Mode Toggle */}
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-bold">
                       <button
                         type="button"
-                        onClick={() => mainFileInputRef.current?.click()}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#1D4E89] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A5F]"
+                        onClick={() => setMediaMode('image')}
+                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors ${
+                          mediaMode === 'image' ? 'bg-[#1D4E89] text-white' : 'text-slate-600'
+                        }`}
                       >
                         <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{loadedPhoto ? tr('Badilisha Picha', 'Change') : tr('Pakia Picha', 'Upload')}</span>
+                        <span>{tr('Picha', 'Photo')}</span>
                       </button>
-                      {loadedPhoto && (
-                        <button
-                          type="button"
-                          onClick={handleClearMainPhoto}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{tr('Ondoa', 'Remove')}</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setMediaMode('video')}
+                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors ${
+                          mediaMode === 'video' ? 'bg-[#082147] text-amber-300' : 'text-slate-600'
+                        }`}
+                      >
+                        <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{tr('Video', 'Video')}</span>
+                      </button>
                     </div>
                   </div>
 
-                  {loadedPhoto ? (
-                    <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-100 bg-slate-50 p-3 sm:grid-cols-2">
-                      <div>
-                        <div className="flex justify-between text-[11px] font-semibold text-slate-600">
-                          <span>{tr('Zoom Picha', 'Zoom')}</span>
-                          <span className="font-mono tabular-nums">{photoZoom.toFixed(2)}x</span>
-                        </div>
+                  {/* Upload Controls for Active Mode */}
+                  {mediaMode === 'image' ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                      <span className="text-xs text-slate-600">
+                        {loadedPhoto
+                          ? tr('Picha ipo — tumia Zoom na Rangi hapa chini.', 'Photo loaded — adjust zoom & filters below.')
+                          : tr('Pakia picha (JPG, PNG, WebP).', 'Upload an image (JPG, PNG, WebP).')}
+                      </span>
+                      <div className="flex items-center gap-2">
                         <input
-                          type="range"
-                          min={1}
-                          max={2}
-                          step={0.02}
-                          value={photoZoom}
-                          onChange={(e) => setPhotoZoom(Number(e.target.value))}
-                          className="mt-1 w-full accent-[#BB1919]"
+                          ref={mainFileInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/gif"
+                          onChange={handleSelectMainPhoto}
+                          className="hidden"
                         />
+                        <button
+                          type="button"
+                          onClick={() => mainFileInputRef.current?.click()}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#1D4E89] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A5F]"
+                        >
+                          <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{loadedPhoto ? tr('Badilisha Picha', 'Change Photo') : tr('Pakia Picha', 'Upload Photo')}</span>
+                        </button>
+                        {loadedPhoto && (
+                          <button
+                            type="button"
+                            onClick={handleClearMainPhoto}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Ondoa', 'Remove')}</span>
+                          </button>
+                        )}
                       </div>
-                      <div>
-                        <div className="flex justify-between text-[11px] font-semibold text-slate-600">
-                          <span>{tr('Giza la Nyuma (0% = Picha Halisi)', 'Scrim Darkness (0% = Natural)')}</span>
-                          <span className="font-mono tabular-nums">{scrimStrength}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={95}
-                          step={1}
-                          value={scrimStrength}
-                          onChange={(e) => setScrimStrength(Number(e.target.value))}
-                          className="mt-1 w-full accent-[#BB1919]"
-                        />
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/60 p-2.5">
+                      <div className="min-w-0 flex-1 text-xs text-slate-700">
+                        {videoObjectUrl ? (
+                          <div className="truncate font-semibold text-[#082147]">
+                            {videoFileName || tr('Video ya Poster', 'Poster Video')} · {formatVideoClock(videoDuration)}
+                          </div>
+                        ) : (
+                          <span>
+                            {tr(
+                              'Pakia video (MP4, MOV, WEBM — hadi MB 95) icheze moja kwa moja ndani ya poster!',
+                              'Upload video (MP4, MOV, WEBM — up to 95MB) to play inside the poster!'
+                            )}
+                          </span>
+                        )}
                       </div>
-                      <div>
-                        <div className="flex justify-between text-[11px] font-semibold text-slate-600">
-                          <span>{tr('Kushoto / Kulia', 'Pan X')}</span>
-                          <span className="font-mono tabular-nums">{photoOffsetX}%</span>
-                        </div>
+                      <div className="flex items-center gap-2">
                         <input
-                          type="range"
-                          min={-100}
-                          max={100}
-                          step={2}
-                          value={photoOffsetX}
-                          onChange={(e) => setPhotoOffsetX(Number(e.target.value))}
-                          className="mt-1 w-full accent-[#1D4E89]"
+                          ref={mainVideoInputRef}
+                          type="file"
+                          accept="video/mp4,video/webm,video/quicktime,video/x-m4v,video/*"
+                          onChange={handleSelectMainVideo}
+                          className="hidden"
                         />
+                        <button
+                          type="button"
+                          onClick={() => mainVideoInputRef.current?.click()}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#082147] px-3 py-1.5 text-xs font-bold text-amber-300 hover:bg-[#0B2B5C]"
+                        >
+                          <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{videoObjectUrl ? tr('Badili Video', 'Change Video') : tr('Pakia Video', 'Upload Video')}</span>
+                        </button>
+                        {videoObjectUrl && (
+                          <button
+                            type="button"
+                            onClick={handleClearMainVideo}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Ondoa', 'Remove')}</span>
+                          </button>
+                        )}
                       </div>
-                      <div>
-                        <div className="flex justify-between text-[11px] font-semibold text-slate-600">
-                          <span>{tr('Juu / Chini', 'Pan Y')}</span>
-                          <span className="font-mono tabular-nums">{photoOffsetY}%</span>
+                    </div>
+                  )}
+
+                  {hasActiveBackgroundMedia ? (
+                    <div className="space-y-3 rounded-lg border border-slate-100 bg-slate-50 p-3">
+                      {/* Media Fit Mode + Flip X + Reset Pan/Zoom */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(
+                            [
+                              { id: 'cover', labelSw: 'Jaza Fremu', labelEn: 'Cover' },
+                              { id: 'contain_blur', labelSw: 'Nzima + Blur', labelEn: 'Fit + Blur' },
+                              { id: 'contain_solid', labelSw: 'Nzima + Rangi', labelEn: 'Fit + Solid' },
+                            ] as { id: MediaFitMode; labelSw: string; labelEn: string }[]
+                          ).map((fm) => (
+                            <button
+                              key={fm.id}
+                              type="button"
+                              onClick={() => setMediaFitMode(fm.id)}
+                              className={`rounded-md px-2 py-1 text-[10px] font-bold transition-colors ${
+                                mediaFitMode === fm.id
+                                  ? 'bg-[#082147] text-amber-300'
+                                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {tr(fm.labelSw, fm.labelEn)}
+                            </button>
+                          ))}
                         </div>
-                        <input
-                          type="range"
-                          min={-100}
-                          max={100}
-                          step={2}
-                          value={photoOffsetY}
-                          onChange={(e) => setPhotoOffsetY(Number(e.target.value))}
-                          className="mt-1 w-full accent-[#1D4E89]"
-                        />
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setMediaFlipX((v) => !v)}
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-bold ${
+                              mediaFlipX
+                                ? 'bg-[#1D4E89] text-white'
+                                : 'border border-slate-300 bg-white text-slate-700'
+                            }`}
+                          >
+                            <FlipHorizontal2 className="h-3 w-3" aria-hidden="true" />
+                            <span>{tr('Geuza', 'Flip X')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPhotoZoom(1);
+                              setPhotoOffsetX(0);
+                              setPhotoOffsetY(0);
+                              setMediaFlipX(false);
+                              setMediaVignette(0);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100"
+                          >
+                            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                            <span>{tr('Sawazisha', 'Reset')}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <div className="flex justify-between text-[11px] font-semibold text-slate-600">
+                            <span>{tr('Zoom', 'Zoom')}</span>
+                            <span className="font-mono tabular-nums">{photoZoom.toFixed(2)}x</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={1}
+                            max={2}
+                            step={0.02}
+                            value={photoZoom}
+                            onChange={(e) => setPhotoZoom(Number(e.target.value))}
+                            className="mt-1 w-full accent-[#BB1919]"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[11px] font-semibold text-slate-600">
+                            <span>{tr('Giza la Nyuma (Scrim)', 'Scrim Darkness')}</span>
+                            <span className="font-mono tabular-nums">{scrimStrength}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={95}
+                            step={1}
+                            value={scrimStrength}
+                            onChange={(e) => setScrimStrength(Number(e.target.value))}
+                            className="mt-1 w-full accent-[#BB1919]"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[11px] font-semibold text-slate-600">
+                            <span>{tr('Kushoto / Kulia', 'Pan X')}</span>
+                            <span className="font-mono tabular-nums">{photoOffsetX}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-100}
+                            max={100}
+                            step={2}
+                            value={photoOffsetX}
+                            onChange={(e) => setPhotoOffsetX(Number(e.target.value))}
+                            className="mt-1 w-full accent-[#1D4E89]"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[11px] font-semibold text-slate-600">
+                            <span>{tr('Juu / Chini', 'Pan Y')}</span>
+                            <span className="font-mono tabular-nums">{photoOffsetY}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-100}
+                            max={100}
+                            step={2}
+                            value={photoOffsetY}
+                            onChange={(e) => setPhotoOffsetY(Number(e.target.value))}
+                            className="mt-1 w-full accent-[#1D4E89]"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Vignette & Photo Credit */}
+                      <div className="grid grid-cols-1 gap-2.5 border-t border-slate-200 pt-2.5 sm:grid-cols-2">
+                        <div>
+                          <div className="flex justify-between text-[11px] font-semibold text-slate-600">
+                            <span>{tr('Kivuli cha Pembeni (Vignette)', 'Edge Vignette')}</span>
+                            <span className="font-mono tabular-nums">{mediaVignette}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={90}
+                            step={2}
+                            value={mediaVignette}
+                            onChange={(e) => setMediaVignette(Number(e.target.value))}
+                            className="mt-1 w-full accent-[#082147]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600">
+                            {tr('Chanzo cha Picha (Photo Credit · Hiari)', 'Photo Credit (Optional)')}
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={32}
+                            value={photoCredit}
+                            onChange={(e) => setPhotoCredit(e.target.value)}
+                            placeholder={tr('mfano: Picha / Maktaba', 'e.g. Photo / Archive')}
+                            className="mt-1 min-h-[32px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:border-[#0E2640] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Color Grading Filters (for both Photo & Video) */}
+                      <div className="border-t border-slate-200 pt-2.5">
+                        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-slate-700">
+                            {tr('Vichujio vya Rangi (Filters):', 'Media Color Grading:')}
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            {(
+                              [
+                                { id: 'none', labelSw: 'Asili', labelEn: 'Normal' },
+                                { id: 'vivid', labelSw: 'Habari Kali', labelEn: 'Vivid' },
+                                { id: 'cinema', labelSw: 'Sinema', labelEn: 'Cinema' },
+                                { id: 'bw', labelSw: 'B&W', labelEn: 'B&W' },
+                              ] as { id: MediaFilterPreset; labelSw: string; labelEn: string }[]
+                            ).map((fp) => (
+                              <button
+                                key={fp.id}
+                                type="button"
+                                onClick={() => applyFilterPreset(fp.id)}
+                                className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                                  mediaFilterPreset === fp.id
+                                    ? 'bg-[#082147] text-amber-300'
+                                    : 'border border-slate-300 bg-white text-slate-700'
+                                }`}
+                              >
+                                {tr(fp.labelSw, fp.labelEn)}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          <div>
+                            <div className="flex justify-between text-[10px] font-semibold text-slate-600">
+                              <span>{tr('Mwangaza', 'Bright')}</span>
+                              <span className="font-mono tabular-nums">{mediaBrightness}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={55}
+                              max={145}
+                              step={2}
+                              value={mediaBrightness}
+                              onChange={(e) => {
+                                setMediaFilterPreset('none');
+                                setMediaBrightness(Number(e.target.value));
+                              }}
+                              className="mt-0.5 w-full accent-[#082147]"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] font-semibold text-slate-600">
+                              <span>{tr('Tofauti', 'Contrast')}</span>
+                              <span className="font-mono tabular-nums">{mediaContrast}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={60}
+                              max={160}
+                              step={2}
+                              value={mediaContrast}
+                              onChange={(e) => {
+                                setMediaFilterPreset('none');
+                                setMediaContrast(Number(e.target.value));
+                              }}
+                              className="mt-0.5 w-full accent-[#082147]"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] font-semibold text-slate-600">
+                              <span>{tr('Ukolezi Rangi', 'Saturate')}</span>
+                              <span className="font-mono tabular-nums">{mediaSaturation}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={180}
+                              step={2}
+                              value={mediaSaturation}
+                              onChange={(e) => {
+                                setMediaFilterPreset('none');
+                                setMediaSaturation(Number(e.target.value));
+                              }}
+                              className="mt-0.5 w-full accent-[#082147]"
+                            />
+                          </div>
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -3507,14 +7386,14 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                       <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
                       <span>
                         {tr(
-                          'Pakia picha ya nyuma ya tukio, au tumia mandhari safi ya studio.',
-                          'Upload a background event photo or keep the studio gradient.'
+                          'Pakia picha au video ya tukio, au tumia mandhari safi ya studio.',
+                          'Upload an event photo or video, or keep the studio backdrop.'
                         )}
                       </span>
                     </p>
                   )}
 
-                  {/* Headline Solid vs Transparent Backdrop Controls (Fixed Headline Box) */}
+                  {/* Headline Solid vs Transparent Backdrop Controls */}
                   <div className="space-y-2.5 rounded-lg border border-sky-200/80 bg-sky-50/50 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-[#0E2640]">
@@ -4107,7 +7986,355 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
               </div>
             )}
 
-            {/* TAB 4: RIBBON, SUBHEADLINE, TOP BAR & CUSTOM WEB/SOCIAL/RESULTS FOOTER */}
+            {/* TAB 4: BIG RESIZABLE VERIFICATION / REFUTATION STAMP (FAKE, UZUSHI, UKWELI, ETC.) */}
+            {activeTab === 'stamp' && (
+              <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="flex items-center gap-1.5 text-xs font-bold tracking-wide text-slate-800 uppercase">
+                      <ShieldAlert className="h-4 w-4 text-red-600" aria-hidden="true" />
+                      <span>{tr('Muhuri Mkubwa wa Kukanusha / FAKE', 'Large Refutation & FAKE Stamp')}</span>
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      {tr(
+                        'Weka neno FAKE, UZUSHI, IMEPOTOSHWA au UKWELI kisha ongeza ukubwa, zungusha au buruta popote.',
+                        'Place a big FAKE, UZUSHI, or VERIFIED stamp, resize it freely, tilt, and drag anywhere.'
+                      )}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleQuickFakeStamp}
+                    className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                      factStamp.enabled
+                        ? 'bg-red-600 text-white'
+                        : 'border border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                    }`}
+                  >
+                    {factStamp.enabled ? tr('Muhuri Umewashwa ✓', 'Stamp Active ✓') : tr('Washa Muhuri (FAKE)', 'Enable FAKE Stamp')}
+                  </button>
+                </div>
+
+                {/* Preset Refutation / Verification Labels */}
+                <div>
+                  <span className="block text-[11px] font-semibold text-slate-600">
+                    {tr('Chagua Lebo ya Haraka:', 'Quick Stamp Labels:')}
+                  </span>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {FACT_STAMP_PRESETS.map((preset) => {
+                      const active =
+                        factStamp.enabled && factStamp.text.trim().toUpperCase() === preset.text;
+                      return (
+                        <button
+                          key={preset.text}
+                          type="button"
+                          onClick={() => {
+                            setFactStamp((p) => ({
+                              ...p,
+                              enabled: true,
+                              text: preset.text,
+                              subtitle: preset.subtitle,
+                              color: preset.color,
+                            }));
+                            setSelectedTarget('factstamp');
+                            setPositionsLocked(false);
+                            setDragModeEnabled(true);
+                          }}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-all ${
+                            active
+                              ? 'text-white shadow-sm'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                          }`}
+                          style={active ? { backgroundColor: preset.color, borderColor: preset.color } : undefined}
+                        >
+                          {preset.labelSw}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Custom Main Text & Subtitle */}
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600">
+                      {tr('Neno Kuu la Muhuri (mfano: FAKE)', 'Main Stamp Text (e.g. FAKE)')}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={22}
+                      value={factStamp.text}
+                      onChange={(e) =>
+                        setFactStamp((p) => ({ ...p, text: e.target.value, enabled: true }))
+                      }
+                      placeholder="FAKE"
+                      className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 px-3 text-xs font-black uppercase text-slate-900 focus:border-red-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600">
+                      {tr('Maelezo Chini (Hiari)', 'Subtitle Line (Optional)')}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={factStamp.subtitle}
+                      onChange={(e) =>
+                        setFactStamp((p) => ({ ...p, subtitle: e.target.value, enabled: true }))
+                      }
+                      placeholder={tr('TAARIFA YA UONGO', 'MISLEADING CLAIM')}
+                      className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 px-3 text-xs font-bold uppercase text-slate-800 focus:border-red-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Stamp Visual Style & Color */}
+                <div className="space-y-3 rounded-lg border border-slate-100 bg-slate-50 p-3">
+                  <div>
+                    <span className="block text-[11px] font-semibold text-slate-600">
+                      {tr('Muundo wa Muhuri (Stamp Style):', 'Stamp Visual Style:')}
+                    </span>
+                    <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      {(
+                        [
+                          { id: 'grunge_stamp', labelSw: 'Muhuri Halisi', labelEn: 'Rubber Stamp' },
+                          { id: 'solid_banner', labelSw: 'Bango Zito', labelEn: 'Solid Banner' },
+                          { id: 'outline_box', labelSw: 'Sanduku Nyeusi', labelEn: 'Dark Outline' },
+                          { id: 'circular_seal', labelSw: 'Duara Rasmi', labelEn: 'Circular Seal' },
+                        ] as { id: FactStampStyle; labelSw: string; labelEn: string }[]
+                      ).map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => setFactStamp((p) => ({ ...p, style: st.id, enabled: true }))}
+                          className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold transition-colors ${
+                            factStamp.style === st.id
+                              ? 'border-[#082147] bg-[#082147] text-amber-300'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {tr(st.labelSw, st.labelEn)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        {tr('Rangi ya Muhuri:', 'Stamp Color:')}
+                      </span>
+                      {STAMP_COLOR_SWATCHES.map((sc) => (
+                        <button
+                          key={sc}
+                          type="button"
+                          onClick={() => setFactStamp((p) => ({ ...p, color: sc, enabled: true }))}
+                          className={`h-5 w-5 rounded-full border ${
+                            factStamp.color === sc
+                              ? 'ring-2 ring-[#0E2640] ring-offset-1'
+                              : 'border-slate-300'
+                          }`}
+                          style={{ backgroundColor: sc }}
+                          aria-label={sc}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        value={factStamp.color}
+                        onChange={(e) =>
+                          setFactStamp((p) => ({ ...p, color: e.target.value, enabled: true }))
+                        }
+                        className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFactStamp((p) => ({
+                            ...p,
+                            xPct: 50,
+                            yPct: 38,
+                            rotationDeg: -14,
+                            scalePct: 110,
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100"
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        <span>{tr('Katikati', 'Center')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setPositionsLocked((v) => !v)}
+                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                          positionsLocked
+                            ? 'bg-emerald-600 text-white'
+                            : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {positionsLocked ? (
+                          <Lock className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          <Unlock className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        <span>{positionsLocked ? tr('Nafasi Zimefungwa', 'Locked') : tr('Funga Nafasi', 'Lock Pos')}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Big Resize, Tilt Rotation, Opacity & Position Sliders */}
+                <div className="space-y-3 rounded-lg border border-red-100 bg-red-50/40 p-3">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-700">
+                      <span>{tr('Ukubwa wa Muhuri (Resize):', 'Stamp Size (Scale):')}</span>
+                      <div className="flex items-center gap-1">
+                        {[85, 115, 145, 175].map((pct) => (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() =>
+                              setFactStamp((p) => ({ ...p, scalePct: pct, enabled: true }))
+                            }
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              factStamp.scalePct === pct
+                                ? 'bg-red-600 text-white'
+                                : 'border border-slate-300 bg-white text-slate-700'
+                            }`}
+                          >
+                            {pct}%
+                          </button>
+                        ))}
+                        <span className="ml-1 font-mono text-red-700 tabular-nums">
+                          {factStamp.scalePct}%
+                        </span>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={35}
+                      max={175}
+                      step={2}
+                      value={factStamp.scalePct}
+                      onChange={(e) =>
+                        setFactStamp((p) => ({
+                          ...p,
+                          scalePct: Number(e.target.value),
+                          enabled: true,
+                        }))
+                      }
+                      className="mt-1.5 w-full accent-red-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                        <span>{tr('Mzunguko (Tilt)', 'Rotation')}</span>
+                        <div className="flex items-center gap-1">
+                          {[-18, 0, 18].map((deg) => (
+                            <button
+                              key={deg}
+                              type="button"
+                              onClick={() =>
+                                setFactStamp((p) => ({ ...p, rotationDeg: deg, enabled: true }))
+                              }
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                factStamp.rotationDeg === deg
+                                  ? 'bg-[#082147] text-white'
+                                  : 'border border-slate-300 bg-white text-slate-600'
+                              }`}
+                            >
+                              {deg}°
+                            </button>
+                          ))}
+                          <span className="ml-1 font-mono tabular-nums">{factStamp.rotationDeg}°</span>
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        min={-45}
+                        max={45}
+                        step={1}
+                        value={factStamp.rotationDeg}
+                        onChange={(e) =>
+                          setFactStamp((p) => ({
+                            ...p,
+                            rotationDeg: Number(e.target.value),
+                            enabled: true,
+                          }))
+                        }
+                        className="mt-1 w-full accent-[#082147]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[11px] font-semibold text-slate-600">
+                        <span>{tr('Uwazi (Opacity)', 'Opacity')}</span>
+                        <span className="font-mono tabular-nums">{factStamp.opacityPct}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={25}
+                        max={100}
+                        step={1}
+                        value={factStamp.opacityPct}
+                        onChange={(e) =>
+                          setFactStamp((p) => ({
+                            ...p,
+                            opacityPct: Number(e.target.value),
+                            enabled: true,
+                          }))
+                        }
+                        className="mt-1 w-full accent-[#082147]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[11px] font-semibold text-slate-600">
+                        <span>{tr('Nafasi Mlalo (X)', 'Pos X')}</span>
+                        <span className="font-mono tabular-nums">{Math.round(factStamp.xPct)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={8}
+                        max={92}
+                        step={1}
+                        value={factStamp.xPct}
+                        onChange={(e) =>
+                          setFactStamp((p) => ({ ...p, xPct: Number(e.target.value), enabled: true }))
+                        }
+                        className="mt-1 w-full accent-[#1D4E89]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[11px] font-semibold text-slate-600">
+                        <span>{tr('Nafasi Wima (Y)', 'Pos Y')}</span>
+                        <span className="font-mono tabular-nums">{Math.round(factStamp.yPct)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={8}
+                        max={92}
+                        step={1}
+                        value={factStamp.yPct}
+                        onChange={(e) =>
+                          setFactStamp((p) => ({ ...p, yPct: Number(e.target.value), enabled: true }))
+                        }
+                        className="mt-1 w-full accent-[#1D4E89]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 5: RIBBON, SUBHEADLINE, TOP BAR & CUSTOM WEB/SOCIAL/RESULTS FOOTER */}
             {activeTab === 'text' && (
               <div className="space-y-4">
                 {/* Ribbon & Subheadline */}
@@ -4166,17 +8393,33 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                     </div>
                   )}
 
-                  <div>
-                    <label htmlFor="poster-sub" className="block text-xs font-semibold text-slate-700">
-                      {tr('Maelezo Mafupi (Hiari)', 'Sub-headline (Optional)')}
-                    </label>
-                    <textarea
-                      id="poster-sub"
-                      maxLength={220}
-                      value={subheadline}
-                      onChange={(e) => setSubheadline(e.target.value)}
-                      className="mt-1 h-[64px] w-full resize-none overflow-y-auto rounded-lg border border-slate-300 p-2.5 text-xs text-slate-800 focus:border-[#1D4E89] focus:outline-none"
-                    />
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="poster-sub" className="block text-xs font-semibold text-slate-700">
+                        {tr('Maelezo Mafupi (Hiari)', 'Sub-headline (Optional)')}
+                      </label>
+                      <textarea
+                        id="poster-sub"
+                        maxLength={220}
+                        value={subheadline}
+                        onChange={(e) => setSubheadline(e.target.value)}
+                        className="mt-1 h-[64px] w-full resize-none overflow-y-auto rounded-lg border border-slate-300 p-2.5 text-xs text-slate-800 focus:border-[#1D4E89] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="poster-byline" className="block text-xs font-semibold text-slate-700">
+                        {tr('Mwandishi / Chanzo (Byline · Hiari)', 'Reporter / Source Byline (Optional)')}
+                      </label>
+                      <input
+                        id="poster-byline"
+                        type="text"
+                        maxLength={48}
+                        value={bylineText}
+                        onChange={(e) => setBylineText(e.target.value)}
+                        placeholder={tr('mfano: Na Mhariri wa Malosha', 'e.g. By Malosha News Desk')}
+                        className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-800 focus:border-[#1D4E89] focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -4214,15 +8457,15 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600">
-                            {tr('Jina la Kituo', 'Channel Label')}
+                            {tr('Jina la Kituo / Tovuti', 'Channel / Domain')}
                           </label>
                           <input
                             type="text"
-                            maxLength={26}
+                            maxLength={30}
                             value={channelLabel}
                             onChange={(e) => setChannelLabel(e.target.value)}
-                            placeholder="MALOSHA FORUMS"
-                            className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 px-3 text-xs font-bold uppercase text-slate-900"
+                            placeholder="maloshaforums.com"
+                            className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-900"
                           />
                         </div>
                         <div>
@@ -4242,11 +8485,20 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                         <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
                           <input
                             type="checkbox"
+                            checked={mastheadUppercase}
+                            onChange={(e) => setMastheadUppercase(e.target.checked)}
+                            className="h-4 w-4 rounded accent-[#082147]"
+                          />
+                          <span>{tr('Herufi Kubwa Juu', 'Uppercase Title')}</span>
+                        </label>
+                        <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
+                          <input
+                            type="checkbox"
                             checked={showMonogram}
                             onChange={(e) => setShowMonogram(e.target.checked)}
                             className="h-4 w-4 rounded accent-[#0E2640]"
                           />
-                          <span>{tr('Onyesha Viboksi vya Logo', 'Show Logo Blocks')}</span>
+                          <span>{tr('Viboksi vya Logo', 'Show Logo Blocks')}</span>
                         </label>
                         <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
                           <input
@@ -4255,7 +8507,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                             onChange={(e) => setShowLivePill(e.target.checked)}
                             className="h-4 w-4 rounded accent-[#BB1919]"
                           />
-                          <span>{tr('Onyesha alama ya LIVE', 'Show LIVE badge')}</span>
+                          <span>{tr('Alama ya LIVE', 'Show LIVE badge')}</span>
                         </label>
                         <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
                           <input
@@ -4264,7 +8516,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                             onChange={(e) => setShowVerifiedMasthead(e.target.checked)}
                             className="h-4 w-4 rounded accent-[#1D9BF0]"
                           />
-                          <span>{tr('Tiki ya Uthibitisho (Blue Check)', 'Verified Badge')}</span>
+                          <span>{tr('Tiki (Blue Check)', 'Verified Badge')}</span>
                         </label>
                       </div>
                     </div>
@@ -4322,14 +8574,36 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                   </div>
                 </div>
 
-                {/* Custom Footer: https://maloshaforums.web.app + Social Icons + Malosha Results System */}
+                {/* Custom Footer: Link + Social Icons Style + Malosha Results System */}
                 <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-                  <h3 className="flex items-center gap-1.5 text-xs font-bold tracking-wide text-slate-800 uppercase">
-                    <Globe className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
-                    <span>
-                      {tr('Chini ya Poster: Linki, Ikoni za Mitandao & Tangazo', 'Footer: Link, Social Icons & Promo')}
-                    </span>
-                  </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-1.5 text-xs font-bold tracking-wide text-slate-800 uppercase">
+                      <Globe className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
+                      <span>
+                        {tr('Chini ya Poster: Linki & Mitandao', 'Footer: Link, Social Icons & Promo')}
+                      </span>
+                    </h3>
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setSocialIconStyle('color')}
+                        className={`rounded-md px-2 py-0.5 ${
+                          socialIconStyle === 'color' ? 'bg-[#0E2640] text-white' : 'text-slate-600'
+                        }`}
+                      >
+                        {tr('Rangi Halisi', 'Color')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSocialIconStyle('white_circle')}
+                        className={`rounded-md px-2 py-0.5 ${
+                          socialIconStyle === 'white_circle' ? 'bg-[#082147] text-amber-300' : 'text-slate-600'
+                        }`}
+                      >
+                        {tr('Miduara Myeupe', 'White Circles')}
+                      </button>
+                    </div>
+                  </div>
 
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <div>
@@ -4475,37 +8749,67 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                   </div>
                 </div>
 
-                {publishBoard === 'Kijiweni' && (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => setPublishMode('image_only')}
-                      className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-bold transition-all ${
-                        publishMode === 'image_only'
-                          ? 'border-[#1D4E89] bg-[#1D4E89] text-white shadow-sm'
-                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <ImagePlus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>{tr('Post Kama Picha Pekee', 'Post as Poster Image Only')}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setPublishMode('with_text')}
-                      className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-bold transition-all ${
-                        publishMode === 'with_text'
-                          ? 'border-[#1D4E89] bg-[#1D4E89] text-white shadow-sm'
-                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <Newspaper className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>{tr('Tumia Maneno ya Juu Kisha Post', 'Use Studio Text & Post')}</span>
-                    </button>
+                {mediaMode === 'video' && videoObjectUrl ? (
+                  <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                    <div className="flex items-center gap-1.5 font-extrabold">
+                      <Film className="h-4 w-4 text-[#082147]" aria-hidden="true" />
+                      <span>
+                        {tr(
+                          'Modi ya Video Imewashwa — itapakiwa kama Video ndani ya chapisho!',
+                          'Video Mode Active — will publish with embedded video player!'
+                        )}
+                      </span>
+                    </div>
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={publishRawVideoFallback}
+                        onChange={(e) => setPublishRawVideoFallback(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded accent-[#082147]"
+                      />
+                      <span>
+                        {tr(
+                          'Pakia video halisi bila kurekodi muundo wa poster (haraka zaidi)',
+                          'Upload raw video directly without poster overlay (faster)'
+                        )}
+                      </span>
+                    </label>
                   </div>
+                ) : (
+                  publishBoard === 'Kijiweni' && (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => setPublishMode('image_only')}
+                        className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-bold transition-all ${
+                          publishMode === 'image_only'
+                            ? 'border-[#1D4E89] bg-[#1D4E89] text-white shadow-sm'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <ImagePlus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>{tr('Post Kama Picha Pekee', 'Post as Poster Image Only')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setPublishMode('with_text')}
+                        className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-bold transition-all ${
+                          publishMode === 'with_text'
+                            ? 'border-[#1D4E89] bg-[#1D4E89] text-white shadow-sm'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Newspaper className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>{tr('Tumia Maneno ya Juu Kisha Post', 'Use Studio Text & Post')}</span>
+                      </button>
+                    </div>
+                  )
                 )}
 
-                {(publishMode === 'with_text' || publishBoard !== 'Kijiweni') && (
+                {((mediaMode === 'video' && Boolean(videoObjectUrl)) ||
+                  publishMode === 'with_text' ||
+                  publishBoard !== 'Kijiweni') && (
                   <div className="space-y-2.5 pt-1">
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-[11px] text-emerald-900">
                       <span className="font-semibold">
@@ -4589,14 +8893,18 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                     )}
                     <span>
                       {publishing
-                        ? tr('Inapakia na Kuchapisha...', 'Uploading & Publishing...')
-                        : publishBoard === 'Kijiweni'
-                          ? publishMode === 'image_only'
-                            ? tr('Post Picha Kijiweni', 'Post Image to Kijiweni')
-                            : tr('Post Kijiweni Sasa', 'Post to Kijiweni Now')
-                          : publishBoard === 'Fursa'
-                            ? tr('Post Kwenye Fursa Sasa', 'Post to Fursa Now')
-                            : tr('Chapisha Makala Sasa', 'Publish Makala Now')}
+                        ? mediaMode === 'video' && videoObjectUrl
+                          ? tr(`Inapakia Video (${videoExportProgress}%)...`, `Publishing Video (${videoExportProgress}%)...`)
+                          : tr('Inapakia na Kuchapisha...', 'Uploading & Publishing...')
+                        : mediaMode === 'video' && videoObjectUrl
+                          ? tr(`Post Video ${publishBoard} Sasa`, `Publish Video to ${publishBoard}`)
+                          : publishBoard === 'Kijiweni'
+                            ? publishMode === 'image_only'
+                              ? tr('Post Picha Kijiweni', 'Post Image to Kijiweni')
+                              : tr('Post Kijiweni Sasa', 'Post to Kijiweni Now')
+                            : publishBoard === 'Fursa'
+                              ? tr('Post Kwenye Fursa Sasa', 'Post to Fursa Now')
+                              : tr('Chapisha Makala Sasa', 'Publish Makala Now')}
                     </span>
                   </button>
 

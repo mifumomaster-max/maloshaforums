@@ -45,8 +45,9 @@ type CertificateFormState = Omit<
 >;
 
 interface WatermarkOptions {
-  showAnimals: boolean;
-  showTrees: boolean;
+  showScenic: boolean;
+  showGuilloche: boolean;
+  showRosette: boolean;
   showCodes: boolean;
   showLogo: boolean;
   strength: 'soft' | 'balanced' | 'bold';
@@ -55,6 +56,9 @@ interface WatermarkOptions {
 interface ThemePalette {
   labelSw: string;
   labelEn: string;
+  borderDeep: string;
+  borderMid: string;
+  borderLight: string;
   primary: string;
   primaryMid: string;
   primaryDark: string;
@@ -63,64 +67,88 @@ interface ThemePalette {
   goldLight: string;
   goldDark: string;
   paperCenter: string;
-  paperMid: string;
   paperEdge: string;
-  tintFill: string;
+  cardFill: string;
   watermarkColor: string;
   watermarkSecondary: string;
 }
 
 const THEME_PALETTES: Record<CertificateTheme, ThemePalette> = {
+  bronze_gold: {
+    labelSw: 'Shaba ya Kiofisi & Dhahabu',
+    labelEn: 'Heritage Bronze & Archival Cream',
+    borderDeep: '#5C3426',
+    borderMid: '#8A5742',
+    borderLight: '#DFC2B0',
+    primary: '#162447',
+    primaryMid: '#23396B',
+    primaryDark: '#0D1730',
+    secondaryAccent: '#8C1D35',
+    gold: '#C4922A',
+    goldLight: '#F3D88B',
+    goldDark: '#7C5610',
+    paperCenter: '#FFFDF7',
+    paperEdge: '#F5EDE0',
+    cardFill: 'rgba(196, 146, 42, 0.055)',
+    watermarkColor: 'rgba(22, 36, 71, 1)',
+    watermarkSecondary: 'rgba(138, 87, 66, 1)',
+  },
   navy_gold: {
-    labelSw: 'Samawati Kifalme & Dhahabu',
-    labelEn: 'Royal Sapphire & 24k Gold',
-    primary: '#0B2F6B',
-    primaryMid: '#154C9E',
-    primaryDark: '#061B42',
-    secondaryAccent: '#9E1B32',
-    gold: '#C9901E',
-    goldLight: '#F3D078',
-    goldDark: '#7C540B',
-    paperCenter: '#FFFEFA',
-    paperMid: '#FBF7EC',
-    paperEdge: '#EFE7D4',
-    tintFill: 'rgba(11, 47, 107, 0.065)',
-    watermarkColor: 'rgba(11, 47, 107, 1)',
-    watermarkSecondary: 'rgba(180, 130, 36, 1)',
+    labelSw: 'Samawati Kiofisi & Dhahabu',
+    labelEn: 'Diplomatic Navy & Champagne Gold',
+    borderDeep: '#0B1F3A',
+    borderMid: '#1B3B6F',
+    borderLight: '#B4C6E0',
+    primary: '#0B1F3A',
+    primaryMid: '#1B3B6F',
+    primaryDark: '#071426',
+    secondaryAccent: '#8C1D35',
+    gold: '#B8862D',
+    goldLight: '#E8CC82',
+    goldDark: '#785513',
+    paperCenter: '#FFFDF9',
+    paperEdge: '#F4F1EA',
+    cardFill: 'rgba(11, 31, 58, 0.035)',
+    watermarkColor: 'rgba(11, 31, 58, 1)',
+    watermarkSecondary: 'rgba(184, 134, 45, 1)',
   },
   emerald_gold: {
-    labelSw: 'Zamaradi & Dhahabu (Taifa)',
-    labelEn: 'Vibrant Emerald & Gold',
-    primary: '#085C3F',
-    primaryMid: '#10825B',
-    primaryDark: '#043826',
-    secondaryAccent: '#0E7490',
-    gold: '#C9901E',
-    goldLight: '#F5D57E',
-    goldDark: '#7A520A',
-    paperCenter: '#FCFEFC',
-    paperMid: '#F3F9F5',
-    paperEdge: '#E2EFE7',
-    tintFill: 'rgba(8, 92, 63, 0.068)',
-    watermarkColor: 'rgba(8, 92, 63, 1)',
-    watermarkSecondary: 'rgba(180, 130, 36, 1)',
+    labelSw: 'Zamaradi Rasmi & Dhahabu',
+    labelEn: 'Institutional Emerald & Gold',
+    borderDeep: '#06402B',
+    borderMid: '#0D6B4A',
+    borderLight: '#B2DEC9',
+    primary: '#06402B',
+    primaryMid: '#0D6B4A',
+    primaryDark: '#03291B',
+    secondaryAccent: '#0B5563',
+    gold: '#B8862D',
+    goldLight: '#E8CC82',
+    goldDark: '#785513',
+    paperCenter: '#FFFDF9',
+    paperEdge: '#EFF5F1',
+    cardFill: 'rgba(6, 64, 43, 0.035)',
+    watermarkColor: 'rgba(6, 64, 43, 1)',
+    watermarkSecondary: 'rgba(184, 134, 45, 1)',
   },
   burgundy_gold: {
-    labelSw: 'Zambarau-Nyekundu & Dhahabu',
-    labelEn: 'Imperial Crimson & Champagne Gold',
-    primary: '#72122B',
-    primaryMid: '#9B1C3E',
-    primaryDark: '#470919',
-    secondaryAccent: '#1E3A8A',
-    gold: '#C9901E',
-    goldLight: '#F5D47D',
-    goldDark: '#78510B',
-    paperCenter: '#FFFCFA',
-    paperMid: '#FCF4F2',
-    paperEdge: '#F2E2DF',
-    tintFill: 'rgba(114, 18, 43, 0.065)',
-    watermarkColor: 'rgba(114, 18, 43, 1)',
-    watermarkSecondary: 'rgba(180, 130, 36, 1)',
+    labelSw: 'Kansela Burgundy & Dhahabu',
+    labelEn: 'Chancellor Burgundy & Platinum Gold',
+    borderDeep: '#580F22',
+    borderMid: '#831B36',
+    borderLight: '#E0B6C0',
+    primary: '#580F22',
+    primaryMid: '#831B36',
+    primaryDark: '#380714',
+    secondaryAccent: '#1B365D',
+    gold: '#B8862D',
+    goldLight: '#E8CC82',
+    goldDark: '#785513',
+    paperCenter: '#FFFDF9',
+    paperEdge: '#F7F0F1',
+    cardFill: 'rgba(88, 15, 34, 0.035)',
+    watermarkColor: 'rgba(88, 15, 34, 1)',
+    watermarkSecondary: 'rgba(184, 134, 45, 1)',
   },
 };
 
@@ -157,22 +185,22 @@ function createInitialCertificate(ownerDisplayName = 'Mmiliki wa Malosha'): Cert
   return {
     certId: serial,
     serialNumber: serial,
-    orientation: 'landscape',
-    theme: 'navy_gold',
-    institutionName: 'TAASISI YA MAFUNZO · MALOSHA FORUMS',
-    institutionSubtitle: 'IDARA YA ELIMU, UJUZI NA MAENDELEO YA TAALUMA · TANZANIA',
+    orientation: 'portrait',
+    theme: 'bronze_gold',
+    institutionName: 'MALOSHA FORUMS · SYSTEM ACADEMY',
+    institutionSubtitle: 'JUKWAA LA ELIMU YA MIFUMO, TEKNOLOJIA NA UJASIRIAMALI · TANZANIA',
     institutionLogoUrl: '',
-    kickerText: 'CHETI RASMI CHA TAALUMA · OFFICIAL INSTITUTIONAL CREDENTIAL',
-    certificateTitle: 'CHETI CHA KUHITIMU MAFUNZO',
-    certificateSubtitle: 'CERTIFICATE OF TRAINING COMPLETION',
+    kickerText: 'THE UNITED REPUBLIC OF TANZANIA',
+    certificateTitle: 'Cheti cha Kuhitimu',
+    certificateSubtitle: 'CERTIFICATE OF COMPLETION · SYSTEM DEVELOPMENT',
     introLine: 'Hii ni kuthibitisha rasmi kuwa',
     recipientUid: '',
     recipientName: 'NEEMA SAMWEL MASAWE',
-    completionLine: 'amehudhuria na kufuzu kwa kiwango cha juu mafunzo maalum ya:',
-    courseTitle: 'Uongozi wa Kidijitali, Ujasiriamali & Mifumo ya Kisasa',
+    completionLine: 'amehitimu na kufuzu kwa ufanisi mafunzo maalum ya:',
+    courseTitle: 'COURSE YA KUJIFUNZA KUTENGENEZA MFUMO',
     courseDetails:
-      'Mafunzo ya vitendo yakijumuisha uchambuzi wa mifumo, maadili ya taaluma, na matumizi bora ya teknolojia katika maendeleo ya jamii.',
-    durationText: 'Saa 48 · Wiki 6',
+      'Amekamilisha mafunzo kamili ya vitendo katika kubuni, kutengeneza, na kusimamia mifumo ya kidijitali, tovuti za kisasa, hifadhidata na usalama wa mifumo ndani ya saa zote zilizopangwa chini ya Malosha Forums.',
+    durationText: 'Saa 120 · Wiki 8',
     gradeText: 'Bora Zaidi (Distinction)',
     issueDateText: getTodayFormatted(),
     issueLocation: 'Dar es Salaam, Tanzania',
@@ -181,13 +209,13 @@ function createInitialCertificate(ownerDisplayName = 'Mmiliki wa Malosha'): Cert
     signatory1SigText: 'Mifumo Master',
     signatory1SigPath:
       'M16 58 C34 16, 68 14, 52 54 C74 40, 108 20, 146 42 C170 56, 206 24, 248 38 M24 68 Q138 54 270 60',
-    showSignatory2: true,
+    showSignatory2: false,
     signatory2Name: 'Dk. Amina J. Mwinyi',
     signatory2Title: 'Mratibu wa Mafunzo & Msajili',
     signatory2SigText: 'A. J. Mwinyi',
     signatory2SigPath: '',
-    sealText: 'TAASISI RASMI · MALOSHA',
-    watermarkText: 'MALOSHA FORUMS OFFICIAL CERTIFICATE',
+    sealText: 'MALOSHA FORUMS · TANZANIA',
+    watermarkText: 'MALOSHA FORUMS · JUKWAA LA MIFUMO',
   };
 }
 
@@ -311,292 +339,644 @@ function drawStarShape(
   ctx.closePath();
 }
 
-/**
- * Watermark Motif 1: Wanyama (Twiga / Giraffe, Simba / Lion Crest, Peace Dove)
- */
-function drawGiraffeSilhouette(
+function measureTrackedTextWidth(
   ctx: CanvasRenderingContext2D,
-  cx: number,
-  bottomY: number,
-  height: number,
-  fillColor: string,
-  spotColor: string,
-  flipX = false
+  text: string,
+  trackingPx: number
+): number {
+  if (!text) return 0;
+  if (trackingPx === 0) return ctx.measureText(text).width;
+  let total = 0;
+  for (let i = 0; i < text.length; i++) {
+    total += ctx.measureText(text[i]).width;
+    if (i < text.length - 1) total += trackingPx;
+  }
+  return total;
+}
+
+function fillTrackedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  trackingPx: number,
+  align: CanvasTextAlign = 'center'
 ) {
+  if (!text) return;
+  if (trackingPx === 0) {
+    ctx.textAlign = align;
+    ctx.fillText(text, x, y);
+    return;
+  }
+  const totalWidth = measureTrackedTextWidth(ctx, text, trackingPx);
+  let cursorX =
+    align === 'center' ? x - totalWidth / 2 : align === 'right' ? x - totalWidth : x;
   ctx.save();
-  ctx.translate(cx, bottomY);
-  if (flipX) ctx.scale(-1, 1);
-  const s = height / 280;
-  ctx.scale(s, s);
-
-  ctx.fillStyle = fillColor;
-  ctx.beginPath();
-  // Hind leg & tail
-  ctx.moveTo(-42, 0);
-  ctx.lineTo(-35, -72);
-  ctx.lineTo(-48, -110);
-  ctx.quadraticCurveTo(-60, -82, -62, -55); // tail
-  ctx.lineTo(-56, -55);
-  ctx.quadraticCurveTo(-50, -85, -42, -118);
-  // Back line up to neck
-  ctx.quadraticCurveTo(-18, -138, 12, -155);
-  // Long neck up
-  ctx.lineTo(24, -242);
-  // Ear & Ossicones
-  ctx.lineTo(14, -258);
-  ctx.lineTo(22, -252);
-  ctx.lineTo(27, -274);
-  ctx.lineTo(31, -274);
-  ctx.lineTo(32, -254);
-  ctx.lineTo(38, -272);
-  ctx.lineTo(42, -271);
-  ctx.lineTo(39, -252);
-  // Muzzle
-  ctx.lineTo(66, -242);
-  ctx.quadraticCurveTo(69, -234, 58, -228);
-  ctx.lineTo(42, -226);
-  // Front neck & chest
-  ctx.lineTo(34, -142);
-  // Front right leg
-  ctx.lineTo(36, 0);
-  ctx.lineTo(28, 0);
-  ctx.lineTo(22, -108);
-  // Belly
-  ctx.lineTo(-10, -102);
-  // Front left leg
-  ctx.lineTo(-8, 0);
-  ctx.lineTo(-16, 0);
-  ctx.lineTo(-22, -104);
-  // Hind inner leg
-  ctx.lineTo(-34, 0);
-  ctx.closePath();
-  ctx.fill();
-
-  // Signature giraffe spots
-  ctx.fillStyle = spotColor;
-  const spots: [number, number, number, number][] = [
-    [26, -214, 5, 4],
-    [22, -196, 6, 5],
-    [27, -178, 5, 5],
-    [19, -160, 6, 6],
-    [4, -138, 8, 7],
-    [-16, -128, 8, 7],
-    [-32, -118, 7, 6],
-    [16, -124, 7, 6],
-    [-4, -114, 7, 6],
-  ];
-  spots.forEach(([sx, sy, rx, ry]) => {
-    ctx.beginPath();
-    ctx.ellipse(sx, sy, rx, ry, 0.25, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
+  ctx.textAlign = 'left';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    ctx.fillText(ch, cursorX, y);
+    cursorX += ctx.measureText(ch).width + trackingPx;
+  }
   ctx.restore();
 }
 
-function drawLionCrestSilhouette(
+function fitTrackedFontSize(
   ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  size: number,
-  color: string,
-  flipX = false
-) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  if (flipX) ctx.scale(-1, 1);
-  const s = size / 180;
-  ctx.scale(s, s);
-
-  ctx.fillStyle = color;
-  // Regal lioness/lion body & proud raised tail
-  ctx.beginPath();
-  // Rear hind paw to haunch
-  ctx.moveTo(-64, 70);
-  ctx.lineTo(-52, 70);
-  ctx.lineTo(-42, 26);
-  ctx.lineTo(-12, 24);
-  // Belly & front legs
-  ctx.lineTo(18, 22);
-  ctx.lineTo(22, 70);
-  ctx.lineTo(34, 70);
-  ctx.lineTo(36, 18);
-  ctx.lineTo(48, 70);
-  ctx.lineTo(60, 70);
-  ctx.lineTo(52, 6);
-  // Mane & head profile
-  ctx.quadraticCurveTo(68, -22, 56, -48);
-  ctx.lineTo(74, -44);
-  ctx.quadraticCurveTo(78, -56, 64, -64);
-  ctx.lineTo(48, -78);
-  ctx.lineTo(38, -68);
-  // Mane rays
-  ctx.quadraticCurveTo(10, -76, -8, -42);
-  ctx.quadraticCurveTo(-24, -14, -48, -12);
-  // Raised curved tail
-  ctx.quadraticCurveTo(-78, -22, -74, -56);
-  ctx.quadraticCurveTo(-68, -68, -58, -58);
-  ctx.quadraticCurveTo(-62, -26, -42, -2);
-  ctx.lineTo(-64, 70);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.restore();
-}
-
-function drawPeaceDoveSilhouette(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  size: number,
-  color: string,
-  flipX = false
-) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  if (flipX) ctx.scale(-1, 1);
-  const s = size / 120;
-  ctx.scale(s, s);
-
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(-48, 10);
-  ctx.quadraticCurveTo(-18, -6, 6, -4);
-  ctx.quadraticCurveTo(-8, -38, -44, -48); // upper wing
-  ctx.quadraticCurveTo(-8, -52, 22, -16);
-  ctx.quadraticCurveTo(36, -26, 48, -18); // head
-  ctx.lineTo(58, -14); // beak
-  ctx.lineTo(46, -8);
-  ctx.quadraticCurveTo(34, 8, 8, 12);
-  ctx.quadraticCurveTo(-14, 16, -26, 32); // lower tail
-  ctx.lineTo(-42, 24);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
+  text: string,
+  weight: string,
+  family: string,
+  startSize: number,
+  minSize: number,
+  maxWidth: number,
+  trackingPx = 0
+): number {
+  let size = startSize;
+  while (size > minSize) {
+    ctx.font = `${weight} ${size}px ${family}`;
+    if (measureTrackedTextWidth(ctx, text, trackingPx) <= maxWidth) {
+      return size;
+    }
+    size -= 2;
+  }
+  return minSize;
 }
 
 /**
- * Watermark Motif 2: Miti (Baobab / Mbuyu, Acacia Savanna Tree & Laurel Branches)
+ * Executive Security Watermark 1: Fine Banknote Guilloche Mesh + Concentric Spirograph Rosette
  */
-function drawBaobabTreeWatermark(
+function drawGuillocheSecurityMesh(
   ctx: CanvasRenderingContext2D,
-  cx: number,
-  bottomY: number,
-  height: number,
-  color: string
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+  primaryStroke: string,
+  goldStroke: string
 ) {
   ctx.save();
-  ctx.translate(cx, bottomY);
-  const s = height / 260;
-  ctx.scale(s, s);
-
-  ctx.fillStyle = color;
-  // Wide baobab trunk & root flares
   ctx.beginPath();
-  ctx.moveTo(-42, 0);
-  ctx.quadraticCurveTo(-24, -18, -22, -122);
-  // Left branches
-  ctx.lineTo(-68, -172);
-  ctx.lineTo(-56, -178);
-  ctx.lineTo(-20, -145);
-  ctx.lineTo(-32, -196);
-  ctx.lineTo(-18, -198);
-  ctx.lineTo(-4, -150);
-  ctx.lineTo(6, -202);
-  ctx.lineTo(20, -196);
-  ctx.lineTo(14, -148);
-  ctx.lineTo(58, -176);
-  ctx.lineTo(68, -168);
-  ctx.lineTo(22, -124);
-  ctx.quadraticCurveTo(24, -18, 44, 0);
-  ctx.closePath();
-  ctx.fill();
+  ctx.rect(x0, y0, w, h);
+  ctx.clip();
 
-  // Clustered canopy clouds
-  const canopy: [number, number, number, number][] = [
-    [-58, -188, 40, 22],
-    [-22, -214, 42, 26],
-    [16, -216, 44, 26],
-    [56, -186, 40, 22],
-    [0, -188, 56, 26],
-  ];
-  canopy.forEach(([x, y, rx, ry]) => {
+  // Interlaced horizontal micro-wave guilloche bands
+  const rows = 54;
+  for (let i = 0; i < rows; i++) {
+    const baseY = y0 + (i * h) / (rows - 1);
     ctx.beginPath();
-    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-  });
+    ctx.strokeStyle = i % 4 === 0 ? goldStroke : primaryStroke;
+    ctx.lineWidth = i % 4 === 0 ? 1.05 : 0.85;
+    for (let x = x0; x <= x0 + w; x += 20) {
+      const wave =
+        Math.sin(x * 0.0062 + i * 0.42) * 11 +
+        Math.cos(x * 0.0155 - i * 0.28) * 4.5;
+      if (x === x0) ctx.moveTo(x, baseY + wave);
+      else ctx.lineTo(x, baseY + wave);
+    }
+    ctx.stroke();
+  }
+
+  // Subtle vertical diamond lattice curves in flanks
+  for (let c = 0; c < 18; c++) {
+    const baseX = x0 + (c * w) / 17;
+    ctx.beginPath();
+    ctx.strokeStyle = primaryStroke;
+    ctx.lineWidth = 0.7;
+    for (let y = y0; y <= y0 + h; y += 28) {
+      const drift = Math.sin(y * 0.005 + c * 0.6) * 14;
+      if (y === y0) ctx.moveTo(baseX + drift, y);
+      else ctx.lineTo(baseX + drift, y);
+    }
+    ctx.stroke();
+  }
 
   ctx.restore();
 }
 
-function drawAcaciaTreeWatermark(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  bottomY: number,
-  height: number,
-  color: string
-) {
-  ctx.save();
-  ctx.translate(cx, bottomY);
-  const s = height / 220;
-  ctx.scale(s, s);
-
-  ctx.fillStyle = color;
-  // Slender curved savanna acacia trunk & Y-branches
-  ctx.beginPath();
-  ctx.moveTo(-12, 0);
-  ctx.quadraticCurveTo(-6, -65, -8, -125);
-  ctx.lineTo(-58, -164);
-  ctx.lineTo(-48, -168);
-  ctx.lineTo(-4, -140);
-  ctx.lineTo(0, -168);
-  ctx.lineTo(10, -168);
-  ctx.lineTo(8, -138);
-  ctx.lineTo(54, -164);
-  ctx.lineTo(62, -158);
-  ctx.lineTo(8, -122);
-  ctx.quadraticCurveTo(6, -65, 14, 0);
-  ctx.closePath();
-  ctx.fill();
-
-  // Layered flat umbrella canopy
-  ctx.beginPath();
-  ctx.ellipse(0, -174, 96, 18, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(-44, -165, 50, 12, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(46, -164, 52, 12, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.restore();
-}
-
-function drawLaurelWreath(
+function drawExecutiveGuillocheRosette(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   radius: number,
-  color: string
+  primaryStroke: string,
+  goldStroke: string
 ) {
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.fillStyle = color;
+
+  // Outer multi-lobe harmonic guilloche rings (official diploma / banknote style)
+  const rings = [
+    { r: radius, amp: radius * 0.06, petals: 24, color: goldStroke, lw: 1.8 },
+    { r: radius * 0.91, amp: radius * 0.055, petals: 24, color: primaryStroke, lw: 1.4 },
+    { r: radius * 0.82, amp: radius * 0.048, petals: 16, color: goldStroke, lw: 1.3 },
+    { r: radius * 0.72, amp: radius * 0.04, petals: 32, color: primaryStroke, lw: 1.1 },
+  ];
+
+  rings.forEach((ring, rIdx) => {
+    ctx.beginPath();
+    ctx.strokeStyle = ring.color;
+    ctx.lineWidth = ring.lw;
+    const steps = 360;
+    for (let i = 0; i <= steps; i++) {
+      const t = (i / steps) * Math.PI * 2;
+      const mod =
+        Math.sin(t * ring.petals + rIdx * 0.4) * ring.amp +
+        Math.cos(t * (ring.petals / 2)) * (ring.amp * 0.35);
+      const rr = ring.r + mod;
+      const px = Math.cos(t) * rr;
+      const py = Math.sin(t) * rr;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  });
+
+  // Radial security sunburst rays
+  ctx.strokeStyle = primaryStroke;
+  ctx.lineWidth = 0.95;
+  for (let s = 0; s < 48; s++) {
+    const ang = (s * Math.PI) / 24;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(ang) * radius * 0.44, Math.sin(ang) * radius * 0.44);
+    ctx.lineTo(Math.cos(ang) * radius * 0.68, Math.sin(ang) * radius * 0.68);
+    ctx.stroke();
+  }
+
+  // Precision concentric laurel arcs flanking the central rosette
+  ctx.fillStyle = goldStroke;
   [-1, 1].forEach((side) => {
-    for (let i = 0; i < 11; i++) {
-      const ang = (Math.PI * 0.62) - i * 0.14;
-      const lx = side * Math.sin(ang) * radius;
-      const ly = Math.cos(ang) * radius;
+    for (let i = 0; i < 13; i++) {
+      const ang = Math.PI * 0.66 - i * 0.125;
+      const lx = side * Math.sin(ang) * (radius * 1.08);
+      const ly = Math.cos(ang) * (radius * 1.08);
       ctx.save();
       ctx.translate(lx, ly);
-      ctx.rotate(side * (-ang + 0.55));
+      ctx.rotate(side * (-ang + 0.58));
       ctx.beginPath();
-      ctx.ellipse(0, 0, radius * 0.085, radius * 0.036, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, radius * 0.058, radius * 0.022, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
   });
+
+  ctx.restore();
+}
+
+/**
+ * Ornate Interlocking Circular Rosette Guilloché Diploma Border
+ */
+function drawSingleRosetteMedallion(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  deep: string,
+  mid: string,
+  light: string
+) {
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Scalloped outer rosette body
+  ctx.fillStyle = mid;
+  ctx.beginPath();
+  const lobes = 16;
+  for (let i = 0; i <= 64; i++) {
+    const a = (i / 64) * Math.PI * 2;
+    const rr = r * (0.91 + 0.09 * Math.cos(a * lobes));
+    const px = Math.cos(a) * rr;
+    const py = Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = deep;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Cream/ivory fine guilloché spirograph loops
+  ctx.strokeStyle = light;
+  ctx.lineWidth = 1.15;
+  ctx.beginPath();
+  for (let i = 0; i <= 72; i++) {
+    const a = (i / 72) * Math.PI * 2;
+    const rr = r * (0.64 + 0.16 * Math.sin(a * 8));
+    const px = Math.cos(a) * rr;
+    const py = Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.stroke();
+
+  // Inner dark petal wheel
+  ctx.fillStyle = deep;
+  ctx.beginPath();
+  for (let i = 0; i <= 48; i++) {
+    const a = (i / 48) * Math.PI * 2;
+    const rr = r * (0.36 + 0.12 * Math.cos(a * 8));
+    const px = Math.cos(a) * rr;
+    const py = Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // Crisp inner ring & ivory jewel center
+  ctx.strokeStyle = 'rgba(255, 250, 240, 0.78)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.25, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFFDF7';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.11, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawOrnateRosetteBorder(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  pal: ThemePalette,
+  goldGrad: CanvasGradient
+) {
+  const outerPad = 24;
+  const bandThick = 84;
+  const bandMidOffset = outerPad + bandThick / 2;
+  const innerFrameEdge = outerPad + bandThick;
+
+  // Base border frame band
+  ctx.save();
+  ctx.strokeStyle = pal.borderDeep;
+  ctx.lineWidth = bandThick;
+  ctx.strokeRect(bandMidOffset, bandMidOffset, W - bandMidOffset * 2, H - bandMidOffset * 2);
+
+  // Subtle lighter inner band sheen
+  ctx.strokeStyle = pal.borderMid;
+  ctx.lineWidth = bandThick - 18;
+  ctx.strokeRect(bandMidOffset, bandMidOffset, W - bandMidOffset * 2, H - bandMidOffset * 2);
+  ctx.restore();
+
+  // Clip rosette medallions strictly inside the border band
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(outerPad, outerPad, W - outerPad * 2, H - outerPad * 2);
+  ctx.rect(innerFrameEdge, innerFrameEdge, W - innerFrameEdge * 2, H - innerFrameEdge * 2);
+  ctx.clip('evenodd');
+
+  const medR = 40;
+  const leftCx = bandMidOffset;
+  const rightCx = W - bandMidOffset;
+  const topCy = bandMidOffset;
+  const bottomCy = H - bandMidOffset;
+
+  const hSpan = rightCx - leftCx;
+  const hCount = Math.max(12, Math.round(hSpan / 68));
+  for (let i = 1; i < hCount; i++) {
+    const x = leftCx + (i * hSpan) / hCount;
+    drawSingleRosetteMedallion(ctx, x, topCy, medR, pal.borderDeep, pal.borderMid, pal.borderLight);
+    drawSingleRosetteMedallion(ctx, x, bottomCy, medR, pal.borderDeep, pal.borderMid, pal.borderLight);
+  }
+
+  const vSpan = bottomCy - topCy;
+  const vCount = Math.max(12, Math.round(vSpan / 68));
+  for (let i = 1; i < vCount; i++) {
+    const y = topCy + (i * vSpan) / vCount;
+    drawSingleRosetteMedallion(ctx, leftCx, y, medR, pal.borderDeep, pal.borderMid, pal.borderLight);
+    drawSingleRosetteMedallion(ctx, rightCx, y, medR, pal.borderDeep, pal.borderMid, pal.borderLight);
+  }
+
+  // 4 Corner anchor medallions
+  [
+    [leftCx, topCy],
+    [rightCx, topCy],
+    [leftCx, bottomCy],
+    [rightCx, bottomCy],
+  ].forEach(([cx, cy]) => {
+    drawSingleRosetteMedallion(ctx, cx, cy, medR + 6, pal.borderDeep, pal.borderMid, '#FFFDF7');
+  });
+
+  ctx.restore();
+
+  // Outer & Inner crisp structural border rules
+  ctx.strokeStyle = pal.borderDeep;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(outerPad, outerPad, W - outerPad * 2, H - outerPad * 2);
+
+  ctx.strokeStyle = pal.borderDeep;
+  ctx.lineWidth = 3.2;
+  ctx.strokeRect(innerFrameEdge, innerFrameEdge, W - innerFrameEdge * 2, H - innerFrameEdge * 2);
+
+  ctx.strokeStyle = goldGrad;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(innerFrameEdge + 8, innerFrameEdge + 8, W - (innerFrameEdge + 8) * 2, H - (innerFrameEdge + 8) * 2);
+
+  ctx.strokeStyle = 'rgba(22, 36, 71, 0.24)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(innerFrameEdge + 15, innerFrameEdge + 15, W - (innerFrameEdge + 15) * 2, H - (innerFrameEdge + 15) * 2);
+}
+
+/**
+ * Official National Flag of Tanzania (Bendera ya Taifa)
+ */
+function drawTanzaniaNationalFlag(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  goldGrad: CanvasGradient
+) {
+  ctx.save();
+  // Subtle drop shadow
+  ctx.shadowColor = 'rgba(13, 23, 48, 0.16)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRectPath(ctx, x - 3, y - 3, w + 6, h + 6, 4);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  drawRoundedRectPath(ctx, x, y, w, h, 2);
+  ctx.clip();
+
+  // Official green upper-left field & cobalt-blue lower-right field
+  ctx.fillStyle = '#1EB53A';
+  ctx.fillRect(x, y, w, h);
+
+  ctx.fillStyle = '#00A3DD';
+  ctx.beginPath();
+  ctx.moveTo(x + w, y);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Golden-yellow fimbriation diagonal stripe (bottom-left to top-right)
+  const diagSpan = Math.hypot(w, h);
+  ctx.strokeStyle = '#FCD116';
+  ctx.lineWidth = h * 0.37;
+  ctx.lineCap = 'butt';
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.08, y + h + h * 0.08);
+  ctx.lineTo(x + w + w * 0.08, y - h * 0.08);
+  ctx.stroke();
+
+  // Black central diagonal band
+  ctx.strokeStyle = '#0B0F19';
+  ctx.lineWidth = Math.max(8, diagSpan * 0.145);
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.08, y + h + h * 0.08);
+  ctx.lineTo(x + w + w * 0.08, y - h * 0.08);
+  ctx.stroke();
+
+  // Subtle fabric satin sheen
+  const sheen = ctx.createLinearGradient(x, y, x + w, y + h * 0.65);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.18)');
+  sheen.addColorStop(0.5, 'rgba(255,255,255,0)');
+  sheen.addColorStop(1, 'rgba(0,0,0,0.08)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(x, y, w, h);
+
+  ctx.restore();
+
+  // Crisp gold bezel frame
+  ctx.strokeStyle = goldGrad;
+  ctx.lineWidth = 2.6;
+  drawRoundedRectPath(ctx, x, y, w, h, 2);
+  ctx.stroke();
+}
+
+/**
+ * Engraved Mount Kilimanjaro, Highland Forests (Misitu) & Platform Text Watermark
+ */
+function drawKilimanjaroForestWatermark(
+  ctx: CanvasRenderingContext2D,
+  innerX: number,
+  innerY: number,
+  innerW: number,
+  innerH: number,
+  platformText: string,
+  pal: ThemePalette,
+  wmScale: number
+) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(innerX, innerY, innerW, innerH);
+  ctx.clip();
+
+  const cx = innerX + innerW / 2;
+  const baseLineY = innerY + innerH * 0.72;
+  const peakH = innerH * 0.255;
+  const mtnW = innerW * 0.92;
+  const mtnLeft = cx - mtnW / 2;
+
+  const alphaScale = (a: number) => Math.min(0.24, a * wmScale);
+
+  // Subtle mountain horizon aura
+  const skyAura = ctx.createRadialGradient(cx, baseLineY - peakH * 0.55, 40, cx, baseLineY - peakH * 0.2, mtnW * 0.56);
+  skyAura.addColorStop(0, `rgba(180, 155, 105, ${alphaScale(0.08).toFixed(3)})`);
+  skyAura.addColorStop(1, 'rgba(255, 253, 247, 0)');
+  ctx.fillStyle = skyAura;
+  ctx.fillRect(innerX, baseLineY - peakH * 1.4, innerW, peakH * 1.8);
+
+  // Distant Shira & Mawenzi silhouette layer
+  ctx.fillStyle = pal.watermarkColor.replace(/,\s*1\)$/, `, ${alphaScale(0.055).toFixed(3)})`);
+  ctx.beginPath();
+  ctx.moveTo(mtnLeft, baseLineY);
+  ctx.lineTo(mtnLeft + mtnW * 0.16, baseLineY - peakH * 0.38);
+  ctx.lineTo(mtnLeft + mtnW * 0.27, baseLineY - peakH * 0.44);
+  ctx.lineTo(mtnLeft + mtnW * 0.42, baseLineY - peakH * 0.85);
+  ctx.lineTo(mtnLeft + mtnW * 0.56, baseLineY - peakH * 0.82);
+  ctx.lineTo(mtnLeft + mtnW * 0.66, baseLineY - peakH * 0.54);
+  // Jagged Mawenzi peak on right
+  ctx.lineTo(mtnLeft + mtnW * 0.73, baseLineY - peakH * 0.76);
+  ctx.lineTo(mtnLeft + mtnW * 0.77, baseLineY - peakH * 0.66);
+  ctx.lineTo(mtnLeft + mtnW * 0.81, baseLineY - peakH * 0.72);
+  ctx.lineTo(mtnLeft + mtnW * 0.91, baseLineY - peakH * 0.34);
+  ctx.lineTo(mtnLeft + mtnW, baseLineY);
+  ctx.closePath();
+  ctx.fill();
+
+  // Main Kibo Cone (Uhuru Peak plateau) with subtle engraved ridge shading
+  const kiboGrad = ctx.createLinearGradient(cx, baseLineY - peakH, cx, baseLineY);
+  kiboGrad.addColorStop(0, pal.watermarkColor.replace(/,\s*1\)$/, `, ${alphaScale(0.115).toFixed(3)})`));
+  kiboGrad.addColorStop(0.65, pal.watermarkColor.replace(/,\s*1\)$/, `, ${alphaScale(0.075).toFixed(3)})`));
+  kiboGrad.addColorStop(1, pal.watermarkColor.replace(/,\s*1\)$/, `, ${alphaScale(0.025).toFixed(3)})`));
+
+  ctx.fillStyle = kiboGrad;
+  ctx.beginPath();
+  ctx.moveTo(mtnLeft + mtnW * 0.08, baseLineY);
+  ctx.lineTo(mtnLeft + mtnW * 0.24, baseLineY - peakH * 0.32);
+  ctx.lineTo(mtnLeft + mtnW * 0.38, baseLineY - peakH * 0.78);
+  // Iconic flat-topped volcanic summit of Kibo
+  ctx.lineTo(mtnLeft + mtnW * 0.43, baseLineY - peakH * 0.99);
+  ctx.lineTo(mtnLeft + mtnW * 0.49, baseLineY - peakH * 1.0);
+  ctx.lineTo(mtnLeft + mtnW * 0.55, baseLineY - peakH * 0.96);
+  ctx.lineTo(mtnLeft + mtnW * 0.64, baseLineY - peakH * 0.65);
+  ctx.lineTo(mtnLeft + mtnW * 0.78, baseLineY - peakH * 0.32);
+  ctx.lineTo(mtnLeft + mtnW * 0.92, baseLineY);
+  ctx.closePath();
+  ctx.fill();
+
+  // Engraved mountain ridge contour lines
+  ctx.strokeStyle = pal.watermarkColor.replace(/,\s*1\)$/, `, ${alphaScale(0.09).toFixed(3)})`);
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(mtnLeft + mtnW * 0.43, baseLineY - peakH * 0.99);
+  ctx.quadraticCurveTo(mtnLeft + mtnW * 0.39, baseLineY - peakH * 0.55, mtnLeft + mtnW * 0.27, baseLineY - peakH * 0.14);
+  ctx.moveTo(mtnLeft + mtnW * 0.49, baseLineY - peakH * 1.0);
+  ctx.quadraticCurveTo(mtnLeft + mtnW * 0.52, baseLineY - peakH * 0.58, mtnLeft + mtnW * 0.58, baseLineY - peakH * 0.12);
+  ctx.moveTo(mtnLeft + mtnW * 0.73, baseLineY - peakH * 0.76);
+  ctx.lineTo(mtnLeft + mtnW * 0.74, baseLineY - peakH * 0.38);
+  ctx.stroke();
+
+  // Iconic Snow & Glacier Cap on Kibo
+  ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(0.88, 0.65 * wmScale).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.moveTo(mtnLeft + mtnW * 0.43, baseLineY - peakH * 0.99);
+  ctx.lineTo(mtnLeft + mtnW * 0.49, baseLineY - peakH * 1.0);
+  ctx.lineTo(mtnLeft + mtnW * 0.55, baseLineY - peakH * 0.96);
+  ctx.lineTo(mtnLeft + mtnW * 0.59, baseLineY - peakH * 0.8);
+  ctx.lineTo(mtnLeft + mtnW * 0.55, baseLineY - peakH * 0.85);
+  ctx.lineTo(mtnLeft + mtnW * 0.51, baseLineY - peakH * 0.76);
+  ctx.lineTo(mtnLeft + mtnW * 0.47, baseLineY - peakH * 0.84);
+  ctx.lineTo(mtnLeft + mtnW * 0.43, baseLineY - peakH * 0.75);
+  ctx.lineTo(mtnLeft + mtnW * 0.39, baseLineY - peakH * 0.84);
+  ctx.lineTo(mtnLeft + mtnW * 0.37, baseLineY - peakH * 0.79);
+  ctx.closePath();
+  ctx.fill();
+
+  // Glacier blue shadow facets
+  ctx.strokeStyle = `rgba(120, 165, 208, ${alphaScale(0.24).toFixed(3)})`;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Foothill Forests (Misitu) — Two layered rows of East African conifers & acacia canopies
+  const drawConiferTree = (tx: number, ty: number, th: number, fillStr: string) => {
+    const tw = th * 0.46;
+    ctx.fillStyle = fillStr;
+    ctx.beginPath();
+    ctx.moveTo(tx, ty - th);
+    ctx.lineTo(tx + tw * 0.5, ty - th * 0.52);
+    ctx.lineTo(tx + tw * 0.22, ty - th * 0.54);
+    ctx.lineTo(tx + tw * 0.68, ty - th * 0.22);
+    ctx.lineTo(tx + tw * 0.28, ty - th * 0.24);
+    ctx.lineTo(tx + tw * 0.82, ty);
+    ctx.lineTo(tx - tw * 0.82, ty);
+    ctx.lineTo(tx - tw * 0.28, ty - th * 0.24);
+    ctx.lineTo(tx - tw * 0.68, ty - th * 0.22);
+    ctx.lineTo(tx - tw * 0.22, ty - th * 0.54);
+    ctx.lineTo(tx - tw * 0.5, ty - th * 0.52);
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  const drawSavannaAcacia = (tx: number, ty: number, th: number, fillStr: string) => {
+    ctx.fillStyle = fillStr;
+    ctx.fillRect(tx - th * 0.04, ty - th * 0.62, th * 0.08, th * 0.62);
+    ctx.beginPath();
+    ctx.ellipse(tx, ty - th * 0.68, th * 0.62, th * 0.16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(tx - th * 0.24, ty - th * 0.58, th * 0.32, th * 0.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  // Back misty treeline
+  const backForestFill = `rgba(14, 82, 58, ${alphaScale(0.085).toFixed(3)})`;
+  const treeCountBack = 38;
+  for (let i = 0; i <= treeCountBack; i++) {
+    const tx = innerX + (i * innerW) / treeCountBack;
+    const hVar = 46 + ((i * 29) % 34);
+    drawConiferTree(tx, baseLineY + 18, hVar, backForestFill);
+  }
+
+  // Front lush forest belt + acacia accents
+  const frontForestFill = `rgba(10, 68, 46, ${alphaScale(0.115).toFixed(3)})`;
+  const treeCountFront = 30;
+  for (let i = 0; i <= treeCountFront; i++) {
+    const tx = innerX + 18 + (i * (innerW - 36)) / treeCountFront;
+    const hVar = 54 + ((i * 37) % 40);
+    if (i % 5 === 2) {
+      drawSavannaAcacia(tx, baseLineY + 42, hVar * 0.92, frontForestFill);
+    } else {
+      drawConiferTree(tx, baseLineY + 44, hVar, frontForestFill);
+    }
+  }
+
+  // Soft valley ground mist under the trees
+  const mistGrad = ctx.createLinearGradient(0, baseLineY + 12, 0, baseLineY + 76);
+  mistGrad.addColorStop(0, `rgba(10, 68, 46, ${alphaScale(0.075).toFixed(3)})`);
+  mistGrad.addColorStop(1, 'rgba(255, 253, 247, 0)');
+  ctx.fillStyle = mistGrad;
+  ctx.fillRect(innerX, baseLineY + 12, innerW, 66);
+
+  // Platform Watermark Text ("Maneno ya Jukwaa") directly above Kibo horizon
+  const cleanPlatformWm = (platformText || 'MALOSHA FORUMS · JUKWAA LA MIFUMO').toUpperCase();
+  ctx.fillStyle = pal.watermarkColor.replace(/,\s*1\)$/, `, ${alphaScale(0.095).toFixed(3)})`);
+  ctx.font = '800 32px "Cinzel", "Playfair Display", Georgia, serif';
+  fillTrackedText(ctx, 'MALOSHA FORUMS', cx, baseLineY - peakH * 1.18, 6, 'center');
+
+  ctx.fillStyle = pal.watermarkSecondary.replace(/,\s*1\)$/, `, ${alphaScale(0.095).toFixed(3)})`);
+  ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
+  fillTrackedText(ctx, cleanPlatformWm, cx, baseLineY - peakH * 1.07, 4, 'center');
+
+  ctx.restore();
+}
+
+/**
+ * Classic Ornamental Double-Wave Divider (Matching Diploma Title Dividers)
+ */
+function drawDoubleWaveDivider(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  y: number,
+  halfWidth: number,
+  strokePrimary: string,
+  strokeGold: string
+) {
+  ctx.save();
+  const drawWaveLine = (offsetY: number, lw: number, color: string) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    const steps = 80;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = cx - halfWidth + t * halfWidth * 2;
+      const distCenter = Math.abs(t - 0.5) * 2;
+      const env = Math.max(0, 1 - distCenter * 1.25);
+      const arch = Math.cos((t - 0.5) * Math.PI * 10) * 5.5 * env;
+      const centerDip = Math.exp(-Math.pow((t - 0.5) * 8, 2)) * -7;
+      const py = y + offsetY + arch + centerDip;
+      if (i === 0) ctx.moveTo(x, py);
+      else ctx.lineTo(x, py);
+    }
+    ctx.stroke();
+  };
+
+  drawWaveLine(-4, 1.8, strokePrimary);
+  drawWaveLine(4, 1.2, strokeGold);
+
+  // Tiny center diamond ornament
+  ctx.fillStyle = strokeGold;
+  ctx.beginPath();
+  ctx.moveTo(cx, y - 5);
+  ctx.lineTo(cx + 6, y);
+  ctx.lineTo(cx, y + 5);
+  ctx.lineTo(cx - 6, y);
+  ctx.closePath();
+  ctx.fill();
+
   ctx.restore();
 }
 
@@ -612,51 +992,76 @@ function drawInstitutionalCrestCanvas(
   ctx.save();
   ctx.translate(cx, cy);
 
-  // Outer gold halo
   const goldGrad = ctx.createLinearGradient(-radius, -radius, radius, radius);
   goldGrad.addColorStop(0, goldLight);
   goldGrad.addColorStop(0.5, gold);
-  goldGrad.addColorStop(1, '#8C5E12');
+  goldGrad.addColorStop(1, '#785513');
 
+  // Subtle flanking executive laurel sprigs
+  ctx.fillStyle = gold;
+  [-1, 1].forEach((side) => {
+    for (let i = 0; i < 6; i++) {
+      const ang = Math.PI * 0.56 - i * 0.22;
+      const lx = side * Math.sin(ang) * (radius * 1.18);
+      const ly = Math.cos(ang) * (radius * 1.18);
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(side * (-ang + 0.55));
+      ctx.beginPath();
+      ctx.ellipse(0, 0, radius * 0.11, radius * 0.045, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  });
+
+  // Outer gold ring + hairline dark ring
   ctx.strokeStyle = goldGrad;
-  ctx.lineWidth = radius * 0.085;
+  ctx.lineWidth = radius * 0.065;
   ctx.beginPath();
   ctx.arc(0, 0, radius, 0, Math.PI * 2);
   ctx.stroke();
 
   ctx.strokeStyle = primary;
-  ctx.lineWidth = radius * 0.045;
+  ctx.lineWidth = radius * 0.035;
   ctx.beginPath();
-  ctx.arc(0, 0, radius * 0.87, 0, Math.PI * 2);
+  ctx.arc(0, 0, radius * 0.89, 0, Math.PI * 2);
   ctx.stroke();
 
   ctx.fillStyle = primary;
   ctx.beginPath();
-  ctx.arc(0, 0, radius * 0.78, 0, Math.PI * 2);
+  ctx.arc(0, 0, radius * 0.8, 0, Math.PI * 2);
   ctx.fill();
 
-  // Inner shield
+  // Refined heraldic shield silhouette
   ctx.fillStyle = goldGrad;
   ctx.beginPath();
-  ctx.moveTo(-radius * 0.34, -radius * 0.35);
-  ctx.lineTo(radius * 0.34, -radius * 0.35);
-  ctx.lineTo(radius * 0.3, radius * 0.09);
-  ctx.quadraticCurveTo(0, radius * 0.45, 0, radius * 0.45);
-  ctx.quadraticCurveTo(0, radius * 0.45, -radius * 0.3, radius * 0.09);
+  ctx.moveTo(-radius * 0.34, -radius * 0.34);
+  ctx.lineTo(radius * 0.34, -radius * 0.34);
+  ctx.lineTo(radius * 0.31, radius * 0.08);
+  ctx.quadraticCurveTo(0, radius * 0.44, 0, radius * 0.44);
+  ctx.quadraticCurveTo(0, radius * 0.44, -radius * 0.31, radius * 0.08);
   ctx.closePath();
   ctx.fill();
 
-  // Torch flame
-  ctx.fillStyle = primary;
+  // Inner crimson academic shield highlight + open book motif
+  ctx.fillStyle = '#9E1B32';
   ctx.beginPath();
-  ctx.moveTo(0, -radius * 0.24);
-  ctx.quadraticCurveTo(radius * 0.13, -radius * 0.03, 0, radius * 0.15);
-  ctx.quadraticCurveTo(-radius * 0.13, -radius * 0.03, 0, -radius * 0.24);
+  ctx.arc(0, -radius * 0.03, radius * 0.21, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#FFFDF5';
+  ctx.beginPath();
+  ctx.moveTo(-radius * 0.13, -radius * 0.1);
+  ctx.lineTo(0, -radius * 0.07);
+  ctx.lineTo(radius * 0.13, -radius * 0.1);
+  ctx.lineTo(radius * 0.13, radius * 0.05);
+  ctx.lineTo(0, radius * 0.08);
+  ctx.lineTo(-radius * 0.13, radius * 0.05);
   ctx.closePath();
   ctx.fill();
 
   ctx.fillStyle = '#FFFFFF';
-  drawStarShape(ctx, 0, -radius * 0.54, radius * 0.085, radius * 0.038);
+  drawStarShape(ctx, 0, -radius * 0.53, radius * 0.075, radius * 0.032);
   ctx.fill();
 
   ctx.restore();
@@ -677,52 +1082,70 @@ function drawGoldFoilSealCanvas(
   ctx.save();
   ctx.translate(cx, cy);
 
-  // Rich Silk Twin Ribbons beneath seal
-  const leftRibGrad = ctx.createLinearGradient(0, r * 0.4, 0, r * 1.48);
-  leftRibGrad.addColorStop(0, primary);
-  leftRibGrad.addColorStop(1, accent);
-  ctx.fillStyle = leftRibGrad;
+  // Flowing Horizontal Twin Ceremonial Ribbons (Classic Accredited Diploma Style)
+  [-1, 1].forEach((side) => {
+    ctx.save();
+    ctx.scale(side, 1);
 
-  ctx.beginPath();
-  ctx.moveTo(-r * 0.4, r * 0.52);
-  ctx.lineTo(-r * 0.62, r * 1.42);
-  ctx.lineTo(-r * 0.31, r * 1.22);
-  ctx.lineTo(-r * 0.08, r * 1.46);
-  ctx.lineTo(0, r * 0.56);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = goldLight;
-  ctx.lineWidth = r * 0.03;
-  ctx.stroke();
+    // Back ribbon fold (darker depth)
+    ctx.fillStyle = '#4A3628';
+    ctx.beginPath();
+    ctx.moveTo(r * 0.72, -r * 0.12);
+    ctx.quadraticCurveTo(r * 1.45, -r * 0.34, r * 2.02, -r * 0.08);
+    ctx.lineTo(r * 2.05, r * 0.24);
+    ctx.quadraticCurveTo(r * 1.42, -r * 0.02, r * 0.76, r * 0.2);
+    ctx.closePath();
+    ctx.fill();
 
-  ctx.beginPath();
-  ctx.moveTo(r * 0.4, r * 0.52);
-  ctx.lineTo(r * 0.62, r * 1.42);
-  ctx.lineTo(r * 0.31, r * 1.22);
-  ctx.lineTo(r * 0.08, r * 1.46);
-  ctx.lineTo(0, r * 0.56);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+    // Front flowing satin tail
+    const ribGrad = ctx.createLinearGradient(r * 0.65, 0, r * 2.55, r * 0.75);
+    ribGrad.addColorStop(0, '#F6EFE2');
+    ribGrad.addColorStop(0.55, '#E2D4BF');
+    ribGrad.addColorStop(1, '#9E856B');
+    ctx.fillStyle = ribGrad;
 
-  // Drop shadow under medallion
+    ctx.beginPath();
+    ctx.moveTo(r * 0.68, r * 0.05);
+    ctx.bezierCurveTo(r * 1.35, -r * 0.28, r * 1.98, r * 0.62, r * 2.52, r * 0.42);
+    ctx.lineTo(r * 2.28, r * 0.66);
+    ctx.lineTo(r * 2.48, r * 0.88);
+    ctx.bezierCurveTo(r * 1.85, r * 0.98, r * 1.38, r * 0.22, r * 0.66, r * 0.42);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#6E523D';
+    ctx.lineWidth = r * 0.022;
+    ctx.stroke();
+
+    // Fine inner ribbon stripe
+    ctx.strokeStyle = gold;
+    ctx.lineWidth = r * 0.015;
+    ctx.beginPath();
+    ctx.moveTo(r * 0.85, r * 0.14);
+    ctx.bezierCurveTo(r * 1.45, -r * 0.12, r * 1.88, r * 0.62, r * 2.34, r * 0.56);
+    ctx.stroke();
+
+    ctx.restore();
+  });
+
+  // Drop shadow under embossed gold medallion
   ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.22)';
+  ctx.shadowColor = 'rgba(13, 23, 48, 0.26)';
   ctx.shadowBlur = r * 0.18;
   ctx.shadowOffsetY = r * 0.06;
 
-  const teeth = 36;
+  const teeth = 40;
   const grad = ctx.createRadialGradient(-r * 0.28, -r * 0.28, r * 0.08, 0, 0, r);
-  grad.addColorStop(0, '#FFF7D6');
-  grad.addColorStop(0.32, goldLight);
-  grad.addColorStop(0.75, gold);
-  grad.addColorStop(1, '#754D0B');
+  grad.addColorStop(0, '#FFFDF0');
+  grad.addColorStop(0.35, goldLight);
+  grad.addColorStop(0.76, gold);
+  grad.addColorStop(1, '#704E10');
 
   ctx.fillStyle = grad;
   ctx.beginPath();
   for (let i = 0; i < teeth * 2; i++) {
     const rad = (i * Math.PI) / teeth;
-    const radLen = i % 2 === 0 ? r : r * 0.9;
+    const radLen = i % 2 === 0 ? r : r * 0.92;
     const x = Math.cos(rad) * radLen;
     const y = Math.sin(rad) * radLen;
     if (i === 0) ctx.moveTo(x, y);
@@ -732,36 +1155,60 @@ function drawGoldFoilSealCanvas(
   ctx.fill();
   ctx.restore();
 
-  // Embossed rings
-  ctx.strokeStyle = '#5C3D09';
+  // Concentric embossed rings
+  ctx.strokeStyle = '#63430B';
   ctx.lineWidth = r * 0.025;
   ctx.beginPath();
-  ctx.arc(0, 0, r * 0.77, 0, Math.PI * 2);
+  ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
   ctx.stroke();
 
   ctx.strokeStyle = 'rgba(255,255,255,0.72)';
-  ctx.lineWidth = r * 0.02;
+  ctx.lineWidth = r * 0.018;
   ctx.beginPath();
-  ctx.arc(0, 0, r * 0.69, 0, Math.PI * 2);
+  ctx.arc(0, 0, r * 0.7, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.fillStyle = '#3B2504';
+  // Subtle embossed open-book center mark
+  ctx.fillStyle = 'rgba(255, 253, 240, 0.55)';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.26, -r * 0.14);
+  ctx.lineTo(0, -r * 0.08);
+  ctx.lineTo(r * 0.26, -r * 0.14);
+  ctx.lineTo(r * 0.26, r * 0.16);
+  ctx.lineTo(0, r * 0.22);
+  ctx.lineTo(-r * 0.26, r * 0.16);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#362305';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `800 ${Math.round(r * 0.145)}px "Plus Jakarta Sans", sans-serif`;
-  const parts = (sealText || 'OFFICIAL SEAL').toUpperCase().split('·');
-  ctx.fillText((parts[0] || 'OFFICIAL SEAL').trim().slice(0, 18), 0, -r * 0.22);
-  ctx.font = `800 ${Math.round(r * 0.25)}px "Playfair Display", Georgia, serif`;
-  ctx.fillText(yearText, 0, r * 0.06);
-  ctx.font = `700 ${Math.round(r * 0.12)}px "Plus Jakarta Sans", sans-serif`;
-  ctx.fillText((parts[1] || 'VERIFIED').trim().slice(0, 18), 0, r * 0.34);
+  ctx.font = `800 ${Math.round(r * 0.125)}px "Plus Jakarta Sans", sans-serif`;
+  const parts = (sealText || 'MALOSHA FORUMS').toUpperCase().split('·');
+  ctx.fillText((parts[0] || 'MALOSHA FORUMS').trim().slice(0, 18), 0, -r * 0.34);
+  ctx.font = `700 ${Math.round(r * 0.22)}px "Playfair Display", Georgia, serif`;
+  ctx.fillText(yearText, 0, r * 0.04);
+  ctx.font = `700 ${Math.round(r * 0.11)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.fillText((parts[1] || 'TANZANIA').trim().slice(0, 18), 0, r * 0.38);
+
+  // Keep reference to primary/accent cleanly
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(-r * 0.52, 0, r * 0.025, 0, Math.PI * 2);
+  ctx.arc(r * 0.52, 0, r * 0.025, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = primary;
+  ctx.beginPath();
+  ctx.arc(0, -r * 0.54, r * 0.022, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.restore();
 }
 
 /**
  * Unified canonical A4 renderer shared 1:1 by:
- * - Live interactive preview canvas
+ * - Live interactive preview canvas (defaulting to Executive Portrait A4: 210x297mm)
  * - Full-res 300 DPI A4 PDF generator (jsPDF)
  * - Full-res 300 DPI PNG image download
  */
@@ -774,287 +1221,158 @@ function drawCertificateScene(
   const isLand = targetCert.orientation === 'landscape';
   const W = isLand ? 2480 : 1754;
   const H = isLand ? 1754 : 2480;
-  const pal = THEME_PALETTES[targetCert.theme];
+  const pal = THEME_PALETTES[targetCert.theme] || THEME_PALETTES.bronze_gold;
   const targetChecksum = computeCertificateChecksum(targetCert);
   const targetMatrix = buildVerificationMatrix(
     `${targetCert.serialNumber}:${targetChecksum}:${targetCert.recipientName}`,
     9
   );
-  const wmScale = wmOptions.strength === 'bold' ? 1.38 : wmOptions.strength === 'soft' ? 0.72 : 1.0;
+  const wmScale = wmOptions.strength === 'bold' ? 1.38 : wmOptions.strength === 'soft' ? 0.65 : 1.0;
 
   const rgbaFrom = (baseRgbPrefix: string, alpha: number) =>
-    baseRgbPrefix.replace(/,\s*1\)$/, `, ${Math.min(0.22, alpha * wmScale).toFixed(3)})`);
+    baseRgbPrefix.replace(/,\s*1\)$/, `, ${Math.min(0.2, alpha * wmScale).toFixed(3)})`);
 
-  // 1. Vibrant Ceremonial Outer Mat & Luminous Inner Paper
-  const outerGrad = ctx.createLinearGradient(0, 0, W, H);
-  outerGrad.addColorStop(0, pal.primaryDark);
-  outerGrad.addColorStop(0.5, pal.primaryMid);
-  outerGrad.addColorStop(1, pal.primaryDark);
-  ctx.fillStyle = outerGrad;
-  ctx.fillRect(0, 0, W, H);
-
-  // Subtle decorative gold lattice pattern in outer mat margin
-  ctx.save();
-  ctx.strokeStyle = 'rgba(243, 208, 120, 0.14)';
-  ctx.lineWidth = 1.4;
-  for (let d = -H; d < W + H; d += 36) {
-    ctx.beginPath();
-    ctx.moveTo(d, 0);
-    ctx.lineTo(d + H, H);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Inner parchment sheet
-  const mSheet = 56;
-  const paperGrad = ctx.createRadialGradient(W / 2, H * 0.48, W * 0.05, W / 2, H / 2, W * 0.72);
+  // 1. Warm Archival Parchment Surface
+  const paperGrad = ctx.createRadialGradient(W / 2, H * 0.44, W * 0.08, W / 2, H / 2, H * 0.72);
   paperGrad.addColorStop(0, pal.paperCenter);
-  paperGrad.addColorStop(0.62, pal.paperMid);
+  paperGrad.addColorStop(0.68, pal.paperCenter);
   paperGrad.addColorStop(1, pal.paperEdge);
   ctx.fillStyle = paperGrad;
-  ctx.fillRect(mSheet, mSheet, W - mSheet * 2, H - mSheet * 2);
+  ctx.fillRect(0, 0, W, H);
 
-  // Soft corner radial warmth glow inside the parchment
-  const cornerGlow = ctx.createRadialGradient(0, 0, 20, 0, 0, W * 0.46);
-  cornerGlow.addColorStop(0, rgbaFrom(pal.watermarkSecondary, 0.08));
-  cornerGlow.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = cornerGlow;
-  ctx.fillRect(mSheet, mSheet, W - mSheet * 2, H - mSheet * 2);
+  const innerPad = 126;
+  const innerX = innerPad;
+  const innerY = innerPad;
+  const innerW = W - innerPad * 2;
+  const innerH = H - innerPad * 2;
 
-  // 2. Fine Security Guilloche Mesh across parchment
+  // 2. SECURITY & SCENIC WATERMARK LAYERS (Mount Kilimanjaro, Misitu, Platform Words, Guilloché, Rosette)
   ctx.save();
   ctx.beginPath();
-  ctx.rect(mSheet, mSheet, W - mSheet * 2, H - mSheet * 2);
+  ctx.rect(innerX, innerY, innerW, innerH);
   ctx.clip();
 
-  for (let i = 0; i < 46; i++) {
-    ctx.beginPath();
-    const baseY = i * (H / 44);
-    ctx.strokeStyle =
-      i % 3 === 0
-        ? rgbaFrom(pal.watermarkSecondary, 0.055)
-        : rgbaFrom(pal.watermarkColor, 0.03);
-    ctx.lineWidth = 1.3;
-    for (let x = mSheet; x <= W - mSheet; x += 26) {
-      const y =
-        baseY +
-        Math.sin(x * 0.0055 + i * 0.34) * 16 +
-        Math.cos(x * 0.013 - i * 0.22) * 6;
-      if (x === mSheet) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
+  if (wmOptions.showGuilloche) {
+    drawGuillocheSecurityMesh(
+      ctx,
+      innerX,
+      innerY,
+      innerW,
+      innerH,
+      rgbaFrom(pal.watermarkColor, 0.024),
+      rgbaFrom(pal.watermarkSecondary, 0.036)
+    );
   }
 
-  // 3A. WATERMARK: CODE (Diagonal Security Codes + Binary/Hex Traces)
+  if (wmOptions.showScenic) {
+    drawKilimanjaroForestWatermark(
+      ctx,
+      innerX,
+      innerY,
+      innerW,
+      innerH,
+      targetCert.watermarkText,
+      pal,
+      wmScale
+    );
+  }
+
   if (wmOptions.showCodes) {
     ctx.save();
-    ctx.fillStyle = rgbaFrom(pal.watermarkColor, 0.052);
-    ctx.font = '700 20px "JetBrains Mono", monospace';
-    ctx.rotate((-24 * Math.PI) / 180);
-    const wmCodeLine = `${(targetCert.watermarkText || 'MALOSHA FORUMS').toUpperCase()} · ${targetCert.serialNumber} · ${targetChecksum} · 0x4D4C46`;
-    for (let y = -H; y < H * 2; y += 160) {
+    ctx.fillStyle = rgbaFrom(pal.watermarkColor, 0.044);
+    ctx.font = '700 16px "JetBrains Mono", monospace';
+    ctx.rotate((-26 * Math.PI) / 180);
+    const wmCodeLine = `${(targetCert.watermarkText || 'MALOSHA FORUMS · JUKWAA LA MIFUMO').toUpperCase()}  ·  ${targetCert.serialNumber}  ·  ${targetChecksum}`;
+    for (let y = -H; y < H * 2; y += 190) {
       for (let x = -W; x < W * 2; x += 1080) {
         ctx.fillText(wmCodeLine, x, y);
       }
     }
     ctx.restore();
+  }
 
-    // Fine vertical/horizontal security micro-code rails inside inner frame
+  const centerStageY = isLand ? H * 0.52 : H * 0.49;
+  if (wmOptions.showRosette) {
+    drawExecutiveGuillocheRosette(
+      ctx,
+      W / 2,
+      centerStageY,
+      Math.min(W, H) * 0.24,
+      rgbaFrom(pal.watermarkColor, 0.048),
+      rgbaFrom(pal.watermarkSecondary, 0.062)
+    );
+  }
+
+  if (wmOptions.showLogo && customLogoImg) {
     ctx.save();
-    ctx.fillStyle = rgbaFrom(pal.watermarkColor, 0.075);
-    ctx.font = '700 13px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    const topCodeStrip = `CODE:${targetChecksum} · SERIAL:${targetCert.serialNumber} · VERIFIED:${targetChecksum} · CODE:${targetChecksum} · SERIAL:${targetCert.serialNumber}`;
-    ctx.fillText(topCodeStrip, W / 2, 122);
+    ctx.translate(W / 2, centerStageY);
+    const wmSize = Math.min(W, H) * 0.22;
+    ctx.globalAlpha = Math.min(0.14, 0.075 * wmScale);
+    ctx.beginPath();
+    ctx.arc(0, 0, wmSize / 2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(customLogoImg, -wmSize / 2, -wmSize / 2, wmSize, wmSize);
     ctx.restore();
   }
 
-  // 3B. WATERMARK: MITI (Baobab / Mbuyu, Acacia Trees & Laurel Branches)
-  if (wmOptions.showTrees) {
-    const treeColor = rgbaFrom(pal.watermarkColor, 0.068);
-    const treeGold = rgbaFrom(pal.watermarkSecondary, 0.078);
-    const treeBaseY = isLand ? H - 135 : H - 150;
+  ctx.restore(); // end watermark clip
 
-    drawBaobabTreeWatermark(ctx, isLand ? 295 : 235, treeBaseY, isLand ? 370 : 350, treeColor);
-    drawAcaciaTreeWatermark(ctx, isLand ? W - 310 : W - 240, treeBaseY, isLand ? 310 : 295, treeGold);
-    drawLaurelWreath(ctx, W / 2, H * 0.51, Math.min(W, H) * 0.27, treeGold);
-  }
-
-  // 3C. WATERMARK: WANYAMA (Twiga / Giraffe, Simba / Lion, Peace Doves)
-  if (wmOptions.showAnimals) {
-    const animalColor = rgbaFrom(pal.watermarkSecondary, 0.078);
-    const animalSpot = rgbaFrom(pal.watermarkColor, 0.045);
-    const animalAccent = rgbaFrom(pal.watermarkColor, 0.065);
-    const groundY = isLand ? H - 135 : H - 150;
-
-    // Graceful Giraffe on right flank & Regal Lion on left flank
-    drawGiraffeSilhouette(
-      ctx,
-      isLand ? W - 470 : W - 340,
-      groundY,
-      isLand ? 405 : 360,
-      animalColor,
-      animalSpot,
-      true
-    );
-    drawLionCrestSilhouette(
-      ctx,
-      isLand ? 470 : 345,
-      groundY - (isLand ? 120 : 110),
-      isLand ? 255 : 225,
-      animalAccent,
-      false
-    );
-
-    // Subtle Twin Peace Doves / Heritage Birds framing upper flanks
-    drawPeaceDoveSilhouette(ctx, isLand ? 310 : 240, isLand ? 330 : 360, 140, animalColor, false);
-    drawPeaceDoveSilhouette(ctx, isLand ? W - 310 : W - 240, isLand ? 330 : 360, 140, animalColor, true);
-  }
-
-  // 3D. WATERMARK: LOGO (Large Centered Institutional Crest / Uploaded Logo Watermark)
-  if (wmOptions.showLogo) {
-    ctx.save();
-    ctx.translate(W / 2, H * 0.51);
-    const wmRadius = Math.min(W, H) * 0.24;
-
-    // Outer double security medallion ring
-    ctx.strokeStyle = rgbaFrom(pal.watermarkSecondary, 0.14);
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, 0, wmRadius, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, 0, wmRadius * 0.86, 0, Math.PI * 2);
-    ctx.stroke();
-
-    for (let s = 0; s < 36; s++) {
-      const ang = (s * Math.PI) / 18;
-      ctx.beginPath();
-      ctx.moveTo(Math.cos(ang) * wmRadius * 0.74, Math.sin(ang) * wmRadius * 0.74);
-      ctx.lineTo(Math.cos(ang) * wmRadius, Math.sin(ang) * wmRadius);
-      ctx.stroke();
-    }
-
-    if (customLogoImg) {
-      ctx.save();
-      ctx.globalAlpha = Math.min(0.16, 0.088 * wmScale);
-      const logoWmSize = wmRadius * 1.25;
-      ctx.beginPath();
-      ctx.arc(0, 0, logoWmSize / 2, 0, Math.PI * 2);
-      ctx.clip();
-      ctx.drawImage(customLogoImg, -logoWmSize / 2, -logoWmSize / 2, logoWmSize, logoWmSize);
-      ctx.restore();
-    } else {
-      ctx.save();
-      ctx.globalAlpha = Math.min(0.16, 0.075 * wmScale);
-      drawInstitutionalCrestCanvas(ctx, 0, 0, wmRadius * 0.62, pal.primary, pal.gold, pal.goldLight);
-      ctx.restore();
-    }
-
-    ctx.fillStyle = rgbaFrom(pal.watermarkColor, 0.065);
-    ctx.font = '800 32px "Playfair Display", Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('MALOSHA OFFICIAL CREDENTIAL', 0, wmRadius * 0.66);
-    ctx.restore();
-  }
-
-  ctx.restore(); // end parchment clip
-
-  // 4. Bold Jewel-Toned Ceremonial Corner Sashes + Triple Gold Borders
+  // 3. ORNATE ROSETTE GUILLOCHÉ DIPLOMA BORDER
   const goldGrad = ctx.createLinearGradient(0, 0, W, H);
   goldGrad.addColorStop(0, pal.goldDark);
-  goldGrad.addColorStop(0.25, pal.goldLight);
+  goldGrad.addColorStop(0.28, pal.goldLight);
   goldGrad.addColorStop(0.5, pal.gold);
-  goldGrad.addColorStop(0.75, pal.goldLight);
+  goldGrad.addColorStop(0.72, pal.goldLight);
   goldGrad.addColorStop(1, pal.goldDark);
 
-  const m1 = 68;
-  const m2 = 90;
-  const m3 = 104;
+  drawOrnateRosetteBorder(ctx, W, H, pal, goldGrad);
 
-  // Triple borders
-  ctx.strokeStyle = pal.primary;
-  ctx.lineWidth = 10;
-  ctx.strokeRect(m1, m1, W - m1 * 2, H - m1 * 2);
-
-  ctx.strokeStyle = goldGrad;
-  ctx.lineWidth = 6;
-  ctx.strokeRect(m2, m2, W - m2 * 2, H - m2 * 2);
-
-  ctx.strokeStyle = pal.gold;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(m3, m3, W - m3 * 2, H - m3 * 2);
-
-  // Diagonal Ceremonial Corner Ribbons (Top-Left, Top-Right, Bottom-Left, Bottom-Right)
-  const drawCornerRibbon = (
-    cornerX: number,
-    cornerY: number,
-    dirX: number,
-    dirY: number
-  ) => {
-    ctx.save();
-    // Jewel primary corner triangle
-    ctx.fillStyle = pal.primary;
-    ctx.beginPath();
-    ctx.moveTo(cornerX, cornerY);
-    ctx.lineTo(cornerX + dirX * 215, cornerY);
-    ctx.lineTo(cornerX, cornerY + dirY * 215);
-    ctx.closePath();
-    ctx.fill();
-
-    // Accent crimson/teal inner stripe
-    ctx.fillStyle = pal.secondaryAccent;
-    ctx.beginPath();
-    ctx.moveTo(cornerX + dirX * 155, cornerY);
-    ctx.lineTo(cornerX + dirX * 215, cornerY);
-    ctx.lineTo(cornerX, cornerY + dirY * 215);
-    ctx.lineTo(cornerX, cornerY + dirY * 155);
-    ctx.closePath();
-    ctx.fill();
-
-    // Metallic Gold Foil diagonal trim
-    ctx.strokeStyle = goldGrad;
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.moveTo(cornerX + dirX * 215, cornerY);
-    ctx.lineTo(cornerX, cornerY + dirY * 215);
-    ctx.stroke();
-
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.moveTo(cornerX + dirX * 150, cornerY);
-    ctx.lineTo(cornerX, cornerY + dirY * 150);
-    ctx.stroke();
-
-    // Mini corner rosette star
-    ctx.fillStyle = pal.goldLight;
-    drawStarShape(ctx, cornerX + dirX * 56, cornerY + dirY * 56, 20, 9);
-    ctx.fill();
-    ctx.restore();
-  };
-
-  drawCornerRibbon(mSheet, mSheet, 1, 1);
-  drawCornerRibbon(W - mSheet, mSheet, -1, 1);
-  drawCornerRibbon(mSheet, H - mSheet, 1, -1);
-  drawCornerRibbon(W - mSheet, H - mSheet, -1, -1);
-
-  // 5. TOP CEREMONIAL HEADER ZONE
+  // 4. FRONT TOP CONTACTS + TANZANIAN NATIONAL FLAGS & CREST HEADER
   const centerX = W / 2;
-  let headY = isLand ? 204 : 230;
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = pal.primary;
+  ctx.font = '700 17px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('info@maloshaforums.com', innerX + 34, innerY + 38);
+  ctx.textAlign = 'right';
+  ctx.fillText('www.maloshaforums.com', W - innerX - 34, innerY + 38);
 
-  // Flanking gold ceremonial stars beside Crest
-  ctx.save();
-  ctx.fillStyle = pal.gold;
-  [-125, -165, 125, 165].forEach((offset, idx) => {
-    drawStarShape(ctx, centerX + offset, headY, idx === 0 || idx === 2 ? 12 : 8, 5);
-    ctx.fill();
-  });
-  ctx.restore();
+  let headY = isLand ? 228 : 262;
+  const crestRadius = isLand ? 58 : 70;
+  const flagW = isLand ? 132 : 148;
+  const flagH = Math.round(flagW * 0.66);
+  const flagOffset = crestRadius + (isLand ? 128 : 138);
+
+  // Left & Right Tanzanian National Flags (Bendera ya Taifa) on Front Header
+  drawTanzaniaNationalFlag(
+    ctx,
+    centerX - flagOffset - flagW / 2,
+    headY - flagH / 2,
+    flagW,
+    flagH,
+    goldGrad
+  );
+  drawTanzaniaNationalFlag(
+    ctx,
+    centerX + flagOffset - flagW / 2,
+    headY - flagH / 2,
+    flagW,
+    flagH,
+    goldGrad
+  );
+
+  // Subtle gold connecting hairlines between Flags and Center Crest
+  ctx.strokeStyle = goldGrad;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(centerX - flagOffset + flagW / 2 + 12, headY);
+  ctx.lineTo(centerX - crestRadius - 14, headY);
+  ctx.moveTo(centerX + crestRadius + 14, headY);
+  ctx.lineTo(centerX + flagOffset - flagW / 2 - 12, headY);
+  ctx.stroke();
 
   if (customLogoImg) {
-    const logoSize = isLand ? 128 : 142;
+    const logoSize = crestRadius * 2;
     ctx.save();
     ctx.beginPath();
     ctx.arc(centerX, headY, logoSize / 2, 0, Math.PI * 2);
@@ -1068,7 +1386,7 @@ function drawCertificateScene(
     );
     ctx.restore();
     ctx.strokeStyle = goldGrad;
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 4.5;
     ctx.beginPath();
     ctx.arc(centerX, headY, logoSize / 2 + 4, 0, Math.PI * 2);
     ctx.stroke();
@@ -1077,224 +1395,264 @@ function drawCertificateScene(
       ctx,
       centerX,
       headY,
-      isLand ? 66 : 74,
+      crestRadius,
       pal.primary,
       pal.gold,
       pal.goldLight
     );
   }
 
-  headY += isLand ? 104 : 118;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = pal.primary;
-  ctx.font = `800 ${isLand ? 34 : 30}px "Plus Jakarta Sans", sans-serif`;
-  ctx.fillText(targetCert.institutionName.toUpperCase(), centerX, headY);
+  // Prominent Front National Text: "THE UNITED REPUBLIC OF TANZANIA"
+  headY += isLand ? 84 : 102;
+  const nationUpper = (targetCert.kickerText || 'THE UNITED REPUBLIC OF TANZANIA').toUpperCase();
+  const nationSize = fitTrackedFontSize(
+    ctx,
+    nationUpper,
+    '800',
+    '"Cinzel", "Playfair Display", Georgia, serif',
+    isLand ? 24 : 26,
+    15,
+    W - 360,
+    3.6
+  );
+  ctx.fillStyle = pal.goldDark;
+  ctx.font = `800 ${nationSize}px "Cinzel", "Playfair Display", Georgia, serif`;
+  fillTrackedText(ctx, nationUpper, centerX, headY, 3.6, 'center');
 
-  headY += isLand ? 38 : 42;
-  ctx.fillStyle = '#57534E';
-  ctx.font = `700 ${isLand ? 18 : 16}px "Plus Jakarta Sans", sans-serif`;
-  ctx.fillText(targetCert.institutionSubtitle.toUpperCase(), centerX, headY);
-
-  // Ceremonial Ribbon Banner Cartouche for Kicker
-  headY += isLand ? 52 : 60;
-  ctx.font = `800 ${isLand ? 17 : 15}px "Plus Jakarta Sans", sans-serif`;
-  const kickerUpper = (targetCert.kickerText || 'CHETI RASMI').toUpperCase();
-  const kickerW = Math.min(W - 440, Math.max(680, ctx.measureText(kickerUpper).width + 130));
-  const kickerH = 42;
-
-  ctx.save();
-  // Ribbon swallow-tails
-  ctx.fillStyle = pal.secondaryAccent;
-  ctx.beginPath();
-  ctx.moveTo(centerX - kickerW / 2 - 26, headY - kickerH / 2 + 6);
-  ctx.lineTo(centerX - kickerW / 2 + 8, headY - kickerH / 2 + 6);
-  ctx.lineTo(centerX - kickerW / 2 + 8, headY + kickerH / 2 + 6);
-  ctx.lineTo(centerX - kickerW / 2 - 26, headY + kickerH / 2 + 6);
-  ctx.lineTo(centerX - kickerW / 2 - 10, headY + 6);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.moveTo(centerX + kickerW / 2 + 26, headY - kickerH / 2 + 6);
-  ctx.lineTo(centerX + kickerW / 2 - 8, headY - kickerH / 2 + 6);
-  ctx.lineTo(centerX + kickerW / 2 - 8, headY + kickerH / 2 + 6);
-  ctx.lineTo(centerX + kickerW / 2 + 26, headY + kickerH / 2 + 6);
-  ctx.lineTo(centerX + kickerW / 2 + 10, headY + 6);
-  ctx.closePath();
-  ctx.fill();
-
-  const ribGrad = ctx.createLinearGradient(centerX - kickerW / 2, 0, centerX + kickerW / 2, 0);
-  ribGrad.addColorStop(0, pal.primaryDark);
-  ribGrad.addColorStop(0.5, pal.primaryMid);
-  ribGrad.addColorStop(1, pal.primaryDark);
-  ctx.fillStyle = ribGrad;
-  drawRoundedRectPath(ctx, centerX - kickerW / 2, headY - kickerH / 2, kickerW, kickerH, 6);
-  ctx.fill();
-  ctx.strokeStyle = goldGrad;
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-
-  ctx.fillStyle = '#FFF7DC';
-  ctx.fillText(kickerUpper, centerX, headY + 1);
-  ctx.restore();
-
-  // Main Certificate Title
-  headY += isLand ? 76 : 90;
+  // Issuing Institution Name
+  headY += isLand ? 46 : 56;
   ctx.fillStyle = pal.primaryDark;
-  const mainTitleText = targetCert.certificateTitle.toUpperCase();
-  const mainTitleSize = mainTitleText.length > 32 ? (isLand ? 66 : 54) : isLand ? 76 : 64;
+  const instText = targetCert.institutionName || 'MALOSHA FORUMS · SYSTEM ACADEMY';
+  const instSize = fitTrackedFontSize(
+    ctx,
+    instText,
+    '700',
+    '"Playfair Display", Georgia, serif',
+    isLand ? 42 : 44,
+    24,
+    W - 320,
+    1.2
+  );
+  ctx.font = `700 ${instSize}px "Playfair Display", Georgia, serif`;
+  fillTrackedText(ctx, instText, centerX, headY, 1.2, 'center');
+
+  // Institution Subtitle
+  headY += isLand ? 34 : 42;
+  ctx.fillStyle = '#334155';
+  const subInstText = targetCert.institutionSubtitle;
+  const subInstSize = fitTrackedFontSize(
+    ctx,
+    subInstText,
+    '700',
+    '"Plus Jakarta Sans", sans-serif',
+    isLand ? 16 : 16,
+    12,
+    W - 320,
+    1.4
+  );
+  ctx.font = `700 ${subInstSize}px "Plus Jakarta Sans", sans-serif`;
+  fillTrackedText(ctx, subInstText, centerX, headY, 1.4, 'center');
+
+  // Double-Wave Ornamental Divider + Certificate Heading (Classic Diploma Frame)
+  headY += isLand ? 40 : 50;
+  const waveHalfW = Math.min(isLand ? 520 : 420, W * 0.28);
+  drawDoubleWaveDivider(ctx, centerX, headY, waveHalfW, pal.primary, pal.gold);
+
+  headY += isLand ? 48 : 60;
+  ctx.fillStyle = pal.primaryDark;
+  const mainTitleText = targetCert.certificateTitle || 'Cheti cha Kuhitimu';
+  const mainTitleSize = fitTrackedFontSize(
+    ctx,
+    mainTitleText,
+    '700',
+    '"Playfair Display", Georgia, serif',
+    isLand ? 62 : 62,
+    36,
+    W - 320,
+    0.8
+  );
   ctx.font = `700 ${mainTitleSize}px "Playfair Display", Georgia, serif`;
-  ctx.fillText(mainTitleText, centerX, headY);
+  fillTrackedText(ctx, mainTitleText, centerX, headY, 0.8, 'center');
 
   if (targetCert.certificateSubtitle.trim()) {
-    headY += isLand ? 48 : 54;
+    headY += isLand ? 40 : 46;
     ctx.fillStyle = pal.goldDark;
-    ctx.font = `700 ${isLand ? 24 : 22}px "Cormorant Garamond", Georgia, serif`;
-    ctx.fillText(targetCert.certificateSubtitle.toUpperCase(), centerX, headY);
+    const certSubUpper = targetCert.certificateSubtitle.toUpperCase();
+    const certSubSize = fitTrackedFontSize(
+      ctx,
+      certSubUpper,
+      '700',
+      '"Cormorant Garamond", Georgia, serif',
+      isLand ? 22 : 22,
+      14,
+      W - 320,
+      3.2
+    );
+    ctx.font = `700 ${certSubSize}px "Cormorant Garamond", Georgia, serif`;
+    fillTrackedText(ctx, certSubUpper, centerX, headY, 3.2, 'center');
   }
 
-  const headerBottomY = headY + 28;
-  const metaY = isLand ? H - 465 : H - 595;
-  const metaTopY = metaY - 52;
+  headY += isLand ? 34 : 42;
+  drawDoubleWaveDivider(ctx, centerX, headY, waveHalfW, pal.primary, pal.gold);
 
-  // 6. DYNAMICALLY BALANCED MIDDLE CITATION ZONE (Centered between headerBottomY & metaTopY)
+  const headerBottomY = headY + 18;
+  const hasTwoSigs = Boolean(targetCert.showSignatory2 && targetCert.signatory2Name.trim());
+  const footerReserve = isLand
+    ? hasTwoSigs
+      ? 380
+      : 325
+    : hasTwoSigs
+      ? 520
+      : 420;
+  const bodyBottomLimit = H - footerReserve;
+
+  // 5. MIDDLE CITATION, COURSE YA KUJIFUNZA KUTENGENEZA MFUMO & HOURS DETAILS
   const recName = (targetCert.recipientName || 'MWANACHAMA WA MALOSHA').toUpperCase();
-  const recFontSize = recName.length > 28 ? (isLand ? 58 : 48) : isLand ? 74 : 62;
+  const recFontSize = fitTrackedFontSize(
+    ctx,
+    recName,
+    '700',
+    '"Playfair Display", Georgia, serif',
+    isLand ? 58 : 58,
+    34,
+    W - 340,
+    1.2
+  );
 
-  ctx.font = `700 ${isLand ? 40 : 36}px "Cormorant Garamond", Georgia, serif`;
-  const courseLines = wrapCanvasText(ctx, targetCert.courseTitle, W - 460).slice(0, 2);
+  ctx.font = `700 ${isLand ? 34 : 36}px "Cinzel", "Playfair Display", Georgia, serif`;
+  const courseLines = wrapCanvasText(ctx, targetCert.courseTitle, W - 400).slice(0, 3);
 
-  ctx.font = `500 ${isLand ? 23 : 22}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `500 ${isLand ? 22 : 24}px "Lora", Georgia, serif`;
   const detailLines = targetCert.courseDetails.trim()
-    ? wrapCanvasText(ctx, targetCert.courseDetails, W - 520).slice(0, 3)
+    ? wrapCanvasText(ctx, targetCert.courseDetails, W - 430).slice(0, 5)
     : [];
 
-  // Measure total height of middle zone blocks
-  const introH = 38;
-  const gap1 = isLand ? 62 : 76;
-  const nameH = recFontSize + 22;
-  const gap2 = isLand ? 56 : 70;
-  const compH = 34;
-  const gap3 = isLand ? 30 : 38;
-  const courseBoxPad = 24;
-  const courseBoxH = courseLines.length * 46 + courseBoxPad * 2;
-  const gap4 = detailLines.length > 0 ? (isLand ? 30 : 42) : 0;
-  const detailsH = detailLines.length > 0 ? detailLines.length * 32 : 0;
+  const introH = 34;
+  const gap1 = isLand ? 42 : 70;
+  const nameH = recFontSize + 20;
+  const gap2 = isLand ? 44 : 70;
+  const compH = 32;
+  const gap3 = isLand ? 24 : 36;
+  const courseLineH = isLand ? 44 : 48;
+  const coursePad = isLand ? 18 : 24;
+  const courseBoxH = courseLines.length * courseLineH + coursePad * 2;
+  const gap4 = detailLines.length > 0 ? (isLand ? 26 : 42) : 0;
+  const detailLineH = isLand ? 32 : 38;
+  const detailsH = detailLines.length > 0 ? detailLines.length * detailLineH : 0;
+  const metaLineGap = isLand ? 28 : 42;
+  const metaLineH = 34;
 
   const totalMidH =
-    introH + gap1 + nameH + gap2 + compH + gap3 + courseBoxH + gap4 + detailsH;
-  const midStart = headerBottomY + Math.max(24, (metaTopY - headerBottomY - totalMidH) / 2);
+    introH +
+    gap1 +
+    nameH +
+    gap2 +
+    compH +
+    gap3 +
+    courseBoxH +
+    gap4 +
+    detailsH +
+    metaLineGap +
+    metaLineH;
+  const midStart = headerBottomY + Math.max(18, (bodyBottomLimit - headerBottomY - totalMidH) / 2);
 
   let cy = midStart + introH / 2;
-  ctx.fillStyle = '#44403C';
-  ctx.font = `italic 600 ${isLand ? 32 : 30}px "Cormorant Garamond", Georgia, serif`;
+  ctx.fillStyle = '#334155';
+  ctx.textAlign = 'center';
+  ctx.font = `600 ${isLand ? 26 : 28}px "Lora", Georgia, serif`;
   ctx.fillText(targetCert.introLine, centerX, cy);
 
-  // Recipient Name + Ornamental Double Gold Underline
-  cy += gap1 + recFontSize * 0.35;
-  ctx.fillStyle = pal.primary;
+  // Recipient Name + Clean Gold Hairline Rule
+  cy += gap1 + recFontSize * 0.34;
+  ctx.fillStyle = pal.primaryDark;
   ctx.font = `700 ${recFontSize}px "Playfair Display", Georgia, serif`;
-  ctx.fillText(recName, centerX, cy);
+  fillTrackedText(ctx, recName, centerX, cy, 1.2, 'center');
 
   const nameLineY = cy + recFontSize * 0.56;
-  const nameW = Math.min(W - 440, Math.max(660, ctx.measureText(recName).width + 130));
+  ctx.font = `700 ${recFontSize}px "Playfair Display", Georgia, serif`;
+  const recMeasured = measureTrackedTextWidth(ctx, recName, 1.2);
+  const nameW = Math.min(W - 360, Math.max(540, recMeasured + 110));
+
   ctx.strokeStyle = goldGrad;
-  ctx.lineWidth = 3.5;
+  ctx.lineWidth = 2.4;
   ctx.beginPath();
   ctx.moveTo(centerX - nameW / 2, nameLineY);
   ctx.lineTo(centerX + nameW / 2, nameLineY);
   ctx.stroke();
 
-  // Central diamond ornament on recipient rule
-  ctx.fillStyle = pal.secondaryAccent;
-  ctx.beginPath();
-  ctx.moveTo(centerX, nameLineY - 9);
-  ctx.lineTo(centerX + 12, nameLineY);
-  ctx.lineTo(centerX, nameLineY + 9);
-  ctx.lineTo(centerX - 12, nameLineY);
-  ctx.closePath();
-  ctx.fill();
-
-  // Completion line
+  // Completion Line
   cy = nameLineY + gap2;
-  ctx.fillStyle = '#44403C';
-  ctx.font = `italic 600 ${isLand ? 30 : 28}px "Cormorant Garamond", Georgia, serif`;
+  ctx.fillStyle = '#334155';
+  ctx.textAlign = 'center';
+  ctx.font = `italic 600 ${isLand ? 28 : 30}px "Cormorant Garamond", Georgia, serif`;
   ctx.fillText(targetCert.completionLine, centerX, cy);
 
-  // Elevated Academic Citation Box for Course Title
+  // Highlighted Course Title Banner (Subtle Archival Frame)
   const courseBoxTop = cy + gap3;
-  const courseBoxW = Math.min(W - 340, isLand ? 1680 : 1280);
+  const courseBoxW = Math.min(W - 340, isLand ? 1600 : 1220);
   ctx.save();
-  ctx.fillStyle = pal.tintFill;
-  drawRoundedRectPath(ctx, centerX - courseBoxW / 2, courseBoxTop, courseBoxW, courseBoxH, 12);
+  ctx.fillStyle = 'rgba(255, 253, 247, 0.72)';
+  drawRoundedRectPath(ctx, centerX - courseBoxW / 2, courseBoxTop, courseBoxW, courseBoxH, 8);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(201, 144, 30, 0.45)';
-  ctx.lineWidth = 2;
+  ctx.fillStyle = pal.cardFill;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(184, 134, 45, 0.52)';
+  ctx.lineWidth = 1.6;
   ctx.stroke();
   ctx.restore();
 
-  ctx.fillStyle = pal.primaryDark;
-  ctx.font = `700 ${isLand ? 40 : 36}px "Cormorant Garamond", Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = pal.primary;
+  ctx.font = `700 ${isLand ? 34 : 36}px "Cinzel", "Playfair Display", Georgia, serif`;
   courseLines.forEach((line, idx) => {
-    ctx.fillText(line, centerX, courseBoxTop + courseBoxPad + 23 + idx * 46);
+    ctx.fillText(line, centerX, courseBoxTop + coursePad + courseLineH / 2 + idx * courseLineH);
   });
 
+  // Course Details & Hours Prose
+  let afterDetailsY = courseBoxTop + courseBoxH;
   if (detailLines.length > 0) {
-    let dy = courseBoxTop + courseBoxH + gap4 + 10;
-    ctx.fillStyle = '#57534E';
-    ctx.font = `500 ${isLand ? 23 : 22}px "Plus Jakarta Sans", sans-serif`;
+    const dy = courseBoxTop + courseBoxH + gap4 + 8;
+    ctx.fillStyle = '#1E293B';
+    ctx.font = `500 ${isLand ? 22 : 24}px "Lora", Georgia, serif`;
     detailLines.forEach((line, idx) => {
-      ctx.fillText(line, centerX, dy + idx * 32);
+      ctx.fillText(line, centerX, dy + idx * detailLineH);
     });
+    afterDetailsY = dy + (detailLines.length - 1) * detailLineH + 14;
   }
 
-  // 7. STRUCTURED 4-COLUMN METADATA GRID
-  const metaItems = [
-    { k: 'MUDA WA MAFUNZO', v: targetCert.durationText },
-    { k: 'MATOKEO / DARAJA', v: targetCert.gradeText },
-    { k: 'TAREHE YA KUTOLEWA', v: targetCert.issueDateText },
-    { k: 'MAHALI', v: targetCert.issueLocation },
-  ].filter((m) => m.v.trim().length > 0);
+  // Clean Unboxed Typographic Metadata Strip (Duration / Hours, Grade, Location)
+  const metaParts = [
+    targetCert.durationText.trim() ? `Muda wa Kufuzu: ${targetCert.durationText.trim()}` : '',
+    targetCert.gradeText.trim() ? `Daraja: ${targetCert.gradeText.trim()}` : '',
+    targetCert.issueLocation.trim() ? `Mahali: ${targetCert.issueLocation.trim()}` : '',
+  ].filter(Boolean);
 
-  if (metaItems.length > 0) {
-    const spanW = Math.min(W - 340, isLand ? 1860 : 1340);
-    const boxW = spanW / metaItems.length;
-    const startX = centerX - spanW / 2 + boxW / 2;
-
-    ctx.save();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
-    drawRoundedRectPath(ctx, centerX - spanW / 2, metaY - 34, spanW, 78, 8);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(201, 144, 30, 0.42)';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    ctx.restore();
-
-    metaItems.forEach((m, idx) => {
-      const mx = startX + idx * boxW;
-      if (idx > 0) {
-        const divX = centerX - spanW / 2 + idx * boxW;
-        ctx.strokeStyle = 'rgba(201, 144, 30, 0.35)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(divX, metaY - 22);
-        ctx.lineTo(divX, metaY + 32);
-        ctx.stroke();
-      }
-      ctx.fillStyle = '#78716C';
-      ctx.font = '700 15px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(m.k, mx, metaY - 10);
-      ctx.fillStyle = pal.primary;
-      ctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(m.v, mx, metaY + 18);
-    });
+  if (metaParts.length > 0) {
+    const metaStripY = afterDetailsY + metaLineGap;
+    ctx.fillStyle = pal.primaryMid;
+    ctx.font = `700 ${isLand ? 19 : 20}px "Plus Jakarta Sans", sans-serif`;
+    const metaText = metaParts.join('   ·   ');
+    const fittedMetaSize = fitTrackedFontSize(
+      ctx,
+      metaText,
+      '700',
+      '"Plus Jakarta Sans", sans-serif',
+      isLand ? 19 : 20,
+      13,
+      W - 340,
+      0.5
+    );
+    ctx.font = `700 ${fittedMetaSize}px "Plus Jakarta Sans", sans-serif`;
+    fillTrackedText(ctx, metaText, centerX, metaStripY, 0.5, 'center');
   }
 
-  // 8. SIGNATORIES & GOLD FOIL SEAL
-  const sigY = isLand ? H - 265 : H - 345;
-  const drawSignatoryBlock = (
+  // 6. BOTTOM CEREMONIAL FOOTER (Matching Reference Diploma: Date/Serial Left, Flowing Ribbon Seal Center, Authorized Signature Right)
+  const yearMatch = targetCert.issueDateText.match(/\b(20\d{2})\b/);
+  const sealYear = yearMatch ? yearMatch[1] : String(new Date().getFullYear());
+
+  const drawSignatoryAt = (
     sx: number,
+    sy: number,
     name: string,
     title: string,
     sigText: string,
@@ -1302,9 +1660,9 @@ function drawCertificateScene(
   ) => {
     if (sigPath.trim()) {
       ctx.save();
-      ctx.translate(sx - 160, sigY - 94);
-      ctx.scale(320 / 300, 84 / 90);
-      ctx.strokeStyle = '#0F172A';
+      ctx.translate(sx - 140, sy - 92);
+      ctx.scale(280 / 300, 78 / 90);
+      ctx.strokeStyle = pal.primaryDark;
       ctx.lineWidth = 3.2;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -1315,70 +1673,97 @@ function drawCertificateScene(
       }
       ctx.restore();
     } else if (sigText.trim()) {
-      ctx.fillStyle = '#0F172A';
-      ctx.font = '64px "Great Vibes", cursive';
-      ctx.fillText(sigText, sx, sigY - 34);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = pal.primaryDark;
+      ctx.font = '58px "Great Vibes", cursive';
+      ctx.fillText(sigText, sx, sy - 34);
     }
 
     ctx.strokeStyle = pal.primary;
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(sx - 210, sigY);
-    ctx.lineTo(sx + 210, sigY);
+    ctx.moveTo(sx - 175, sy);
+    ctx.lineTo(sx + 175, sy);
     ctx.stroke();
 
     ctx.fillStyle = pal.primaryDark;
-    ctx.font = '800 22px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(name.toUpperCase(), sx, sigY + 32);
+    const upperSigName = name.toUpperCase();
+    const sigNameSize = fitTrackedFontSize(
+      ctx,
+      upperSigName,
+      '800',
+      '"Plus Jakarta Sans", sans-serif',
+      18,
+      13,
+      360,
+      0.8
+    );
+    ctx.font = `800 ${sigNameSize}px "Plus Jakarta Sans", sans-serif`;
+    fillTrackedText(ctx, upperSigName, sx, sy + 28, 0.8, 'center');
 
-    ctx.fillStyle = '#57534E';
-    ctx.font = '600 17px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(title, sx, sigY + 60);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#475569';
+    ctx.font = '600 15px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(title, sx, sy + 54);
   };
 
-  const yearMatch = targetCert.issueDateText.match(/\b(20\d{2})\b/);
-  const sealYear = yearMatch ? yearMatch[1] : String(new Date().getFullYear());
+  const drawQrBlock = (qx: number, qy: number, cell: number) => {
+    ctx.save();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(qx - 4, qy - 4, cell * 9 + 8, cell * 9 + 8);
+    ctx.strokeStyle = pal.gold;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(qx - 4, qy - 4, cell * 9 + 8, cell * 9 + 8);
+    ctx.fillStyle = pal.primary;
+    targetMatrix.forEach((row, r) => {
+      row.forEach((on, c) => {
+        if (on) {
+          ctx.fillRect(qx + c * cell, qy + r * cell, cell - 0.6, cell - 0.6);
+        }
+      });
+    });
+    ctx.restore();
+  };
 
-  if (targetCert.showSignatory2 && targetCert.signatory2Name.trim()) {
-    drawSignatoryBlock(
-      isLand ? 485 : 390,
+  const baseBottomY = isLand ? H - 220 : H - 265;
+  const leftMetaX = innerX + 66;
+  const rightColCenterX = W - innerX - (isLand ? 310 : 250);
+
+  if (hasTwoSigs) {
+    // Two signatories row comfortably above the center ribbon seal + left metadata + right QR
+    const sigRowY = isLand ? H - 318 : H - 415;
+    drawSignatoryAt(
+      isLand ? 500 : 395,
+      sigRowY,
       targetCert.signatory1Name,
       targetCert.signatory1Title,
       targetCert.signatory1SigText,
       targetCert.signatory1SigPath
     );
-    drawGoldFoilSealCanvas(
-      ctx,
-      centerX,
-      sigY - 26,
-      isLand ? 96 : 86,
-      targetCert.sealText,
-      sealYear,
-      pal.primary,
-      pal.secondaryAccent,
-      pal.gold,
-      pal.goldLight
-    );
-    drawSignatoryBlock(
-      isLand ? W - 485 : W - 390,
+    drawSignatoryAt(
+      isLand ? W - 500 : W - 395,
+      sigRowY,
       targetCert.signatory2Name,
       targetCert.signatory2Title,
       targetCert.signatory2SigText,
       targetCert.signatory2SigPath
     );
-  } else {
-    drawSignatoryBlock(
-      isLand ? 620 : 475,
-      targetCert.signatory1Name,
-      targetCert.signatory1Title,
-      targetCert.signatory1SigText,
-      targetCert.signatory1SigPath
-    );
+
+    // Bottom-Left: Date, Hours, Serial
+    ctx.textAlign = 'left';
+    ctx.fillStyle = pal.primaryDark;
+    ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(`Tarehe: ${targetCert.issueDateText}`, leftMetaX, baseBottomY - 34);
+    ctx.fillText(`Muda: ${targetCert.durationText}`, leftMetaX, baseBottomY);
+    ctx.font = '700 16px "JetBrains Mono", monospace';
+    ctx.fillText(`No: ${targetCert.serialNumber}`, leftMetaX, baseBottomY + 34);
+
+    // Bottom-Center: Gold Ribbon Seal
     drawGoldFoilSealCanvas(
       ctx,
-      isLand ? W - 560 : W - 425,
-      sigY - 26,
-      isLand ? 100 : 88,
+      centerX,
+      baseBottomY - 4,
+      isLand ? 84 : 84,
       targetCert.sealText,
       sealYear,
       pal.primary,
@@ -1386,53 +1771,61 @@ function drawCertificateScene(
       pal.gold,
       pal.goldLight
     );
+
+    // Bottom-Right: QR Matrix & Verification Code
+    const qrCell = 5.4;
+    const qrTop = baseBottomY - 40;
+    const qrLeft = W - innerX - 110;
+    drawQrBlock(qrLeft, qrTop, qrCell);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#475569';
+    ctx.font = '700 14px "JetBrains Mono", monospace';
+    ctx.fillText(targetChecksum, qrLeft - 14, baseBottomY - 8);
+    ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('VERIFIED A4', qrLeft - 14, baseBottomY + 14);
+  } else {
+    // Classic 3-column diploma base matching reference layout
+    const leftBlockY = isLand ? H - 236 : H - 285;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = pal.primaryDark;
+    ctx.font = '700 19px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(`Tarehe: ${targetCert.issueDateText}`, leftMetaX, leftBlockY - 38);
+    ctx.fillText(`Muda: ${targetCert.durationText}`, leftMetaX, leftBlockY);
+    ctx.font = '700 16px "JetBrains Mono", monospace';
+    ctx.fillText(`No: ${targetCert.serialNumber}`, leftMetaX, leftBlockY + 38);
+
+    // Compact QR Verification tucked beneath left metadata
+    drawQrBlock(leftMetaX, leftBlockY + 64, 4.8);
+    ctx.fillStyle = '#475569';
+    ctx.font = '700 13px "JetBrains Mono", monospace';
+    ctx.fillText(`CODE: ${targetChecksum}`, leftMetaX + 56, leftBlockY + 84);
+    ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('ANTI-FORGERY A4', leftMetaX + 56, leftBlockY + 104);
+
+    // Bottom-Center: Embossed Gold Medallion Seal + Flowing Twin Horizontal Ribbons
+    drawGoldFoilSealCanvas(
+      ctx,
+      centerX,
+      isLand ? H - 216 : H - 252,
+      isLand ? 86 : 86,
+      targetCert.sealText,
+      sealYear,
+      pal.primary,
+      pal.secondaryAccent,
+      pal.gold,
+      pal.goldLight
+    );
+
+    // Bottom-Right: Authorized Principal Signature
+    drawSignatoryAt(
+      rightColCenterX,
+      isLand ? H - 224 : H - 256,
+      targetCert.signatory1Name,
+      targetCert.signatory1Title,
+      targetCert.signatory1SigText,
+      targetCert.signatory1SigPath
+    );
   }
-
-  // 9. BOTTOM VERIFICATION MATRIX + BARCODE SECURITY STRIP
-  const stripY = H - 122;
-  const qrX = 245;
-  const qrY = stripY - 40;
-  const cell = 6.8;
-
-  ctx.save();
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(qrX - 6, qrY - 6, cell * 9 + 12, cell * 9 + 12);
-  ctx.strokeStyle = pal.gold;
-  ctx.lineWidth = 1.8;
-  ctx.strokeRect(qrX - 6, qrY - 6, cell * 9 + 12, cell * 9 + 12);
-  ctx.fillStyle = pal.primary;
-  targetMatrix.forEach((row, r) => {
-    row.forEach((on, c) => {
-      if (on) {
-        ctx.fillRect(qrX + c * cell, qrY + r * cell, cell - 0.8, cell - 0.8);
-      }
-    });
-  });
-  ctx.restore();
-
-  ctx.textAlign = 'left';
-  ctx.fillStyle = pal.primary;
-  ctx.font = '700 16px "JetBrains Mono", monospace';
-  ctx.fillText(`SERIAL: ${targetCert.serialNumber}`, qrX + 82, stripY - 18);
-  ctx.fillStyle = '#57534E';
-  ctx.font = '600 14px "JetBrains Mono", monospace';
-  ctx.fillText(`CODE: ${targetChecksum} · A4 INSTITUTIONAL CREDENTIAL`, qrX + 82, stripY + 6);
-
-  // Subtle verification barcode stripes on bottom right
-  const barRightX = W - 245;
-  ctx.save();
-  for (let b = 0; b < 38; b++) {
-    const bw = b % 3 === 0 ? 4 : b % 2 === 0 ? 2.5 : 1.5;
-    const bx = barRightX - 180 + b * 4.8;
-    ctx.fillStyle = b % 5 === 0 ? pal.goldDark : pal.primary;
-    ctx.fillRect(bx, stripY - 32, bw, 22);
-  }
-  ctx.restore();
-
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#57534E';
-  ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('IMETHIBITISHWA KIELEKTRONIKI · ANTI-FORGERY PROTECTED', barRightX, stripY + 8);
 }
 
 export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps> = ({
@@ -1449,8 +1842,9 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
     createInitialCertificate(ownerDisplayName)
   );
   const [wmOptions, setWmOptions] = useState<WatermarkOptions>({
-    showAnimals: true,
-    showTrees: true,
+    showScenic: true,
+    showGuilloche: true,
+    showRosette: true,
     showCodes: true,
     showLogo: true,
     strength: 'balanced',
@@ -1772,57 +2166,59 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
   return (
     <div className="space-y-5">
       {/* Top Action & Quick Theme Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50/90 px-3.5 py-2.5 text-xs text-slate-800">
         <div className="flex items-center gap-2">
-          <Award className="h-4 w-4 shrink-0 text-[#B48224]" aria-hidden="true" />
-          <span>
+          <Award className="h-4 w-4 shrink-0 text-[#B8862D]" aria-hidden="true" />
+          <span className="font-medium">
             {tr(
-              'Cheti cha Kiofisi A4 — Kina Watermark za Wanyama, Miti, Code & Logo pamoja na rangi za kuvutia.',
-              'Institutional A4 Certificate — Protected with Animal, Tree, Security Code & Logo watermarks.'
+              'Cheti Rasmi cha Kiofisi A4 — Kina Bendera ya Taifa, Mlima Kilimanjaro, Misitu & Watermark ya Jukwaa.',
+              'Official A4 Diploma — Features Tanzanian Flag, Mount Kilimanjaro, Forests & Platform Watermark.'
             )}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {(['navy_gold', 'emerald_gold', 'burgundy_gold'] as CertificateTheme[]).map((themeKey) => (
+          {(['bronze_gold', 'navy_gold', 'emerald_gold', 'burgundy_gold'] as CertificateTheme[]).map((themeKey) => (
             <button
               key={themeKey}
               type="button"
               onClick={() => updateField('theme', themeKey)}
               className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
                 cert.theme === themeKey
-                  ? 'border-slate-900 bg-slate-900 text-white'
-                  : 'border-amber-300 bg-white text-slate-800 hover:bg-amber-100/40'
+                  ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
+                  : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
               }`}
             >
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/60"
-                style={{ backgroundColor: THEME_PALETTES[themeKey].primary }}
+                style={{ backgroundColor: THEME_PALETTES[themeKey].borderDeep }}
               />
               <span>
-                {themeKey === 'navy_gold'
-                  ? tr('Samawati', 'Sapphire')
-                  : themeKey === 'emerald_gold'
-                    ? tr('Zamaradi', 'Emerald')
-                    : tr('Kifalme', 'Crimson')}
+                {themeKey === 'bronze_gold'
+                  ? tr('Shaba', 'Bronze')
+                  : themeKey === 'navy_gold'
+                    ? tr('Samawati', 'Navy')
+                    : themeKey === 'emerald_gold'
+                      ? tr('Zamaradi', 'Emerald')
+                      : tr('Burgundy', 'Burgundy')}
               </span>
             </button>
           ))}
           <button
             type="button"
             onClick={handleNewBlankCertificate}
-            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-900 hover:bg-amber-100/50"
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-900 hover:bg-slate-100"
           >
-            <Plus className="h-3.5 w-3.5 text-[#0E2640]" aria-hidden="true" />
+            <Plus className="h-3.5 w-3.5 text-[#0B1F3A]" aria-hidden="true" />
             <span>{tr('Cheti Kipya', 'New Certificate')}</span>
           </button>
         </div>
       </div>
 
       {/* 1:1 WYSIWYG Live A4 Canvas Preview */}
-      <div className="rounded-2xl border border-stone-200 bg-stone-100/90 p-3 sm:p-5">
+      <div className="rounded-2xl border border-slate-200 bg-slate-100/90 p-3 sm:p-5">
         <div
-          className={`mx-auto w-full overflow-hidden rounded-lg shadow-2xl ring-1 ring-black/10 ${
-            isLandscape ? 'max-w-[820px]' : 'max-w-[540px]'
+          className={`mx-auto w-full overflow-hidden rounded-sm bg-white shadow-[0_22px_50px_rgba(11,31,58,0.18)] ring-1 ring-slate-300/80 ${
+            isLandscape ? 'max-w-[820px]' : 'max-w-[590px]'
           }`}
           style={{ aspectRatio: isLandscape ? '297 / 210' : '210 / 297' }}
         >
@@ -1832,10 +2228,14 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
             className="block h-full w-full"
           />
         </div>
-        <p className="mt-2.5 text-center text-[11px] font-medium text-stone-600">
+        <p className="mt-2.5 text-center text-[11px] font-medium text-slate-600">
           {tr(
-            'Muonekano halisi wa A4 (1:1 na PDF/Picha utakayopakua) · Watermark za Wanyama, Miti, Code & Logo zimewashwa.',
-            'Exact 1:1 A4 preview matching exported PDF and PNG · Animals, Trees, Code & Logo watermarks active.'
+            isLandscape
+              ? 'Muonekano halisi wa A4 Mlalo (297×210mm · 1:1 na PDF/PNG utakayopakua).'
+              : 'Muonekano halisi wa A4 Wima (210×297mm · 1:1 na PDF/PNG utakayopakua) · Mpangilio wa Kiofisi.',
+            isLandscape
+              ? 'Exact 1:1 Landscape A4 (297×210mm) preview matching exported PDF and PNG.'
+              : 'Exact 1:1 Portrait A4 (210×297mm) executive preview matching exported PDF and PNG.'
           )}
         </p>
       </div>
@@ -2119,8 +2519,8 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
                 <div className="mt-1 grid grid-cols-2 gap-2">
                   {(
                     [
-                      { id: 'landscape', label: tr('Mlalo (297×210mm)', 'Landscape A4') },
-                      { id: 'portrait', label: tr('Wima (210×297mm)', 'Portrait A4') },
+                      { id: 'portrait', label: tr('Wima A4 (210×297mm)', 'Portrait A4') },
+                      { id: 'landscape', label: tr('Mlalo A4 (297×210mm)', 'Landscape A4') },
                     ] as { id: CertificateOrientation; label: string }[]
                   ).map((opt) => (
                     <button
@@ -2129,7 +2529,7 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
                       onClick={() => updateField('orientation', opt.id)}
                       className={`min-h-[40px] rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
                         cert.orientation === opt.id
-                          ? 'border-[#0E2640] bg-[#0E2640] text-white'
+                          ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
                           : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
@@ -2141,10 +2541,10 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700">
-                  {tr('Rangi ya Kuvutia (Kiofisi)', 'Institutional Color Theme')}
+                  {tr('Rangi ya Kiofisi (Diploma Frame)', 'Institutional Color Theme')}
                 </label>
-                <div className="mt-1 grid grid-cols-3 gap-1.5">
-                  {(['navy_gold', 'emerald_gold', 'burgundy_gold'] as CertificateTheme[]).map(
+                <div className="mt-1 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {(['bronze_gold', 'navy_gold', 'emerald_gold', 'burgundy_gold'] as CertificateTheme[]).map(
                     (themeKey) => (
                       <button
                         key={themeKey}
@@ -2152,25 +2552,41 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
                         onClick={() => updateField('theme', themeKey)}
                         className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-bold ${
                           cert.theme === themeKey
-                            ? 'border-slate-900 bg-slate-900 text-white'
+                            ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white'
                             : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                         }`}
                       >
                         <span
                           className="h-3 w-3 shrink-0 rounded-full border border-white/60"
-                          style={{ backgroundColor: THEME_PALETTES[themeKey].primary }}
+                          style={{ backgroundColor: THEME_PALETTES[themeKey].borderDeep }}
                         />
                         <span className="truncate">
-                          {themeKey === 'navy_gold'
-                            ? tr('Samawati', 'Sapphire')
-                            : themeKey === 'emerald_gold'
-                              ? tr('Zamaradi', 'Emerald')
-                              : tr('Kifalme', 'Crimson')}
+                          {themeKey === 'bronze_gold'
+                            ? tr('Shaba', 'Bronze')
+                            : themeKey === 'navy_gold'
+                              ? tr('Samawati', 'Navy')
+                              : themeKey === 'emerald_gold'
+                                ? tr('Zamaradi', 'Emerald')
+                                : tr('Burgundy', 'Burgundy')}
                         </span>
                       </button>
                     )
                   )}
                 </div>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-bold text-slate-700">
+                  {tr('Kichwa cha Kitaifa Juu ya Cheti', 'National Front Header')}
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={cert.kickerText}
+                  onChange={(e) => updateField('kickerText', e.target.value)}
+                  placeholder="THE UNITED REPUBLIC OF TANZANIA"
+                  className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-[#1D4E89] focus:outline-none"
+                />
               </div>
 
               <div className="sm:col-span-2">
@@ -2396,11 +2812,11 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
 
         {editorSection === 'security' && (
           <div className="mt-3.5 space-y-4">
-            {/* 4 Security Watermark Layers Controls */}
+            {/* 4 Modern Official Security Watermark Layers Controls */}
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-bold text-[#0E2640]">
-                  {tr('Tabaka 4 za Watermark ya Usalama (Kuzuia Wizi)', '4 Security Watermark Layers')}
+                <p className="text-xs font-bold text-[#0B1F3A]">
+                  {tr('Tabaka 4 za Watermark ya Kiofisi (Anti-Forgery)', '4 Executive Security Watermark Layers')}
                 </p>
                 <div className="flex items-center gap-1">
                   {(['soft', 'balanced', 'bold'] as const).map((lvl) => (
@@ -2410,7 +2826,7 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
                       onClick={() => setWmOptions((prev) => ({ ...prev, strength: lvl }))}
                       className={`rounded-md px-2.5 py-1 text-[11px] font-bold ${
                         wmOptions.strength === lvl
-                          ? 'bg-[#0E2640] text-white'
+                          ? 'bg-[#0B1F3A] text-white'
                           : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
                       }`}
                     >
@@ -2424,13 +2840,14 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
                 </div>
               </div>
 
-              <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-5">
                 {(
                   [
-                    { key: 'showAnimals', label: tr('Wanyama (Twiga/Simba)', 'Animals (Wildlife)') },
-                    { key: 'showTrees', label: tr('Miti (Mbuyu & Matawi)', 'Trees & Laurels') },
-                    { key: 'showCodes', label: tr('Code & Micro-print', 'Security Codes') },
-                    { key: 'showLogo', label: tr('Logo ya Taasisi', 'Institution Logo') },
+                    { key: 'showScenic', label: tr('Mlima Kilimanjaro & Misitu', 'Kilimanjaro & Forests') },
+                    { key: 'showGuilloche', label: tr('Mawimbi ya Guilloche', 'Guilloche Security Mesh') },
+                    { key: 'showRosette', label: tr('Rosette & Matawi Rasmi', 'Security Rosette & Laurels') },
+                    { key: 'showCodes', label: tr('Maneno ya Jukwaa & Codes', 'Platform Text & Codes') },
+                    { key: 'showLogo', label: tr('Nembo ya Taasisi', 'Institution Crest') },
                   ] as const
                 ).map((item) => (
                   <label
@@ -2443,7 +2860,7 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
                       onChange={(e) =>
                         setWmOptions((prev) => ({ ...prev, [item.key]: e.target.checked }))
                       }
-                      className="h-4 w-4 rounded border-slate-300 text-[#0E2640]"
+                      className="h-4 w-4 rounded border-slate-300 text-[#0B1F3A]"
                     />
                     <span>{item.label}</span>
                   </label>

@@ -1372,7 +1372,7 @@ export interface OwnerCustomIdCardData {
 }
 
 export type CertificateOrientation = 'landscape' | 'portrait';
-export type CertificateTheme = 'navy_gold' | 'emerald_gold' | 'burgundy_gold';
+export type CertificateTheme = 'bronze_gold' | 'navy_gold' | 'emerald_gold' | 'burgundy_gold';
 
 export interface TrainingCertificateData {
   certId: string;

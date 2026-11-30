@@ -4773,7 +4773,11 @@ export async function listTrainingCertificates(): Promise<TrainingCertificateDat
         issuerUid: String(d.issuerUid || ''),
         orientation: d.orientation === 'portrait' ? 'portrait' : 'landscape',
         theme:
-          d.theme === 'emerald_gold' || d.theme === 'burgundy_gold' ? d.theme : 'navy_gold',
+          d.theme === 'bronze_gold' ||
+          d.theme === 'emerald_gold' ||
+          d.theme === 'burgundy_gold'
+            ? d.theme
+            : 'navy_gold',
         institutionName: String(d.institutionName || ''),
         institutionSubtitle: String(d.institutionSubtitle || ''),
         institutionLogoUrl: String(d.institutionLogoUrl || ''),
@@ -4839,7 +4843,9 @@ export async function saveTrainingCertificate(
     serialNumber: sanitizeTextInput(payload.serialNumber || safeCertId, 64) || safeCertId,
     orientation: payload.orientation === 'portrait' ? ('portrait' as const) : ('landscape' as const),
     theme:
-      payload.theme === 'emerald_gold' || payload.theme === 'burgundy_gold'
+      payload.theme === 'bronze_gold' ||
+      payload.theme === 'emerald_gold' ||
+      payload.theme === 'burgundy_gold'
         ? payload.theme
         : ('navy_gold' as const),
     institutionName: sanitizeTextInput(payload.institutionName, 140),
