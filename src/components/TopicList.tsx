@@ -381,7 +381,8 @@ export const TopicList: React.FC<TopicListProps> = ({
       mixSeed,
       effectiveCategory === 'Kijiweni' && sortMode === 'newest'
         ? previousTopIdRef.current
-        : undefined
+        : undefined,
+      effectiveCategory === 'Kijiweni'
     );
   }, [
     topics,

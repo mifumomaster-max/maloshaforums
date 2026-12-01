@@ -144,8 +144,20 @@ async function runSyncUserProfile(
   let isSuspendedAccount = false;
 
   const [snap, privSnap] = await Promise.all([
-    getDoc(userRef).catch((error) => handleFirestoreError(error, OperationType.GET, userPath)),
-    getDoc(privateRef).catch((error) => handleFirestoreError(error, OperationType.GET, privatePath)),
+    getDoc(userRef).catch((error) => {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('Could not reach Cloud Firestore')) {
+        return { exists: () => false, data: () => ({}) } as any;
+      }
+      handleFirestoreError(error, OperationType.GET, userPath);
+    }),
+    getDoc(privateRef).catch((error) => {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('Could not reach Cloud Firestore')) {
+        return { exists: () => false, data: () => ({}) } as any;
+      }
+      handleFirestoreError(error, OperationType.GET, privatePath);
+    }),
   ]);
 
   const writeTasks: Promise<unknown>[] = [];
@@ -309,6 +321,10 @@ export async function getPrivateUserInfo(
       phoneNumber: typeof data.phoneNumber === 'string' ? data.phoneNumber : '',
     };
   } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('Could not reach Cloud Firestore')) {
+      return null;
+    }
     handleFirestoreError(error, OperationType.GET, privatePath);
   }
 }

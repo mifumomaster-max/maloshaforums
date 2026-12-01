@@ -21,8 +21,37 @@ export function sortTopicsList(
   list: Topic[],
   sortMode: SortMode,
   mixSeed = 1,
-  _previousTopId?: string
+  _previousTopId?: string,
+  isKijiweni = false
 ): Topic[] {
+  if (isKijiweni) {
+    const thirtyMinutesMs = 30 * 60 * 1000;
+    const now = Date.now();
+    const freshPinned: Topic[] = [];
+    const olderPool: Topic[] = [];
+
+    for (const t of list) {
+      const created = getCreatedMillis(t);
+      if (now - created <= thirtyMinutesMs) {
+        freshPinned.push(t);
+      } else {
+        olderPool.push(t);
+      }
+    }
+
+    freshPinned.sort((a, b) => {
+      const diff = getCreatedMillis(b) - getCreatedMillis(a);
+      return diff !== 0 ? diff : b.id.localeCompare(a.id);
+    });
+
+    const arrangedOlder = [...olderPool].sort((a, b) => {
+      const hashA = stableHash(`${a.id}:${mixSeed}`);
+      const hashB = stableHash(`${b.id}:${mixSeed}`);
+      return hashA - hashB;
+    });
+
+    return [...freshPinned, ...arrangedOlder];
+  }
   if (sortMode === 'votes') {
     return [...list].sort((a, b) => {
       if (b.upvotesCount !== a.upvotesCount) {

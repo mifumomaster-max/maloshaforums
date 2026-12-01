@@ -104,6 +104,15 @@ export const UserBadgesProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       })
       .catch((error) => {
+        const errMsg = error instanceof Error ? error.message : String(error);
+        if (
+          errMsg.includes('offline') ||
+          errMsg.includes('unavailable') ||
+          errMsg.includes('Could not reach Cloud Firestore') ||
+          errMsg.includes('Failed to get document because the client is offline')
+        ) {
+          return;
+        }
         handleFirestoreError(error, OperationType.GET, path);
       });
   }, []);
