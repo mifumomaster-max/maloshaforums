@@ -850,6 +850,45 @@
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       }
+    },
+    "DiaryEntry": {
+      "title": "DiaryEntry",
+      "description": "Strictly private personal diary, meeting minutes, prayers, sermons, and file records owned by a single user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subtitle": { "type": "string", "maxLength": 200 },
+        "category": {
+          "type": "string",
+          "enum": ["diary", "meeting", "prayer", "sermon", "notes", "goals", "study"]
+        },
+        "folderName": { "type": "string", "maxLength": 80 },
+        "fileName": { "type": "string", "maxLength": 140 },
+        "body": { "type": "string", "maxLength": 50000 },
+        "mood": {
+          "type": "string",
+          "enum": ["none", "grateful", "peaceful", "focused", "joyful", "reflective", "determined", "heavy"]
+        },
+        "entryDate": { "type": "string", "maxLength": 20 },
+        "location": { "type": "string", "maxLength": 120 },
+        "speakerOrChair": { "type": "string", "maxLength": 120 },
+        "scriptureOrRef": { "type": "string", "maxLength": 160 },
+        "tags": { "type": "array", "description": "Up to 10 short topic tags." },
+        "attachments": { "type": "array", "description": "Up to 25 attached photos, videos, voice recordings, and documents." },
+        "checklist": { "type": "array", "description": "Up to 40 interactive action items or prayer points." },
+        "isPinned": { "type": "boolean" },
+        "isFavorite": { "type": "boolean" },
+        "isArchived": { "type": "boolean" },
+        "wordCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "title", "category", "folderName", "fileName", "body",
+        "mood", "entryDate", "tags", "attachments", "checklist",
+        "isPinned", "isFavorite", "isArchived", "wordCount", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -868,6 +907,10 @@
     "/users/{userId}/followers/{followerId}": {
       "schema": { "$ref": "#/entities/UserFollower" },
       "description": "Real-time follower records for a forum member."
+    },
+    "/users/{userId}/diary_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/DiaryEntry" },
+      "description": "Strictly owner-only private diary, meeting minutes, prayer journal, sermons, and media/file archive."
     },
     "/topics/{topicId}": {
       "schema": { "$ref": "#/entities/Topic" },

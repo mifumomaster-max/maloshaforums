@@ -16,7 +16,7 @@ import {
   Trash2,
   Unlock,
 } from 'lucide-react';
-import { AuthPromptReason, Topic, formatMemberCode } from '../types';
+import { AuthPromptReason, Topic, formatMemberCode, getDisplayTopicTags, isPosterCardTopic } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserPresence } from '../context/UserPresenceContext';
 import { buildKijiweniExcerpt } from '../utils/editorialFormatter';
@@ -104,6 +104,8 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   const isAuthor = userUid !== null && post.authorId === userUid;
   const canManage = isAuthor || isAdmin;
   const isPrivate = post.status === 'private';
+  const isPosterCard = isPosterCardTopic(post);
+  const visibleTags = useMemo(() => getDisplayTopicTags(post.tags), [post.tags]);
 
   const albumImages = useMemo(() => {
     if (Array.isArray(post.images) && post.images.length > 0) {
@@ -158,10 +160,10 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             </button>
 
             <div className="min-w-0 flex-1">
-              {/* Clean Single-Line Header: Account Name + Verification Badge + Online Status + Three Dots Menu */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  <div className="inline-flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+              {/* Clean Header: Account Name + Verification Badge + Online Status + Elapsed Time + Three Dots Menu */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <button
                       type="button"
                       onClick={() =>
@@ -171,16 +173,19 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                           photoURL: post.authorPhoto,
                         })
                       }
-                      className="shrink-0 whitespace-nowrap text-left text-[14px] font-bold leading-snug text-[#0F1419] hover:text-[#1D4E89] hover:underline sm:text-[15px]"
+                      className="max-w-full truncate text-left text-[14px] font-bold leading-snug text-[#0F1419] hover:text-[#1D4E89] hover:underline sm:text-[15px]"
                     >
                       <AuthorName uid={post.authorId} fallback={post.authorName} />
                     </button>
                     <span className="inline-flex shrink-0 items-center">
                       <AuthorVerificationBadge uid={post.authorId} size="sm" />
                     </span>
-                    <span className="ml-1 inline-flex shrink-0 items-center">
+                    <span className="inline-flex shrink-0 items-center">
                       <OnlineStatusPill uid={post.authorId} />
                     </span>
+                  </div>
+                  <div className="mt-0.5 text-[11.5px] font-medium text-slate-500">
+                    {formatTime(post.createdAt)}
                   </div>
                 </div>
 
@@ -366,6 +371,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                 content={displayedBody}
                 fontStyle="sans"
                 scholarly={false}
+                posterCardFrame={isPosterCard}
               />
               {excerpt.isTruncated && (
                 <div className="mt-2.5">
@@ -397,6 +403,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
               images={albumImages}
               altBase={post.title.trim() || tr('Picha iliyochapishwa Kijiweni', 'Kijiweni photo post')}
               initialPreviewLimit={6}
+              variant={isPosterCard ? 'poster_card' : 'default'}
               className={post.title.trim() || post.body.trim() ? 'mt-4' : ''}
               enableDoubleTapLike={!(isSuspended && !isAdmin)}
               enableWatermarkedDownload
@@ -410,9 +417,9 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             />
           )}
 
-          {post.tags.length > 0 && (
+          {visibleTags.length > 0 && (
             <p className="mt-3 text-xs tracking-wide text-slate-400">
-              {post.tags.map((t) => `#${t}`).join('  ·  ')}
+              {visibleTags.map((t) => `#${t}`).join('  ·  ')}
             </p>
           )}
         </div>

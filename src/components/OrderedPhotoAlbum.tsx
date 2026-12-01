@@ -27,6 +27,7 @@ interface OrderedPhotoAlbumProps {
   enableWatermarkedDownload?: boolean;
   eagerLoad?: boolean;
   priorityLoad?: boolean;
+  variant?: 'default' | 'poster_card';
   onToast?: (message: string, kind?: 'success' | 'error') => void;
 }
 
@@ -52,6 +53,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   enableWatermarkedDownload = false,
   eagerLoad = false,
   priorityLoad = false,
+  variant = 'default',
   onToast,
 }) => {
   const { tr } = useLanguage();
@@ -323,57 +325,82 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
 
   if (total === 0) return null;
 
-  // Single photo preserves full-width crisp display
+  // Single photo preserves full-width crisp display (or elevated Canva Poster Card frame)
   if (total === 1) {
     if (failedUrls.has(0)) return null;
+    const isPosterCard = variant === 'poster_card';
     return (
       <>
         <div
           ref={albumRootRef}
-          className={`${className} relative -mx-4 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:rounded-lg sm:border`}
+          className={`${className} ${
+            isPosterCard
+              ? 'relative overflow-hidden rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/80 p-3 sm:p-4'
+              : 'relative -mx-4 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:rounded-lg sm:border'
+          }`}
         >
-          <button
-            type="button"
-            onClick={(e) => handleMediaTap(e, 0)}
-            aria-label={tr('Fungua picha kwa ukubwa kamili', 'Open full-size photo')}
-            className="relative block w-full cursor-zoom-in touch-manipulation focus-visible:outline-2 focus-visible:outline-[#1D4E89]"
+          <div
+            className={
+              isPosterCard
+                ? 'relative overflow-hidden rounded-xl bg-white shadow-[0_14px_34px_-10px_rgba(15,23,42,0.26)] ring-1 ring-slate-900/10'
+                : 'relative'
+            }
           >
-            {hasEnteredViewport ? (
-              <img
-                src={optimizeCloudinaryUrl(images[0], 900, { quality: 'ultra' })}
-                alt={altBase}
-                loading="eager"
-                fetchPriority={priorityLoad ? 'high' : 'auto'}
-                decoding="async"
-                referrerPolicy="no-referrer"
-                onError={() => setFailedUrls((prev) => new Set(prev).add(0))}
-                className="block h-auto w-full select-none"
-              />
-            ) : (
-              <div className="aspect-[4/3] w-full bg-slate-100" />
-            )}
-          </button>
-          {renderFloatingHeartsOverlay()}
-          {enableWatermarkedDownload && (
             <button
               type="button"
-              disabled={downloadingIdx !== null}
-              onClick={(e) => {
-                e.stopPropagation();
-                void handleDownloadWatermarked(images[0], 0);
-              }}
-              aria-label={tr('Pakua picha yenye nembo ya @maloshadavid', 'Download watermarked photo')}
-              title={tr('Pakua picha', 'Download photo')}
-              className="absolute right-2.5 bottom-2.5 z-10 inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-bold text-white ring-1 ring-white/25 backdrop-blur-xs transition-colors hover:bg-black/90 disabled:opacity-60"
+              onClick={(e) => handleMediaTap(e, 0)}
+              aria-label={tr('Fungua picha kwa ukubwa kamili', 'Open full-size photo')}
+              className="relative block w-full cursor-zoom-in touch-manipulation focus-visible:outline-2 focus-visible:outline-[#1D4E89]"
             >
-              {downloadingIdx === 0 ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              {hasEnteredViewport ? (
+                <img
+                  src={optimizeCloudinaryUrl(images[0], 900, { quality: 'ultra' })}
+                  alt={altBase}
+                  loading="eager"
+                  fetchPriority={priorityLoad ? 'high' : 'auto'}
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  onError={() => setFailedUrls((prev) => new Set(prev).add(0))}
+                  className={
+                    isPosterCard
+                      ? 'block h-auto max-h-[82vh] w-full bg-white object-contain select-none'
+                      : 'block h-auto w-full select-none'
+                  }
+                />
               ) : (
-                <Download className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                <div className="aspect-[4/3] w-full bg-slate-100" />
               )}
-              <span>{downloadingIdx === 0 ? tr('Inapakua...', 'Saving...') : tr('Pakua', 'Download')}</span>
             </button>
-          )}
+            {isPosterCard && (
+              <div className="flex items-center justify-between border-t border-slate-100 bg-white px-3 py-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                <span>Malosha Studio</span>
+                <span>{tr('Poster Card', 'Poster Card')}</span>
+              </div>
+            )}
+            {renderFloatingHeartsOverlay()}
+            {enableWatermarkedDownload && (
+              <button
+                type="button"
+                disabled={downloadingIdx !== null}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleDownloadWatermarked(images[0], 0);
+                }}
+                aria-label={tr('Pakua picha yenye nembo ya @maloshadavid', 'Download watermarked photo')}
+                title={tr('Pakua picha', 'Download photo')}
+                className={`absolute right-2.5 z-10 inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-bold text-white ring-1 ring-white/25 backdrop-blur-xs transition-colors hover:bg-black/90 disabled:opacity-60 ${
+                  isPosterCard ? 'bottom-9' : 'bottom-2.5'
+                }`}
+              >
+                {downloadingIdx === 0 ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                )}
+                <span>{downloadingIdx === 0 ? tr('Inapakua...', 'Saving...') : tr('Pakua', 'Download')}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {lightboxIdx !== null && (
@@ -491,8 +518,19 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                   else if (delta <= -40) handleSlideNext();
                 }
               }}
-              className="relative w-full overflow-hidden bg-slate-100"
+              className={
+                variant === 'poster_card'
+                  ? 'relative w-full overflow-hidden bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/80 p-3 sm:p-4'
+                  : 'relative w-full overflow-hidden bg-slate-100'
+              }
             >
+              <div
+                className={
+                  variant === 'poster_card'
+                    ? 'relative overflow-hidden rounded-xl bg-white shadow-[0_12px_28px_-10px_rgba(15,23,42,0.22)] ring-1 ring-slate-900/10'
+                    : 'relative'
+                }
+              >
               {!slideFailed ? (
                 <button
                   type="button"
@@ -527,6 +565,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
               )}
 
               {renderFloatingHeartsOverlay()}
+              </div>
 
               {/* Top Slide Counter & Fullscreen / Download Controls */}
               <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 z-10 flex items-center justify-between gap-2">

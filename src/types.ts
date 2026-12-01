@@ -180,6 +180,24 @@ export function getMakalaSection(tags: string[], title = ''): MakalaSection {
   return 'Habari';
 }
 
+export const POSTER_CARD_TAG = 'poster-card';
+
+export function isPosterCardTopic(topic: Pick<Topic, 'tags'>): boolean {
+  if (!Array.isArray(topic.tags)) return false;
+  return topic.tags.some((t) => {
+    const clean = String(t).trim().toLowerCase();
+    return clean === POSTER_CARD_TAG || clean === 'malosha-poster';
+  });
+}
+
+export function getDisplayTopicTags(tags: string[]): string[] {
+  if (!Array.isArray(tags)) return [];
+  return tags.filter((t) => {
+    const clean = String(t).trim().toLowerCase();
+    return clean !== POSTER_CARD_TAG && clean !== 'malosha-poster';
+  });
+}
+
 export function matchesMakalaSection(
   topic: Pick<Topic, 'tags' | 'title' | 'createdAt'>,
   selectedSection: string
@@ -187,8 +205,8 @@ export function matchesMakalaSection(
   if (selectedSection === 'all') return true;
   if (selectedSection === 'recent') {
     const createdMs = topic.createdAt ? topic.createdAt.toMillis() : Date.now();
-    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
-    return Date.now() - createdMs <= sevenDaysMs;
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    return Date.now() - createdMs <= thirtyDaysMs;
   }
   return getMakalaSection(topic.tags, topic.title).toLowerCase() === selectedSection.toLowerCase();
 }
@@ -1677,7 +1695,71 @@ export interface NotificationPopItem {
     pollId?: string;
     videoId?: string;
     chatId?: string;
-    mchartSubTab?: 'direct' | 'messages' | 'notes';
+    mchartSubTab?: 'direct' | 'messages' | 'notes' | 'diary';
     notificationId?: string;
   };
 }
+
+export type DiaryCategory =
+  | 'diary'
+  | 'meeting'
+  | 'prayer'
+  | 'sermon'
+  | 'notes'
+  | 'goals'
+  | 'study';
+
+export type DiaryMood =
+  | 'none'
+  | 'grateful'
+  | 'peaceful'
+  | 'focused'
+  | 'joyful'
+  | 'reflective'
+  | 'determined'
+  | 'heavy';
+
+export type DiaryAttachmentType = 'image' | 'video' | 'audio' | 'document';
+
+export interface DiaryAttachment {
+  id: string;
+  type: DiaryAttachmentType;
+  url: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  thumbnailUrl?: string;
+  durationSec?: number;
+}
+
+export interface DiaryChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface DiaryEntry {
+  id: string;
+  ownerId: string;
+  title: string;
+  subtitle?: string;
+  category: DiaryCategory;
+  folderName: string;
+  fileName: string;
+  body: string;
+  mood: DiaryMood;
+  entryDate: string;
+  location?: string;
+  speakerOrChair?: string;
+  scriptureOrRef?: string;
+  tags: string[];
+  attachments: DiaryAttachment[];
+  checklist: DiaryChecklistItem[];
+  isPinned: boolean;
+  isFavorite: boolean;
+  isArchived: boolean;
+  wordCount: number;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+

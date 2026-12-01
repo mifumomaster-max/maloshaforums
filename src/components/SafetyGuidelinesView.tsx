@@ -17,6 +17,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Circle,
   ClipboardList,
   Copy,
@@ -247,6 +248,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   const [pendingPhotoFile, setPendingPhotoFile] = useState<File | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [togglingDetailsPrivacy, setTogglingDetailsPrivacy] = useState(false);
+  const [privacyDetailsOpen, setPrivacyDetailsOpen] = useState(false);
 
   // Notification Sound State (Local Mute + Owner Database Custom Audio Upload)
   const [appSoundMuted, setAppSoundMuted] = useState<boolean>(() => isChatSoundMuted());
@@ -289,16 +291,23 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
 
   const selectProfileTab = (next: 'profile' | 'poster' | 'cartoon') => {
     setProfileTab(next);
+    setPrivacyDetailsOpen(false);
     if (typeof window !== 'undefined') {
       window.localStorage.setItem('malosha_owner_profile_tab', next);
     }
   };
 
   const toggleAccordion = (key: string) => {
-    setOpenAccordions((prev) => ({
-      ...prev,
-      [key]: !prev[key],
-    }));
+    setOpenAccordions((prev) => {
+      const nextOpen = !prev[key];
+      if (key === 'profile_edit' && !nextOpen) {
+        setPrivacyDetailsOpen(false);
+      }
+      return {
+        ...prev,
+        [key]: nextOpen,
+      };
+    });
   };
 
   useEffect(() => {
@@ -1284,47 +1293,80 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
 
                   {userProfile && onToggleProfileDetailsPublic && (
                     <div
-                      className={`mt-4 flex flex-col justify-between gap-3 rounded-xl border p-4 sm:flex-row sm:items-center ${
+                      className={`mt-4 overflow-hidden rounded-xl border transition-colors ${
                         userProfile.profileDetailsPublic
                           ? 'border-emerald-200 bg-emerald-50/70'
                           : 'border-amber-200 bg-amber-50/70'
                       }`}
                     >
-                      <div className="flex items-start gap-3">
-                        <div
-                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                            userProfile.profileDetailsPublic
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-slate-900 text-amber-300'
-                          }`}
-                        >
-                          {userProfile.profileDetailsPublic ? (
-                            <Eye className="h-4.5 w-4.5" aria-hidden="true" />
-                          ) : (
-                            <Lock className="h-4.5 w-4.5" aria-hidden="true" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-sm font-bold text-slate-900">
-                              {tr(
-                                'Faragha ya Taarifa za Kina za Wasifu',
-                                'Profile Details Privacy'
-                              )}
-                            </p>
-                            <span
-                              className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-bold ${
-                                userProfile.profileDetailsPublic
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-amber-100 text-amber-900'
-                              }`}
-                            >
-                              {userProfile.profileDetailsPublic
-                                ? tr('Wazi kwa Wote', 'Public')
-                                : tr('Zimefichwa (Faragha)', 'Private')}
-                            </span>
+                      <button
+                        type="button"
+                        aria-expanded={privacyDetailsOpen}
+                        onClick={() => setPrivacyDetailsOpen((prev) => !prev)}
+                        className="flex w-full items-center justify-between gap-3 p-4 text-left transition-colors hover:bg-black/[0.02]"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                              userProfile.profileDetailsPublic
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-900 text-amber-300'
+                            }`}
+                          >
+                            {userProfile.profileDetailsPublic ? (
+                              <Eye className="h-4.5 w-4.5" aria-hidden="true" />
+                            ) : (
+                              <Lock className="h-4.5 w-4.5" aria-hidden="true" />
+                            )}
                           </div>
-                          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-sm font-bold text-slate-900">
+                                {tr(
+                                  'Faragha ya Taarifa za Kina za Wasifu',
+                                  'Profile Details Privacy'
+                                )}
+                              </p>
+                              <span
+                                className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-bold ${
+                                  userProfile.profileDetailsPublic
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-900'
+                                }`}
+                              >
+                                {userProfile.profileDetailsPublic
+                                  ? tr('Wazi kwa Wote', 'Public')
+                                  : tr('Zimefichwa (Faragha)', 'Private')}
+                              </span>
+                            </div>
+                            {!privacyDetailsOpen && (
+                              <p className="mt-0.5 text-[11px] font-medium text-slate-500">
+                                {tr(
+                                  'Imefungwa kwa usalama — gusa hapa kufungua mipangilio ya faragha',
+                                  'Locked by default — tap to open privacy settings'
+                                )}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300/80 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 shadow-2xs whitespace-nowrap">
+                          <span>
+                            {privacyDetailsOpen
+                              ? tr('Funga', 'Close')
+                              : tr('Fungua', 'Open')}
+                          </span>
+                          {privacyDetailsOpen ? (
+                            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                        </span>
+                      </button>
+
+                      {privacyDetailsOpen && (
+                        <div className="flex flex-col justify-between gap-3 border-t border-slate-200/70 bg-white/55 px-4 py-3.5 sm:flex-row sm:items-center">
+                          <p className="min-w-0 text-xs leading-relaxed text-slate-600">
                             {userProfile.profileDetailsPublic
                               ? tr(
                                   'Wanachama wengine wanaweza kuona bio, takwimu (Wafuasi, Video, Post, Likes, Maoni), na machapisho yako ya hivi karibuni wakigusa jina lako. Picha ya profile itaendelea kuonekana.',
@@ -1335,40 +1377,40 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                                   'Your profile photo stays visible, while your bio, stats, and recent posts remain hidden from other members until you make them public.'
                                 )}
                           </p>
-                        </div>
-                      </div>
 
-                      <button
-                        type="button"
-                        disabled={togglingDetailsPrivacy || isSuspended}
-                        onClick={async () => {
-                          if (togglingDetailsPrivacy) return;
-                          setTogglingDetailsPrivacy(true);
-                          try {
-                            await onToggleProfileDetailsPublic(!userProfile.profileDetailsPublic);
-                          } finally {
-                            setTogglingDetailsPrivacy(false);
-                          }
-                        }}
-                        className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors disabled:opacity-60 ${
-                          userProfile.profileDetailsPublic
-                            ? 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
-                            : 'bg-[#0E2640] text-white hover:bg-[#163A5F]'
-                        }`}
-                      >
-                        {togglingDetailsPrivacy ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                        ) : userProfile.profileDetailsPublic ? (
-                          <EyeOff className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-                        ) : (
-                          <Eye className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
-                        )}
-                        <span>
-                          {userProfile.profileDetailsPublic
-                            ? tr('Ficha Taarifa', 'Hide Details')
-                            : tr('Weka Wazi Kwa Wote', 'Make Details Public')}
-                        </span>
-                      </button>
+                          <button
+                            type="button"
+                            disabled={togglingDetailsPrivacy || isSuspended}
+                            onClick={async () => {
+                              if (togglingDetailsPrivacy) return;
+                              setTogglingDetailsPrivacy(true);
+                              try {
+                                await onToggleProfileDetailsPublic(!userProfile.profileDetailsPublic);
+                              } finally {
+                                setTogglingDetailsPrivacy(false);
+                              }
+                            }}
+                            className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors disabled:opacity-60 whitespace-nowrap ${
+                              userProfile.profileDetailsPublic
+                                ? 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                                : 'bg-[#0E2640] text-white hover:bg-[#163A5F]'
+                            }`}
+                          >
+                            {togglingDetailsPrivacy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            ) : userProfile.profileDetailsPublic ? (
+                              <EyeOff className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                            )}
+                            <span>
+                              {userProfile.profileDetailsPublic
+                                ? tr('Ficha Taarifa', 'Hide Details')
+                                : tr('Weka Wazi Kwa Wote', 'Make Details Public')}
+                            </span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 

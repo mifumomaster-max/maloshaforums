@@ -199,18 +199,32 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return diffHours === 1 ? 'Saa 1 iliyopita' : `Saa ${diffHours} zilizopita`;
       }
       const diffDays = Math.floor(diffHours / 24);
-      if (diffDays < 30) {
+      if (diffDays < 7) {
         if (lang === 'en') {
           return diffDays === 1 ? 'Yesterday' : `${diffDays} days ago`;
         }
         return diffDays === 1 ? 'Jana' : `Siku ${diffDays} zilizopita`;
       }
+      if (diffDays < 30) {
+        const diffWeeks = Math.max(1, Math.floor(diffDays / 7));
+        if (lang === 'en') {
+          return diffWeeks === 1 ? '1 week ago' : `${diffWeeks} weeks ago`;
+        }
+        return diffWeeks === 1 ? 'Wiki 1 iliyopita' : `Wiki ${diffWeeks} zilizopita`;
+      }
+      if (diffDays < 365) {
+        const diffMonths = Math.max(1, Math.floor(diffDays / 30));
+        if (lang === 'en') {
+          return diffMonths === 1 ? '1 month ago' : `${diffMonths} months ago`;
+        }
+        return diffMonths === 1 ? 'Mwezi 1 uliopita' : `Miezi ${diffMonths} iliyopita`;
+      }
 
-      return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'sw-TZ', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      }).format(date);
+      const diffYears = Math.max(1, Math.floor(diffDays / 365));
+      if (lang === 'en') {
+        return diffYears === 1 ? '1 year ago' : `${diffYears} years ago`;
+      }
+      return diffYears === 1 ? 'Mwaka 1 uliopita' : `Miaka ${diffYears} iliyopita`;
     },
     [lang]
   );

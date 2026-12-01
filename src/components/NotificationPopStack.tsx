@@ -37,22 +37,6 @@ function formatPopTimeAgo(timestampMs: number, tr: (sw: string, en: string) => s
   return tr(`Siku ${diffDays}`, `${diffDays}d ago`);
 }
 
-function WhatsAppGlyph({ className = 'h-3.5 w-3.5' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M12 2a9.9 9.9 0 0 0-8.54 14.95L2 22l5.2-1.38A9.92 9.92 0 1 0 12 2Zm0 18.08a8.15 8.15 0 0 1-4.16-1.14l-.3-.18-3.08.82.82-3-.2-.31A8.16 8.16 0 1 1 12 20.08Zm4.47-6.11c-.24-.12-1.45-.72-1.67-.8s-.39-.12-.55.12-.63.8-.78.96-.28.18-.53.06a6.65 6.65 0 0 1-1.96-1.21 7.3 7.3 0 0 1-1.36-1.69c-.14-.24-.02-.38.1-.5.11-.11.24-.28.37-.43.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.43-.06-.12-.55-1.33-.76-1.82-.2-.48-.4-.41-.55-.42h-.47c-.16 0-.43.06-.65.3-.22.24-.85.83-.85 2.02s.87 2.34.99 2.5c.12.16 1.71 2.61 4.14 3.66.58.25 1.03.4 1.38.51.58.18 1.11.16 1.53.1.47-.07 1.45-.59 1.65-1.16.2-.57.2-1.06.14-1.16-.06-.1-.22-.16-.46-.28Z" />
-    </svg>
-  );
-}
-
-function FacebookGlyph({ className = 'h-3.5 w-3.5' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M13.5 22v-8h2.7l.4-3.1h-3.1V8.9c0-.9.25-1.52 1.54-1.52H16.7V4.6c-.29-.04-1.28-.12-2.44-.12-2.42 0-4.07 1.48-4.07 4.19v2.23H7.5V14h2.69v8h3.31Z" />
-    </svg>
-  );
-}
-
 function getSourceVisualMeta(source: NotificationPopSource): {
   headerBgClass: string;
   borderClass: string;
@@ -176,7 +160,7 @@ export const NotificationPopStack: React.FC<NotificationPopStackProps> = ({
     >
       {visibleItems.map((item) => {
         const meta = getSourceVisualMeta(item.source);
-        const isWhatsApp = item.platform === 'whatsapp';
+        const isMchart = item.platform === 'whatsapp';
         const timeText = formatPopTimeAgo(item.timestampMs, tr);
         const thumbUrl = item.thumbnailUrl ? optimizeCloudinaryUrl(item.thumbnailUrl, 128) : '';
 
@@ -187,18 +171,19 @@ export const NotificationPopStack: React.FC<NotificationPopStackProps> = ({
             aria-label={`${item.sourceLabel}: ${item.title}`}
             className={`animate-malosha-toast-in pointer-events-auto overflow-hidden rounded-2xl border bg-white/98 backdrop-blur-md transition-transform ${meta.borderClass}`}
           >
-            {/* Authentic WhatsApp / Facebook Styled Header Bar */}
+            {/* Malosha Forums Pop Notification Header Bar */}
             <div className={`flex items-center justify-between gap-2 px-3 py-1.5 ${meta.headerBgClass}`}>
               <div className="flex min-w-0 items-center gap-1.5">
-                {isWhatsApp ? (
-                  <WhatsAppGlyph className="h-3.5 w-3.5 shrink-0 text-[#25D366]" />
-                ) : (
-                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white text-[#1877F2]">
-                    <FacebookGlyph className="h-3 w-3" />
-                  </span>
-                )}
+                <span
+                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white text-[9.5px] font-black leading-none shadow-xs ${
+                    isMchart ? 'text-[#075E54]' : 'text-[#0E2640]'
+                  }`}
+                  aria-hidden="true"
+                >
+                  M
+                </span>
                 <span className="truncate text-[11px] font-extrabold tracking-wide">
-                  {isWhatsApp ? 'WhatsApp' : 'Facebook'} · {item.sourceLabel}
+                  Malosha Forums · {item.sourceLabel}
                 </span>
                 {typeof item.unreadCount === 'number' && item.unreadCount > 1 && (
                   <span className="shrink-0 rounded-full bg-white/22 px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums">
@@ -254,13 +239,13 @@ export const NotificationPopStack: React.FC<NotificationPopStackProps> = ({
                 </p>
 
                 <div className={`mt-1.5 flex items-center gap-1 text-[11px] font-bold ${meta.ctaTextClass}`}>
-                  {isWhatsApp ? (
+                  {isMchart ? (
                     <MessageCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
                   ) : null}
                   <span>
                     {item.source === 'mpoll'
                       ? tr('Gusa kufungua na kupiga kura', 'Tap to open and vote')
-                      : isWhatsApp
+                      : isMchart
                         ? tr('Gusa kufungua ujumbe na kusoma', 'Tap to open message and read')
                         : tr('Gusa kufungua chapisho kamili', 'Tap to open full post')}
                   </span>

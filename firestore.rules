@@ -109,6 +109,45 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/polls/$(pollId)).data;
     }
 
+    function isValidDiaryEntry(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'category', 'body', 'folderName', 'fileName',
+          'mood', 'entryDate', 'isPinned', 'isFavorite', 'isArchived',
+          'attachments', 'checklist', 'tags', 'wordCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'subtitle', 'category', 'folderName', 'fileName',
+          'body', 'mood', 'entryDate', 'location', 'speakerOrChair', 'scriptureOrRef',
+          'tags', 'attachments', 'checklist', 'isPinned', 'isFavorite', 'isArchived',
+          'wordCount', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 200))
+        && data.category in ['diary', 'meeting', 'prayer', 'sermon', 'notes', 'goals', 'study']
+        && data.folderName is string && data.folderName.size() <= 80
+        && data.fileName is string && data.fileName.size() <= 140
+        && data.body is string && data.body.size() <= 50000
+        && data.mood in ['none', 'grateful', 'peaceful', 'focused', 'joyful', 'reflective', 'determined', 'heavy']
+        && data.entryDate is string && data.entryDate.size() <= 20
+        && (!('location' in data) || (data.location is string && data.location.size() <= 120))
+        && (!('speakerOrChair' in data) || (data.speakerOrChair is string && data.speakerOrChair.size() <= 120))
+        && (!('scriptureOrRef' in data) || (data.scriptureOrRef is string && data.scriptureOrRef.size() <= 160))
+        && data.tags is list && data.tags.size() <= 10
+        && data.attachments is list && data.attachments.size() <= 25
+        && data.checklist is list && data.checklist.size() <= 40
+        && data.isPinned is bool
+        && data.isFavorite is bool
+        && data.isArchived is bool
+        && data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 50000;
+    }
+
+    // 2.5 Test Connection Ping
+    match /test/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
     // 3. Admins
     match /admins/{userId} {
       allow get: if isSignedIn() && (userId == request.auth.uid || isAdmin());
@@ -170,6 +209,27 @@ service cloud.firestore {
         allow create: if isNotSuspended() && isValidId(userId) && isValidId(followerId) && (followerId == request.auth.uid || isAdmin());
         allow update: if false;
         allow delete: if isSignedIn() && (isAdmin() || (isNotSuspended() && followerId == request.auth.uid));
+      }
+
+      match /diary_entries/{entryId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(entryId) && isOwner(userId);
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+        allow create: if isNotSuspended()
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isOwner(userId)
+          && isValidDiaryEntry(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isNotSuspended()
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isOwner(userId)
+          && isValidDiaryEntry(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(entryId) && isOwner(userId);
       }
     }
 

@@ -22,6 +22,7 @@ import {
   Lock,
   MessageCircle,
   MoreVertical,
+  NotebookPen,
   Paperclip,
   Reply as ReplyIcon,
   Search,
@@ -76,6 +77,7 @@ import {
   formatDisappearLabel,
 } from './MchartGroupInfoModal';
 import { EditMessageModal, ForwardMessageModal, MessageInfoModal } from './MchartMessageModals';
+import { MchartDiaryView } from './MchartDiaryView';
 import { MchartNotesView } from './MchartNotesView';
 import { MobilePdfNoteReader } from './MobilePdfNoteReader';
 import { LinkedText } from './RichText';
@@ -85,7 +87,7 @@ import { WhatsAppMessageRow } from './WhatsAppMessageRow';
 import { isChatSoundMuted, setChatSoundMuted } from '../utils/chatSound';
 import { User } from 'firebase/auth';
 
-export type MchartSubTab = 'messages' | 'direct' | 'status' | 'notes';
+export type MchartSubTab = 'messages' | 'direct' | 'status' | 'notes' | 'diary';
 
 type OptimisticChatMessage = ChatMessage & { __localMs: number };
 
@@ -248,8 +250,8 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const { lang, tr } = useLanguage();
   const { onlineUsers, onlineCount, typingUsersInMchart, setMchartTyping } = useUserPresence();
   const [optimisticThreads, setOptimisticThreads] = useState<Record<string, DirectChatThread>>({});
-  const effectiveSubTab: 'direct' | 'messages' | 'notes' =
-    subTab === 'messages' || subTab === 'notes' ? subTab : 'direct';
+  const effectiveSubTab: 'direct' | 'messages' | 'notes' | 'diary' =
+    subTab === 'messages' || subTab === 'notes' || subTab === 'diary' ? subTab : 'direct';
   const isKickedFromGroup = Boolean(
     user && !isAdmin && groupSettings.kickedUids.includes(user.uid)
   );
@@ -1569,10 +1571,15 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                             `Slide ${notes.length} · Mafaili ya kusoma kwenye simu`,
                             `${notes.length} slides · Mobile reader & archive files`
                           )
-                        : tr(
-                            `Online ${onlineCount} · Kundi, Binafsi (DM) & Status`,
-                            `${onlineCount} online · Group, Private DMs & Status`
-                          )}
+                        : effectiveSubTab === 'diary'
+                          ? tr(
+                              'My Private Diary · Notes, Vikao, Maombi, Mahubiri & Mafaili',
+                              'My Private Diary · Notes, Meetings, Prayers, Sermons & Files'
+                            )
+                          : tr(
+                              `Online ${onlineCount} · Kundi, Binafsi (DM) & Status`,
+                              `${onlineCount} online · Group, Private DMs & Status`
+                            )}
                   </p>
                 </div>
               </div>
@@ -1603,11 +1610,11 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
               )}
             </div>
 
-            {/* Clean 2-Tab WhatsApp Bar: Chats (Group pinned #1 + DMs + Status) | Slide */}
+            {/* Clean 3-Tab Bar: Chats | Slide | Private Diary */}
             {user && (
               <nav
                 aria-label={tr('Vipengele vya Mchart', 'Mchart sections')}
-                className="grid grid-cols-2 border-t border-white/10 bg-[#064E46]/70"
+                className="grid grid-cols-3 border-t border-white/10 bg-[#064E46]/70"
               >
                 <button
                   type="button"
@@ -1616,7 +1623,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                     setSearchOpen(false);
                   }}
                   aria-current={effectiveSubTab === 'direct' ? 'page' : undefined}
-                  className={`relative flex min-h-[42px] items-center justify-center gap-1.5 border-b-[3px] px-3 py-2 text-xs font-bold transition-colors sm:text-sm ${
+                  className={`relative flex min-h-[42px] items-center justify-center gap-1.5 border-b-[3px] px-2 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:px-3 sm:text-sm ${
                     effectiveSubTab === 'direct'
                       ? 'border-[#25D366] text-white'
                       : 'border-transparent text-emerald-100/75 hover:bg-white/5 hover:text-white'
@@ -1640,7 +1647,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                     setSearchOpen(false);
                   }}
                   aria-current={effectiveSubTab === 'notes' ? 'page' : undefined}
-                  className={`relative flex min-h-[42px] items-center justify-center gap-1.5 border-b-[3px] px-3 py-2 text-xs font-bold transition-colors sm:text-sm ${
+                  className={`relative flex min-h-[42px] items-center justify-center gap-1.5 border-b-[3px] px-2 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:px-3 sm:text-sm ${
                     effectiveSubTab === 'notes'
                       ? 'border-[#25D366] text-white'
                       : 'border-transparent text-emerald-100/75 hover:bg-white/5 hover:text-white'
@@ -1657,6 +1664,24 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                       {notes.length}
                     </span>
                   ) : null}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeSubTab('diary');
+                    setSearchOpen(false);
+                  }}
+                  aria-current={effectiveSubTab === 'diary' ? 'page' : undefined}
+                  className={`relative flex min-h-[42px] items-center justify-center gap-1.5 border-b-[3px] px-2 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:px-3 sm:text-sm ${
+                    effectiveSubTab === 'diary'
+                      ? 'border-[#25D366] text-white'
+                      : 'border-transparent text-emerald-100/75 hover:bg-white/5 hover:text-white'
+                  }`}
+                >
+                  <NotebookPen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">My Diary</span>
+                  <Lock className="h-3 w-3 shrink-0 text-[#25D366]" aria-hidden="true" />
                 </button>
               </nav>
             )}
@@ -1685,6 +1710,17 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
               <Lock className="h-4 w-4" aria-hidden="true" />
               <span>{tr('Ingia / Fungua Akaunti', 'Sign In / Create Account')}</span>
             </button>
+          </div>
+        ) : effectiveSubTab === 'diary' ? (
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <MchartDiaryView
+              user={user}
+              userDisplayName={userDisplayName}
+              isSuspended={isSuspended}
+              onSignIn={() => onSignIn('chat')}
+              onToast={onToast}
+              onRequestConfirm={onRequestConfirm}
+            />
           </div>
         ) : effectiveSubTab === 'notes' ? (
           <div className="min-h-0 flex-1 overflow-hidden">

@@ -12,6 +12,7 @@ interface RichTextProps {
   className?: string;
   fontStyle?: KijiweniFontStyle;
   scholarly?: boolean;
+  posterCardFrame?: boolean;
 }
 
 const INLINE_TOKEN_PATTERN =
@@ -191,6 +192,7 @@ export const RichText: React.FC<RichTextProps> = ({
   className = '',
   fontStyle,
   scholarly = false,
+  posterCardFrame = false,
 }) => {
   const fontMeta = getKijiweniFontMeta(fontStyle);
   const lines = content.split('\n');
@@ -359,24 +361,48 @@ export const RichText: React.FC<RichTextProps> = ({
       } else {
         const poster = deriveCloudinaryVideoThumbnail(mediaToken.url);
         blocks.push(
-          <figure
-            key={`rt-vid-${index}`}
-            className="my-3.5 overflow-hidden rounded-xl border border-slate-200 bg-black"
-          >
-            <video
-              src={optimizeCloudinaryVideoPlaybackUrl(mediaToken.url)}
-              poster={poster || undefined}
-              controls
-              playsInline
-              preload="metadata"
-              className="block max-h-[480px] w-full bg-black object-contain"
-            />
-            {mediaToken.caption && (
-              <figcaption className="border-t border-[#D5DCE4] bg-[#EAEEF3] px-3 py-1.5 text-xs font-medium text-[#3B4A59]">
-                {mediaToken.caption}
-              </figcaption>
-            )}
-          </figure>
+          posterCardFrame ? (
+            <figure
+              key={`rt-vid-${index}`}
+              className="my-3.5 rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/80 p-3 sm:p-4"
+            >
+              <div className="overflow-hidden rounded-xl bg-slate-950 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.28)] ring-1 ring-slate-900/10">
+                <video
+                  src={optimizeCloudinaryVideoPlaybackUrl(mediaToken.url)}
+                  poster={poster || undefined}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="block max-h-[520px] w-full bg-black object-contain"
+                />
+                <figcaption className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600">
+                  <span className="truncate">{mediaToken.caption || 'Malosha Studio'}</span>
+                  <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                    Poster Card
+                  </span>
+                </figcaption>
+              </div>
+            </figure>
+          ) : (
+            <figure
+              key={`rt-vid-${index}`}
+              className="my-3.5 overflow-hidden rounded-xl border border-slate-200 bg-black"
+            >
+              <video
+                src={optimizeCloudinaryVideoPlaybackUrl(mediaToken.url)}
+                poster={poster || undefined}
+                controls
+                playsInline
+                preload="metadata"
+                className="block max-h-[480px] w-full bg-black object-contain"
+              />
+              {mediaToken.caption && (
+                <figcaption className="border-t border-[#D5DCE4] bg-[#EAEEF3] px-3 py-1.5 text-xs font-medium text-[#3B4A59]">
+                  {mediaToken.caption}
+                </figcaption>
+              )}
+            </figure>
+          )
         );
       }
       return;

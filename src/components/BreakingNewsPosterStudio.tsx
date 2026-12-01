@@ -54,7 +54,7 @@ import {
   uploadImageToCloudinary,
   uploadVideoToCloudinary,
 } from '../services/cloudinaryService';
-import { PrimaryBoard, TopicCategory } from '../types';
+import { POSTER_CARD_TAG, PrimaryBoard, TopicCategory } from '../types';
 import { parseTagsInput } from '../utils/formatters';
 import {
   blobToImageElement,
@@ -123,6 +123,24 @@ type StudioTabId = 'design' | 'media' | 'xcard' | 'stamp' | 'text' | 'publish';
 type SocialPlatformKey = 'x' | 'facebook' | 'instagram' | 'youtube' | 'whatsapp';
 type StampSealId = 'none' | 'verified' | 'exclusive' | 'breaking';
 type HeadlineBgMode = 'solid' | 'transparent';
+type TopHeadlineCardStyle =
+  | 'solid_editorial'
+  | 'glass_dark'
+  | 'news_banner'
+  | 'pill_floating'
+  | 'accent_split'
+  | 'minimal_clean';
+type PosterCardFrameMode = 'canva_light' | 'canva_dark' | 'canva_brand' | 'full_bleed';
+
+interface TopHeadlineCardConfig {
+  enabled: boolean;
+  style: TopHeadlineCardStyle;
+  bgColor: string;
+  textColor: string;
+  accentColor: string;
+  borderColor: string;
+  opacityPct: number;
+}
 
 interface FactStampConfig {
   enabled: boolean;
@@ -169,6 +187,9 @@ interface SavedPosterPreset {
   outerBorderColor: string;
   outerBorderWidth: number;
   headlineBgMode: HeadlineBgMode;
+  posterCardFrame?: PosterCardFrameMode;
+  hideBottomHeadline?: boolean;
+  topHeadlineCard?: TopHeadlineCardConfig;
 }
 
 interface PosterPalette {
@@ -278,6 +299,9 @@ interface PosterStudioDraftPayload {
   headlineSize: HeadlineSize;
   scrimStrength: number;
   headlineBgMode: HeadlineBgMode;
+  hideBottomHeadline?: boolean;
+  topHeadlineCard?: TopHeadlineCardConfig;
+  posterCardFrame?: PosterCardFrameMode;
   textBackdropOpacity: number;
   circlesBehindText: boolean;
   footerLink: string;
@@ -620,6 +644,124 @@ const DEFAULT_FACT_STAMP: FactStampConfig = {
   xPct: 50,
   yPct: 38,
 };
+
+const DEFAULT_TOP_HEADLINE_CARD: TopHeadlineCardConfig = {
+  enabled: false,
+  style: 'solid_editorial',
+  bgColor: '#082147',
+  textColor: '#FFFFFF',
+  accentColor: '#F5A623',
+  borderColor: '#F5A623',
+  opacityPct: 96,
+};
+
+const TOP_HEADLINE_CARD_STYLES: {
+  id: TopHeadlineCardStyle;
+  labelSw: string;
+  labelEn: string;
+}[] = [
+  { id: 'solid_editorial', labelSw: 'Solid Editorial', labelEn: 'Solid Editorial' },
+  { id: 'glass_dark', labelSw: 'Glass Angavu', labelEn: 'Glass Dark' },
+  { id: 'news_banner', labelSw: 'Bango la TV', labelEn: 'News Banner' },
+  { id: 'pill_floating', labelSw: 'Floating Pill', labelEn: 'Floating Pill' },
+  { id: 'accent_split', labelSw: 'Mbili (Split)', labelEn: 'Accent Split' },
+  { id: 'minimal_clean', labelSw: 'Minimal Safi', labelEn: 'Minimal Clean' },
+];
+
+const TOP_HEADLINE_CARD_THEMES: {
+  id: string;
+  labelSw: string;
+  bgColor: string;
+  textColor: string;
+  accentColor: string;
+  borderColor: string;
+}[] = [
+  {
+    id: 'navy_gold',
+    labelSw: 'Navy Gold',
+    bgColor: '#082147',
+    textColor: '#FFFFFF',
+    accentColor: '#F5A623',
+    borderColor: '#F5A623',
+  },
+  {
+    id: 'bbc_red',
+    labelSw: 'Nyekundu',
+    bgColor: '#991B1B',
+    textColor: '#FFFFFF',
+    accentColor: '#FACC15',
+    borderColor: '#FCA5A5',
+  },
+  {
+    id: 'crisp_white',
+    labelSw: 'Nyeupe Safi',
+    bgColor: '#FFFFFF',
+    textColor: '#0F172A',
+    accentColor: '#BB1919',
+    borderColor: '#CBD5E1',
+  },
+  {
+    id: 'obsidian_gold',
+    labelSw: 'Giza & Dhahabu',
+    bgColor: '#090D16',
+    textColor: '#F8FAFC',
+    accentColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  {
+    id: 'emerald_pro',
+    labelSw: 'Kijani',
+    bgColor: '#064E3B',
+    textColor: '#FFFFFF',
+    accentColor: '#34D399',
+    borderColor: '#6EE7B7',
+  },
+  {
+    id: 'royal_plum',
+    labelSw: 'Zambarau',
+    bgColor: '#3B0764',
+    textColor: '#FFFFFF',
+    accentColor: '#F472B6',
+    borderColor: '#E879F9',
+  },
+];
+
+const POSTER_CARD_FRAME_OPTIONS: {
+  id: PosterCardFrameMode;
+  labelSw: string;
+  labelEn: string;
+  descSw: string;
+  descEn: string;
+}[] = [
+  {
+    id: 'canva_light',
+    labelSw: 'Canva Safi',
+    labelEn: 'Canva Light',
+    descSw: 'Kadi nyeupe ya studio',
+    descEn: 'Crisp studio card mat',
+  },
+  {
+    id: 'canva_dark',
+    labelSw: 'Canva Giza',
+    labelEn: 'Canva Dark',
+    descSw: 'Mandhari meusi ya kifahari',
+    descEn: 'Dark studio elevation',
+  },
+  {
+    id: 'canva_brand',
+    labelSw: 'Canva Rangi',
+    labelEn: 'Canva Brand',
+    descSw: 'Rangi ya mada ya poster',
+    descEn: 'Matched brand card mat',
+  },
+  {
+    id: 'full_bleed',
+    labelSw: 'Bila Fremu',
+    labelEn: 'Full Bleed',
+    descSw: 'Picha tupu bila ukingo',
+    descEn: 'Edge-to-edge export',
+  },
+];
 
 const SOCIAL_PLATFORMS: { id: SocialPlatformKey; label: string }[] = [
   { id: 'x', label: 'X' },
@@ -1079,13 +1221,16 @@ function drawCoverImageInRect(
       ctx.fillRect(rx, ry, rw, rh);
     }
 
+    const safeInset = zoom <= 1.02 ? 4 : 0;
+    const availW = Math.max(20, rw - safeInset * 2);
+    const availH = Math.max(20, rh - safeInset * 2);
     let fitW: number;
     let fitH: number;
     if (imgRatio > boxRatio) {
-      fitW = rw * zoom;
+      fitW = availW * zoom;
       fitH = fitW / imgRatio;
     } else {
-      fitH = rh * zoom;
+      fitH = availH * zoom;
       fitW = fitH * imgRatio;
     }
     const maxPanX = Math.max(40, Math.abs(fitW - rw) / 2 + 50);
@@ -1400,6 +1545,18 @@ function isLightHex(hex: string): boolean {
   return lum > 0.62;
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return `rgba(8, 33, 71, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+    return `rgba(8, 33, 71, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
+}
+
 interface BreakingNewsPosterStudioProps {
   onPublishToPlatform: (data: {
     title: string;
@@ -1480,6 +1637,11 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
   const [headlineSize, setHeadlineSize] = useState<HeadlineSize>('normal');
   const [scrimStrength, setScrimStrength] = useState(44);
   const [headlineBgMode, setHeadlineBgMode] = useState<HeadlineBgMode>('solid');
+  const [hideBottomHeadline, setHideBottomHeadline] = useState(false);
+  const [topHeadlineCard, setTopHeadlineCard] = useState<TopHeadlineCardConfig>(
+    DEFAULT_TOP_HEADLINE_CARD
+  );
+  const [posterCardFrame, setPosterCardFrame] = useState<PosterCardFrameMode>('canva_light');
   const [textBackdropOpacity, setTextBackdropOpacity] = useState(0);
   const [circlesBehindText, setCirclesBehindText] = useState(false);
 
@@ -1583,6 +1745,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       ribbonText: string;
       showRibbon: boolean;
       headlineBgMode: HeadlineBgMode;
+      hideBottomHeadline: boolean;
+      topHeadlineCard: TopHeadlineCardConfig;
+      posterCardFrame: PosterCardFrameMode;
       showResultsBanner: boolean;
       factStamp: FactStampConfig;
     }[]
@@ -1616,6 +1781,11 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     bottom: 1056,
     width: 960,
     height: 1152,
+  });
+  const cardFrameTransformRef = useRef<{ cardX: number; cardY: number; cardScale: number }>({
+    cardX: 0,
+    cardY: 0,
+    cardScale: 1,
   });
   const dragSessionRef = useRef<{
     target: 'xcard' | 'factstamp' | string;
@@ -1740,6 +1910,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       headlineSize,
       scrimStrength,
       headlineBgMode,
+      hideBottomHeadline,
+      topHeadlineCard,
+      posterCardFrame,
       textBackdropOpacity,
       circlesBehindText,
       footerLink,
@@ -1838,6 +2011,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       headlineSize,
       scrimStrength,
       headlineBgMode,
+      hideBottomHeadline,
+      topHeadlineCard,
+      posterCardFrame,
       textBackdropOpacity,
       circlesBehindText,
       footerLink,
@@ -1942,6 +2118,15 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         setHeadlineSize(draft.headlineSize || 'normal');
         if (typeof draft.scrimStrength === 'number') setScrimStrength(draft.scrimStrength);
         setHeadlineBgMode(draft.headlineBgMode || 'solid');
+        if (typeof draft.hideBottomHeadline === 'boolean') {
+          setHideBottomHeadline(draft.hideBottomHeadline);
+        }
+        if (draft.topHeadlineCard) {
+          setTopHeadlineCard({ ...DEFAULT_TOP_HEADLINE_CARD, ...draft.topHeadlineCard });
+        }
+        if (draft.posterCardFrame) {
+          setPosterCardFrame(draft.posterCardFrame);
+        }
         if (typeof draft.textBackdropOpacity === 'number') setTextBackdropOpacity(draft.textBackdropOpacity);
         setCirclesBehindText(Boolean(draft.circlesBehindText));
         if (typeof draft.footerLink === 'string') setFooterLink(draft.footerLink);
@@ -2192,6 +2377,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         ribbonText,
         showRibbon,
         headlineBgMode,
+        hideBottomHeadline,
+        topHeadlineCard,
+        posterCardFrame,
         showResultsBanner,
         factStamp,
       },
@@ -2224,6 +2412,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setRibbonText(prev.ribbonText);
     setShowRibbon(prev.showRibbon);
     setHeadlineBgMode(prev.headlineBgMode);
+    setHideBottomHeadline(prev.hideBottomHeadline);
+    setTopHeadlineCard(prev.topHeadlineCard);
+    setPosterCardFrame(prev.posterCardFrame);
     setShowResultsBanner(prev.showResultsBanner);
     setFactStamp(prev.factStamp);
     onToast(tr('Hatua iliyopita imerudishwa.', 'Previous design restored.'));
@@ -2354,6 +2545,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       outerBorderColor,
       outerBorderWidth,
       headlineBgMode,
+      posterCardFrame,
+      hideBottomHeadline,
+      topHeadlineCard,
     };
     const next = [item, ...savedPresets].slice(0, 6);
     setSavedPresets(next);
@@ -2397,6 +2591,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setOuterBorderColor(preset.outerBorderColor);
     setOuterBorderWidth(preset.outerBorderWidth);
     setHeadlineBgMode(preset.headlineBgMode);
+    if (preset.posterCardFrame) setPosterCardFrame(preset.posterCardFrame);
+    if (typeof preset.hideBottomHeadline === 'boolean') setHideBottomHeadline(preset.hideBottomHeadline);
+    if (preset.topHeadlineCard) setTopHeadlineCard({ ...DEFAULT_TOP_HEADLINE_CARD, ...preset.topHeadlineCard });
     onToast(tr(`Kiolezo "${preset.name}" kimetumika!`, `Preset "${preset.name}" applied!`));
   };
 
@@ -2453,6 +2650,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setSocialIconStyle('color');
     setBylineText('');
     setShowOuterBorder(false);
+    setHideBottomHeadline(false);
+    setTopHeadlineCard(DEFAULT_TOP_HEADLINE_CARD);
+    setPosterCardFrame('canva_light');
     applyFilterPreset('none');
     applyPalettePreset(PALETTE_PRESETS[0]);
     setShowMonogram(true);
@@ -2589,12 +2789,19 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setVideoPlaying(true);
     setVideoObjectUrl(URL.createObjectURL(file));
     setMediaMode('video');
+    // Always display uploaded video uncropped inside the media box by default
+    setMediaFitMode((prev) => (prev === 'contain_solid' ? 'contain_solid' : 'contain_blur'));
     setPhotoZoom(1);
     setPhotoOffsetX(0);
     setPhotoOffsetY(0);
     setPublishedResult(null);
     void saveStudioDraft(POSTER_VIDEO_BLOB_KEY, { blob: file, fileName: file.name });
-    onToast(tr('Video imepakiwa ndani ya Poster Studio!', 'Video loaded inside Poster Studio!'));
+    onToast(
+      tr(
+        'Video imepakiwa kamili bila kukatwa! Unaweza pia kuwasha Card ya Headline kwa juu.',
+        'Video loaded uncropped! You can also enable the Top Headline Card.'
+      )
+    );
   };
 
   const handleClearMainVideo = () => {
@@ -2733,6 +2940,83 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       const isCompactH = H <= 810;
       const padX = W >= 1150 ? 54 : 42;
 
+      const useCanvaCard = posterCardFrame !== 'full_bleed';
+      const cardScale = useCanvaCard ? 0.92 : 1;
+      const outerCardW = Math.round(W * cardScale);
+      const outerCardH = Math.round(H * cardScale);
+      const outerCardX = useCanvaCard ? Math.round((W - outerCardW) / 2) : 0;
+      const outerCardY = useCanvaCard ? Math.round((H - outerCardH) / 2) : 0;
+      const outerCardRadius = useCanvaCard ? (isCompactH ? 20 : 26) : 0;
+
+      if (!isExportCanvas) {
+        cardFrameTransformRef.current = {
+          cardX: outerCardX,
+          cardY: outerCardY,
+          cardScale,
+        };
+      }
+
+      if (useCanvaCard) {
+        if (posterCardFrame === 'canva_dark') {
+          const matGrad = ctx.createLinearGradient(0, 0, W, H);
+          matGrad.addColorStop(0, '#0F172A');
+          matGrad.addColorStop(1, '#050811');
+          ctx.fillStyle = matGrad;
+          ctx.fillRect(0, 0, W, H);
+        } else if (posterCardFrame === 'canva_brand') {
+          const matGrad = ctx.createLinearGradient(0, 0, W, H);
+          matGrad.addColorStop(0, colors.topBarBg);
+          matGrad.addColorStop(1, colors.studioBgBottom);
+          ctx.fillStyle = matGrad;
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = 'rgba(2, 6, 23, 0.34)';
+          ctx.fillRect(0, 0, W, H);
+        } else {
+          const matGrad = ctx.createLinearGradient(0, 0, W, H);
+          matGrad.addColorStop(0, '#EDF2F7');
+          matGrad.addColorStop(1, '#DFE6F0');
+          ctx.fillStyle = matGrad;
+          ctx.fillRect(0, 0, W, H);
+          const glow = ctx.createRadialGradient(W * 0.5, H * 0.2, 40, W * 0.5, H * 0.5, W * 0.8);
+          glow.addColorStop(0, 'rgba(255,255,255,0.65)');
+          glow.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = glow;
+          ctx.fillRect(0, 0, W, H);
+        }
+
+        ctx.save();
+        ctx.shadowColor =
+          posterCardFrame === 'canva_light' ? 'rgba(15, 23, 42, 0.24)' : 'rgba(0, 0, 0, 0.55)';
+        ctx.shadowBlur = isCompactH ? 28 : 38;
+        ctx.shadowOffsetY = isCompactH ? 12 : 16;
+        ctx.fillStyle = '#0F172A';
+        drawRoundedRect(ctx, outerCardX, outerCardY, outerCardW, outerCardH, outerCardRadius);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        drawRoundedRect(ctx, outerCardX, outerCardY, outerCardW, outerCardH, outerCardRadius);
+        ctx.clip();
+        ctx.translate(outerCardX, outerCardY);
+        ctx.scale(cardScale, cardScale);
+      }
+
+      const finishPosterCanvas = () => {
+        if (useCanvaCard) {
+          ctx.restore();
+          ctx.save();
+          drawRoundedRect(ctx, outerCardX, outerCardY, outerCardW, outerCardH, outerCardRadius);
+          ctx.strokeStyle =
+            posterCardFrame === 'canva_light'
+              ? 'rgba(15, 23, 42, 0.14)'
+              : 'rgba(255, 255, 255, 0.22)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+      };
+
       const mediaFilterCss =
         mediaBrightness !== 100 || mediaContrast !== 100 || mediaSaturation !== 100
           ? `brightness(${mediaBrightness}%) contrast(${mediaContrast}%) saturate(${mediaSaturation}%)`
@@ -2756,6 +3040,251 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       const headlineLineFactor = getLineHeightFactor(headlineLineSpacing);
       const sansFont = '"Plus Jakarta Sans", system-ui, sans-serif';
       const monoFont = '"JetBrains Mono", monospace';
+
+      interface TopCardLayoutMetrics {
+        cardX: number;
+        cardY: number;
+        cardW: number;
+        cardH: number;
+        bottomY: number;
+        radius: number;
+        innerPadX: number;
+        innerPadY: number;
+        ribH: number;
+        ribLabel: string;
+        hFont: string;
+        hLineH: number;
+        hTrackingPx: number;
+        hLines: string[];
+        subFontSize: number;
+        subLineH: number;
+        sLines: string[];
+      }
+
+      const measureTopHeadlineCard = (
+        stageTopY: number,
+        maxBottomY: number
+      ): TopCardLayoutMetrics | null => {
+        if (!topHeadlineCard.enabled) return null;
+        const isBanner = topHeadlineCard.style === 'news_banner';
+        const isPill = topHeadlineCard.style === 'pill_floating';
+        const isSplit = topHeadlineCard.style === 'accent_split';
+        const cardX = isBanner ? 0 : Math.round(W * (isPill ? 0.055 : 0.04));
+        const cardW = W - cardX * 2;
+        const cardY = isBanner ? stageTopY : stageTopY + 10;
+        const innerPadX = isBanner ? padX : isSplit ? 34 : 24;
+        const innerPadY = isCompactH ? 12 : 16;
+        const radius = isBanner ? 0 : isPill ? 28 : 16;
+
+        const rawHead = headline.trim().replace(/\s*\n+\s*/g, ' ');
+        const cleanHead = headlineUppercase ? rawHead.toUpperCase() : rawHead;
+        const cleanSub = subheadline.trim().replace(/\s*\n+\s*/g, ' ');
+        const ribLabel = showRibbon ? (ribbonText.trim() || 'HABARI').toUpperCase() : '';
+        const ribH = ribLabel ? (isCompactH ? 24 : 28) : 0;
+        const ribGap = ribLabel && cleanHead ? 8 : 0;
+
+        const textW = Math.max(140, cardW - innerPadX * 2);
+        const maxCardH = Math.max(88, Math.min(Math.round(H * 0.27), maxBottomY - cardY));
+        const availTextH = Math.max(54, maxCardH - innerPadY * 2 - ribH - ribGap);
+
+        let fitSize =
+          headlineSize === 'xlarge'
+            ? 38
+            : headlineSize === 'large'
+              ? 34
+              : headlineSize === 'normal'
+                ? 30
+                : 25;
+        if (isCompactH) fitSize = Math.round(fitSize * 0.85);
+
+        let hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
+        let hLineH = Math.round(fitSize * headlineLineFactor);
+        let hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
+        let hLines: string[] = [];
+        let subFontSize = isCompactH ? 14 : 16;
+        let subLineH = Math.round(subFontSize * 1.25);
+        let sLines: string[] = [];
+        const gapSub = cleanHead && cleanSub ? 6 : 0;
+
+        while (fitSize >= 18) {
+          hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
+          hLineH = Math.round(fitSize * headlineLineFactor);
+          hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
+          ctx.font = hFont;
+          hLines = cleanHead ? wrapCanvasTextTracked(ctx, cleanHead, textW, hTrackingPx) : [];
+
+          subFontSize = Math.max(13, Math.min(isCompactH ? 15 : 17, Math.round(fitSize * 0.5)));
+          subLineH = Math.round(subFontSize * 1.24);
+          ctx.font = `500 ${subFontSize}px ${sansFont}`;
+          sLines = cleanSub ? wrapCanvasText(ctx, cleanSub, textW).slice(0, 1) : [];
+
+          const neededH =
+            hLines.length * hLineH + (sLines.length > 0 ? gapSub + sLines.length * subLineH : 0);
+          if ((hLines.length <= 3 && neededH <= availTextH) || fitSize <= 18) break;
+          fitSize -= 2;
+        }
+
+        const maxRows = Math.max(1, Math.min(3, Math.floor(availTextH / hLineH)));
+        if (hLines.length > maxRows) {
+          hLines = hLines.slice(0, maxRows);
+          const last = hLines[maxRows - 1];
+          hLines[maxRows - 1] = `${last.slice(0, Math.max(0, last.length - 3))}...`;
+        }
+        if (hLines.length * hLineH + (sLines.length > 0 ? gapSub + subLineH : 0) > availTextH) {
+          sLines = [];
+        }
+
+        const contentH =
+          ribH +
+          ribGap +
+          hLines.length * hLineH +
+          (sLines.length > 0 ? gapSub + sLines.length * subLineH : 0);
+        const cardH = Math.max(66, Math.min(maxCardH, innerPadY * 2 + contentH));
+
+        return {
+          cardX,
+          cardY,
+          cardW,
+          cardH,
+          bottomY: cardY + cardH,
+          radius,
+          innerPadX,
+          innerPadY,
+          ribH,
+          ribLabel,
+          hFont,
+          hLineH,
+          hTrackingPx,
+          hLines,
+          subFontSize,
+          subLineH,
+          sLines,
+        };
+      };
+
+      const drawTopHeadlineCard = (m: TopCardLayoutMetrics) => {
+        const style = topHeadlineCard.style;
+        const alpha = Math.max(0.35, Math.min(1, topHeadlineCard.opacityPct / 100));
+        const effectiveAlpha = style === 'glass_dark' ? Math.min(0.84, alpha) : alpha;
+
+        ctx.save();
+        if (style !== 'minimal_clean') {
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.34)';
+          ctx.shadowBlur = style === 'pill_floating' ? 24 : 18;
+          ctx.shadowOffsetY = 6;
+        }
+        ctx.fillStyle = hexToRgba(topHeadlineCard.bgColor, effectiveAlpha);
+        drawRoundedRect(ctx, m.cardX, m.cardY, m.cardW, m.cardH, m.radius);
+        ctx.fill();
+        ctx.restore();
+
+        // Style-specific accents & borders
+        ctx.save();
+        drawRoundedRect(ctx, m.cardX, m.cardY, m.cardW, m.cardH, m.radius);
+        ctx.clip();
+        if (style === 'news_banner') {
+          ctx.fillStyle = topHeadlineCard.accentColor;
+          ctx.fillRect(m.cardX, m.cardY + m.cardH - 5, m.cardW, 5);
+        } else if (style === 'accent_split') {
+          ctx.fillStyle = topHeadlineCard.accentColor;
+          ctx.fillRect(m.cardX, m.cardY, 12, m.cardH);
+        } else if (style === 'solid_editorial') {
+          ctx.fillStyle = topHeadlineCard.accentColor;
+          ctx.fillRect(m.cardX, m.cardY, m.cardW, 4);
+        }
+        ctx.restore();
+
+        if (style !== 'news_banner') {
+          ctx.save();
+          drawRoundedRect(ctx, m.cardX, m.cardY, m.cardW, m.cardH, m.radius);
+          ctx.strokeStyle =
+            style === 'glass_dark'
+              ? hexToRgba(topHeadlineCard.borderColor, 0.65)
+              : topHeadlineCard.borderColor;
+          ctx.lineWidth = style === 'pill_floating' || style === 'minimal_clean' ? 2.2 : 1.5;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        let cursorY = m.cardY + m.innerPadY;
+        const innerW = m.cardW - m.innerPadX * 2;
+        const boxLeftX = m.cardX + m.innerPadX;
+
+        if (m.ribLabel) {
+          ctx.save();
+          ctx.font = `800 ${isCompactH ? 12 : 14}px ${sansFont}`;
+          const ribW = Math.min(innerW, ctx.measureText(m.ribLabel).width + 24);
+          const ribX =
+            headlineAlign === 'center'
+              ? boxLeftX + (innerW - ribW) / 2
+              : headlineAlign === 'right'
+                ? boxLeftX + innerW - ribW
+                : boxLeftX;
+          ctx.fillStyle = topHeadlineCard.accentColor;
+          drawRoundedRect(ctx, ribX, cursorY, ribW, m.ribH, style === 'pill_floating' ? 999 : 6);
+          ctx.fill();
+          ctx.fillStyle = isLightHex(topHeadlineCard.accentColor) ? '#0F172A' : '#FFFFFF';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(m.ribLabel, ribX + ribW / 2, cursorY + m.ribH / 2 + 0.5, ribW - 12);
+          ctx.restore();
+          cursorY += m.ribH + 8;
+        }
+
+        if (m.hLines.length > 0) {
+          ctx.font = m.hFont;
+          ctx.textBaseline = 'top';
+          for (let i = 0; i < m.hLines.length; i++) {
+            const line = m.hLines[i];
+            const isLast = i === m.hLines.length - 1 || line === '';
+            if (headlineTextShadow || style === 'glass_dark') {
+              ctx.shadowColor = 'rgba(0,0,0,0.65)';
+              ctx.shadowBlur = 8;
+              ctx.shadowOffsetY = 2;
+            } else {
+              ctx.shadowColor = 'transparent';
+              ctx.shadowBlur = 0;
+              ctx.shadowOffsetY = 0;
+            }
+            ctx.fillStyle =
+              i === 0 && headlineFirstLineAccent
+                ? topHeadlineCard.accentColor
+                : topHeadlineCard.textColor;
+            drawStyledHeadlineLine(
+              ctx,
+              line,
+              boxLeftX,
+              innerW,
+              cursorY,
+              headlineAlign,
+              m.hTrackingPx,
+              !isLast,
+              0
+            );
+            cursorY += m.hLineH;
+          }
+          ctx.shadowColor = 'transparent';
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+        }
+
+        if (m.sLines.length > 0) {
+          cursorY += 5;
+          const subAlign: 'left' | 'center' | 'right' =
+            headlineAlign === 'center' ? 'center' : headlineAlign === 'right' ? 'right' : 'left';
+          const subX =
+            subAlign === 'center'
+              ? boxLeftX + innerW / 2
+              : subAlign === 'right'
+                ? boxLeftX + innerW
+                : boxLeftX;
+          ctx.font = `500 ${m.subFontSize}px ${sansFont}`;
+          ctx.fillStyle = hexToRgba(topHeadlineCard.textColor, 0.84);
+          ctx.textAlign = subAlign;
+          ctx.textBaseline = 'top';
+          ctx.fillText(m.sLines[0], subX, cursorY, innerW);
+        }
+      };
 
       // Shared helper: Draggable Circular Cutout Photos Layer
       const drawCircleCutoutsLayer = (minBoundY: number, maxBoundY: number) => {
@@ -3326,13 +3855,37 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         const totalFooterH = footerBarH + promoBarH;
         const footerY = H - totalFooterH;
 
-        const lowerZoneH = Math.round(H * (isCompactH ? 0.29 : 0.235));
+        const cleanDate = dateStamp.trim();
+        const cleanLoc = locationTag.trim();
+        const metaStripOnlyH = hideBottomHeadline && (cleanDate || cleanLoc) ? (isCompactH ? 40 : 46) : 0;
+        const lowerZoneH = hideBottomHeadline ? metaStripOnlyH : Math.round(H * (isCompactH ? 0.29 : 0.235));
         const lowerZoneTop = footerY - lowerZoneH;
         const stageTop = topBarH + goldStripeH;
         const overlapPx = isCompactH ? 30 : 58;
         const effectiveTransparent =
           headlineBgMode === 'transparent' || headlineStyle === 'floating_shadow';
-        const mediaBottomY = effectiveTransparent ? footerY : lowerZoneTop + overlapPx;
+        const mediaBottomY = hideBottomHeadline
+          ? lowerZoneTop
+          : effectiveTransparent
+            ? footerY
+            : lowerZoneTop + overlapPx;
+
+        const topCardMetrics = measureTopHeadlineCard(
+          stageTop + 4,
+          Math.max(stageTop + 110, (hideBottomHeadline ? lowerZoneTop : lowerZoneTop) - 100)
+        );
+        const p2RibH = showRibbon ? (isCompactH ? 38 : 48) : 0;
+        const p2CardY = lowerZoneTop - overlapPx;
+        const p2BottomLimit = hideBottomHeadline
+          ? lowerZoneTop
+          : effectiveTransparent
+            ? footerY
+            : (showRibbon ? p2CardY - Math.round(p2RibH * 0.66) : p2CardY) - 6;
+
+        const visibleMediaTop =
+          mediaFitMode !== 'cover' && topCardMetrics ? topCardMetrics.bottomY + 8 : stageTop;
+        const visibleMediaBottom =
+          mediaFitMode !== 'cover' ? Math.max(visibleMediaTop + 80, p2BottomLimit) : mediaBottomY;
 
         if (!isExportCanvas) {
           stageBoundsRef.current = { top: stageTop, bottom: footerY, width: W, height: H };
@@ -3366,17 +3919,43 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           }
           ctx.restore();
         } else {
+          if (
+            mediaFitMode === 'contain_blur' &&
+            (visibleMediaTop > stageTop || visibleMediaBottom < mediaBottomY)
+          ) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, stageTop, W, Math.max(40, mediaBottomY - stageTop));
+            ctx.clip();
+            drawCoverImageInRect(
+              ctx,
+              activeMedia,
+              0,
+              stageTop,
+              W,
+              Math.max(40, mediaBottomY - stageTop),
+              1.1,
+              0,
+              0,
+              'blur(26px) brightness(0.62)',
+              'cover',
+              mediaFlipX,
+              colors.studioBgBottom
+            );
+            ctx.restore();
+          }
+
           ctx.save();
           ctx.beginPath();
-          ctx.rect(0, stageTop, W, Math.max(40, mediaBottomY - stageTop));
+          ctx.rect(0, visibleMediaTop, W, Math.max(40, visibleMediaBottom - visibleMediaTop));
           ctx.clip();
           drawCoverImageInRect(
             ctx,
             activeMedia,
             0,
-            stageTop,
+            visibleMediaTop,
             W,
-            Math.max(40, mediaBottomY - stageTop),
+            Math.max(40, visibleMediaBottom - visibleMediaTop),
             photoZoom,
             photoOffsetX,
             photoOffsetY,
@@ -3387,15 +3966,15 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           );
           drawMediaStageOverlays(
             0,
-            stageTop,
+            visibleMediaTop,
             W,
-            Math.max(40, mediaBottomY - stageTop),
-            effectiveTransparent ? 14 : overlapPx + 14
+            Math.max(40, visibleMediaBottom - visibleMediaTop),
+            mediaFitMode !== 'cover' || hideBottomHeadline || effectiveTransparent ? 14 : overlapPx + 14
           );
           ctx.restore();
         }
 
-        if (scrimStrength > 0 && (effectiveTransparent || scrimStrength > 55)) {
+        if (!hideBottomHeadline && scrimStrength > 0 && (effectiveTransparent || scrimStrength > 55)) {
           const alphaStrong = Math.min(0.84, Math.max(0, scrimStrength / 100));
           const scrimStart = Math.round(lowerZoneTop - 70);
           const scrim = ctx.createLinearGradient(0, scrimStart, 0, footerY);
@@ -3484,12 +4063,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
         drawStageWatermarkAndStamp(stageTop);
 
-        // 3. Lower Navy Editorial Zone + Floating White Headline Card + Overlapping Gold Ribbon
-        if (!effectiveTransparent) {
-          ctx.fillStyle = colors.footerBg;
-          ctx.fillRect(0, lowerZoneTop, W, footerY - lowerZoneTop);
-        }
-
+        // 3. Lower Navy Editorial Zone + Floating White Headline Card + Overlapping Gold Ribbon (Optional when hideBottomHeadline is true)
         const cardX = Math.round(W * 0.042);
         const cardW = W - cardX * 2;
         const metaRowH = isCompactH ? 40 : 58;
@@ -3500,390 +4074,401 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           drawCircleCutoutsLayer(stageTop, footerY);
         }
 
-        // Card background + Left Vertical Gold Bar / Style-aware card frame
-        const leftBarW = isCompactH ? 9 : 11;
-        const p2SolidCardBg =
-          headlineStyle === 'solid_accent' ? colors.ribbonBg : colors.cardSurfaceBg;
-        const p2Radius = headlineStyle === 'pill_badge' ? 28 : 0;
-
-        if (!effectiveTransparent) {
-          ctx.save();
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
-          ctx.shadowBlur = 18;
-          ctx.shadowOffsetY = 6;
-          ctx.fillStyle = p2SolidCardBg;
-          if (p2Radius > 0) {
-            drawRoundedRect(ctx, cardX, cardY, cardW, cardH, p2Radius);
-            ctx.fill();
-          } else {
-            ctx.fillRect(cardX, cardY, cardW, cardH);
+        if (!hideBottomHeadline) {
+          if (!effectiveTransparent) {
+            ctx.fillStyle = colors.footerBg;
+            ctx.fillRect(0, lowerZoneTop, W, footerY - lowerZoneTop);
           }
-          ctx.restore();
 
-          if (p2Radius > 0) {
+          // Card background + Left Vertical Gold Bar / Style-aware card frame
+          const leftBarW = isCompactH ? 9 : 11;
+          const p2SolidCardBg =
+            headlineStyle === 'solid_accent' ? colors.ribbonBg : colors.cardSurfaceBg;
+          const p2Radius = headlineStyle === 'pill_badge' ? 28 : 0;
+
+          if (!effectiveTransparent) {
             ctx.save();
-            drawRoundedRect(ctx, cardX, cardY, cardW, cardH, p2Radius);
-            ctx.strokeStyle = colors.accentColor;
-            ctx.lineWidth = 3;
-            ctx.stroke();
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+            ctx.shadowBlur = 18;
+            ctx.shadowOffsetY = 6;
+            ctx.fillStyle = p2SolidCardBg;
+            if (p2Radius > 0) {
+              drawRoundedRect(ctx, cardX, cardY, cardW, cardH, p2Radius);
+              ctx.fill();
+            } else {
+              ctx.fillRect(cardX, cardY, cardW, cardH);
+            }
             ctx.restore();
-          } else {
-            ctx.fillStyle =
-              headlineStyle === 'solid_accent' ? colors.accentColor : colors.accentColor;
-            ctx.fillRect(cardX, cardY, leftBarW, cardH);
+
+            if (p2Radius > 0) {
+              ctx.save();
+              drawRoundedRect(ctx, cardX, cardY, cardW, cardH, p2Radius);
+              ctx.strokeStyle = colors.accentColor;
+              ctx.lineWidth = 3;
+              ctx.stroke();
+              ctx.restore();
+            } else {
+              ctx.fillStyle = colors.accentColor;
+              ctx.fillRect(cardX, cardY, leftBarW, cardH);
+            }
+          } else if (textBackdropOpacity > 2 && headlineStyle !== 'floating_shadow') {
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, Math.min(0.85, textBackdropOpacity / 100));
+            ctx.fillStyle = colors.cardSurfaceBg;
+            drawRoundedRect(ctx, cardX, cardY, cardW, cardH, p2Radius || 12);
+            ctx.fill();
+            ctx.restore();
           }
-        } else if (textBackdropOpacity > 2 && headlineStyle !== 'floating_shadow') {
-          ctx.save();
-          ctx.globalAlpha = Math.max(0, Math.min(0.85, textBackdropOpacity / 100));
-          ctx.fillStyle = colors.cardSurfaceBg;
-          drawRoundedRect(ctx, cardX, cardY, cardW, cardH, p2Radius || 12);
-          ctx.fill();
-          ctx.restore();
-        }
 
-        // Overlapping top-left gold category badge (e.g. "HABARI")
-        const ribH = showRibbon ? (isCompactH ? 38 : 48) : 0;
-        if (showRibbon) {
-          const cleanRibbon = (ribbonText.trim() || 'HABARI').toUpperCase();
-          ctx.font = `800 ${isCompactH ? 19 : 23}px ${sansFont}`;
-          const ribW = Math.min(cardW * 0.65, ctx.measureText(cleanRibbon).width + 48);
-          const ribX = cardX - 2;
-          const ribY = cardY - Math.round(ribH * 0.66);
+          // Overlapping top-left gold category badge (e.g. "HABARI")
+          const ribH = showRibbon ? (isCompactH ? 38 : 48) : 0;
+          if (showRibbon) {
+            const cleanRibbon = (ribbonText.trim() || 'HABARI').toUpperCase();
+            ctx.font = `800 ${isCompactH ? 19 : 23}px ${sansFont}`;
+            const ribW = Math.min(cardW * 0.65, ctx.measureText(cleanRibbon).width + 48);
+            const ribX = cardX - 2;
+            const ribY = cardY - Math.round(ribH * 0.66);
 
-          ctx.save();
-          ctx.shadowColor = 'rgba(0,0,0,0.22)';
-          ctx.shadowBlur = 10;
-          ctx.shadowOffsetY = 3;
-          ctx.fillStyle = colors.ribbonBg;
-          ctx.fillRect(ribX, ribY, ribW, ribH);
-          ctx.restore();
+            ctx.save();
+            ctx.shadowColor = 'rgba(0,0,0,0.22)';
+            ctx.shadowBlur = 10;
+            ctx.shadowOffsetY = 3;
+            ctx.fillStyle = colors.ribbonBg;
+            ctx.fillRect(ribX, ribY, ribW, ribH);
+            ctx.restore();
 
-          ctx.fillStyle = colors.ribbonText;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(cleanRibbon, ribX + ribW / 2, ribY + ribH / 2 + 1);
-        }
+            ctx.fillStyle = colors.ribbonText;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(cleanRibbon, ribX + ribW / 2, ribY + ribH / 2 + 1);
+          }
 
-        // Headline, Subheadline & Optional Byline neatly fitted inside white/styled card
-        const rawHeadline = headline.trim().replace(/\s*\n+\s*/g, ' ');
-        const cleanHeadline = headlineUppercase ? rawHeadline.toUpperCase() : rawHeadline;
-        const cleanSub = subheadline.trim().replace(/\s*\n+\s*/g, ' ');
-        const cleanByline = bylineText.trim();
+          // Headline, Subheadline & Optional Byline neatly fitted inside white/styled card
+          const rawHeadline = headline.trim().replace(/\s*\n+\s*/g, ' ');
+          const cleanHeadline = headlineUppercase ? rawHeadline.toUpperCase() : rawHeadline;
+          const cleanSub = subheadline.trim().replace(/\s*\n+\s*/g, ' ');
+          const cleanByline = bylineText.trim();
 
-        const isQuoteStyle = headlineStyle === 'quote_accent';
-        const isRuleStyle = headlineStyle === 'double_rule';
-        const isStripStyle = headlineStyle === 'highlight_strips';
-        const isDividerStyle = headlineStyle === 'split_divider';
-        const extraQuoteIndent = isQuoteStyle ? 34 : 0;
-        const leftStripePad =
-          (effectiveTransparent || p2Radius > 0 ? 22 : leftBarW + 18) +
-          (headlineAlign !== 'right' ? extraQuoteIndent : 0);
-        const rightPad = 24 + (isQuoteStyle && headlineAlign === 'right' ? extraQuoteIndent : 0);
-        const innerTextW = Math.max(120, cardW - leftStripePad - rightPad);
-        const rulePad = isRuleStyle ? 10 : 0;
-        const stripPadY = isStripStyle ? 4 : 0;
-        const dividerReserve = isDividerStyle && (cleanSub || cleanByline) ? 14 : 0;
-        const textTopPad = (showRibbon ? Math.round(ribH * 0.34) + 12 : 18) + rulePad;
-        const textBotPad = 14 + rulePad;
-        const availTextH = Math.max(64, cardH - textTopPad - textBotPad - dividerReserve);
+          const isQuoteStyle = headlineStyle === 'quote_accent';
+          const isRuleStyle = headlineStyle === 'double_rule';
+          const isStripStyle = headlineStyle === 'highlight_strips';
+          const isDividerStyle = headlineStyle === 'split_divider';
+          const extraQuoteIndent = isQuoteStyle ? 34 : 0;
+          const leftStripePad =
+            (effectiveTransparent || p2Radius > 0 ? 22 : leftBarW + 18) +
+            (headlineAlign !== 'right' ? extraQuoteIndent : 0);
+          const rightPad = 24 + (isQuoteStyle && headlineAlign === 'right' ? extraQuoteIndent : 0);
+          const innerTextW = Math.max(120, cardW - leftStripePad - rightPad);
+          const rulePad = isRuleStyle ? 10 : 0;
+          const stripPadY = isStripStyle ? 4 : 0;
+          const dividerReserve = isDividerStyle && (cleanSub || cleanByline) ? 14 : 0;
+          const textTopPad = (showRibbon ? Math.round(ribH * 0.34) + 12 : 18) + rulePad;
+          const textBotPad = 14 + rulePad;
+          const availTextH = Math.max(64, cardH - textTopPad - textBotPad - dividerReserve);
 
-        let fitSize =
-          headlineSize === 'xlarge'
-            ? 60
-            : headlineSize === 'large'
-              ? 54
-              : headlineSize === 'normal'
-                ? 48
-                : 38;
-        if (isCompactH) fitSize = Math.round(fitSize * 0.84);
-        if (isStripStyle) fitSize = Math.round(fitSize * 0.92);
+          let fitSize =
+            headlineSize === 'xlarge'
+              ? 60
+              : headlineSize === 'large'
+                ? 54
+                : headlineSize === 'normal'
+                  ? 48
+                  : 38;
+          if (isCompactH) fitSize = Math.round(fitSize * 0.84);
+          if (isStripStyle) fitSize = Math.round(fitSize * 0.92);
 
-        let hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
-        let hLineH = Math.round(fitSize * headlineLineFactor) + stripPadY * 2;
-        let hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
-        let hLines: string[] = [];
-        let subSize = isCompactH ? 17 : 20;
-        let subLineH = Math.round(subSize * 1.24);
-        let sLines: string[] = [];
-        const gapHeadSub = cleanHeadline && cleanSub ? 8 : 0;
-        const bylineH = cleanByline ? 24 : 0;
+          let hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
+          let hLineH = Math.round(fitSize * headlineLineFactor) + stripPadY * 2;
+          let hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
+          let hLines: string[] = [];
+          let subSize = isCompactH ? 17 : 20;
+          let subLineH = Math.round(subSize * 1.24);
+          let sLines: string[] = [];
+          const gapHeadSub = cleanHeadline && cleanSub ? 8 : 0;
+          const bylineH = cleanByline ? 24 : 0;
 
-        while (fitSize >= 20) {
-          hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
-          hLineH = Math.round(fitSize * headlineLineFactor) + stripPadY * 2;
-          hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
-          ctx.font = hFont;
-          const wrapW = isStripStyle ? Math.max(100, innerTextW - 28) : innerTextW;
-          hLines = cleanHeadline ? wrapCanvasTextTracked(ctx, cleanHeadline, wrapW, hTrackingPx) : [];
+          while (fitSize >= 20) {
+            hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
+            hLineH = Math.round(fitSize * headlineLineFactor) + stripPadY * 2;
+            hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
+            ctx.font = hFont;
+            const wrapW = isStripStyle ? Math.max(100, innerTextW - 28) : innerTextW;
+            hLines = cleanHeadline ? wrapCanvasTextTracked(ctx, cleanHeadline, wrapW, hTrackingPx) : [];
 
-          subSize = Math.max(14, Math.min(isCompactH ? 18 : 21, Math.round(fitSize * 0.44)));
-          subLineH = Math.round(subSize * 1.24);
-          ctx.font = `500 ${subSize}px ${sansFont}`;
-          sLines = cleanSub ? wrapCanvasText(ctx, cleanSub, innerTextW).slice(0, 2) : [];
+            subSize = Math.max(14, Math.min(isCompactH ? 18 : 21, Math.round(fitSize * 0.44)));
+            subLineH = Math.round(subSize * 1.24);
+            ctx.font = `500 ${subSize}px ${sansFont}`;
+            sLines = cleanSub ? wrapCanvasText(ctx, cleanSub, innerTextW).slice(0, 2) : [];
 
-          const needed =
+            const needed =
+              hLines.length * hLineH +
+              (sLines.length > 0 ? gapHeadSub + sLines.length * subLineH : 0) +
+              bylineH;
+            if (needed <= availTextH || fitSize <= 20) break;
+            fitSize -= 2;
+          }
+
+          const reserveSub = (sLines.length > 0 ? gapHeadSub + sLines.length * subLineH : 0) + bylineH;
+          const maxRows = Math.max(1, Math.floor((availTextH - reserveSub) / hLineH));
+          if (hLines.length > maxRows) {
+            hLines = hLines.slice(0, maxRows);
+            const last = hLines[maxRows - 1];
+            hLines[maxRows - 1] = `${last.slice(0, Math.max(0, last.length - 3))}...`;
+          }
+
+          const totalBlockH =
             hLines.length * hLineH +
+            dividerReserve +
             (sLines.length > 0 ? gapHeadSub + sLines.length * subLineH : 0) +
             bylineH;
-          if (needed <= availTextH || fitSize <= 20) break;
-          fitSize -= 2;
-        }
+          const usableCenterTop = cardY + textTopPad;
+          const usableCenterH = cardH - textTopPad - textBotPad;
+          let textCursorY = usableCenterTop + Math.max(0, Math.round((usableCenterH - totalBlockH) / 2));
 
-        const reserveSub = (sLines.length > 0 ? gapHeadSub + sLines.length * subLineH : 0) + bylineH;
-        const maxRows = Math.max(1, Math.floor((availTextH - reserveSub) / hLineH));
-        if (hLines.length > maxRows) {
-          hLines = hLines.slice(0, maxRows);
-          const last = hLines[maxRows - 1];
-          hLines[maxRows - 1] = `${last.slice(0, Math.max(0, last.length - 3))}...`;
-        }
-
-        const totalBlockH =
-          hLines.length * hLineH +
-          dividerReserve +
-          (sLines.length > 0 ? gapHeadSub + sLines.length * subLineH : 0) +
-          bylineH;
-        const usableCenterTop = cardY + textTopPad;
-        const usableCenterH = cardH - textTopPad - textBotPad;
-        let textCursorY = usableCenterTop + Math.max(0, Math.round((usableCenterH - totalBlockH) / 2));
-
-        const solidIsLight = !effectiveTransparent && isLightHex(p2SolidCardBg);
-        const headColor = effectiveTransparent
-          ? isLightHex(colors.headlineColor)
-            ? colors.headlineColor
-            : '#FFFFFF'
-          : headlineStyle === 'solid_accent'
-            ? isLightHex(p2SolidCardBg)
-              ? '#0F172A'
+          const solidIsLight = !effectiveTransparent && isLightHex(p2SolidCardBg);
+          const headColor = effectiveTransparent
+            ? isLightHex(colors.headlineColor)
+              ? colors.headlineColor
               : '#FFFFFF'
-            : solidIsLight && isLightHex(colors.headlineColor)
-              ? '#0F172A'
-              : !solidIsLight && !isLightHex(colors.headlineColor)
-                ? '#FFFFFF'
-                : colors.headlineColor;
-        const subColor = effectiveTransparent
-          ? isLightHex(colors.subheadlineColor)
-            ? colors.subheadlineColor
-            : '#E2E8F0'
-          : headlineStyle === 'solid_accent'
-            ? isLightHex(p2SolidCardBg)
-              ? '#1E293B'
-              : '#F1F5F9'
-            : solidIsLight && isLightHex(colors.subheadlineColor)
-              ? '#475569'
-              : !solidIsLight && !isLightHex(colors.subheadlineColor)
-                ? '#E2E8F0'
-                : colors.subheadlineColor;
+            : headlineStyle === 'solid_accent'
+              ? isLightHex(p2SolidCardBg)
+                ? '#0F172A'
+                : '#FFFFFF'
+              : solidIsLight && isLightHex(colors.headlineColor)
+                ? '#0F172A'
+                : !solidIsLight && !isLightHex(colors.headlineColor)
+                  ? '#FFFFFF'
+                  : colors.headlineColor;
+          const subColor = effectiveTransparent
+            ? isLightHex(colors.subheadlineColor)
+              ? colors.subheadlineColor
+              : '#E2E8F0'
+            : headlineStyle === 'solid_accent'
+              ? isLightHex(p2SolidCardBg)
+                ? '#1E293B'
+                : '#F1F5F9'
+              : solidIsLight && isLightHex(colors.subheadlineColor)
+                ? '#475569'
+                : !solidIsLight && !isLightHex(colors.subheadlineColor)
+                  ? '#E2E8F0'
+                  : colors.subheadlineColor;
 
-        const firstLineAccentColor =
-          solidIsLight && isLightHex(colors.accentColor)
-            ? colors.ribbonBg === p2SolidCardBg || isLightHex(colors.ribbonBg)
-              ? '#B45309'
-              : colors.ribbonBg
-            : isLightHex(colors.accentColor) || !solidIsLight
-              ? colors.accentColor
-              : colors.ribbonBg;
+          const firstLineAccentColor =
+            solidIsLight && isLightHex(colors.accentColor)
+              ? colors.ribbonBg === p2SolidCardBg || isLightHex(colors.ribbonBg)
+                ? '#B45309'
+                : colors.ribbonBg
+              : isLightHex(colors.accentColor) || !solidIsLight
+                ? colors.accentColor
+                : colors.ribbonBg;
 
-        const boxLeftX = cardX + leftStripePad;
+          const boxLeftX = cardX + leftStripePad;
 
-        if (isRuleStyle && hLines.length > 0) {
-          ctx.save();
-          ctx.fillStyle = colors.accentColor;
-          const ruleW = Math.min(innerTextW, Math.round(innerTextW * 0.92));
-          const ruleX =
-            headlineAlign === 'center'
-              ? boxLeftX + (innerTextW - ruleW) / 2
-              : headlineAlign === 'right'
-                ? boxLeftX + innerTextW - ruleW
-                : boxLeftX;
-          ctx.fillRect(ruleX, textCursorY - 7, ruleW, 3.5);
-          ctx.fillRect(ruleX, textCursorY + hLines.length * hLineH + 3, ruleW, 3.5);
-          ctx.restore();
-        }
+          if (isRuleStyle && hLines.length > 0) {
+            ctx.save();
+            ctx.fillStyle = colors.accentColor;
+            const ruleW = Math.min(innerTextW, Math.round(innerTextW * 0.92));
+            const ruleX =
+              headlineAlign === 'center'
+                ? boxLeftX + (innerTextW - ruleW) / 2
+                : headlineAlign === 'right'
+                  ? boxLeftX + innerTextW - ruleW
+                  : boxLeftX;
+            ctx.fillRect(ruleX, textCursorY - 7, ruleW, 3.5);
+            ctx.fillRect(ruleX, textCursorY + hLines.length * hLineH + 3, ruleW, 3.5);
+            ctx.restore();
+          }
 
-        if (isQuoteStyle && hLines.length > 0) {
-          ctx.save();
-          ctx.fillStyle = colors.accentColor;
-          const barX = headlineAlign === 'right' ? boxLeftX + innerTextW + 14 : boxLeftX - 22;
-          drawRoundedRect(ctx, barX, textCursorY + 2, 5, Math.max(28, hLines.length * hLineH - 4), 2.5);
-          ctx.fill();
-          ctx.font = `900 ${Math.max(42, Math.round(fitSize * 1.15))}px Georgia, serif`;
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'top';
-          ctx.globalAlpha = 0.9;
-          ctx.fillText('“', headlineAlign === 'right' ? boxLeftX + innerTextW + 2 : boxLeftX - 30, textCursorY - 12);
-          ctx.restore();
-        }
+          if (isQuoteStyle && hLines.length > 0) {
+            ctx.save();
+            ctx.fillStyle = colors.accentColor;
+            const barX = headlineAlign === 'right' ? boxLeftX + innerTextW + 14 : boxLeftX - 22;
+            drawRoundedRect(ctx, barX, textCursorY + 2, 5, Math.max(28, hLines.length * hLineH - 4), 2.5);
+            ctx.fill();
+            ctx.font = `900 ${Math.max(42, Math.round(fitSize * 1.15))}px Georgia, serif`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'top';
+            ctx.globalAlpha = 0.9;
+            ctx.fillText('“', headlineAlign === 'right' ? boxLeftX + innerTextW + 2 : boxLeftX - 30, textCursorY - 12);
+            ctx.restore();
+          }
 
-        if (hLines.length > 0) {
-          ctx.font = hFont;
-          ctx.textBaseline = 'top';
-          const useShadow = effectiveTransparent || headlineTextShadow;
-          const useStroke =
-            headlineStyle === 'floating_shadow' ||
-            (effectiveTransparent && textBackdropOpacity <= 12 && !isStripStyle);
+          if (hLines.length > 0) {
+            ctx.font = hFont;
+            ctx.textBaseline = 'top';
+            const useShadow = effectiveTransparent || headlineTextShadow;
+            const useStroke =
+              headlineStyle === 'floating_shadow' ||
+              (effectiveTransparent && textBackdropOpacity <= 12 && !isStripStyle);
 
-          for (let idx = 0; idx < hLines.length; idx++) {
-            const line = hLines[idx];
-            const isLastOrSingle = idx === hLines.length - 1 || line === '';
+            for (let idx = 0; idx < hLines.length; idx++) {
+              const line = hLines[idx];
+              const isLastOrSingle = idx === hLines.length - 1 || line === '';
 
-            if (isStripStyle && line.trim()) {
-              const lineW = Math.min(
-                innerTextW,
-                measureTrackedLineWidth(ctx, line, hTrackingPx) + 28
-              );
-              const stripX =
-                headlineAlign === 'center'
-                  ? boxLeftX + (innerTextW - lineW) / 2
-                  : headlineAlign === 'right'
-                    ? boxLeftX + innerTextW - lineW
-                    : boxLeftX;
-              const stripFill =
-                idx === 0 && headlineFirstLineAccent
-                  ? colors.accentColor
-                  : effectiveTransparent
-                    ? colors.topBarBg
-                    : solidIsLight
+              if (isStripStyle && line.trim()) {
+                const lineW = Math.min(
+                  innerTextW,
+                  measureTrackedLineWidth(ctx, line, hTrackingPx) + 28
+                );
+                const stripX =
+                  headlineAlign === 'center'
+                    ? boxLeftX + (innerTextW - lineW) / 2
+                    : headlineAlign === 'right'
+                      ? boxLeftX + innerTextW - lineW
+                      : boxLeftX;
+                const stripFill =
+                  idx === 0 && headlineFirstLineAccent
+                    ? colors.accentColor
+                    : effectiveTransparent
                       ? colors.topBarBg
-                      : colors.ribbonBg;
-              const stripTextCol = isLightHex(stripFill) ? '#0F172A' : '#FFFFFF';
-              ctx.save();
-              ctx.shadowColor = 'rgba(0,0,0,0.28)';
-              ctx.shadowBlur = 10;
-              ctx.shadowOffsetY = 3;
-              ctx.fillStyle = stripFill;
-              drawRoundedRect(
-                ctx,
-                stripX,
-                textCursorY + 1,
-                lineW,
-                Math.max(24, hLineH - 4),
-                7
-              );
-              ctx.fill();
-              ctx.restore();
+                      : solidIsLight
+                        ? colors.topBarBg
+                        : colors.ribbonBg;
+                const stripTextCol = isLightHex(stripFill) ? '#0F172A' : '#FFFFFF';
+                ctx.save();
+                ctx.shadowColor = 'rgba(0,0,0,0.28)';
+                ctx.shadowBlur = 10;
+                ctx.shadowOffsetY = 3;
+                ctx.fillStyle = stripFill;
+                drawRoundedRect(
+                  ctx,
+                  stripX,
+                  textCursorY + 1,
+                  lineW,
+                  Math.max(24, hLineH - 4),
+                  7
+                );
+                ctx.fill();
+                ctx.restore();
 
-              ctx.fillStyle = stripTextCol;
+                ctx.fillStyle = stripTextCol;
+                drawStyledHeadlineLine(
+                  ctx,
+                  line,
+                  stripX + 14,
+                  Math.max(40, lineW - 28),
+                  textCursorY + stripPadY + 2,
+                  headlineAlign === 'justify' ? 'left' : headlineAlign,
+                  hTrackingPx,
+                  false,
+                  0
+                );
+                textCursorY += hLineH;
+                continue;
+              }
+
+              if (useShadow) {
+                ctx.shadowColor =
+                  headlineStyle === 'floating_shadow' ? 'rgba(0,0,0,0.92)' : 'rgba(0,0,0,0.82)';
+                ctx.shadowBlur = headlineStyle === 'floating_shadow' ? 18 : 12;
+                ctx.shadowOffsetY = headlineStyle === 'floating_shadow' ? 4 : 2;
+              } else {
+                ctx.shadowColor = 'transparent';
+                ctx.shadowBlur = 0;
+                ctx.shadowOffsetY = 0;
+              }
+              if (useStroke) {
+                ctx.strokeStyle = 'rgba(0,0,0,0.72)';
+                ctx.lineWidth = headlineStyle === 'floating_shadow' ? 4.5 : 3;
+                ctx.lineJoin = 'round';
+              }
+              ctx.fillStyle =
+                idx === 0 && headlineFirstLineAccent ? firstLineAccentColor : headColor;
               drawStyledHeadlineLine(
                 ctx,
                 line,
-                stripX + 14,
-                Math.max(40, lineW - 28),
-                textCursorY + stripPadY + 2,
-                headlineAlign === 'justify' ? 'left' : headlineAlign,
+                boxLeftX,
+                innerTextW,
+                textCursorY,
+                headlineAlign,
                 hTrackingPx,
-                false,
-                0
+                !isLastOrSingle,
+                useStroke ? ctx.lineWidth : 0
               );
               textCursorY += hLineH;
-              continue;
             }
-
-            if (useShadow) {
-              ctx.shadowColor =
-                headlineStyle === 'floating_shadow' ? 'rgba(0,0,0,0.92)' : 'rgba(0,0,0,0.82)';
-              ctx.shadowBlur = headlineStyle === 'floating_shadow' ? 18 : 12;
-              ctx.shadowOffsetY = headlineStyle === 'floating_shadow' ? 4 : 2;
-            } else {
-              ctx.shadowColor = 'transparent';
-              ctx.shadowBlur = 0;
-              ctx.shadowOffsetY = 0;
-            }
-            if (useStroke) {
-              ctx.strokeStyle = 'rgba(0,0,0,0.72)';
-              ctx.lineWidth = headlineStyle === 'floating_shadow' ? 4.5 : 3;
-              ctx.lineJoin = 'round';
-            }
-            ctx.fillStyle =
-              idx === 0 && headlineFirstLineAccent ? firstLineAccentColor : headColor;
-            drawStyledHeadlineLine(
-              ctx,
-              line,
-              boxLeftX,
-              innerTextW,
-              textCursorY,
-              headlineAlign,
-              hTrackingPx,
-              !isLastOrSingle,
-              useStroke ? ctx.lineWidth : 0
-            );
-            textCursorY += hLineH;
+            ctx.shadowColor = 'transparent';
+            ctx.shadowBlur = 0;
+            ctx.shadowOffsetY = 0;
           }
-          ctx.shadowColor = 'transparent';
-          ctx.shadowBlur = 0;
-          ctx.shadowOffsetY = 0;
-        }
 
-        if (isDividerStyle && (sLines.length > 0 || cleanByline)) {
-          const divY = textCursorY + 5;
-          const divW = Math.min(innerTextW, 210);
-          const divX =
-            headlineAlign === 'center'
-              ? boxLeftX + (innerTextW - divW) / 2
-              : headlineAlign === 'right'
-                ? boxLeftX + innerTextW - divW
-                : boxLeftX;
-          ctx.save();
-          ctx.fillStyle = colors.accentColor;
-          ctx.fillRect(divX, divY, divW, 3);
-          const dotX =
-            headlineAlign === 'center'
+          if (isDividerStyle && (sLines.length > 0 || cleanByline)) {
+            const divY = textCursorY + 5;
+            const divW = Math.min(innerTextW, 210);
+            const divX =
+              headlineAlign === 'center'
+                ? boxLeftX + (innerTextW - divW) / 2
+                : headlineAlign === 'right'
+                  ? boxLeftX + innerTextW - divW
+                  : boxLeftX;
+            ctx.save();
+            ctx.fillStyle = colors.accentColor;
+            ctx.fillRect(divX, divY, divW, 3);
+            const dotX =
+              headlineAlign === 'center'
+                ? boxLeftX + innerTextW / 2
+                : headlineAlign === 'right'
+                  ? boxLeftX + innerTextW - 6
+                  : boxLeftX + 6;
+            ctx.translate(dotX, divY + 1.5);
+            ctx.rotate(Math.PI / 4);
+            ctx.fillRect(-5, -5, 10, 10);
+            ctx.restore();
+            textCursorY += dividerReserve;
+          }
+
+          const subAlignStyle: 'left' | 'center' | 'right' =
+            headlineAlign === 'center' ? 'center' : headlineAlign === 'right' ? 'right' : 'left';
+          const subAnchorX =
+            subAlignStyle === 'center'
               ? boxLeftX + innerTextW / 2
-              : headlineAlign === 'right'
-                ? boxLeftX + innerTextW - 6
-                : boxLeftX + 6;
-          ctx.translate(dotX, divY + 1.5);
-          ctx.rotate(Math.PI / 4);
-          ctx.fillRect(-5, -5, 10, 10);
-          ctx.restore();
-          textCursorY += dividerReserve;
-        }
+              : subAlignStyle === 'right'
+                ? boxLeftX + innerTextW
+                : boxLeftX;
 
-        const subAlignStyle: 'left' | 'center' | 'right' =
-          headlineAlign === 'center' ? 'center' : headlineAlign === 'right' ? 'right' : 'left';
-        const subAnchorX =
-          subAlignStyle === 'center'
-            ? boxLeftX + innerTextW / 2
-            : subAlignStyle === 'right'
-              ? boxLeftX + innerTextW
-              : boxLeftX;
-
-        if (sLines.length > 0) {
-          textCursorY += gapHeadSub;
-          ctx.font = `500 ${subSize}px ${sansFont}`;
-          ctx.textAlign = subAlignStyle;
-          ctx.textBaseline = 'top';
-          ctx.fillStyle = subColor;
-          if (effectiveTransparent || headlineTextShadow) {
-            ctx.shadowColor = 'rgba(0,0,0,0.82)';
-            ctx.shadowBlur = 10;
-            ctx.shadowOffsetY = 2;
+          if (sLines.length > 0) {
+            textCursorY += gapHeadSub;
+            ctx.font = `500 ${subSize}px ${sansFont}`;
+            ctx.textAlign = subAlignStyle;
+            ctx.textBaseline = 'top';
+            ctx.fillStyle = subColor;
+            if (effectiveTransparent || headlineTextShadow) {
+              ctx.shadowColor = 'rgba(0,0,0,0.82)';
+              ctx.shadowBlur = 10;
+              ctx.shadowOffsetY = 2;
+            }
+            for (const sl of sLines) {
+              ctx.fillText(sl, subAnchorX, textCursorY, innerTextW);
+              textCursorY += subLineH;
+            }
+            ctx.shadowColor = 'transparent';
+            ctx.shadowBlur = 0;
+            ctx.shadowOffsetY = 0;
           }
-          for (const sl of sLines) {
-            ctx.fillText(sl, subAnchorX, textCursorY, innerTextW);
-            textCursorY += subLineH;
+
+          if (cleanByline) {
+            textCursorY += 4;
+            ctx.font = `700 ${isCompactH ? 13 : 15}px ${sansFont}`;
+            ctx.textAlign = subAlignStyle;
+            ctx.textBaseline = 'top';
+            ctx.fillStyle =
+              headlineStyle === 'solid_accent' && !isLightHex(p2SolidCardBg)
+                ? '#FDE68A'
+                : colors.accentColor;
+            ctx.fillText(cleanByline, subAnchorX, textCursorY, innerTextW);
           }
-          ctx.shadowColor = 'transparent';
-          ctx.shadowBlur = 0;
-          ctx.shadowOffsetY = 0;
+        } else if (metaStripOnlyH > 0) {
+          ctx.fillStyle = colors.footerBg;
+          ctx.fillRect(0, lowerZoneTop, W, metaStripOnlyH);
+          ctx.fillStyle = 'rgba(255,255,255,0.1)';
+          ctx.fillRect(0, lowerZoneTop, W, 1);
         }
 
-        if (cleanByline) {
-          textCursorY += 4;
-          ctx.font = `700 ${isCompactH ? 13 : 15}px ${sansFont}`;
-          ctx.textAlign = subAlignStyle;
-          ctx.textBaseline = 'top';
-          ctx.fillStyle =
-            headlineStyle === 'solid_accent' && !isLightHex(p2SolidCardBg)
-              ? '#FDE68A'
-              : colors.accentColor;
-          ctx.fillText(cleanByline, subAnchorX, textCursorY, innerTextW);
-        }
-
-        // 4. Metadata Row Directly Below White Card (Clock + Date | Pin + Location)
+        // 4. Metadata Row Directly Below White Card (or slim strip when bottom headline hidden)
         const rowInsetX = cardX + (isCompactH ? 24 : 32);
-        const metaMidY = cardY + cardH + Math.round((footerY - (cardY + cardH)) * 0.56);
-        const cleanDate = dateStamp.trim();
-        const cleanLoc = locationTag.trim();
+        const metaMidY = hideBottomHeadline
+          ? lowerZoneTop + Math.round(metaStripOnlyH / 2)
+          : cardY + cardH + Math.round((footerY - (cardY + cardH)) * 0.56);
         if (cleanDate || cleanLoc) {
           const metaFontSize = isCompactH ? 17 : 20;
           const metaTextColor = isLightHex(colors.footerBg) ? '#0F172A' : '#F8FAFC';
@@ -3917,6 +4502,10 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             ctx.fillText(cleanLoc, mx, metaMidY + 0.5);
           }
           ctx.restore();
+        }
+
+        if (topCardMetrics) {
+          drawTopHeadlineCard(topCardMetrics);
         }
 
         // Draggable X card & front circle cutouts
@@ -4001,7 +4590,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           ctx.restore();
         }
 
-        ctx.restore();
+        finishPosterCanvas();
         return;
       }
 
@@ -4068,25 +4657,64 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       const headlineCardRadius = 20;
 
       const splitTopY = headlineZoneTop - 8;
-      const frameTop = stageTop + 16;
-      const frameH = Math.max(180, headlineCardY - frameTop - 14);
-      const framePadX = 24;
-
       const effectiveTransparent =
         headlineBgMode === 'transparent' || headlineStyle === 'floating_shadow';
 
+      const topCardMetrics = measureTopHeadlineCard(
+        stageTop + 4,
+        Math.max(stageTop + 110, (hideBottomHeadline ? stageBottom : headlineCardY) - 90)
+      );
+      const visibleMediaTop =
+        mediaFitMode !== 'cover' && topCardMetrics ? topCardMetrics.bottomY + 8 : stageTop;
+      const visibleMediaBottom = hideBottomHeadline
+        ? stageBottom
+        : mediaFitMode !== 'cover' && !effectiveTransparent
+          ? headlineCardY - 6
+          : stageBottom;
+
+      const frameTop = topCardMetrics ? topCardMetrics.bottomY + 12 : stageTop + 16;
+      const frameH = Math.max(
+        160,
+        (hideBottomHeadline ? stageBottom - 16 : headlineCardY - 14) - frameTop
+      );
+      const framePadX = 24;
+
       if (layoutId === 'split_editorial') {
-        const photoH = effectiveTransparent ? stageH : splitTopY - stageTop;
+        const photoTop = topCardMetrics && mediaFitMode !== 'cover' ? topCardMetrics.bottomY + 8 : stageTop;
+        const photoBottom = effectiveTransparent || hideBottomHeadline ? stageBottom : splitTopY;
+        const photoH = Math.max(80, photoBottom - photoTop);
         if (activeMedia) {
+          if (mediaFitMode === 'contain_blur' && photoTop > stageTop) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, stageTop, W, Math.max(40, photoBottom - stageTop));
+            ctx.clip();
+            drawCoverImageInRect(
+              ctx,
+              activeMedia,
+              0,
+              stageTop,
+              W,
+              Math.max(40, photoBottom - stageTop),
+              1.1,
+              0,
+              0,
+              'blur(26px) brightness(0.62)',
+              'cover',
+              mediaFlipX,
+              colors.studioBgBottom
+            );
+            ctx.restore();
+          }
           ctx.save();
           ctx.beginPath();
-          ctx.rect(0, stageTop, W, photoH);
+          ctx.rect(0, photoTop, W, photoH);
           ctx.clip();
           drawCoverImageInRect(
             ctx,
             activeMedia,
             0,
-            stageTop,
+            photoTop,
             W,
             photoH,
             photoZoom,
@@ -4097,14 +4725,16 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             mediaFlipX,
             colors.studioBgBottom
           );
-          drawMediaStageOverlays(0, stageTop, W, photoH, 16);
+          drawMediaStageOverlays(0, photoTop, W, photoH, 16);
           ctx.restore();
         }
-        const edge = ctx.createLinearGradient(0, splitTopY - 32, 0, splitTopY);
-        edge.addColorStop(0, 'rgba(0,0,0,0)');
-        edge.addColorStop(1, 'rgba(0,0,0,0.28)');
-        ctx.fillStyle = edge;
-        ctx.fillRect(0, splitTopY - 32, W, 32);
+        if (!hideBottomHeadline) {
+          const edge = ctx.createLinearGradient(0, splitTopY - 32, 0, splitTopY);
+          edge.addColorStop(0, 'rgba(0,0,0,0)');
+          edge.addColorStop(1, 'rgba(0,0,0,0.28)');
+          ctx.fillStyle = edge;
+          ctx.fillRect(0, splitTopY - 32, W, 32);
+        }
       } else if (layoutId === 'framed_spotlight') {
         const frameW = W - framePadX * 2;
 
@@ -4145,17 +4775,42 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         ctx.stroke();
       } else {
         if (activeMedia) {
+          if (
+            mediaFitMode === 'contain_blur' &&
+            (visibleMediaTop > stageTop || visibleMediaBottom < stageBottom)
+          ) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, stageTop, W, stageH);
+            ctx.clip();
+            drawCoverImageInRect(
+              ctx,
+              activeMedia,
+              0,
+              stageTop,
+              W,
+              stageH,
+              1.1,
+              0,
+              0,
+              'blur(26px) brightness(0.62)',
+              'cover',
+              mediaFlipX,
+              colors.studioBgBottom
+            );
+            ctx.restore();
+          }
           ctx.save();
           ctx.beginPath();
-          ctx.rect(0, stageTop, W, stageH);
+          ctx.rect(0, visibleMediaTop, W, Math.max(40, visibleMediaBottom - visibleMediaTop));
           ctx.clip();
           drawCoverImageInRect(
             ctx,
             activeMedia,
             0,
-            stageTop,
+            visibleMediaTop,
             W,
-            stageH,
+            Math.max(40, visibleMediaBottom - visibleMediaTop),
             photoZoom,
             photoOffsetX,
             photoOffsetY,
@@ -4164,11 +4819,17 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             mediaFlipX,
             colors.studioBgBottom
           );
-          drawMediaStageOverlays(0, stageTop, W, stageH, fixedZoneH + 14);
+          drawMediaStageOverlays(
+            0,
+            visibleMediaTop,
+            W,
+            Math.max(40, visibleMediaBottom - visibleMediaTop),
+            hideBottomHeadline || mediaFitMode !== 'cover' ? 14 : fixedZoneH + 14
+          );
           ctx.restore();
         }
 
-        if (effectiveTransparent && scrimStrength > 0) {
+        if (effectiveTransparent && !hideBottomHeadline && scrimStrength > 0) {
           const alphaStrong = Math.min(0.88, Math.max(0, scrimStrength / 100));
           const scrimStart = Math.round(headlineZoneTop - 48);
           const scrim = ctx.createLinearGradient(0, scrimStart, 0, stageBottom);
@@ -4363,7 +5024,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         drawCircleCutoutsLayer(stageTop, stageBottom);
       }
 
-      if (!effectiveTransparent) {
+      if (!hideBottomHeadline) {
+        if (!effectiveTransparent) {
         ctx.save();
         ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
         ctx.shadowBlur = 22;
@@ -4707,6 +5369,11 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         ctx.textBaseline = 'top';
         ctx.fillText(cleanByline, anchorX, yCursor, textWrapWidth);
       }
+      }
+
+      if (topCardMetrics) {
+        drawTopHeadlineCard(topCardMetrics);
+      }
 
       drawXCardOverlay(stageTop, stageBottom);
 
@@ -4807,7 +5474,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         ctx.restore();
       }
 
-      ctx.restore();
+      finishPosterCanvas();
     },
     [
       posterTemplate,
@@ -4872,6 +5539,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       selectedTarget,
       positionsLocked,
       isDraggingCanvas,
+      hideBottomHeadline,
+      topHeadlineCard,
+      posterCardFrame,
     ]
   );
 
@@ -4973,9 +5643,13 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
+    const rawX = ((clientX - rect.left) / rect.width) * canvas.width;
+    const rawY = ((clientY - rect.top) / rect.height) * canvas.height;
+    const { cardX, cardY, cardScale } = cardFrameTransformRef.current;
+    const safeScale = cardScale > 0 ? cardScale : 1;
     return {
-      x: ((clientX - rect.left) / rect.width) * canvas.width,
-      y: ((clientY - rect.top) / rect.height) * canvas.height,
+      x: (rawX - cardX) / safeScale,
+      y: (rawY - cardY) / safeScale,
       w: canvas.width,
       h: canvas.height,
       rectW: rect.width,
@@ -5110,8 +5784,10 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
 
-    const dxPct = ((e.clientX - session.startClientX) / rect.width) * 100;
-    const dyPct = ((e.clientY - session.startClientY) / rect.height) * 100;
+    const { cardScale } = cardFrameTransformRef.current;
+    const safeScale = cardScale > 0 ? cardScale : 1;
+    const dxPct = ((e.clientX - session.startClientX) / (rect.width * safeScale)) * 100;
+    const dyPct = ((e.clientY - session.startClientY) / (rect.height * safeScale)) * 100;
     const clampedX = Math.max(session.minXPct, Math.min(session.maxXPct, session.startXPct + dxPct));
     const clampedY = Math.max(session.minYPct, Math.min(session.maxYPct, session.startYPct + dyPct));
     const nextX = Math.round(clampedX * 10) / 10;
@@ -5353,6 +6029,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     showOuterBorder,
     showResultsBanner,
     resultsPromoText,
+    hideBottomHeadline,
+    topHeadlineCard,
+    posterCardFrame,
   ]);
 
   const handleResetToTopStudioText = () => {
@@ -5649,6 +6328,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       }
     }
 
+    const publishTags = Array.from(new Set([...parseTagsInput(postTagsRaw), POSTER_CARD_TAG]));
+
     setPublishing(true);
     setPublishedResult(null);
     try {
@@ -5715,7 +6396,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           title: cleanTitle,
           body: finalVideoBody,
           category: publishBoard,
-          tags: parseTagsInput(postTagsRaw),
+          tags: publishTags,
           coverImage: coverPngUrl,
         });
 
@@ -5728,7 +6409,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             bodyDraft: finalVideoBody,
             ribbonText: showRibbon ? ribbonText.trim() : '',
             locationTag: locationTag.trim(),
-            tags: parseTagsInput(postTagsRaw),
+            tags: publishTags,
             imageBlob: snapBlob,
             uploadedImageUrl: coverPngUrl,
             updatedAt: Date.now(),
@@ -5762,7 +6443,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         title: finalTitle,
         body: finalBody,
         category: publishBoard,
-        tags: parseTagsInput(postTagsRaw),
+        tags: publishTags,
         coverImage: uploadedUrl,
       });
 
@@ -5775,7 +6456,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           bodyDraft: buildAutoTopBody(true),
           ribbonText: showRibbon ? ribbonText.trim() : '',
           locationTag: locationTag.trim(),
-          tags: parseTagsInput(postTagsRaw),
+          tags: publishTags,
           imageBlob: blob,
           uploadedImageUrl: uploadedUrl,
           updatedAt: Date.now(),
@@ -6608,6 +7289,209 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                     })}
                   </div>
                 </div>
+
+                {/* Bottom Headline Visibility & Top Headline Card Customizer */}
+                <div className="space-y-2.5 border-t border-slate-100 pt-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
+                      {tr('Nafasi ya Headline (Chini vs Card ya Juu):', 'Headline Placement (Bottom vs Top Card):')}
+                    </span>
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHideBottomHeadline(false);
+                          setTopHeadlineCard((prev) => ({ ...prev, enabled: false }));
+                        }}
+                        className={`rounded-md px-2 py-0.5 transition-colors whitespace-nowrap ${
+                          !hideBottomHeadline && !topHeadlineCard.enabled
+                            ? 'bg-[#0E2640] text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {tr('Headline Chini', 'Bottom Card')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHideBottomHeadline(true);
+                          setTopHeadlineCard((prev) => ({ ...prev, enabled: true }));
+                        }}
+                        className={`rounded-md px-2 py-0.5 transition-colors whitespace-nowrap ${
+                          hideBottomHeadline && topHeadlineCard.enabled
+                            ? 'bg-[#082147] text-amber-300'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {tr('Ficha Chini → Card Juu', 'Hide Bottom → Top Card')}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-bold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={hideBottomHeadline}
+                        onChange={(e) => setHideBottomHeadline(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded accent-[#082147]"
+                      />
+                      <span>{tr('Poteza Headline ya Chini (Eneo la Video)', 'Hide Bottom Headline')}</span>
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-bold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={topHeadlineCard.enabled}
+                        onChange={(e) =>
+                          setTopHeadlineCard((prev) => ({ ...prev, enabled: e.target.checked }))
+                        }
+                        className="h-3.5 w-3.5 rounded accent-[#BB1919]"
+                      />
+                      <span>{tr('Onyesha Card ya Headline Juu', 'Show Top Headline Card')}</span>
+                    </label>
+                  </div>
+
+                  {topHeadlineCard.enabled && (
+                    <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/80 p-3">
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-600 uppercase">
+                          {tr('Muonekano wa Card ya Juu (6):', 'Top Card Style (6):')}
+                        </span>
+                        <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                          {TOP_HEADLINE_CARD_STYLES.map((st) => {
+                            const active = topHeadlineCard.style === st.id;
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() =>
+                                  setTopHeadlineCard((prev) => ({ ...prev, style: st.id }))
+                                }
+                                className={`rounded-md border px-2 py-1 text-[10px] font-bold transition-colors ${
+                                  active
+                                    ? 'border-[#082147] bg-[#082147] text-amber-300'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                {tr(st.labelSw, st.labelEn)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-600 uppercase">
+                          {tr('Rangi za Haraka za Card:', 'Quick Card Color Themes:')}
+                        </span>
+                        <div className="mt-1.5 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                          {TOP_HEADLINE_CARD_THEMES.map((thm) => {
+                            const active =
+                              topHeadlineCard.bgColor.toUpperCase() === thm.bgColor.toUpperCase() &&
+                              topHeadlineCard.accentColor.toUpperCase() === thm.accentColor.toUpperCase();
+                            return (
+                              <button
+                                key={thm.id}
+                                type="button"
+                                onClick={() =>
+                                  setTopHeadlineCard((prev) => ({
+                                    ...prev,
+                                    bgColor: thm.bgColor,
+                                    textColor: thm.textColor,
+                                    accentColor: thm.accentColor,
+                                    borderColor: thm.borderColor,
+                                  }))
+                                }
+                                className={`flex items-center gap-1.5 rounded-md border px-1.5 py-1 text-[10px] font-bold transition-all ${
+                                  active
+                                    ? 'border-[#082147] bg-white text-slate-900 ring-1 ring-[#082147]'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                                }`}
+                              >
+                                <span
+                                  className="h-3 w-3 shrink-0 rounded-full border border-black/15"
+                                  style={{
+                                    background: `linear-gradient(135deg, ${thm.bgColor} 55%, ${thm.accentColor} 45%)`,
+                                  }}
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate">{thm.labelSw}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <label className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
+                          <span>{tr('Mandhari', 'Bg')}</span>
+                          <input
+                            type="color"
+                            value={topHeadlineCard.bgColor}
+                            onChange={(e) =>
+                              setTopHeadlineCard((prev) => ({ ...prev, bgColor: e.target.value }))
+                            }
+                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                        <label className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
+                          <span>{tr('Maandishi', 'Text')}</span>
+                          <input
+                            type="color"
+                            value={topHeadlineCard.textColor}
+                            onChange={(e) =>
+                              setTopHeadlineCard((prev) => ({ ...prev, textColor: e.target.value }))
+                            }
+                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                        <label className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
+                          <span>{tr('Alama', 'Accent')}</span>
+                          <input
+                            type="color"
+                            value={topHeadlineCard.accentColor}
+                            onChange={(e) =>
+                              setTopHeadlineCard((prev) => ({ ...prev, accentColor: e.target.value }))
+                            }
+                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                        <label className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
+                          <span>{tr('Ukingo', 'Border')}</span>
+                          <input
+                            type="color"
+                            value={topHeadlineCard.borderColor}
+                            onChange={(e) =>
+                              setTopHeadlineCard((prev) => ({ ...prev, borderColor: e.target.value }))
+                            }
+                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between text-[10px] font-bold text-slate-600">
+                          <span>{tr('Uwazi wa Card ya Juu (Opacity)', 'Top Card Opacity')}</span>
+                          <span className="font-mono tabular-nums">{topHeadlineCard.opacityPct}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={45}
+                          max={100}
+                          step={2}
+                          value={topHeadlineCard.opacityPct}
+                          onChange={(e) =>
+                            setTopHeadlineCard((prev) => ({
+                              ...prev,
+                              opacityPct: Number(e.target.value),
+                            }))
+                          }
+                          className="mt-1 w-full accent-[#082147]"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -6686,6 +7570,40 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                           <div className="text-xs font-bold">{tr(opt.labelSw, opt.labelEn)}</div>
                           <div className="text-[10px] text-slate-500">
                             {opt.width}×{opt.height} · {opt.hintSw}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Canva Poster Card Presentation Frame */}
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold tracking-wide text-slate-800 uppercase">
+                      {tr('Muonekano wa Poster Card (Canva Style)', 'Canva Poster Card Frame')}
+                    </h3>
+                    <span className="text-[10px] font-semibold text-slate-500">
+                      {tr('Inaonekana hivi ukipakua & ukipost', 'Used on download & forum posts')}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {POSTER_CARD_FRAME_OPTIONS.map((opt) => {
+                      const active = posterCardFrame === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setPosterCardFrame(opt.id)}
+                          className={`rounded-lg border px-2.5 py-2 text-left transition-all ${
+                            active
+                              ? 'border-[#082147] bg-[#082147]/5 text-[#082147] ring-1 ring-[#082147]'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <div className="text-xs font-bold">{tr(opt.labelSw, opt.labelEn)}</div>
+                          <div className="mt-0.5 text-[10px] leading-tight text-slate-500">
+                            {tr(opt.descSw, opt.descEn)}
                           </div>
                         </button>
                       );
@@ -7049,7 +7967,10 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                       </button>
                       <button
                         type="button"
-                        onClick={() => setMediaMode('video')}
+                        onClick={() => {
+                          setMediaMode('video');
+                          setMediaFitMode((prev) => (prev === 'cover' ? 'contain_blur' : prev));
+                        }}
                         className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors ${
                           mediaMode === 'video' ? 'bg-[#082147] text-amber-300' : 'text-slate-600'
                         }`}

@@ -18,6 +18,7 @@ import {
   SortMode,
   Topic,
   getMakalaSection,
+  isPosterCardTopic,
   matchesMakalaSection,
   resolveMakalaCover,
 } from '../types';
@@ -71,12 +72,14 @@ const BbcCoverImage: React.FC<{
   wrapperClass?: string;
   imgClass?: string;
   widthHint?: number;
+  isPosterCard?: boolean;
 }> = ({
   src,
   alt,
   wrapperClass = 'w-full bg-slate-100',
   imgClass = 'block h-auto w-full',
   widthHint = 1080,
+  isPosterCard = false,
 }) => {
   const { tr } = useLanguage();
   const [failed, setFailed] = useState(false);
@@ -95,6 +98,24 @@ const BbcCoverImage: React.FC<{
         <span className="mt-1.5 text-[11px] font-bold tracking-wider uppercase opacity-85">
           {tr('Malosha Makala', 'Malosha Articles')}
         </span>
+      </div>
+    );
+  }
+
+  if (isPosterCard) {
+    return (
+      <div className="w-full overflow-hidden bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/80 p-2.5 sm:p-3.5">
+        <div className="overflow-hidden rounded-xl bg-white shadow-[0_12px_30px_-10px_rgba(15,23,42,0.24)] ring-1 ring-slate-900/10">
+          <img
+            src={resolved}
+            alt={alt}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => setFailed(true)}
+            className="block h-auto max-h-[540px] w-full bg-white object-contain transition-transform duration-300 group-hover:scale-[1.01]"
+          />
+        </div>
       </div>
     );
   }
@@ -154,7 +175,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
   onAuthorClick,
 }) => {
   const { lang, tr, formatTime, getMakalaSectionLabel } = useLanguage();
-  const [selectedSection, setSelectedSection] = useState<string>('all');
+  const [selectedSection, setSelectedSection] = useState<string>('recent');
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_MAKALA_PAGE_SIZE);
   const [mixSeed, setMixSeed] = useState<number>(1);
   const composerAnchorRef = useRef<HTMLDivElement>(null);
@@ -195,28 +216,33 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
     }
   }, [lang]);
 
+  const recentArticles = useMemo(() => {
+    const withinWindow = articles.filter((art) => matchesMakalaSection(art, 'recent'));
+    return withinWindow.length > 0 ? withinWindow : articles;
+  }, [articles]);
+
   const sectionCounts = useMemo(() => {
     const counts: Record<string, number> = {
       all: articles.length,
-      recent: 0,
+      recent: recentArticles.length,
     };
     for (const sec of MAKALA_SECTIONS) {
       counts[sec] = 0;
     }
     for (const art of articles) {
-      if (matchesMakalaSection(art, 'recent')) {
-        counts.recent += 1;
-      }
       const resolvedSec = getMakalaSection(art.tags, art.title);
       counts[resolvedSec] = (counts[resolvedSec] || 0) + 1;
     }
     return counts;
-  }, [articles]);
+  }, [articles, recentArticles.length]);
 
   // Filter strictly by selectedSection FIRST so all visible sections & sidebars match
   const sectionFilteredArticles = useMemo(() => {
+    if (selectedSection === 'recent') {
+      return recentArticles;
+    }
     return articles.filter((art) => matchesMakalaSection(art, selectedSection));
-  }, [articles, selectedSection]);
+  }, [articles, recentArticles, selectedSection]);
 
   const latestMakala = useMemo(() => {
     return [...sectionFilteredArticles].sort((a, b) => {
@@ -467,17 +493,6 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
         >
           <button
             type="button"
-            onClick={() => setSelectedSection('all')}
-            className={`min-h-[44px] border-b-[3px] px-3 py-2.5 text-xs font-extrabold tracking-wide transition-colors whitespace-nowrap shrink-0 ${
-              selectedSection === 'all'
-                ? 'border-[#B80000] bg-rose-50/50 text-[#B80000]'
-                : 'border-transparent text-slate-700 hover:border-slate-300 hover:text-slate-950'
-            }`}
-          >
-            {tr('Habari Zote', 'All News')} ({allMakalaCount})
-          </button>
-          <button
-            type="button"
             onClick={() => {
               setSelectedSection('recent');
               onChangeSort('newest');
@@ -489,6 +504,17 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
             }`}
           >
             {tr('Mpya Hivi Punde', 'Just In')} ({sectionCounts.recent ?? 0})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedSection('all')}
+            className={`min-h-[44px] border-b-[3px] px-3 py-2.5 text-xs font-extrabold tracking-wide transition-colors whitespace-nowrap shrink-0 ${
+              selectedSection === 'all'
+                ? 'border-[#B80000] bg-rose-50/50 text-[#B80000]'
+                : 'border-transparent text-slate-700 hover:border-slate-300 hover:text-slate-950'
+            }`}
+          >
+            {tr('Habari Zote', 'All News')} ({allMakalaCount})
           </button>
           {MAKALA_SECTIONS.map((sec) => (
             <button
@@ -588,7 +614,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
       </div>
 
       {/* Explicit Active Section & Sort Feedback Strip */}
-      {(selectedSection !== 'all' || sortMode !== 'newest' || searchQuery.trim() !== '') && (
+      {(selectedSection !== 'recent' || sortMode !== 'newest' || searchQuery.trim() !== '') && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border border-slate-200 bg-white px-4 py-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-700">
             <span className="font-bold text-[#B80000]">{activeSectionLabel}</span>
@@ -604,26 +630,26 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
           <button
             type="button"
             onClick={() => {
-              setSelectedSection('all');
+              setSelectedSection('recent');
               onChangeSort('newest');
               onChangeSearch('');
             }}
             className="font-semibold text-[#1D4E89] hover:underline"
           >
-            {tr('Rejesha Zote', 'Reset Filter')}
+            {tr('Rejesha Hivi Punde', 'Reset to Just In')}
           </button>
         </div>
       )}
 
-      {/* Latest Articles Quick-Access Strip ("Hivi Punde") — desktop/tablet only so mobile shows Lead Story immediately */}
+      {/* Latest Articles Quick-Access Strip ("Mpya Hivi Punde") */}
       {!loading &&
-        selectedSection === 'all' &&
+        (selectedSection === 'recent' || selectedSection === 'all') &&
         sortMode === 'newest' &&
         !searchQuery.trim() &&
         latestMakala.length > 0 && (
           <section
             aria-label={tr('Makala mpya hivi punde', 'Just in articles')}
-            className="mt-4 hidden border border-slate-200 bg-white md:block"
+            className="mt-4 border border-slate-200 bg-white"
           >
             <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2">
               <span className="text-xs font-black tracking-wide text-[#B80000] uppercase">
@@ -887,6 +913,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
                       wrapperClass="w-full bg-slate-100"
                       imgClass="block h-auto w-full"
                       widthHint={1080}
+                      isPosterCard={isPosterCardTopic(leadArticle)}
                     />
                   </button>
                 </div>
@@ -932,6 +959,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
                             wrapperClass="w-full bg-slate-100"
                             imgClass="block h-auto w-full"
                             widthHint={1080}
+                            isPosterCard={isPosterCardTopic(article)}
                           />
                         </button>
 
@@ -1069,6 +1097,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
                             wrapperClass="w-full bg-slate-100"
                             imgClass="block h-auto w-full"
                             widthHint={760}
+                            isPosterCard={isPosterCardTopic(art)}
                           />
                         </button>
                         <div className="flex min-w-0 flex-1 flex-col justify-between px-3.5 sm:px-0">

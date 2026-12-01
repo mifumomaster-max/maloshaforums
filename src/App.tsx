@@ -276,7 +276,7 @@ function ForumShell() {
 
   const [baseTopics, setBaseTopics] = useState<Topic[]>([]);
   const [olderArchiveTopics, setOlderArchiveTopics] = useState<Topic[]>([]);
-  const [topicsFetchLimit, setTopicsFetchLimit] = useState(120);
+  const [topicsFetchLimit, setTopicsFetchLimit] = useState(250);
   const [hasMoreCloudTopics, setHasMoreCloudTopics] = useState(false);
   const [loadingMoreCloudTopics, setLoadingMoreCloudTopics] = useState(false);
   const [loadingTopics, setLoadingTopics] = useState(true);
@@ -465,6 +465,7 @@ function ForumShell() {
     if (typeof window === 'undefined') return 'direct';
     const viewParam = new URLSearchParams(window.location.search).get('view');
     if (viewParam === 'notes') return 'notes';
+    if (viewParam === 'diary') return 'diary';
     if (viewParam === 'messages' || viewParam === 'group') return 'messages';
     return 'direct';
   });
@@ -3250,7 +3251,7 @@ function ForumShell() {
         url.searchParams.set('tab', 'mchart');
         changed = true;
       }
-      if (mchartSubTab === 'notes' || mchartSubTab === 'messages') {
+      if (mchartSubTab === 'notes' || mchartSubTab === 'messages' || mchartSubTab === 'diary') {
         if (url.searchParams.get('view') !== mchartSubTab) {
           url.searchParams.set('view', mchartSubTab);
           changed = true;
@@ -3807,6 +3808,7 @@ function ForumShell() {
       setSelectedCategory('Fursa');
     } else if (tab === 'makala') {
       setSelectedCategory('Makala');
+      setSortMode('newest');
     } else {
       setSelectedCategory('all');
     }
@@ -3840,6 +3842,7 @@ function ForumShell() {
       setActiveTab('fursa');
     } else {
       setActiveTab('makala');
+      setSortMode('newest');
     }
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'auto' });
@@ -4399,7 +4402,7 @@ function ForumShell() {
   );
 
   const handleOpenMchartFromAlert = useCallback(
-    (subTab: 'direct' | 'messages' | 'notes') => {
+    (subTab: 'direct' | 'messages' | 'notes' | 'diary') => {
       if (subTab === 'messages') markGroupMessagesSeen();
       if (subTab === 'notes') markNotesSeen();
       setSelectedTopicId(null);

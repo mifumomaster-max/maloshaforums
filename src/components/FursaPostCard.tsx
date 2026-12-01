@@ -14,7 +14,7 @@ import {
   Share2,
   Trash2,
 } from 'lucide-react';
-import { AuthPromptReason, Topic } from '../types';
+import { AuthPromptReason, Topic, getDisplayTopicTags, isPosterCardTopic } from '../types';
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserPresence } from '../context/UserPresenceContext';
@@ -83,6 +83,8 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
   const isAuthor = userUid !== null && post.authorId === userUid;
   const canManage = isAuthor || isAdmin;
   const applyUrl = extractFirstUrl(post.applyInfo);
+  const isPosterCard = isPosterCardTopic(post);
+  const visibleTags = getDisplayTopicTags(post.tags);
 
   const handleToggleComments = (focusInput: boolean) => {
     if (commentsOpen && focusInput) {
@@ -258,7 +260,7 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
 
         {/* Formatted Opportunity Message (same readability & link support as Kijiweni) */}
         <div className="mt-3 text-slate-800">
-          <RichText content={displayedBody} className="text-[14.5px]" />
+          <RichText content={displayedBody} className="text-[14.5px]" posterCardFrame={isPosterCard} />
           {isLongPost && (
             <button
               type="button"
@@ -272,16 +274,40 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
 
         {/* Attached Fursa Image */}
         {post.coverImage && !imageFailed && (
-          <div className="-mx-4 mt-3 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:rounded-lg sm:border">
-            <img
-              src={optimizeCloudinaryUrl(post.coverImage, 1080)}
-              alt={post.title}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              onError={() => setImageFailed(true)}
-              className="block h-auto w-full"
-            />
+          <div
+            className={
+              isPosterCard
+                ? 'mt-3 overflow-hidden rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/80 p-3 sm:p-4'
+                : '-mx-4 mt-3 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:rounded-lg sm:border'
+            }
+          >
+            <div
+              className={
+                isPosterCard
+                  ? 'overflow-hidden rounded-xl bg-white shadow-[0_14px_34px_-10px_rgba(15,23,42,0.24)] ring-1 ring-slate-900/10'
+                  : ''
+              }
+            >
+              <img
+                src={optimizeCloudinaryUrl(post.coverImage, 1080)}
+                alt={post.title}
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onError={() => setImageFailed(true)}
+                className={
+                  isPosterCard
+                    ? 'block h-auto max-h-[75vh] w-full bg-white object-contain'
+                    : 'block h-auto w-full'
+                }
+              />
+              {isPosterCard && (
+                <div className="flex items-center justify-between border-t border-slate-100 bg-white px-3 py-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                  <span>Malosha Studio</span>
+                  <span>{tr('Poster Card', 'Poster Card')}</span>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -308,9 +334,9 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
           </div>
         )}
 
-        {post.tags.length > 0 && (
+        {visibleTags.length > 0 && (
           <p className="mt-2.5 text-xs text-slate-400">
-            {post.tags.map((t) => `#${t}`).join(' ')}
+            {visibleTags.map((t) => `#${t}`).join(' ')}
           </p>
         )}
 

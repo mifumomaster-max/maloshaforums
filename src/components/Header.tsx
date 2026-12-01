@@ -1023,8 +1023,8 @@ export const Header: React.FC<HeaderProps> = ({
                         </p>
                         <p className="truncate text-[10.5px] text-slate-500">
                           {tr(
-                            'Utaona taarifa juu ya simu kama Facebook hata App ikiwa imefungwa',
-                            'See alerts at top of screen like Facebook even when closed'
+                            'Utaona taarifa za Malosha Forums juu ya simu hata App ikiwa imefungwa',
+                            'See Malosha Forums alerts at top of screen even when closed'
                           )}
                         </p>
                       </div>
@@ -1088,7 +1088,7 @@ export const Header: React.FC<HeaderProps> = ({
                         </p>
                         <p className="mt-1 text-xs text-slate-500">
                           {tr(
-                            'Mtu akijibu maoni yako au akiacha maoni kwenye chapisho lako, utaarifiwa hapa kama Facebook.',
+                            'Mtu akijibu maoni yako au akiacha maoni kwenye chapisho lako, utaarifiwa hapa kwenye Malosha Forums.',
                             'When someone replies to your comment or comments on your post, you will be notified here.'
                           )}
                         </p>
@@ -1993,7 +1993,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Slim 1-tap Prompt for Facebook-style Top-of-Screen & App Badge Alerts */}
+      {/* Slim 1-tap Prompt for Malosha Forums Top-of-Screen & App Badge Alerts */}
       {isNotificationSupported() && notifPermission === 'default' && !notifBannerDismissed && (
         <div className="border-t border-white/10 bg-[#0A1E33]/95 px-3 py-1.5 text-white">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
@@ -2001,8 +2001,8 @@ export const Header: React.FC<HeaderProps> = ({
               <BellRing className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
               <span className="truncate font-medium text-slate-100">
                 {tr(
-                  'Washa arifa juu ya skrini (kama Facebook) na namba kwenye icon ya App.',
-                  'Enable top-screen alerts (like Facebook) & unread app icon badge.'
+                  'Washa arifa za Malosha Forums juu ya skrini na namba kwenye icon ya App.',
+                  'Enable Malosha Forums top-screen alerts & unread app icon badge.'
                 )}
               </span>
             </div>
