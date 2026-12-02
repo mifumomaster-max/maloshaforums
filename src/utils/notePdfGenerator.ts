@@ -4,6 +4,11 @@ import {
   optimizeCloudinaryPhotoUrl,
 } from '../services/cloudinaryService';
 import { MchartNote } from '../types';
+import {
+  SlideExportHeaderConfig,
+  hexToRgbTuple,
+  loadSlideExportHeaderConfig,
+} from './exportHeaderSettings';
 
 function stripInlineMarkupForPdf(input: string): string {
   return input
@@ -122,13 +127,23 @@ export async function downloadUploadedPdfFile(
   await downloadChatAttachmentFile(pdfUrl, fileName, 'application/pdf');
 }
 
-export function downloadNoteAsTextFile(note: MchartNote): void {
-  const header = note.subtitle ? `# ${note.title}\n## ${note.subtitle}` : `# ${note.title}`;
+export function downloadNoteAsTextFile(
+  note: MchartNote,
+  headerCfg?: SlideExportHeaderConfig
+): void {
+  const cfg = headerCfg || loadSlideExportHeaderConfig();
+  const topLines: string[] = [];
+  if (cfg.showHeader) {
+    if (cfg.organizationName.trim()) topLines.push(`> **${cfg.organizationName.trim()}**`);
+    if (cfg.departmentSubtitle.trim()) topLines.push(`> ${cfg.departmentSubtitle.trim()}`);
+    if (cfg.tagline.trim()) topLines.push(`> *${cfg.tagline.trim()}*`);
+  }
+  const titleHeader = note.subtitle ? `# ${note.title}\n## ${note.subtitle}` : `# ${note.title}`;
   const cleanBody = note.body
     .replace(/\[(?:color|bg)=#[0-9a-fA-F]{3,6}\]/gi, '')
     .replace(/\[\/(?:color|bg|u)\]/gi, '')
     .replace(/\[u\]/gi, '');
-  const content = `${header}\n\n${cleanBody}\n`;
+  const content = `${topLines.length > 0 ? `${topLines.join('\n')}\n\n` : ''}${titleHeader}\n\n${cleanBody}\n`;
   const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -141,7 +156,10 @@ export function downloadNoteAsTextFile(note: MchartNote): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function downloadNoteAsPdf(note: MchartNote): Promise<void> {
+export async function downloadNoteAsPdf(
+  note: MchartNote,
+  headerCfg?: SlideExportHeaderConfig
+): Promise<void> {
   if (note.pdfUrl && note.noteType === 'pdf') {
     await downloadUploadedPdfFile(
       note.pdfUrl,
@@ -150,7 +168,11 @@ export async function downloadNoteAsPdf(note: MchartNote): Promise<void> {
     return;
   }
 
-  // Preload all embedded images concurrently before building the PDF
+  const cfg = headerCfg || loadSlideExportHeaderConfig();
+  const primaryRgb = hexToRgbTuple(cfg.primaryColorHex, [14, 38, 64]);
+  const accentRgb = hexToRgbTuple(cfg.accentColorHex, [217, 119, 6]);
+
+  // Preload custom header logo (if any) + embedded images concurrently
   const rawLines = note.body.split('\n');
   const imageUrls = Array.from(
     new Set(
@@ -160,14 +182,18 @@ export async function downloadNoteAsPdf(note: MchartNote): Promise<void> {
     )
   );
   const imageCache = new Map<string, LoadedPdfImage | null>();
-  if (imageUrls.length > 0) {
-    await Promise.all(
-      imageUrls.map(async (u) => {
-        const loaded = await blobOrUrlToJpegDataUrl(u);
-        imageCache.set(u, loaded);
-      })
-    );
-  }
+  const customLogoPromise =
+    cfg.showHeader && cfg.showLogo && cfg.customLogoDataUrl
+      ? loadHtmlImage(cfg.customLogoDataUrl, false)
+      : Promise.resolve(null);
+
+  const [loadedCustomLogo] = await Promise.all([
+    customLogoPromise,
+    ...imageUrls.map(async (u) => {
+      const loaded = await blobOrUrlToJpegDataUrl(u);
+      imageCache.set(u, loaded);
+    }),
+  ]);
 
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -183,74 +209,123 @@ export async function downloadNoteAsPdf(note: MchartNote): Promise<void> {
   const maxContentWidth = pageWidth - marginX * 2;
   const bottomLimit = pageHeight - 20;
 
-  const drawOfficialHeader = () => {
-    // Formal top institutional accent stripes
-    doc.setFillColor(14, 38, 64);
+  let y = 16;
+
+  if (cfg.showHeader) {
+    // Top accent stripes
+    doc.setFillColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
     doc.rect(0, 0, pageWidth, 3.8, 'F');
-    doc.setFillColor(217, 119, 6);
+    doc.setFillColor(accentRgb[0], accentRgb[1], accentRgb[2]);
     doc.rect(0, 3.8, pageWidth, 1.0, 'F');
 
-    // Centered circular official crest emblem
-    const emblemY = 14.5;
-    doc.setFillColor(14, 38, 64);
-    doc.circle(centerX, emblemY, 6.4, 'F');
-    doc.setDrawColor(217, 119, 6);
-    doc.setLineWidth(0.5);
-    doc.circle(centerX, emblemY, 5.3, 'S');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.2);
-    doc.setTextColor(255, 255, 255);
-    doc.text('MF', centerX, emblemY + 2.6, { align: 'center' });
+    let headerY = 9;
 
-    // Centered official institution title & division
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(15.5);
-    doc.setTextColor(14, 38, 64);
-    doc.text('MALOSHA FORUMS', centerX, 27.5, { align: 'center' });
+    if (cfg.showLogo) {
+      if (loadedCustomLogo) {
+        const logoH = 14;
+        const logoW = Math.min(34, (loadedCustomLogo.width / loadedCustomLogo.height) * logoH);
+        doc.addImage(loadedCustomLogo.dataUrl, 'JPEG', centerX - logoW / 2, headerY - 1, logoW, logoH);
+        headerY += logoH + 5;
+      } else {
+        const emblemY = headerY + 5.5;
+        doc.setFillColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+        doc.circle(centerX, emblemY, 6.4, 'F');
+        doc.setDrawColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+        doc.setLineWidth(0.5);
+        doc.circle(centerX, emblemY, 5.3, 'S');
+        const badgeText = normalizePdfText(cfg.logoText || 'MF').slice(0, 4) || 'MF';
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(badgeText.length > 2 ? 7 : 8.2);
+        doc.setTextColor(255, 255, 255);
+        doc.text(badgeText, centerX, emblemY + 2.6, { align: 'center' });
+        headerY += 18.5;
+      }
+    } else {
+      headerY = 13;
+    }
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.2);
-    doc.setTextColor(7, 94, 84);
-    doc.text('MCHART OFFICIAL STUDY SLIDE & DIGITAL ARCHIVE', centerX, 32.8, { align: 'center' });
+    const orgClean = normalizePdfText(cfg.organizationName);
+    if (orgClean) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(15.5);
+      doc.setTextColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+      const orgLines = doc.splitTextToSize(orgClean, maxContentWidth) as string[];
+      for (const line of orgLines) {
+        doc.text(line, centerX, headerY, { align: 'center' });
+        headerY += 6;
+      }
+    }
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.2);
-    doc.setTextColor(71, 85, 105);
-    doc.text('Nyaraka Rasmi ya Kiofisi  |  Elimu, Fursa na Kumbukumbu', centerX, 37.5, {
-      align: 'center',
-    });
+    const subClean = normalizePdfText(cfg.departmentSubtitle);
+    if (subClean) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.2);
+      doc.setTextColor(7, 94, 84);
+      const subHeadLines = doc.splitTextToSize(subClean, maxContentWidth) as string[];
+      for (const line of subHeadLines) {
+        doc.text(line, centerX, headerY, { align: 'center' });
+        headerY += 4.8;
+      }
+    }
 
-    // Double official divider rule
-    doc.setDrawColor(14, 38, 64);
-    doc.setLineWidth(0.65);
-    doc.line(marginX, 41, pageWidth - marginX, 41);
-    doc.setDrawColor(217, 119, 6);
-    doc.setLineWidth(0.28);
-    doc.line(marginX, 42.3, pageWidth - marginX, 42.3);
-  };
+    const tagClean = normalizePdfText(cfg.tagline);
+    if (tagClean) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.2);
+      doc.setTextColor(71, 85, 105);
+      const tagLines = doc.splitTextToSize(tagClean, maxContentWidth) as string[];
+      for (const line of tagLines) {
+        doc.text(line, centerX, headerY, { align: 'center' });
+        headerY += 4.3;
+      }
+    }
 
-  drawOfficialHeader();
-  let y = 49;
+    // Divider rule only if any header content was drawn
+    if (cfg.showLogo || orgClean || subClean || tagClean) {
+      headerY += 1.5;
+      doc.setDrawColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+      doc.setLineWidth(0.65);
+      doc.line(marginX, headerY, pageWidth - marginX, headerY);
+      doc.setDrawColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+      doc.setLineWidth(0.28);
+      doc.line(marginX, headerY + 1.3, pageWidth - marginX, headerY + 1.3);
+      y = headerY + 8;
+    } else {
+      y = 14;
+    }
+  } else {
+    y = 16;
+  }
+
+  const continuationHeaderText = normalizePdfText(
+    [cfg.organizationName.trim(), cfg.departmentSubtitle.trim()].filter(Boolean).join('  ·  ')
+  );
 
   const ensureSpace = (neededHeight: number) => {
     if (y + neededHeight <= bottomLimit) return;
     doc.addPage();
-    doc.setFillColor(14, 38, 64);
-    doc.rect(0, 0, pageWidth, 2.2, 'F');
-    doc.setFillColor(217, 119, 6);
-    doc.rect(0, 2.2, pageWidth, 0.7, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(100, 116, 139);
-    doc.text('MALOSHA FORUMS  ·  MCHART OFFICIAL SLIDE', centerX, 9.5, { align: 'center' });
-    doc.setDrawColor(226, 232, 240);
-    doc.setLineWidth(0.25);
-    doc.line(marginX, 12, pageWidth - marginX, 12);
-    y = 19;
+    if (cfg.showHeader) {
+      doc.setFillColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+      doc.rect(0, 0, pageWidth, 2.2, 'F');
+      doc.setFillColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+      doc.rect(0, 2.2, pageWidth, 0.7, 'F');
+      if (continuationHeaderText) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(100, 116, 139);
+        doc.text(continuationHeaderText.slice(0, 80), centerX, 9.5, { align: 'center' });
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.25);
+        doc.line(marginX, 12, pageWidth - marginX, 12);
+        y = 19;
+        return;
+      }
+    }
+    y = 15;
   };
 
   // Pre-calculate centered official document title card
-  const cleanTitle = normalizePdfText(note.title) || 'Slide za Malosha Forums';
+  const cleanTitle = normalizePdfText(note.title) || 'Slide';
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15.5);
   const titleLines = doc.splitTextToSize(cleanTitle, maxContentWidth - 12) as string[];
@@ -275,7 +350,10 @@ export async function downloadNoteAsPdf(note: MchartNote): Promise<void> {
   );
 
   const cardHeight =
-    10 + titleLines.length * 7 + (subLines.length > 0 ? subLines.length * 5.2 + 2 : 0) + 8;
+    10 +
+    titleLines.length * 7 +
+    (subLines.length > 0 ? subLines.length * 5.2 + 2 : 0) +
+    (cfg.showMetaBar ? 8 : 2);
 
   // Soft centered official title block
   doc.setFillColor(248, 250, 252);
@@ -286,7 +364,7 @@ export async function downloadNoteAsPdf(note: MchartNote): Promise<void> {
   y += 4.5;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15.5);
-  doc.setTextColor(14, 38, 64);
+  doc.setTextColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
   for (const line of titleLines) {
     doc.text(line, centerX, y, { align: 'center' });
     y += 7;
@@ -303,11 +381,15 @@ export async function downloadNoteAsPdf(note: MchartNote): Promise<void> {
     y += 1.5;
   }
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text(metaText, centerX, y + 1, { align: 'center' });
-  y += 11;
+  if (cfg.showMetaBar) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(metaText, centerX, y + 1, { align: 'center' });
+    y += 11;
+  } else {
+    y += 6;
+  }
 
   // Render structured body lines including fenced code/command blocks, images, quotes & dividers
   let i = 0;
@@ -609,22 +691,23 @@ export async function downloadNoteAsPdf(note: MchartNote): Promise<void> {
     i++;
   }
 
-  // Centered official footer & page numbers
+  // Centered custom footer & optional page numbers
   const totalPages = doc.getNumberOfPages();
-  for (let p = 1; p <= totalPages; p++) {
-    doc.setPage(p);
-    doc.setDrawColor(226, 232, 240);
-    doc.setLineWidth(0.25);
-    doc.line(marginX, pageHeight - 13, pageWidth - marginX, pageHeight - 13);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.2);
-    doc.setTextColor(100, 116, 139);
-    doc.text(
-      `Malosha Forums  ·  Nyaraka Rasmi ya Mchart Notes  |  Ukurasa ${p} / ${totalPages}`,
-      centerX,
-      pageHeight - 8.5,
-      { align: 'center' }
-    );
+  const cleanFooterText = normalizePdfText(cfg.footerText);
+  if (cleanFooterText || cfg.showPageNumbers) {
+    for (let p = 1; p <= totalPages; p++) {
+      doc.setPage(p);
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.25);
+      doc.line(marginX, pageHeight - 13, pageWidth - marginX, pageHeight - 13);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.2);
+      doc.setTextColor(100, 116, 139);
+      const footerParts: string[] = [];
+      if (cleanFooterText) footerParts.push(cleanFooterText);
+      if (cfg.showPageNumbers) footerParts.push(`Ukurasa ${p} / ${totalPages}`);
+      doc.text(footerParts.join('  |  '), centerX, pageHeight - 8.5, { align: 'center' });
+    }
   }
 
   const baseName = (note.fileName || 'malosha-note').replace(/\.[^.]+$/, '');

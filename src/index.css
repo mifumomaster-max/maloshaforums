@@ -381,6 +381,238 @@
   user-select: none;
 }
 
+@keyframes malosha-hdr-snow-fall {
+  0% {
+    transform: translate3d(0, -14px, 0) scale(0.85);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(14px, 118px, 0) scale(1.05);
+    opacity: 0;
+  }
+}
+
+@keyframes malosha-hdr-confetti-drift {
+  0% {
+    transform: translate3d(-6px, -16px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(18px, 116px, 0) rotate(260deg);
+    opacity: 0;
+  }
+}
+
+@keyframes malosha-hdr-twinkle {
+  0%, 100% {
+    transform: scale(0.75);
+    opacity: 0.3;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+}
+
+@keyframes malosha-hdr-firework-burst {
+  0% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  75% {
+    transform: scale(1.15);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+@keyframes malosha-hdr-aurora-shift {
+  0%, 100% {
+    transform: translate3d(-10%, 0, 0) scaleX(1);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translate3d(12%, 0, 0) scaleX(1.14);
+    opacity: 0.65;
+  }
+}
+
+@keyframes malosha-hdr-flag-wave {
+  0% {
+    transform: translate3d(-18%, 0, 0) skewX(-16deg);
+  }
+  100% {
+    transform: translate3d(118%, 0, 0) skewX(-16deg);
+  }
+}
+
+@keyframes malosha-hdr-people-cheer {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) rotate(-2deg);
+  }
+}
+
+@keyframes malosha-hdr-people-cheer-alt {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -3.5px, 0) rotate(2.5deg);
+  }
+}
+
+@keyframes malosha-hdr-lantern-sway {
+  0%, 100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(4deg);
+  }
+}
+
+.animate-malosha-hdr-snow {
+  animation: malosha-hdr-snow-fall var(--hdr-dur, 4.8s) linear infinite;
+}
+
+.animate-malosha-hdr-confetti {
+  animation: malosha-hdr-confetti-drift var(--hdr-dur, 4.2s) linear infinite;
+}
+
+.animate-malosha-hdr-twinkle {
+  animation: malosha-hdr-twinkle var(--hdr-dur, 2.6s) ease-in-out infinite;
+}
+
+.animate-malosha-hdr-firework {
+  animation: malosha-hdr-firework-burst var(--hdr-dur, 3.2s) ease-out infinite;
+}
+
+.animate-malosha-hdr-aurora {
+  animation: malosha-hdr-aurora-shift var(--hdr-dur, 9s) ease-in-out infinite;
+}
+
+.animate-malosha-hdr-flag-wave {
+  animation: malosha-hdr-flag-wave var(--hdr-dur, 6.5s) linear infinite;
+}
+
+.animate-malosha-hdr-people-cheer {
+  animation: malosha-hdr-people-cheer var(--hdr-dur, 1.8s) ease-in-out infinite;
+}
+
+.animate-malosha-hdr-people-cheer-alt {
+  animation: malosha-hdr-people-cheer-alt var(--hdr-dur, 2.1s) ease-in-out infinite;
+}
+
+.animate-malosha-hdr-lantern-sway {
+  transform-origin: top center;
+  animation: malosha-hdr-lantern-sway var(--hdr-dur, 3.2s) ease-in-out infinite;
+}
+
+@keyframes malosha-hdr-doodle-wave {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0);
+  }
+}
+
+@keyframes malosha-hdr-doodle-bounce {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  40% {
+    transform: translate3d(0, -5px, 0) scale(1.08);
+  }
+  70% {
+    transform: translate3d(0, 1px, 0) scale(0.97);
+  }
+}
+
+@keyframes malosha-hdr-doodle-swing {
+  0%, 100% {
+    transform: rotate(-3.5deg);
+  }
+  50% {
+    transform: rotate(3.5deg);
+  }
+}
+
+@keyframes malosha-hdr-sticker-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+@keyframes malosha-hdr-sticker-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.09);
+    opacity: 1;
+  }
+}
+
+@keyframes malosha-hdr-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-malosha-hdr-doodle-wave {
+  animation: malosha-hdr-doodle-wave 2.2s ease-in-out infinite;
+}
+
+.animate-malosha-hdr-doodle-bounce {
+  animation: malosha-hdr-doodle-bounce 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.animate-malosha-hdr-doodle-swing {
+  transform-origin: bottom center;
+  animation: malosha-hdr-doodle-swing 2.8s ease-in-out infinite;
+}
+
+.animate-malosha-hdr-sticker-float {
+  animation: malosha-hdr-sticker-float 3.2s ease-in-out infinite;
+}
+
+.animate-malosha-hdr-sticker-pulse {
+  animation: malosha-hdr-sticker-pulse 2.2s ease-in-out infinite;
+}
+
+.animate-malosha-hdr-marquee {
+  animation: malosha-hdr-marquee 24s linear infinite;
+}
+
+.animate-malosha-hdr-marquee:hover {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-malosha-spin,
   .animate-malosha-spin-rev,
@@ -405,7 +637,22 @@
   .bbc-read-more-btn,
   .animate-kijiweni-heart-pop,
   .animate-malosha-toast-in,
-  .animate-malosha-toast-progress {
+  .animate-malosha-toast-progress,
+  .animate-malosha-hdr-snow,
+  .animate-malosha-hdr-confetti,
+  .animate-malosha-hdr-twinkle,
+  .animate-malosha-hdr-firework,
+  .animate-malosha-hdr-aurora,
+  .animate-malosha-hdr-flag-wave,
+  .animate-malosha-hdr-people-cheer,
+  .animate-malosha-hdr-people-cheer-alt,
+  .animate-malosha-hdr-lantern-sway,
+  .animate-malosha-hdr-doodle-wave,
+  .animate-malosha-hdr-doodle-bounce,
+  .animate-malosha-hdr-doodle-swing,
+  .animate-malosha-hdr-sticker-float,
+  .animate-malosha-hdr-sticker-pulse,
+  .animate-malosha-hdr-marquee {
     animation: none;
   }
 }

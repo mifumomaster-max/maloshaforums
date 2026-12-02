@@ -32,6 +32,7 @@ import {
   ContentRetentionPeriod,
   ContentRetentionSettings,
   DirectChatThread,
+  HeaderThemeSettings,
   KijiweniFontStyle,
   MchartGroupReadCursor,
   MchartGroupSettings,
@@ -86,11 +87,14 @@ import {
   markGroupChatRead,
   markUserNotificationRead,
   propagateUserIdentityAcrossAccount,
+  resetHeaderThemeSettings,
   runKijiweniRetentionCleanup,
   runVideoRetentionCleanup,
+  saveHeaderThemeSettings,
   seedStarterTopics,
   submitReport,
   subscribeContentRetentionSettings,
+  subscribeHeaderThemeSettings,
   subscribeMchartGroupReadCursors,
   subscribeMchartGroupSettings,
   subscribeNotificationSoundSettings,
@@ -113,6 +117,10 @@ import {
   writeUserPresence,
 } from './services/forumService';
 import { shareTopic } from './utils/formatters';
+import {
+  DEFAULT_HEADER_THEME_SETTINGS,
+  sanitizeHeaderThemeSettings,
+} from './utils/headerThemePresets';
 import { buildMakalaSocialPayload } from './utils/makalaSocialShare';
 import { MakalaSocialShareModal } from './components/MakalaSocialShareModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -145,12 +153,22 @@ import {
 } from './services/pollService';
 import {
   dismissPhoneNotifications,
+  getNotificationPermission,
   isMobileDeviceContext,
+  isPhoneAlertsEnabled,
   isStandalonePWA,
   sendPhoneNotification,
   syncBackgroundSummaryNotification,
   updateAppBadgeCount,
 } from './services/notificationService';
+import {
+  ParsedPushClickData,
+  ParsedPushPayload,
+  registerFcmDeviceToken,
+  subscribeForegroundPushMessages,
+  subscribeNotificationClicks,
+  unregisterFcmDeviceToken,
+} from './services/fcmService';
 import {
   initChatAudioUnlock,
   playIncomingMessageSound,
@@ -233,6 +251,164 @@ function readStoredStringSet(key: string): Set<string> {
   }
 }
 
+const MALOSHA_SESSION_CACHE_KEY = 'malosha_auth_session_v1';
+const MALOSHA_PROFILE_CACHE_KEY = 'malosha_user_profile_cache_v1';
+
+interface CachedAuthSession {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  cachedAt: number;
+}
+
+function readCachedAuthSession(): CachedAuthSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(MALOSHA_SESSION_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedAuthSession>;
+    if (!parsed || typeof parsed.uid !== 'string' || !parsed.uid.trim()) return null;
+    return {
+      uid: parsed.uid,
+      email: typeof parsed.email === 'string' ? parsed.email : '',
+      displayName: typeof parsed.displayName === 'string' ? parsed.displayName : 'Mwanachama',
+      photoURL: typeof parsed.photoURL === 'string' ? parsed.photoURL : '',
+      cachedAt: typeof parsed.cachedAt === 'number' ? parsed.cachedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedAuthSession(u: User): CachedAuthSession {
+  const payload: CachedAuthSession = {
+    uid: u.uid,
+    email: u.email || '',
+    displayName: u.displayName || 'Mwanachama',
+    photoURL: u.photoURL || '',
+    cachedAt: Date.now(),
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(MALOSHA_SESSION_CACHE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return payload;
+}
+
+function clearCachedAuthSession() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(MALOSHA_SESSION_CACHE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readCachedUserProfile(uid?: string | null): UserProfile | null {
+  if (typeof window === 'undefined' || !uid) return null;
+  try {
+    const raw = window.localStorage.getItem(`${MALOSHA_PROFILE_CACHE_KEY}:${uid}`);
+    if (!raw) return null;
+    const d = JSON.parse(raw) as Partial<UserProfile>;
+    if (!d || typeof d.uid !== 'string' || d.uid !== uid) return null;
+    return {
+      uid: d.uid,
+      displayName: String(d.displayName || 'Mwanachama'),
+      photoURL: String(d.photoURL || ''),
+      bio: String(d.bio || ''),
+      role: (d.role as UserProfile['role']) || 'member',
+      verificationBadge: normalizeVerificationBadge(d.verificationBadge),
+      accountStatus: normalizeAccountStatus(d.accountStatus),
+      suspendedReason: typeof d.suspendedReason === 'string' ? d.suspendedReason : '',
+      suspendedRuleNumber: Number(d.suspendedRuleNumber || 0),
+      topicsCount: Number(d.topicsCount || 0),
+      repliesCount: Number(d.repliesCount || 0),
+      followersCount: Number(d.followersCount || 0),
+      profileDetailsPublic: Boolean(d.profileDetailsPublic),
+      createdAt: null,
+      updatedAt: null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedUserProfile(profile: UserProfile) {
+  if (typeof window === 'undefined' || !profile?.uid) return;
+  try {
+    const serializable = {
+      uid: profile.uid,
+      displayName: profile.displayName,
+      photoURL: profile.photoURL,
+      bio: profile.bio,
+      role: profile.role,
+      verificationBadge: profile.verificationBadge,
+      accountStatus: profile.accountStatus,
+      suspendedReason: profile.suspendedReason,
+      suspendedRuleNumber: profile.suspendedRuleNumber,
+      topicsCount: profile.topicsCount,
+      repliesCount: profile.repliesCount,
+      followersCount: profile.followersCount,
+      profileDetailsPublic: profile.profileDetailsPublic,
+    };
+    window.localStorage.setItem(
+      `${MALOSHA_PROFILE_CACHE_KEY}:${profile.uid}`,
+      JSON.stringify(serializable)
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearCachedUserProfile(uid?: string | null) {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    window.localStorage.removeItem(`${MALOSHA_PROFILE_CACHE_KEY}:${uid}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+type NavOverlayType = 'composer' | 'profile' | 'share' | 'report' | 'confirm' | 'install' | null;
+
+interface NavHistorySnapshot {
+  __maloshaNav: true;
+  activeTab: NavTab;
+  selectedCategory: TopicCategory | 'all';
+  selectedTopicId: string | null;
+  mchartSubTab: MchartSubTab;
+  activeDirectChatId: string | null;
+  selectedPollId: string | null;
+  overlay: NavOverlayType;
+}
+
+function serializeNavSnapshotKey(s: NavHistorySnapshot): string {
+  return [
+    s.activeTab,
+    s.selectedCategory,
+    s.selectedTopicId || '',
+    s.mchartSubTab,
+    s.activeDirectChatId || '',
+    s.selectedPollId || '',
+    s.overlay || '',
+  ].join('|');
+}
+
+const ROOT_HOME_SNAPSHOT: NavHistorySnapshot = {
+  __maloshaNav: true,
+  activeTab: 'kijiweni',
+  selectedCategory: 'Kijiweni',
+  selectedTopicId: null,
+  mchartSubTab: 'direct',
+  activeDirectChatId: null,
+  selectedPollId: null,
+  overlay: null,
+};
+
 function mapTopicSnapshotDoc(d: { id: string; data: () => Record<string, unknown> }): Topic {
   const data = d.data();
   return {
@@ -267,11 +443,18 @@ function mapTopicSnapshotDoc(d: { id: string; data: () => Record<string, unknown
 function ForumShell() {
   const { lang, setLang, tr } = useLanguage();
   const { setLocalUserIdentity } = useUserBadges();
+  const [cachedSession, setCachedSession] = useState<CachedAuthSession | null>(() =>
+    readCachedAuthSession()
+  );
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(() =>
+    readCachedUserProfile(readCachedAuthSession()?.uid)
+  );
   const [userPhone, setUserPhone] = useState('');
-  const [isAdminDoc, setIsAdminDoc] = useState(false);
+  const [isAdminDoc, setIsAdminDoc] = useState(
+    () => (readCachedAuthSession()?.email || '').toLowerCase() === ADMIN_EMAIL
+  );
   const [authBusy] = useState(false);
 
   const [baseTopics, setBaseTopics] = useState<Topic[]>([]);
@@ -327,6 +510,18 @@ function ForumShell() {
     useState<NotificationSoundSettings>(() => ({
       ...DEFAULT_NOTIFICATION_SOUND_SETTINGS,
     }));
+  const [headerTheme, setHeaderTheme] = useState<HeaderThemeSettings>(() => {
+    if (typeof window === 'undefined') return { ...DEFAULT_HEADER_THEME_SETTINGS };
+    try {
+      const cached = window.localStorage.getItem('malosha_header_theme_cache_v1');
+      if (cached) {
+        return sanitizeHeaderThemeSettings(JSON.parse(cached));
+      }
+    } catch {
+      // ignore storage read error
+    }
+    return { ...DEFAULT_HEADER_THEME_SETTINGS };
+  });
   const suppressNextTopicsAlertRef = useRef(false);
   const [platformLock, setPlatformLock] = useState<PlatformLockSettings>(() => ({
     ...DEFAULT_PLATFORM_LOCK_SETTINGS,
@@ -405,7 +600,11 @@ function ForumShell() {
   const [loadingNotes, setLoadingNotes] = useState(true);
   const [directChats, setDirectChats] = useState<DirectChatThread[]>([]);
   const [memberDirectoryList, setMemberDirectoryList] = useState<MemberDirectoryCandidate[]>([]);
-  const [activeDirectChatId, setActiveDirectChatId] = useState<string | null>(null);
+  const [activeDirectChatId, setActiveDirectChatId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('chat');
+    return raw && raw.trim() ? raw.trim() : null;
+  });
   const [mchartStatuses, setMchartStatuses] = useState<MchartStatus[]>([]);
   const [loadingStatuses, setLoadingStatuses] = useState(true);
   const [sharedKijiweniPayload, setSharedKijiweniPayload] =
@@ -440,10 +639,11 @@ function ForumShell() {
       /^\/g\/[^/]+\/?$/.test(window.location.pathname) ||
       params.has('g') ||
       params.get('join') === 'group';
-    if (tabParam === 'mchart' || tabParam === 'chat' || isGroupInvite) return 'chat';
-    if (tabParam === 'video' || tabParam === 'videos') return 'video';
+    if (tabParam === 'mchart' || tabParam === 'chat' || params.has('chat') || isGroupInvite) return 'chat';
+    if (tabParam === 'video' || tabParam === 'videos' || params.has('v')) return 'video';
     if (tabParam === 'fursa') return 'fursa';
     if (tabParam === 'makala' || isShortMakalaPath || params.has('m')) return 'makala';
+    if (tabParam === 'profile' || tabParam === 'safety') return 'safety';
     if (
       tabParam === 'mpoll' ||
       tabParam === 'kura' ||
@@ -679,6 +879,8 @@ function ForumShell() {
       setUser(currentUser);
       setAuthReady(true);
       if (currentUser) {
+        const nextCached = writeCachedAuthSession(currentUser);
+        setCachedSession(nextCached);
         void (async () => {
           try {
             const [, adminSnap, privInfo] = await Promise.all([
@@ -697,6 +899,11 @@ function ForumShell() {
           }
         })();
       } else {
+        setCachedSession((prev) => {
+          if (prev?.uid) clearCachedUserProfile(prev.uid);
+          return null;
+        });
+        clearCachedAuthSession();
         setUserProfile(null);
         setUserPhone('');
         setIsAdminDoc(false);
@@ -739,21 +946,23 @@ function ForumShell() {
   }, [user?.uid]);
 
   const isAdmin = useMemo(() => {
-    if (!user) return false;
-    return (user.email || '').toLowerCase() === ADMIN_EMAIL || isAdminDoc;
-  }, [user, isAdminDoc]);
+    const activeEmail = user?.email || (!authReady ? cachedSession?.email || '' : '');
+    if (activeEmail && activeEmail.toLowerCase() === ADMIN_EMAIL) return true;
+    return Boolean(user && isAdminDoc);
+  }, [user, authReady, cachedSession?.email, isAdminDoc]);
 
   useEffect(() => {
     isAdminRef.current = isAdmin;
   }, [isAdmin]);
 
   const isSuspended = useMemo(() => {
-    if (!user || isAdmin) return false;
+    if ((!user && !( !authReady && cachedSession )) || isAdmin) return false;
     return userProfile?.accountStatus === 'suspended';
-  }, [user, isAdmin, userProfile]);
+  }, [user, authReady, cachedSession, isAdmin, userProfile]);
 
   useEffect(() => {
-    if (!authReady || !user) {
+    if (!authReady) return;
+    if (!user) {
       setUserProfile(null);
       return;
     }
@@ -768,7 +977,7 @@ function ForumShell() {
         const status = normalizeAccountStatus(d.accountStatus);
         const resolvedName = String(d.displayName || '');
         const resolvedPhoto = String(d.photoURL || '');
-        setUserProfile({
+        const nextProfile: UserProfile = {
           uid: d.uid,
           displayName: resolvedName,
           photoURL: resolvedPhoto,
@@ -784,7 +993,9 @@ function ForumShell() {
           profileDetailsPublic: Boolean(d.profileDetailsPublic),
           createdAt: d.createdAt || null,
           updatedAt: d.updatedAt || null,
-        });
+        };
+        setUserProfile(nextProfile);
+        writeCachedUserProfile(nextProfile);
         setLocalUserIdentity(d.uid || user.uid, {
           displayName: resolvedName,
           photoURL: resolvedPhoto,
@@ -829,7 +1040,6 @@ function ForumShell() {
   }, [baseTopics, olderArchiveTopics, sortMode, isSuspended]);
 
   useEffect(() => {
-    if (!authReady) return;
     if (!hasLoadedInitialTopicsRef.current) {
       setLoadingTopics(true);
     }
@@ -944,7 +1154,7 @@ function ForumShell() {
       if (unsubOwn) unsubOwn();
       if (unsubAdminArchived) unsubAdminArchived();
     };
-  }, [authReady, user?.uid, isAdmin, topicsFetchLimit]);
+  }, [user?.uid, isAdmin, topicsFetchLimit]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -2485,6 +2695,44 @@ function ForumShell() {
     return () => unsub();
   }, []);
 
+  // Real-time global Header decoration theme (configured by Owner in Header Studio)
+  useEffect(() => {
+    const unsub = subscribeHeaderThemeSettings((settings) => {
+      setHeaderTheme(settings);
+      try {
+        window.localStorage.setItem('malosha_header_theme_cache_v1', JSON.stringify(settings));
+      } catch {
+        // ignore storage error
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  const handlePublishHeaderTheme = useCallback(
+    async (nextTheme: HeaderThemeSettings) => {
+      if (!user?.uid || !isAdmin) return;
+      const saved = await saveHeaderThemeSettings(user.uid, nextTheme);
+      setHeaderTheme(saved);
+      try {
+        window.localStorage.setItem('malosha_header_theme_cache_v1', JSON.stringify(saved));
+      } catch {
+        // ignore storage error
+      }
+    },
+    [user?.uid, isAdmin]
+  );
+
+  const handleResetHeaderTheme = useCallback(async () => {
+    if (!user?.uid || !isAdmin) return;
+    const saved = await resetHeaderThemeSettings(user.uid);
+    setHeaderTheme(saved);
+    try {
+      window.localStorage.setItem('malosha_header_theme_cache_v1', JSON.stringify(saved));
+    } catch {
+      // ignore storage error
+    }
+  }, [user?.uid, isAdmin]);
+
   const handleUpdateNotificationSound = useCallback(
     async (payload: { soundUrl: string; soundName: string; durationSec?: number }) => {
       if (!user?.uid || !isAdmin) return;
@@ -2846,6 +3094,266 @@ function ForumShell() {
       window.removeEventListener('pagehide', handleHide);
     };
   }, []);
+
+  // Auto-register FCM Web Push device token when permission is granted (Android PWA & browser)
+  useEffect(() => {
+    if (!authReady) return;
+    if (getNotificationPermission() !== 'granted' || !isPhoneAlertsEnabled()) return;
+    void registerFcmDeviceToken(user?.uid || null);
+  }, [authReady, user?.uid]);
+
+  // Foreground FCM push listener & Service Worker notification click deep-linking
+  useEffect(() => {
+    const mapPushToPopItem = (payload: ParsedPushPayload): NotificationPopItem => {
+      const now = Date.now();
+      if (payload.chatId) {
+        return {
+          id: `fcm:dm:${payload.chatId}`,
+          source: 'mchart_dm',
+          platform: 'whatsapp',
+          title: payload.title,
+          sourceLabel: 'Mchart · Direct',
+          body: payload.body.slice(0, 140),
+          avatarName: payload.title,
+          thumbnailUrl: payload.image,
+          timestampMs: now,
+          target: {
+            tab: 'chat',
+            chatId: payload.chatId,
+            mchartSubTab: 'direct',
+          },
+        };
+      }
+      if (payload.tab === 'chat' || payload.tab === 'mchart') {
+        const subTab =
+          payload.view === 'notes'
+            ? 'notes'
+            : payload.view === 'diary'
+              ? 'diary'
+              : 'messages';
+        return {
+          id: `fcm:${subTab}`,
+          source: subTab === 'notes' ? 'mchart_note' : 'mchart_group',
+          platform: 'whatsapp',
+          title: payload.title,
+          sourceLabel: subTab === 'notes' ? 'Mchart · Status' : 'Mchart',
+          body: payload.body.slice(0, 140),
+          avatarName: payload.title,
+          thumbnailUrl: payload.image,
+          timestampMs: now,
+          target: {
+            tab: 'chat',
+            mchartSubTab: subTab,
+          },
+        };
+      }
+      if (payload.pollId || payload.tab === 'votes' || payload.tab === 'mpoll') {
+        return {
+          id: payload.pollId ? `fcm:poll:${payload.pollId}` : 'fcm:mpoll',
+          source: 'mpoll',
+          platform: 'facebook',
+          title: payload.title,
+          sourceLabel: 'Mpoll',
+          body: payload.body.slice(0, 140),
+          avatarName: payload.title,
+          thumbnailUrl: payload.image,
+          timestampMs: now,
+          target: {
+            tab: 'votes',
+            pollId: payload.pollId,
+          },
+        };
+      }
+      if (payload.videoId || payload.tab === 'video') {
+        return {
+          id: payload.videoId ? `fcm:video:${payload.videoId}` : 'fcm:video',
+          source: 'video',
+          platform: 'facebook',
+          title: payload.title,
+          sourceLabel: 'Video Reels',
+          body: payload.body.slice(0, 140),
+          avatarName: payload.title,
+          thumbnailUrl: payload.image,
+          timestampMs: now,
+          target: {
+            tab: 'video',
+            videoId: payload.videoId,
+          },
+        };
+      }
+      if (payload.tab === 'fursa') {
+        return {
+          id: payload.topicId ? `fcm:fursa:${payload.topicId}` : 'fcm:fursa',
+          source: 'fursa',
+          platform: 'facebook',
+          title: payload.title,
+          sourceLabel: 'Fursa',
+          body: payload.body.slice(0, 140),
+          avatarName: payload.title,
+          thumbnailUrl: payload.image,
+          timestampMs: now,
+          target: {
+            tab: 'fursa',
+            topicId: payload.topicId,
+          },
+        };
+      }
+      if (payload.tab === 'makala') {
+        return {
+          id: payload.topicId ? `fcm:makala:${payload.topicId}` : 'fcm:makala',
+          source: 'makala',
+          platform: 'facebook',
+          title: payload.title,
+          sourceLabel: 'Makala',
+          body: payload.body.slice(0, 140),
+          avatarName: payload.title,
+          thumbnailUrl: payload.image,
+          timestampMs: now,
+          target: {
+            tab: 'makala',
+            topicId: payload.topicId,
+          },
+        };
+      }
+      if (payload.tab === 'profile' || payload.tab === 'safety') {
+        return {
+          id: 'fcm:safety',
+          source: 'moderation',
+          platform: 'facebook',
+          title: payload.title,
+          sourceLabel: 'Malosha Forums',
+          body: payload.body.slice(0, 140),
+          avatarName: payload.title,
+          thumbnailUrl: payload.image,
+          timestampMs: now,
+          target: {
+            tab: 'safety',
+          },
+        };
+      }
+      return {
+        id: payload.topicId ? `fcm:topic:${payload.topicId}` : 'fcm:kijiweni',
+        source: 'kijiweni',
+        platform: 'facebook',
+        title: payload.title,
+        sourceLabel: 'Kijiweni',
+        body: payload.body.slice(0, 140),
+        avatarName: payload.title,
+        thumbnailUrl: payload.image,
+        timestampMs: now,
+        target: {
+          tab: 'kijiweni',
+          topicId: payload.topicId,
+        },
+      };
+    };
+
+    const unsubForeground = subscribeForegroundPushMessages(
+      (payload) => {
+        playIncomingMessageSound();
+        latestBgAlertSummaryRef.current = `${payload.title}: ${payload.body.slice(0, 95)}`;
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          upsertPopNotification(mapPushToPopItem(payload));
+        }
+      },
+      () => {
+        if (getNotificationPermission() === 'granted' && isPhoneAlertsEnabled()) {
+          void registerFcmDeviceToken(user?.uid || null);
+        }
+      }
+    );
+
+    const unsubClicks = subscribeNotificationClicks((clickData: ParsedPushClickData) => {
+      void dismissPhoneNotifications();
+      if (isMobileDeviceContext() || isStandalonePWA()) {
+        void updateAppBadgeCount(0);
+      }
+
+      if (clickData.topicId) {
+        const targetTab: NavTab =
+          clickData.tab === 'fursa'
+            ? 'fursa'
+            : clickData.tab === 'makala'
+              ? 'makala'
+              : 'kijiweni';
+        const targetBoard: PrimaryBoard =
+          targetTab === 'fursa' ? 'Fursa' : targetTab === 'makala' ? 'Makala' : 'Kijiweni';
+        setActiveTab(targetTab);
+        setSelectedCategory(targetBoard);
+        setSelectedPollId(null);
+        setActiveDirectChatId(null);
+        setSelectedTopicId(clickData.topicId);
+      } else if (clickData.pollId || clickData.tab === 'votes' || clickData.tab === 'mpoll') {
+        setSelectedTopicId(null);
+        setSelectedCategory('all');
+        setActiveDirectChatId(null);
+        setSelectedPollId(clickData.pollId || null);
+        setActiveTab('votes');
+      } else if (clickData.chatId) {
+        setSelectedTopicId(null);
+        setSelectedCategory('all');
+        setSelectedPollId(null);
+        setActiveTab('chat');
+        setMchartSubTab('direct');
+        setActiveDirectChatId(clickData.chatId);
+      } else if (clickData.videoId || clickData.tab === 'video' || clickData.tab === 'videos') {
+        setSelectedTopicId(null);
+        setSelectedCategory('all');
+        setSelectedPollId(null);
+        setActiveDirectChatId(null);
+        setInitialVideoId(clickData.videoId || null);
+        setActiveTab('video');
+      } else if (clickData.tab === 'chat' || clickData.tab === 'mchart') {
+        setSelectedTopicId(null);
+        setSelectedCategory('all');
+        setSelectedPollId(null);
+        setActiveDirectChatId(null);
+        setActiveTab('chat');
+        setMchartSubTab(
+          clickData.view === 'notes'
+            ? 'notes'
+            : clickData.view === 'diary'
+              ? 'diary'
+              : clickData.view === 'messages' || clickData.view === 'group'
+                ? 'messages'
+                : 'direct'
+        );
+      } else if (clickData.tab === 'fursa') {
+        setSelectedTopicId(null);
+        setSelectedPollId(null);
+        setActiveDirectChatId(null);
+        setActiveTab('fursa');
+        setSelectedCategory('Fursa');
+      } else if (clickData.tab === 'makala') {
+        setSelectedTopicId(null);
+        setSelectedPollId(null);
+        setActiveDirectChatId(null);
+        setActiveTab('makala');
+        setSelectedCategory('Makala');
+      } else if (clickData.tab === 'safety' || clickData.tab === 'profile') {
+        setSelectedTopicId(null);
+        setSelectedCategory('all');
+        setSelectedPollId(null);
+        setActiveDirectChatId(null);
+        setActiveTab('safety');
+      } else {
+        setSelectedTopicId(null);
+        setSelectedPollId(null);
+        setActiveDirectChatId(null);
+        setActiveTab('kijiweni');
+        setSelectedCategory('Kijiweni');
+      }
+
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    });
+
+    return () => {
+      unsubForeground();
+      unsubClicks();
+    };
+  }, [user?.uid, upsertPopNotification]);
 
   // Sync unread count onto PC & Mobile App Icon badge (clear automatically when opened on mobile; increment & show tray summary while backgrounded)
   useEffect(() => {
@@ -3224,121 +3732,263 @@ function ForumShell() {
     return () => window.clearInterval(timer);
   }, [authReady, user, userNotifications]);
 
+  const currentNavOverlay: NavOverlayType = confirmState
+    ? 'confirm'
+    : reportTarget
+      ? 'report'
+      : shareModalTopic
+        ? 'share'
+        : composerOpen
+          ? 'composer'
+          : profileModalTarget
+            ? 'profile'
+            : installGuideOpen
+              ? 'install'
+              : null;
+
+  const navHistoryInitializedRef = useRef(false);
+  const lastNavSnapshotRef = useRef<NavHistorySnapshot | null>(null);
+  const lastNavKeyRef = useRef<string>('');
+  const pendingPopStateKeyRef = useRef<string | null>(null);
+
+  const buildUrlForNavSnapshot = useCallback(
+    (snap: NavHistorySnapshot): string => {
+      const url = new URL(window.location.href);
+
+      if (!snap.selectedTopicId && (url.searchParams.has('mada') || url.searchParams.has('m'))) {
+        url.searchParams.delete('mada');
+        url.searchParams.delete('m');
+      }
+      if (!snap.selectedTopicId && /^\/m\/[^/]+\/?$/.test(url.pathname)) {
+        url.pathname = '/';
+      }
+      if (
+        !pendingGroupInvite &&
+        (url.searchParams.has('g') || url.searchParams.get('join') === 'group' || /^\/g\/[^/]+\/?$/.test(url.pathname))
+      ) {
+        url.searchParams.delete('g');
+        if (url.searchParams.get('join') === 'group') url.searchParams.delete('join');
+        if (/^\/g\/[^/]+\/?$/.test(url.pathname)) url.pathname = '/';
+      }
+
+      if (snap.selectedTopicId) {
+        url.searchParams.set('mada', snap.selectedTopicId);
+        url.searchParams.delete('tab');
+        url.searchParams.delete('view');
+        url.searchParams.delete('chat');
+        url.searchParams.delete('v');
+        url.searchParams.delete('poll');
+        url.searchParams.delete('p');
+      } else if (snap.activeTab === 'chat') {
+        url.searchParams.set('tab', 'mchart');
+        if (snap.mchartSubTab === 'notes' || snap.mchartSubTab === 'messages' || snap.mchartSubTab === 'diary') {
+          url.searchParams.set('view', snap.mchartSubTab);
+        } else {
+          url.searchParams.delete('view');
+        }
+        if (snap.activeDirectChatId) {
+          url.searchParams.set('chat', snap.activeDirectChatId);
+        } else {
+          url.searchParams.delete('chat');
+        }
+        url.searchParams.delete('v');
+        url.searchParams.delete('poll');
+        url.searchParams.delete('p');
+      } else if (snap.activeTab === 'video') {
+        url.searchParams.set('tab', 'video');
+        url.searchParams.delete('view');
+        url.searchParams.delete('chat');
+        url.searchParams.delete('poll');
+        url.searchParams.delete('p');
+      } else if (snap.activeTab === 'votes') {
+        url.searchParams.delete('poll');
+        if (snap.selectedPollId) {
+          url.searchParams.set('p', snap.selectedPollId);
+          url.searchParams.delete('tab');
+        } else {
+          url.searchParams.delete('p');
+          url.searchParams.set('tab', 'mpoll');
+        }
+        url.searchParams.delete('view');
+        url.searchParams.delete('chat');
+        url.searchParams.delete('v');
+      } else if (snap.activeTab === 'fursa' || snap.activeTab === 'makala' || snap.activeTab === 'safety') {
+        url.searchParams.set('tab', snap.activeTab === 'safety' ? 'profile' : snap.activeTab);
+        url.searchParams.delete('view');
+        url.searchParams.delete('chat');
+        url.searchParams.delete('v');
+        url.searchParams.delete('poll');
+        url.searchParams.delete('p');
+      } else {
+        url.searchParams.delete('tab');
+        url.searchParams.delete('view');
+        url.searchParams.delete('chat');
+        url.searchParams.delete('v');
+        if (snap.activeTab !== 'auth') {
+          url.searchParams.delete('poll');
+          url.searchParams.delete('p');
+        }
+      }
+
+      return url.toString();
+    },
+    [pendingGroupInvite]
+  );
+
+  // Mobile Back button & edge-swipe history handler (never reload or bounce signed-in user to login)
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const url = new URL(window.location.href);
-    let changed = false;
 
-    // Never keep stale ?mada= or ?m= query parameter, and restore root path when closing short links
-    if (!selectedTopicId && (url.searchParams.has('mada') || url.searchParams.has('m'))) {
-      url.searchParams.delete('mada');
-      url.searchParams.delete('m');
-      changed = true;
-    }
-    if (!selectedTopicId && /^\/m\/[^/]+\/?$/.test(url.pathname)) {
-      url.pathname = '/';
-      changed = true;
-    }
-    if (!pendingGroupInvite && (url.searchParams.has('g') || url.searchParams.get('join') === 'group' || /^\/g\/[^/]+\/?$/.test(url.pathname))) {
-      url.searchParams.delete('g');
-      if (url.searchParams.get('join') === 'group') url.searchParams.delete('join');
-      if (/^\/g\/[^/]+\/?$/.test(url.pathname)) url.pathname = '/';
-      changed = true;
-    }
+    const handlePopState = (event: PopStateEvent) => {
+      const raw = event.state as Partial<NavHistorySnapshot> | null;
+      const isSignedIn = Boolean(user || cachedSession);
 
-    if (activeTab === 'chat' && !selectedTopicId) {
-      if (url.searchParams.get('tab') !== 'mchart') {
-        url.searchParams.set('tab', 'mchart');
-        changed = true;
-      }
-      if (mchartSubTab === 'notes' || mchartSubTab === 'messages' || mchartSubTab === 'diary') {
-        if (url.searchParams.get('view') !== mchartSubTab) {
-          url.searchParams.set('view', mchartSubTab);
-          changed = true;
+      if (raw && raw.__maloshaNav === true) {
+        const safeTab: NavTab = isSignedIn && raw.activeTab === 'auth' ? 'kijiweni' : (raw.activeTab || 'kijiweni');
+        const targetSnap: NavHistorySnapshot = {
+          __maloshaNav: true,
+          activeTab: safeTab,
+          selectedCategory: safeTab === 'kijiweni' ? 'Kijiweni' : (raw.selectedCategory || 'all'),
+          selectedTopicId: raw.selectedTopicId || null,
+          mchartSubTab: raw.mchartSubTab || 'direct',
+          activeDirectChatId: raw.activeDirectChatId || null,
+          selectedPollId: raw.selectedPollId || null,
+          overlay: raw.overlay || null,
+        };
+        const targetKey = serializeNavSnapshotKey(targetSnap);
+        pendingPopStateKeyRef.current = targetKey;
+
+        const wasTopicOpen = Boolean(selectedTopicIdRef.current);
+        if (!targetSnap.overlay) {
+          setConfirmState(null);
+          setReportTarget(null);
+          setShareModalTopic(null);
+          setComposerOpen(false);
+          setProfileModalTarget(null);
+          setInstallGuideOpen(false);
         }
-      } else if (url.searchParams.has('view')) {
-        url.searchParams.delete('view');
-        changed = true;
-      }
-      if (url.searchParams.has('v')) {
-        url.searchParams.delete('v');
-        changed = true;
-      }
-      if (url.searchParams.has('poll') || url.searchParams.has('p')) {
-        url.searchParams.delete('poll');
-        url.searchParams.delete('p');
-        changed = true;
-      }
-    } else if (activeTab === 'video' && !selectedTopicId) {
-      if (url.searchParams.get('tab') !== 'video') {
-        url.searchParams.set('tab', 'video');
-        changed = true;
-      }
-      if (url.searchParams.has('view')) {
-        url.searchParams.delete('view');
-        changed = true;
-      }
-      if (url.searchParams.has('poll') || url.searchParams.has('p')) {
-        url.searchParams.delete('poll');
-        url.searchParams.delete('p');
-        changed = true;
-      }
-    } else if (activeTab === 'votes' && !selectedTopicId) {
-      if (url.searchParams.has('poll')) {
-        url.searchParams.delete('poll');
-        changed = true;
-      }
-      if (selectedPollId) {
-        if (url.searchParams.get('p') !== selectedPollId) {
-          url.searchParams.set('p', selectedPollId);
-          changed = true;
+
+        setActiveTab(targetSnap.activeTab);
+        setSelectedCategory(targetSnap.selectedCategory);
+        setSelectedTopicId(targetSnap.selectedTopicId);
+        setMchartSubTab(targetSnap.mchartSubTab);
+        setActiveDirectChatId(targetSnap.activeDirectChatId);
+        setSelectedPollId(targetSnap.selectedPollId);
+
+        if (wasTopicOpen && !targetSnap.selectedTopicId) {
+          const restoreY = feedScrollYRef.current;
+          window.requestAnimationFrame(() => {
+            window.scrollTo({ top: restoreY, behavior: 'auto' });
+          });
         }
-        if (url.searchParams.has('tab')) {
-          url.searchParams.delete('tab');
-          changed = true;
-        }
+        return;
+      }
+
+      // Browser popped to a null/non-app state while user was inside a subview, modal, or secondary tab
+      const last = lastNavSnapshotRef.current;
+      const hasOpenView =
+        Boolean(last?.overlay) ||
+        Boolean(last?.selectedTopicId) ||
+        Boolean(last?.activeDirectChatId) ||
+        Boolean(last?.selectedPollId) ||
+        (last?.activeTab && last.activeTab !== 'kijiweni');
+
+      if (hasOpenView) {
+        const homeKey = serializeNavSnapshotKey(ROOT_HOME_SNAPSHOT);
+        pendingPopStateKeyRef.current = homeKey;
+        setConfirmState(null);
+        setReportTarget(null);
+        setShareModalTopic(null);
+        setComposerOpen(false);
+        setProfileModalTarget(null);
+        setInstallGuideOpen(false);
+        setSelectedTopicId(null);
+        setActiveDirectChatId(null);
+        setSelectedPollId(null);
+        setMchartSubTab('direct');
+        setActiveTab('kijiweni');
+        setSelectedCategory('Kijiweni');
+        window.history.pushState(ROOT_HOME_SNAPSHOT, '', buildUrlForNavSnapshot(ROOT_HOME_SNAPSHOT));
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [user, cachedSession, buildUrlForNavSnapshot]);
+
+  // Synchronize every tab/subview/topic/modal transition into browser history without full page loads
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const isSignedIn = Boolean(user || cachedSession);
+    const effectiveTab: NavTab = isSignedIn && activeTab === 'auth' ? 'kijiweni' : activeTab;
+
+    const nextSnapshot: NavHistorySnapshot = {
+      __maloshaNav: true,
+      activeTab: effectiveTab,
+      selectedCategory,
+      selectedTopicId,
+      mchartSubTab,
+      activeDirectChatId,
+      selectedPollId,
+      overlay: currentNavOverlay,
+    };
+    const nextKey = serializeNavSnapshotKey(nextSnapshot);
+    const nextUrl = buildUrlForNavSnapshot(nextSnapshot);
+
+    if (!navHistoryInitializedRef.current) {
+      navHistoryInitializedRef.current = true;
+      const isDeepEntry =
+        nextSnapshot.activeTab !== 'kijiweni' ||
+        Boolean(nextSnapshot.selectedTopicId) ||
+        Boolean(nextSnapshot.selectedPollId) ||
+        Boolean(nextSnapshot.activeDirectChatId) ||
+        Boolean(nextSnapshot.overlay);
+
+      if (isDeepEntry) {
+        window.history.replaceState(ROOT_HOME_SNAPSHOT, '', buildUrlForNavSnapshot(ROOT_HOME_SNAPSHOT));
+        window.history.pushState(nextSnapshot, '', nextUrl);
       } else {
-        if (url.searchParams.has('p')) {
-          url.searchParams.delete('p');
-          changed = true;
-        }
-        if (url.searchParams.get('tab') !== 'mpoll') {
-          url.searchParams.set('tab', 'mpoll');
-          changed = true;
-        }
+        window.history.replaceState(nextSnapshot, '', nextUrl);
       }
-      if (url.searchParams.has('view')) {
-        url.searchParams.delete('view');
-        changed = true;
-      }
-      if (url.searchParams.has('v')) {
-        url.searchParams.delete('v');
-        changed = true;
-      }
-    } else {
-      if (url.searchParams.has('tab')) {
-        url.searchParams.delete('tab');
-        changed = true;
-      }
-      if (url.searchParams.has('view')) {
-        url.searchParams.delete('view');
-        changed = true;
-      }
-      if (url.searchParams.has('v')) {
-        url.searchParams.delete('v');
-        changed = true;
-      }
-      if (activeTab !== 'auth' && (url.searchParams.has('poll') || url.searchParams.has('p'))) {
-        url.searchParams.delete('poll');
-        url.searchParams.delete('p');
-        changed = true;
-      }
+      lastNavSnapshotRef.current = nextSnapshot;
+      lastNavKeyRef.current = nextKey;
+      return;
     }
 
-    if (changed) {
-      window.history.replaceState({}, '', url.toString());
+    if (pendingPopStateKeyRef.current === nextKey) {
+      pendingPopStateKeyRef.current = null;
+      lastNavSnapshotRef.current = nextSnapshot;
+      lastNavKeyRef.current = nextKey;
+      return;
     }
-  }, [selectedTopicId, activeTab, mchartSubTab, selectedPollId, pendingGroupInvite]);
+    pendingPopStateKeyRef.current = null;
+
+    if (nextKey === lastNavKeyRef.current) {
+      return;
+    }
+
+    const prevTab = lastNavSnapshotRef.current?.activeTab;
+    if (prevTab === 'auth' && nextSnapshot.activeTab !== 'auth') {
+      window.history.replaceState(nextSnapshot, '', nextUrl);
+    } else {
+      window.history.pushState(nextSnapshot, '', nextUrl);
+    }
+
+    lastNavSnapshotRef.current = nextSnapshot;
+    lastNavKeyRef.current = nextKey;
+  }, [
+    user,
+    cachedSession,
+    activeTab,
+    selectedCategory,
+    selectedTopicId,
+    mchartSubTab,
+    activeDirectChatId,
+    selectedPollId,
+    currentNavOverlay,
+    buildUrlForNavSnapshot,
+  ]);
 
   useEffect(() => {
     if (!authReady || !selectedTopicId) {
@@ -3568,7 +4218,7 @@ function ForumShell() {
 
   const handleSignIn = useCallback(
     (reason?: AuthPromptReason | unknown) => {
-      if (user) return;
+      if (user || (!authReady && cachedSession)) return;
       const normalizedReason: AuthPromptReason | null =
         reason === 'comment' ||
         reason === 'like' ||
@@ -3591,7 +4241,7 @@ function ForumShell() {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     },
-    [user, activeTab, selectedTopicId, selectedPollId]
+    [user, authReady, cachedSession, activeTab, selectedTopicId, selectedPollId]
   );
 
   useEffect(() => {
@@ -3640,6 +4290,11 @@ function ForumShell() {
   }, [activeTab]);
 
   const handleSignOut = async () => {
+    const uidToClear = user?.uid || cachedSession?.uid || null;
+    clearCachedAuthSession();
+    clearCachedUserProfile(uidToClear);
+    setCachedSession(null);
+    setUserProfile(null);
     if (user) {
       await writeUserPresence(user.uid, {
         displayName: userProfile?.displayName || user.displayName || 'Mwanachama',
@@ -3649,6 +4304,7 @@ function ForumShell() {
         activeArea: activePresenceArea,
       }).catch(() => {});
     }
+    await unregisterFcmDeviceToken(uidToClear).catch(() => {});
     await signOut(auth);
     setOnlyMine(false);
     setLang('sw');
@@ -4875,12 +5531,12 @@ function ForumShell() {
           ? 'Makala'
           : selectedCategory;
 
-  const appReady = authReady;
+  const appReady = authReady || Boolean(cachedSession);
   const isMchartView = activeTab === 'chat' && !selectedTopic && !selectedTopicId;
   const isVideoView = activeTab === 'video' && !selectedTopic && !selectedTopicId;
   const isMpollView = activeTab === 'votes' && !selectedTopic && !selectedTopicId;
   const isMpollDarkBlue = isMpollView && mpollBgTheme === 'darkblue';
-  const isAuthView = activeTab === 'auth' && authReady && !user;
+  const isAuthView = activeTab === 'auth' && authReady && !user && !cachedSession;
   const isFullStageView = isMchartView || isVideoView;
   const isKijiweniView =
     !isFullStageView &&
@@ -5060,7 +5716,7 @@ function ForumShell() {
             : 'bg-[#F1F4F8]'
       }`}
     >
-      <AppLaunchLoader ready={appReady} />
+      <AppLaunchLoader ready={appReady} instant={Boolean(cachedSession || user)} />
       <OfflineIndicator />
 
       {!isAuthView && (
@@ -5070,10 +5726,19 @@ function ForumShell() {
             onSelectTab={handleSelectTab}
             onOpenTopic={openTopicFromFeed}
             topics={topics}
-            userUid={user?.uid || null}
+            userUid={user?.uid || (!authReady ? cachedSession?.uid || null : null)}
             userProfile={userProfile}
-            userDisplayName={userProfile?.displayName || user?.displayName || 'Mwanachama'}
-            userPhoto={userProfile ? userProfile.photoURL : user?.photoURL || ''}
+            userDisplayName={
+              userProfile?.displayName ||
+              user?.displayName ||
+              (!authReady ? cachedSession?.displayName : '') ||
+              'Mwanachama'
+            }
+            userPhoto={
+              userProfile
+                ? userProfile.photoURL
+                : user?.photoURL || (!authReady ? cachedSession?.photoURL || '' : '')
+            }
             isAdmin={isAdmin}
             isSuspended={isSuspended}
             onSignIn={handleSignIn}
@@ -5108,6 +5773,7 @@ function ForumShell() {
             totalUsersCount={totalUsersCount}
             loadingUsersCount={loadingUsersCount}
             onRefreshTotalUsersCount={() => void refreshPlatformUsersCount()}
+            headerTheme={headerTheme}
           />
         </div>
       )}
@@ -5374,6 +6040,9 @@ function ForumShell() {
             onUnlockPlatform={isAdmin ? handleUnlockPlatform : undefined}
             notificationSoundSettings={notificationSoundSettings}
             onUpdateNotificationSound={isAdmin ? handleUpdateNotificationSound : undefined}
+            headerTheme={headerTheme}
+            onPublishHeaderTheme={isAdmin ? handlePublishHeaderTheme : undefined}
+            onResetHeaderTheme={isAdmin ? handleResetHeaderTheme : undefined}
           />
         ) : activeTab === 'chat' && !isSuspended ? (
           <ForumChatView

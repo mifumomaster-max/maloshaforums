@@ -851,6 +851,61 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       }
     },
+    "HeaderThemeSettings": {
+      "title": "HeaderThemeSettings",
+      "description": "Owner-configured global header appearance, holiday presets, colors, background image, people scenes, and animation settings stored in site_settings/header_theme.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "presetId": { "type": "string", "maxLength": 60 },
+        "occasion": { "type": "string", "enum": ["default", "new_year", "christmas", "religious", "government", "system", "custom"] },
+        "occasionBadgeText": { "type": "string", "maxLength": 48 },
+        "topKickerText": { "type": "string", "maxLength": 100 },
+        "welcomePrefixSw": { "type": "string", "maxLength": 48 },
+        "welcomePrefixEn": { "type": "string", "maxLength": 48 },
+        "taglineText": { "type": "string", "maxLength": 140 },
+        "layoutStyle": { "type": "string", "enum": ["classic", "festive_ribbon", "editorial_luxe", "compact"] },
+        "surfaceStyle": { "type": "string", "enum": ["gradient", "glass", "solid", "image_scrim"] },
+        "fontStyle": { "type": "string", "enum": ["sans", "display", "serif", "mono"] },
+        "accentStyle": { "type": "string", "enum": ["default", "gold", "holiday", "tz_flag", "emerald", "crimson", "none"] },
+        "topStripBgFrom": { "type": "string", "maxLength": 16 },
+        "topStripBgVia": { "type": "string", "maxLength": 16 },
+        "topStripBgTo": { "type": "string", "maxLength": 16 },
+        "mainBgFrom": { "type": "string", "maxLength": 16 },
+        "mainBgVia": { "type": "string", "maxLength": 16 },
+        "mainBgTo": { "type": "string", "maxLength": 16 },
+        "bottomStripBg": { "type": "string", "maxLength": 16 },
+        "kickerColor": { "type": "string", "maxLength": 16 },
+        "textColor": { "type": "string", "maxLength": 16 },
+        "accentColor": { "type": "string", "maxLength": 16 },
+        "borderColor": { "type": "string", "maxLength": 16 },
+        "backgroundImageUrl": { "type": "string", "maxLength": 600 },
+        "backgroundImageOpacity": { "type": "integer" },
+        "backgroundScrimOpacity": { "type": "integer" },
+        "backgroundImageBlur": { "type": "integer" },
+        "backgroundImagePosition": { "type": "string", "enum": ["center", "top", "bottom"] },
+        "animationEffect": { "type": "string", "enum": ["none", "snow", "fireworks", "confetti", "sparkles", "stars", "flag_wave", "aurora"] },
+        "animationSpeed": { "type": "string", "enum": ["calm", "normal", "lively"] },
+        "animationIntensity": { "type": "integer" },
+        "peopleScene": { "type": "string", "enum": ["handshake", "celebrating", "greeting_pair", "national_parade", "lanterns_people", "none"] },
+        "showDateStrip": { "type": "boolean" },
+        "brandMarkGlow": { "type": "boolean" },
+        "wordmarkDoodleStyle": { "type": "string", "enum": ["classic", "multicolor", "festive_hats", "neon_gold", "national_colors", "lantern_lit", "custom_image"] },
+        "wordmarkCustomText": { "type": "string", "maxLength": 36 },
+        "wordmarkAnimation": { "type": "string", "enum": ["none", "wave", "bounce", "shimmer", "swing"] },
+        "letterColors": { "type": "array", "description": "Up to 16 per-letter hex colors for Google-Doodle wordmark styling." },
+        "letterDecor": { "type": "string", "enum": ["none", "santa_hat", "party_hat", "star_crown", "lantern_hang", "mini_flag", "spark_halo"] },
+        "customDoodleLogoUrl": { "type": "string", "maxLength": 600 },
+        "doodleStoryTitle": { "type": "string", "maxLength": 80 },
+        "doodleStoryBody": { "type": "string", "maxLength": 260 },
+        "marqueeEnabled": { "type": "boolean" },
+        "marqueeText": { "type": "string", "maxLength": 200 },
+        "stickers": { "type": "array", "description": "Up to 8 positioned vector stickers on the Header stage." },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "presetId", "occasion", "layoutStyle", "surfaceStyle", "animationEffect", "peopleScene"]
+    },
     "DiaryEntry": {
       "title": "DiaryEntry",
       "description": "Strictly private personal diary, meeting minutes, prayers, sermons, and file records owned by a single user.",
@@ -889,6 +944,34 @@
         "mood", "entryDate", "tags", "attachments", "checklist",
         "isPinned", "isFavorite", "isArchived", "wordCount", "createdAt", "updatedAt"
       ]
+    },
+    "UserFcmToken": {
+      "title": "UserFcmToken",
+      "description": "Registered Firebase Cloud Messaging (FCM) Web Push device token owned by a user for Android PWA and browser push notifications.",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string", "minLength": 10, "maxLength": 512 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "platform": {
+          "type": "string",
+          "enum": ["android_pwa", "web_mobile", "web_desktop", "ios_pwa"]
+        },
+        "isStandalone": { "type": "boolean" },
+        "permission": {
+          "type": "string",
+          "enum": ["granted", "default", "denied"]
+        },
+        "userAgent": { "type": "string", "maxLength": 280 },
+        "language": { "type": "string", "maxLength": 16 },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "token", "userId", "platform", "isStandalone", "permission",
+        "userAgent", "language", "enabled", "createdAt", "updatedAt", "lastSeenAt"
+      ]
     }
   },
   "firestore": {
@@ -911,6 +994,10 @@
     "/users/{userId}/diary_entries/{entryId}": {
       "schema": { "$ref": "#/entities/DiaryEntry" },
       "description": "Strictly owner-only private diary, meeting minutes, prayer journal, sermons, and media/file archive."
+    },
+    "/users/{userId}/fcm_tokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/UserFcmToken" },
+      "description": "Per-device FCM Web Push registration tokens owned by the user."
     },
     "/topics/{topicId}": {
       "schema": { "$ref": "#/entities/Topic" },
@@ -994,7 +1081,7 @@
     },
     "/site_settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteNavSettings" },
-      "description": "Platform navigation visibility (navigation), Mchart group config (mchart_group), stats (community_stats), retention schedules (retention), global owner platform lock (platform_lock), and custom notification audio (notification_sound)."
+      "description": "Platform navigation visibility (navigation), Mchart group config (mchart_group), stats (community_stats), retention schedules (retention), global owner platform lock (platform_lock), custom notification audio (notification_sound), and Owner Header Studio theme (header_theme)."
     },
     "/owner_id_cards/{cardId}": {
       "schema": { "$ref": "#/entities/OwnerCustomIdCard" },

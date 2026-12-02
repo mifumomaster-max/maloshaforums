@@ -325,7 +325,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
 
   if (total === 0) return null;
 
-  // Single photo preserves full-width crisp display (or elevated Canva Poster Card frame)
+  // Single photo preserves full-width edge-to-edge broadcast display
   if (total === 1) {
     if (failedUrls.has(0)) return null;
     const isPosterCard = variant === 'poster_card';
@@ -333,19 +333,11 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
       <>
         <div
           ref={albumRootRef}
-          className={`${className} ${
-            isPosterCard
-              ? 'relative overflow-hidden rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/80 p-3 sm:p-4'
-              : 'relative -mx-4 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:rounded-lg sm:border'
+          className={`${className} relative -mx-4 overflow-hidden border-y border-slate-200 bg-black sm:mx-0 sm:border ${
+            isPosterCard ? 'sm:rounded-none' : 'sm:rounded-lg'
           }`}
         >
-          <div
-            className={
-              isPosterCard
-                ? 'relative overflow-hidden rounded-xl bg-white shadow-[0_14px_34px_-10px_rgba(15,23,42,0.26)] ring-1 ring-slate-900/10'
-                : 'relative'
-            }
-          >
+          <div className="relative">
             <button
               type="button"
               onClick={(e) => handleMediaTap(e, 0)}
@@ -361,22 +353,12 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                   decoding="async"
                   referrerPolicy="no-referrer"
                   onError={() => setFailedUrls((prev) => new Set(prev).add(0))}
-                  className={
-                    isPosterCard
-                      ? 'block h-auto max-h-[82vh] w-full bg-white object-contain select-none'
-                      : 'block h-auto w-full select-none'
-                  }
+                  className="block h-auto w-full select-none"
                 />
               ) : (
                 <div className="aspect-[4/3] w-full bg-slate-100" />
               )}
             </button>
-            {isPosterCard && (
-              <div className="flex items-center justify-between border-t border-slate-100 bg-white px-3 py-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                <span>Malosha Studio</span>
-                <span>{tr('Poster Card', 'Poster Card')}</span>
-              </div>
-            )}
             {renderFloatingHeartsOverlay()}
             {enableWatermarkedDownload && (
               <button
@@ -388,9 +370,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                 }}
                 aria-label={tr('Pakua picha yenye nembo ya @maloshadavid', 'Download watermarked photo')}
                 title={tr('Pakua picha', 'Download photo')}
-                className={`absolute right-2.5 z-10 inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-bold text-white ring-1 ring-white/25 backdrop-blur-xs transition-colors hover:bg-black/90 disabled:opacity-60 ${
-                  isPosterCard ? 'bottom-9' : 'bottom-2.5'
-                }`}
+                className="absolute right-2.5 bottom-2.5 z-10 inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-bold text-white ring-1 ring-white/25 backdrop-blur-xs transition-colors hover:bg-black/90 disabled:opacity-60"
               >
                 {downloadingIdx === 0 ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />

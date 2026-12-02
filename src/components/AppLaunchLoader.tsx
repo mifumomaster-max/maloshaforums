@@ -3,36 +3,38 @@ import { useLanguage } from '../context/LanguageContext';
 
 interface AppLaunchLoaderProps {
   ready: boolean;
+  instant?: boolean;
 }
 
-export const AppLaunchLoader: React.FC<AppLaunchLoaderProps> = ({ ready }) => {
+export const AppLaunchLoader: React.FC<AppLaunchLoaderProps> = ({ ready, instant = false }) => {
   const { tr } = useLanguage();
-  const [minElapsed, setMinElapsed] = useState(false);
   const [maxElapsed, setMaxElapsed] = useState(false);
   const [fadingOut, setFadingOut] = useState(false);
-  const [unmounted, setUnmounted] = useState(false);
+  const [unmounted, setUnmounted] = useState(() => instant);
 
   useEffect(() => {
-    const minTimer = window.setTimeout(() => setMinElapsed(true), 160);
-    const maxTimer = window.setTimeout(() => setMaxElapsed(true), 900);
+    if (instant) {
+      setUnmounted(true);
+      return;
+    }
+    const maxTimer = window.setTimeout(() => setMaxElapsed(true), 350);
     return () => {
-      window.clearTimeout(minTimer);
       window.clearTimeout(maxTimer);
     };
-  }, []);
+  }, [instant]);
 
-  const canDismiss = (ready && minElapsed) || maxElapsed;
+  const canDismiss = instant || ready || maxElapsed;
 
   useEffect(() => {
-    if (!canDismiss || fadingOut) return;
+    if (instant || !canDismiss || fadingOut) return;
     setFadingOut(true);
     const hideTimer = window.setTimeout(() => {
       setUnmounted(true);
-    }, 300);
+    }, 150);
     return () => window.clearTimeout(hideTimer);
-  }, [canDismiss, fadingOut]);
+  }, [instant, canDismiss, fadingOut]);
 
-  if (unmounted) return null;
+  if (instant || unmounted) return null;
 
   return (
     <div

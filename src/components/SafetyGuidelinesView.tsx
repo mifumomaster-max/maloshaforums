@@ -52,6 +52,7 @@ import {
   Video as VideoIcon,
   Volume2,
   VolumeX,
+  Wand2,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { ADMIN_EMAIL, auth, reauthenticateWithGooglePopup } from '../firebase';
@@ -66,9 +67,14 @@ import {
   setPhoneAlertsEnabled,
 } from '../services/notificationService';
 import {
+  registerFcmDeviceToken,
+  syncFcmTokenEnabledState,
+} from '../services/fcmService';
+import {
   COMMUNITY_SAFETY_RULES,
   ContentRetentionPeriod,
   ContentRetentionSettings,
+  HeaderThemeSettings,
   MONETIZATION_PAYOUT_RATES,
   MONETIZATION_REQUIREMENTS,
   NotificationSoundSettings,
@@ -88,6 +94,7 @@ import {
   findCommunityRule,
   formatMemberCode,
 } from '../types';
+import { DEFAULT_HEADER_THEME_SETTINGS } from '../utils/headerThemePresets';
 import {
   isChatSoundMuted,
   playIncomingMessageSound,
@@ -96,6 +103,7 @@ import {
 import { Avatar, OnlineStatusPill } from './Avatar';
 import { BreakingNewsPosterStudio } from './BreakingNewsPosterStudio';
 import { EditorialCartoonStudio } from './EditorialCartoonStudio';
+import { HeaderThemeStudio } from './HeaderThemeStudio';
 import { ImageResizeModal } from './ImageResizeModal';
 import { MemberIdCard } from './MemberIdCard';
 import { MemberIdVerifier } from './MemberIdVerifier';
@@ -169,6 +177,9 @@ interface SafetyGuidelinesViewProps {
     soundName: string;
     durationSec?: number;
   }) => Promise<void>;
+  headerTheme?: HeaderThemeSettings;
+  onPublishHeaderTheme?: (theme: HeaderThemeSettings) => Promise<void>;
+  onResetHeaderTheme?: () => Promise<void>;
 }
 
 const BADGE_LEGEND_ORDER: VerificationBadgeType[] = [
@@ -228,6 +239,9 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   onUnlockPlatform,
   notificationSoundSettings,
   onUpdateNotificationSound,
+  headerTheme,
+  onPublishHeaderTheme,
+  onResetHeaderTheme,
 }) => {
   const { lang, setLang, tr, formatTime, getReportReasonLabel, getBadgeLabel, getBadgeDescription } =
     useLanguage();
@@ -267,10 +281,10 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   const [passwordSuccess, setPasswordSuccess] = useState('');
   const [copiedUid, setCopiedUid] = useState(false);
   const [passwordLinkedNow, setPasswordLinkedNow] = useState(false);
-  const [profileTab, setProfileTab] = useState<'profile' | 'poster' | 'cartoon'>(() => {
+  const [profileTab, setProfileTab] = useState<'profile' | 'poster' | 'cartoon' | 'header'>(() => {
     if (typeof window !== 'undefined') {
       const saved = window.localStorage.getItem('malosha_owner_profile_tab');
-      if (saved === 'poster' || saved === 'cartoon' || saved === 'profile') {
+      if (saved === 'poster' || saved === 'cartoon' || saved === 'header' || saved === 'profile') {
         return saved;
       }
     }
@@ -289,7 +303,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
     useState<PlatformLockEmailResult | null>(null);
   const [copiedUnlockUrl, setCopiedUnlockUrl] = useState(false);
 
-  const selectProfileTab = (next: 'profile' | 'poster' | 'cartoon') => {
+  const selectProfileTab = (next: 'profile' | 'poster' | 'cartoon' | 'header') => {
     setProfileTab(next);
     setPrivacyDetailsOpen(false);
     if (typeof window !== 'undefined') {
@@ -319,7 +333,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
       setProfileTab('profile');
     } else if (typeof window !== 'undefined' && openAdminMembersSignal === 0) {
       const saved = window.localStorage.getItem('malosha_owner_profile_tab');
-      if (saved === 'poster' || saved === 'cartoon' || saved === 'profile') {
+      if (saved === 'poster' || saved === 'cartoon' || saved === 'header' || saved === 'profile') {
         setProfileTab(saved);
       }
     }
@@ -381,6 +395,10 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
       const next = !phoneAlertsOn;
       setPhoneAlertsEnabled(next);
       setPhoneAlertsOn(next);
+      void syncFcmTokenEnabledState(userUid, next);
+      if (next) {
+        void registerFcmDeviceToken(userUid);
+      }
       onToast(
         next
           ? tr('Arifa za simu zimewashwa!', 'Phone notifications enabled!')
@@ -393,6 +411,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
     setNotifPerm(res);
     if (res === 'granted') {
       setPhoneAlertsOn(true);
+      void registerFcmDeviceToken(userUid);
       onToast(
         tr(
           'Arifa za simu zimewashwa! Utapata ujumbe mpya wa taarifa papo hapo.',
@@ -827,12 +846,12 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
           )}
         </div>
 
-        {/* Dedicated Horizontal 3-Tab Bar (Icon-only on mobile, icon + label on larger screens) */}
+        {/* Dedicated Horizontal 4-Tab Bar (Icon-only on mobile, icon + label on larger screens) */}
         {userUid && isAdmin && onPublishPosterTopic && (
           <div
             role="tablist"
             aria-label={tr('Sehemu za Wasifu wa Mmiliki', 'Owner Profile Sections')}
-            className="mt-5 grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-100/90 p-1.5 sm:gap-2"
+            className="mt-5 grid grid-cols-4 gap-1.5 rounded-xl border border-slate-200 bg-slate-100/90 p-1.5 sm:gap-2"
           >
             <button
               type="button"
@@ -884,6 +903,23 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
               <PenTool className="h-5 w-5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
               <span className="hidden truncate sm:inline">{tr('Studio ya Katuni', 'Cartoon Studio')}</span>
             </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={profileTab === 'header'}
+              aria-label={tr('Studio ya Header', 'Header Studio')}
+              title={tr('Studio ya Header', 'Header Studio')}
+              onClick={() => selectProfileTab('header')}
+              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-bold transition-all sm:px-3 sm:text-sm ${
+                profileTab === 'header'
+                  ? 'bg-gradient-to-r from-[#0E2640] to-[#1D4E89] text-amber-300 shadow-sm'
+                  : 'text-slate-700 hover:bg-white/75 hover:text-slate-900'
+              }`}
+            >
+              <Wand2 className="h-5 w-5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
+              <span className="hidden truncate sm:inline">{tr('Studio ya Header', 'Header Studio')}</span>
+            </button>
           </div>
         )}
       </div>
@@ -906,6 +942,14 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
           }}
           onToast={onToast}
           defaultSignature={userProfile?.displayName || 'Mifumo Master'}
+        />
+      ) : userUid && isAdmin && profileTab === 'header' && onPublishHeaderTheme && onResetHeaderTheme ? (
+        <HeaderThemeStudio
+          currentTheme={headerTheme || DEFAULT_HEADER_THEME_SETTINGS}
+          userDisplayName={userProfile?.displayName || 'Mifumo Master'}
+          onPublishTheme={onPublishHeaderTheme}
+          onResetTheme={onResetHeaderTheme}
+          onToast={onToast}
         />
       ) : (
         <div className="space-y-3">
@@ -2466,8 +2510,8 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                           <p className="text-[11px] text-slate-600">
                             {notifPerm === 'granted' && phoneAlertsOn
                               ? tr(
-                                  'Imewashwa — utapokea ujumbe wa taarifa mpya kwenye simu yako.',
-                                  'Active — you will receive new post alerts on your device.'
+                                  'Imewashwa (Web Push / FCM) — utapokea arifa mpya hata app ikiwa imefungwa.',
+                                  'Active (Web Push / FCM) — you will receive alerts even when the PWA is closed.'
                                 )
                               : notifPerm === 'denied'
                                 ? tr(
@@ -2475,8 +2519,8 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                                     'Blocked by device/browser. Enable Notifications in device Settings.'
                                   )
                                 : tr(
-                                    'Washa ili upate taarifa papo hapo simu yako ikiwa imeweka app ya Malosha.',
-                                    'Enable to get instant alerts when Malosha is installed on your phone.'
+                                    'Washa ili upate taarifa za Web Push (FCM) papo hapo simu yako ikiwa imeweka app ya Malosha.',
+                                    'Enable to get instant Web Push (FCM) alerts when Malosha is installed on your phone.'
                                   )}
                           </p>
                         </div>

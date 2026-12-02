@@ -275,39 +275,19 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
         {/* Attached Fursa Image */}
         {post.coverImage && !imageFailed && (
           <div
-            className={
-              isPosterCard
-                ? 'mt-3 overflow-hidden rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/80 p-3 sm:p-4'
-                : '-mx-4 mt-3 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:rounded-lg sm:border'
-            }
+            className={`-mx-4 mt-3 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:border ${
+              isPosterCard ? 'sm:rounded-none' : 'sm:rounded-lg'
+            }`}
           >
-            <div
-              className={
-                isPosterCard
-                  ? 'overflow-hidden rounded-xl bg-white shadow-[0_14px_34px_-10px_rgba(15,23,42,0.24)] ring-1 ring-slate-900/10'
-                  : ''
-              }
-            >
-              <img
-                src={optimizeCloudinaryUrl(post.coverImage, 1080)}
-                alt={post.title}
-                loading="lazy"
-                decoding="async"
-                referrerPolicy="no-referrer"
-                onError={() => setImageFailed(true)}
-                className={
-                  isPosterCard
-                    ? 'block h-auto max-h-[75vh] w-full bg-white object-contain'
-                    : 'block h-auto w-full'
-                }
-              />
-              {isPosterCard && (
-                <div className="flex items-center justify-between border-t border-slate-100 bg-white px-3 py-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                  <span>Malosha Studio</span>
-                  <span>{tr('Poster Card', 'Poster Card')}</span>
-                </div>
-              )}
-            </div>
+            <img
+              src={optimizeCloudinaryUrl(post.coverImage, 1080)}
+              alt={post.title}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => setImageFailed(true)}
+              className="block h-auto w-full"
+            />
           </div>
         )}
 

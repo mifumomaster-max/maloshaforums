@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import {
+  HeaderThemeSettings,
   NavTab,
   NavUnreadCounts,
   Poll,
@@ -39,6 +40,19 @@ import {
 } from '../types';
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import {
+  DEFAULT_HEADER_THEME_SETTINGS,
+  resolveHeaderAccentBackground,
+  resolveHeaderFontClass,
+} from '../utils/headerThemePresets';
+import {
+  HeaderAmbientEffects,
+  HeaderBackgroundBackdrop,
+  HeaderMarqueeBar,
+  HeaderPeopleStage,
+  HeaderStickersOverlay,
+  HeaderWordmarkDoodle,
+} from './HeaderVisualLayers';
+import {
   PhoneNotificationPermission,
   getNotificationPermission,
   isNotificationSupported,
@@ -49,6 +63,10 @@ import {
   setPhoneAlertsEnabled,
   updateAppBadgeCount,
 } from '../services/notificationService';
+import {
+  registerFcmDeviceToken,
+  syncFcmTokenEnabledState,
+} from '../services/fcmService';
 import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { NavIconSection, NavSectionIcon } from './NavIcons';
 import { AuthorVerificationBadge, VerificationBadge } from './VerificationBadge';
@@ -97,6 +115,7 @@ interface HeaderProps {
   totalUsersCount?: number | null;
   loadingUsersCount?: boolean;
   onRefreshTotalUsersCount?: () => void;
+  headerTheme?: HeaderThemeSettings;
 }
 
 const NOTIF_READ_IDS_KEY = 'malosha_notif_read_ids_v1';
@@ -170,11 +189,13 @@ export const Header: React.FC<HeaderProps> = ({
   totalUsersCount = null,
   loadingUsersCount = false,
   onRefreshTotalUsersCount,
+  headerTheme,
 }) => {
   const { lang, setLang, tr, formatTime, getMakalaSectionLabel, getBoardLabel } = useLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [showUsersCount, setShowUsersCount] = useState(false);
+  const [doodleStoryOpen, setDoodleStoryOpen] = useState(false);
   const [notifFilter, setNotifFilter] = useState<'replies' | 'news' | 'mchart' | 'signups' | 'all'>('all');
   const [notifPermission, setNotifPermission] = useState<PhoneNotificationPermission>(() =>
     getNotificationPermission()
@@ -515,6 +536,10 @@ export const Header: React.FC<HeaderProps> = ({
       const next = !phoneAlertsOn;
       setPhoneAlertsEnabled(next);
       setPhoneAlertsOn(next);
+      void syncFcmTokenEnabledState(userUid, next);
+      if (next) {
+        void registerFcmDeviceToken(userUid);
+      }
       onToast?.(
         next
           ? tr('Arifa za simu zimewashwa!', 'Phone notifications enabled!')
@@ -528,6 +553,7 @@ export const Header: React.FC<HeaderProps> = ({
     if (result === 'granted') {
       setPhoneAlertsOn(true);
       void updateAppBadgeCount(0);
+      void registerFcmDeviceToken(userUid);
       onToast?.(
         tr(
           'Safi! Utapata arifa kwenye simu na namba kwenye icon ya App.',
@@ -624,109 +650,241 @@ export const Header: React.FC<HeaderProps> = ({
     return true;
   });
 
+  const activeTheme = headerTheme && headerTheme.enabled ? headerTheme : DEFAULT_HEADER_THEME_SETTINGS;
+  const isCustomHeaderActive = Boolean(headerTheme?.enabled);
+  const headerFontClass = isCustomHeaderActive ? resolveHeaderFontClass(activeTheme.fontStyle) : '';
+  const isCompactTheme = isCustomHeaderActive && activeTheme.layoutStyle === 'compact';
+  const topWelcomePrefix = lang === 'en' ? activeTheme.welcomePrefixEn : activeTheme.welcomePrefixSw;
+  const decoratedWelcomeLine = userUid
+    ? isCustomHeaderActive
+      ? `${topWelcomePrefix} ${activeMemberName || tr('Mwanachama', 'Member')}`
+      : tr(`Karibu, ${welcomePersonLabel}`, `Welcome, ${welcomePersonLabel}`)
+    : welcomePersonLabel;
+
+  const customHeaderStyle: React.CSSProperties | undefined = isCustomHeaderActive
+    ? {
+        color: activeTheme.textColor || '#FFFFFF',
+        borderBottomColor: `${activeTheme.borderColor || '#FFFFFF'}26`,
+        ...(activeTheme.surfaceStyle === 'solid'
+          ? { backgroundColor: activeTheme.mainBgVia }
+          : activeTheme.surfaceStyle === 'glass'
+            ? {
+                backgroundImage: `linear-gradient(180deg, ${activeTheme.mainBgFrom}D6 0%, ${activeTheme.mainBgVia}CC 52%, ${activeTheme.mainBgTo}DB 100%)`,
+              }
+            : {
+                backgroundImage: `linear-gradient(180deg, ${activeTheme.mainBgFrom} 0%, ${activeTheme.mainBgVia} 52%, ${activeTheme.mainBgTo} 100%)`,
+              }),
+      }
+    : undefined;
+
+  const customTopStripStyle: React.CSSProperties | undefined =
+    isCustomHeaderActive && !activeTheme.backgroundImageUrl
+      ? activeTheme.surfaceStyle === 'solid'
+        ? { backgroundColor: activeTheme.topStripBgVia }
+        : {
+            backgroundImage: `linear-gradient(90deg, ${activeTheme.topStripBgFrom} 0%, ${activeTheme.topStripBgVia} 50%, ${activeTheme.topStripBgTo} 100%)`,
+          }
+      : undefined;
+
   return (
     <header
       ref={fixedHeaderRef}
-      className="fixed inset-x-0 top-0 z-40 transform-gpu border-b border-white/10 bg-gradient-to-b from-[#0A1E33] via-[#0E2640] to-[#123050] text-white shadow-[0_4px_20px_rgba(10,25,47,0.22)] will-change-transform"
+      style={customHeaderStyle}
+      className={`fixed inset-x-0 top-0 z-40 transform-gpu border-b border-white/10 ${
+        isCustomHeaderActive
+          ? activeTheme.surfaceStyle === 'glass'
+            ? 'backdrop-blur-md'
+            : ''
+          : 'bg-gradient-to-b from-[#0A1E33] via-[#0E2640] to-[#123050]'
+      } text-white shadow-[0_4px_20px_rgba(10,25,47,0.22)] will-change-transform ${headerFontClass}`}
     >
+      {/* Background Image, Ambient Seasonal Decorations & Positioned Stickers */}
+      {isCustomHeaderActive && (
+        <>
+          <HeaderBackgroundBackdrop theme={activeTheme} />
+          <HeaderAmbientEffects theme={activeTheme} />
+          <HeaderStickersOverlay stickers={activeTheme.stickers} />
+        </>
+      )}
+
       {/* Crisp Editorial Top Accent Line */}
+      {(!isCustomHeaderActive || activeTheme.accentStyle !== 'none') && (
+        <div
+          style={
+            isCustomHeaderActive
+              ? {
+                  backgroundImage: resolveHeaderAccentBackground(
+                    activeTheme.accentStyle,
+                    activeTheme.accentColor
+                  ),
+                }
+              : undefined
+          }
+          className={`relative z-10 w-full ${
+            isCustomHeaderActive && activeTheme.layoutStyle === 'editorial_luxe'
+              ? 'h-[4px]'
+              : 'h-[3px]'
+          } ${
+            isCustomHeaderActive
+              ? ''
+              : 'bg-gradient-to-r from-[#D97706] via-[#F59E0B] to-[#38BDF8]'
+          }`}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Centered Compact Welcome Strip + Animated People Scene */}
       <div
-        className="h-[3px] w-full bg-gradient-to-r from-[#D97706] via-[#F59E0B] to-[#38BDF8]"
-        aria-hidden="true"
-      />
-
-      {/* Centered Compact Welcome Strip + Youth Handshake-to-Name Animation */}
-      <div className="relative overflow-hidden border-b border-white/10 bg-gradient-to-r from-[#061322] via-[#0B2239] to-[#061322] px-3 py-1 text-center">
-        <p className="text-[10.5px] font-extrabold tracking-[0.14em] text-amber-300 uppercase sm:text-[11.5px]">
-          Welcome to Malosha Forums
-        </p>
-
-        {/* Animated Stage: Two Young People Shaking Hands -> Parting Out -> Signed-in User Name Appears */}
-        <div className="relative mx-auto mt-0.5 flex h-[24px] w-full max-w-[300px] items-center justify-center overflow-hidden">
-          {/* Youth Pair Shaking Hands */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 flex items-center justify-center"
-          >
-            {/* Left Young Person */}
-            <svg
-              width="34"
-              height="24"
-              viewBox="0 0 36 26"
-              fill="none"
-              className="animate-malosha-youth-left -mr-2 will-change-transform"
-            >
-              {/* Head */}
-              <circle cx="13" cy="6.2" r="3.4" fill="#FDE68A" />
-              <path d="M9.7 5.5C10.2 3.2 12.6 2.3 15 3.1C16 3.5 16.4 4.4 16.4 5.2C14.3 4.4 11.7 4.4 9.7 5.5Z" fill="#0F172A" />
-              {/* Shirt / Jacket */}
-              <path d="M6.8 22C7.2 14.5 9.8 11.2 13.4 11.2C16.8 11.2 18.8 13.6 19.4 22H6.8Z" fill="#38BDF8" />
-              {/* Extended Handshake Arm */}
-              <path d="M16.8 13.8L31.5 14.8" stroke="#FDE68A" strokeWidth="2.8" strokeLinecap="round" />
-            </svg>
-
-            {/* Central Handshake Clasp & Spark */}
-            <div className="animate-malosha-handshake-clasp relative z-10 flex items-center justify-center">
-              <span className="h-3 w-3 rounded-full bg-amber-300/35 blur-[2px]" />
-              <span className="absolute h-2 w-2 rounded-full bg-amber-300 shadow-[0_0_8px_rgba(251,191,36,0.95)]" />
-            </div>
-
-            {/* Right Young Person */}
-            <svg
-              width="34"
-              height="24"
-              viewBox="0 0 36 26"
-              fill="none"
-              className="animate-malosha-youth-right -ml-2 will-change-transform"
-            >
-              {/* Head */}
-              <circle cx="23" cy="6.2" r="3.4" fill="#FCD34D" />
-              <path d="M19.5 5.4C19.8 3.1 22.3 2.2 24.8 3C26.1 3.5 26.6 4.5 26.4 5.4C24.4 4.5 21.7 4.5 19.5 5.4Z" fill="#1E293B" />
-              {/* Shirt / Jacket */}
-              <path d="M16.6 22C17.2 13.6 19.2 11.2 22.6 11.2C26.2 11.2 28.8 14.5 29.2 22H16.6Z" fill="#F59E0B" />
-              {/* Extended Handshake Arm */}
-              <path d="M19.2 13.8L4.5 14.8" stroke="#FCD34D" strokeWidth="2.8" strokeLinecap="round" />
-            </svg>
-          </div>
-
-          {/* Signed-in User Name Revealed in Center After Youths Exit */}
-          <div className="animate-malosha-welcome-name relative z-10 flex max-w-full items-center justify-center gap-1.5 px-2 will-change-transform">
+        style={customTopStripStyle}
+        className={`relative z-10 overflow-hidden border-b border-white/10 px-3 text-center ${
+          isCompactTheme ? 'py-0.5' : 'py-1'
+        } ${
+          isCustomHeaderActive
+            ? activeTheme.backgroundImageUrl
+              ? 'bg-black/25'
+              : ''
+            : 'bg-gradient-to-r from-[#061322] via-[#0B2239] to-[#061322]'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-center gap-1.5">
+          {isCustomHeaderActive && activeTheme.occasionBadgeText && (
             <span
-              className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]"
-              aria-hidden="true"
-            />
-            <span className="truncate text-[11.5px] font-bold tracking-tight text-white sm:text-xs">
-              {userUid
-                ? tr(`Karibu, ${welcomePersonLabel}`, `Welcome, ${welcomePersonLabel}`)
-                : welcomePersonLabel}
+              style={{
+                backgroundColor: `${activeTheme.accentColor || '#F59E0B'}33`,
+                borderColor: `${activeTheme.kickerColor || '#FCD34D'}88`,
+                color: activeTheme.kickerColor || '#FDE68A',
+              }}
+              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-black tracking-wider uppercase"
+            >
+              <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
+              <span>{activeTheme.occasionBadgeText}</span>
             </span>
-          </div>
+          )}
+          <p
+            style={isCustomHeaderActive ? { color: activeTheme.kickerColor || '#FCD34D' } : undefined}
+            className={`text-[10.5px] font-extrabold tracking-[0.14em] uppercase sm:text-[11.5px] ${
+              isCustomHeaderActive ? '' : 'text-amber-300'
+            }`}
+          >
+            {isCustomHeaderActive
+              ? activeTheme.topKickerText || 'Welcome to Malosha Forums'
+              : 'Welcome to Malosha Forums'}
+          </p>
         </div>
+
+        {isCustomHeaderActive && !isCompactTheme && activeTheme.taglineText && (
+          <p
+            style={{ color: activeTheme.textColor || '#FFFFFF' }}
+            className="mx-auto mt-0.5 max-w-2xl truncate text-[10.5px] font-medium opacity-90"
+          >
+            {activeTheme.taglineText}
+          </p>
+        )}
+
+        <HeaderPeopleStage
+          scene={isCustomHeaderActive ? activeTheme.peopleScene : 'handshake'}
+          welcomeLabel={decoratedWelcomeLine}
+          textColor={isCustomHeaderActive ? activeTheme.textColor || '#FFFFFF' : '#FFFFFF'}
+          accentColor={isCustomHeaderActive ? activeTheme.accentColor || '#F59E0B' : '#F59E0B'}
+          speed={isCustomHeaderActive ? activeTheme.animationSpeed : 'normal'}
+        />
       </div>
 
       {/* Primary Fixed Navigation Bar */}
-      <div className="mx-auto flex h-[50px] max-w-6xl items-center justify-between gap-2 px-3 sm:h-[54px] sm:gap-5 sm:px-6">
-        {/* Zone 1: Geometric Brand Emblem + Single-line Wordmark */}
-        <button
-          type="button"
-          onClick={() => onSelectTab('kijiweni')}
-          className="group flex items-center gap-2 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-300 sm:gap-2.5"
-        >
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white shadow-sm ring-1 ring-white/20 transition-transform group-hover:scale-[1.03] sm:h-9 sm:w-9">
-            <svg className="h-4 w-4 sm:h-[18px] sm:w-[18px]" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M4 6.5C4 5.12 5.12 4 6.5 4h11C18.88 4 20 5.12 20 6.5v7.5c0 1.38-1.12 2.5-2.5 2.5H10l-4.5 3.5V16.5H6.5C5.12 16.5 4 15.38 4 14V6.5Z"
-                fill="currentColor"
-              />
-              <circle cx="9" cy="10.25" r="1.25" fill="#0E2640" />
-              <circle cx="12" cy="10.25" r="1.25" fill="#0E2640" />
-              <circle cx="15" cy="10.25" r="1.25" fill="#0E2640" />
-            </svg>
-          </span>
-          <span className="font-display text-[15.5px] font-bold tracking-tight text-white sm:text-xl">
-            Malosha Forums
-          </span>
-        </button>
+      <div
+        className={`relative z-10 mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 sm:gap-5 sm:px-6 ${
+          isCompactTheme ? 'h-[46px] sm:h-[50px]' : 'h-[50px] sm:h-[54px]'
+        }`}
+      >
+        {/* Zone 1: Geometric Brand Emblem + Google-Doodle Interactive Wordmark */}
+        <div className="relative flex items-center shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (
+                isCustomHeaderActive &&
+                (activeTheme.doodleStoryTitle || activeTheme.doodleStoryBody)
+              ) {
+                setDoodleStoryOpen((prev) => !prev);
+              } else {
+                onSelectTab('kijiweni');
+              }
+            }}
+            className="group flex items-center gap-2 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-300 sm:gap-2.5"
+          >
+            {(!isCustomHeaderActive || activeTheme.wordmarkDoodleStyle !== 'custom_image') && (
+              <span
+                style={
+                  isCustomHeaderActive
+                    ? {
+                        background: `linear-gradient(135deg, ${activeTheme.accentColor || '#F59E0B'}, #D97706)`,
+                        boxShadow: activeTheme.brandMarkGlow
+                          ? `0 0 14px ${activeTheme.accentColor || '#F59E0B'}B5`
+                          : undefined,
+                      }
+                    : undefined
+                }
+                className={`flex h-8 w-8 items-center justify-center rounded-xl text-white shadow-sm ring-1 ring-white/20 transition-transform group-hover:scale-[1.03] sm:h-9 sm:w-9 ${
+                  isCustomHeaderActive ? '' : 'bg-gradient-to-br from-[#F59E0B] to-[#D97706]'
+                }`}
+              >
+                <svg className="h-4 w-4 sm:h-[18px] sm:w-[18px]" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M4 6.5C4 5.12 5.12 4 6.5 4h11C18.88 4 20 5.12 20 6.5v7.5c0 1.38-1.12 2.5-2.5 2.5H10l-4.5 3.5V16.5H6.5C5.12 16.5 4 15.38 4 14V6.5Z"
+                    fill="currentColor"
+                  />
+                  <circle cx="9" cy="10.25" r="1.25" fill="#0E2640" />
+                  <circle cx="12" cy="10.25" r="1.25" fill="#0E2640" />
+                  <circle cx="15" cy="10.25" r="1.25" fill="#0E2640" />
+                </svg>
+              </span>
+            )}
+            <HeaderWordmarkDoodle theme={activeTheme} compact={isCompactTheme} />
+          </button>
+
+          {doodleStoryOpen &&
+            isCustomHeaderActive &&
+            (activeTheme.doodleStoryTitle || activeTheme.doodleStoryBody) && (
+              <div
+                role="dialog"
+                aria-label={activeTheme.doodleStoryTitle || 'Malosha Doodle'}
+                className="absolute top-full left-0 z-50 mt-2.5 w-72 rounded-2xl border border-amber-300/40 bg-[#0A1E33] p-3.5 text-left text-white shadow-2xl sm:w-80"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-amber-300">
+                      {activeTheme.doodleStoryTitle || activeTheme.wordmarkCustomText}
+                    </p>
+                    {activeTheme.doodleStoryBody && (
+                      <p className="mt-1 text-xs leading-relaxed text-slate-200">
+                        {activeTheme.doodleStoryBody}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDoodleStoryOpen(false)}
+                    aria-label={tr('Funga', 'Close')}
+                    className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="mt-2.5 flex justify-end border-t border-white/10 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDoodleStoryOpen(false);
+                      onSelectTab('kijiweni');
+                    }}
+                    className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-[#0A1E33] hover:bg-amber-300"
+                  >
+                    {tr('Fungua Kijiweni', 'Go to Kijiweni')}
+                  </button>
+                </div>
+              </div>
+            )}
+        </div>
 
         {/* Zone 2: Desktop Single-Line Navigation Links with Modern Colored Icons & Unread Counts */}
         <nav
@@ -741,6 +899,11 @@ export const Header: React.FC<HeaderProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
+                style={
+                  isCustomHeaderActive
+                    ? { color: activeTheme.textColor || '#FFFFFF', opacity: active ? 1 : 0.88 }
+                    : undefined
+                }
                 className={`relative inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1.5 whitespace-nowrap shrink-0 transition-all focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-300 lg:px-2 ${
                   active
                     ? 'bg-white/12 font-semibold text-white'
@@ -762,7 +925,14 @@ export const Header: React.FC<HeaderProps> = ({
                 )}
                 {active && (
                   <span
-                    className="absolute right-1.5 -bottom-[7px] left-1.5 h-0.5 rounded-full bg-amber-400"
+                    style={
+                      isCustomHeaderActive
+                        ? { backgroundColor: activeTheme.accentColor || '#F59E0B' }
+                        : undefined
+                    }
+                    className={`absolute right-1.5 -bottom-[7px] left-1.5 h-0.5 rounded-full ${
+                      isCustomHeaderActive ? '' : 'bg-amber-400'
+                    }`}
                     aria-hidden="true"
                   />
                 )}
@@ -1941,57 +2111,79 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
+      {/* Festive Announcement Marquee Ribbon */}
+      {isCustomHeaderActive && <HeaderMarqueeBar theme={activeTheme} />}
+
       {/* Bottom-Right Header Strip: Today's Date + Small Eye Icon to Reveal Total Users Count Only */}
-      <div className="border-t border-white/10 bg-[#081A2E]/90 px-3 py-1 sm:px-6">
-        <div className="mx-auto flex max-w-6xl items-center justify-end gap-2 text-[11px] font-medium text-slate-300">
-          <span className="inline-flex items-center gap-1.5 tracking-tight text-slate-200">
-            <Calendar className="h-3 w-3 shrink-0 text-amber-300" aria-hidden="true" />
-            <span>{todayDateLabel}</span>
-          </span>
+      {(!isCustomHeaderActive || activeTheme.showDateStrip) && (
+        <div
+          style={
+            isCustomHeaderActive && !activeTheme.backgroundImageUrl
+              ? { backgroundColor: `${activeTheme.bottomStripBg || '#081A2E'}E6` }
+              : undefined
+          }
+          className={`relative z-10 border-t border-white/10 px-3 py-1 sm:px-6 ${
+            isCustomHeaderActive
+              ? activeTheme.backgroundImageUrl
+                ? 'bg-black/35'
+                : ''
+              : 'bg-[#081A2E]/90'
+          }`}
+        >
+          <div className="mx-auto flex max-w-6xl items-center justify-end gap-2 text-[11px] font-medium text-slate-300">
+            <span className="inline-flex items-center gap-1.5 tracking-tight text-slate-200">
+              <Calendar
+                style={isCustomHeaderActive ? { color: activeTheme.kickerColor || '#FCD34D' } : undefined}
+                className={`h-3 w-3 shrink-0 ${isCustomHeaderActive ? '' : 'text-amber-300'}`}
+                aria-hidden="true"
+              />
+              <span>{todayDateLabel}</span>
+            </span>
 
-          <span className="text-white/25" aria-hidden="true">|</span>
+            <span className="text-white/25" aria-hidden="true">|</span>
 
-          <button
-            type="button"
-            onClick={() => {
-              const next = !showUsersCount;
-              setShowUsersCount(next);
-              if (next) {
-                onRefreshTotalUsersCount?.();
+            <button
+              type="button"
+              onClick={() => {
+                const next = !showUsersCount;
+                setShowUsersCount(next);
+                if (next) {
+                  onRefreshTotalUsersCount?.();
+                }
+              }}
+              aria-expanded={showUsersCount}
+              aria-label={
+                showUsersCount
+                  ? tr('Ficha idadi ya watumiaji', 'Hide total users count')
+                  : tr('Onyesha idadi ya watumiaji wa jukwaa', 'Show total platform users count')
               }
-            }}
-            aria-expanded={showUsersCount}
-            aria-label={
-              showUsersCount
-                ? tr('Ficha idadi ya watumiaji', 'Hide total users count')
-                : tr('Onyesha idadi ya watumiaji wa jukwaa', 'Show total platform users count')
-            }
-            title={
-              showUsersCount
-                ? tr('Gusa kuficha idadi', 'Tap to hide count')
-                : tr('Gusa kuona jumla ya watumiaji', 'Tap to view total users count')
-            }
-            className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 ${
-              showUsersCount
-                ? 'bg-white/12 text-amber-300 font-bold'
-                : 'text-slate-300 hover:bg-white/10 hover:text-white'
-            }`}
-          >
-            {showUsersCount ? (
-              <EyeOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            )}
-            {showUsersCount && (
-              <span className="tabular-nums text-[11px] font-bold text-white">
-                {loadingUsersCount && totalUsersCount === null
-                  ? '...'
-                  : `${tr('Watumiaji', 'Users')}: ${(totalUsersCount ?? 0).toLocaleString()}`}
-              </span>
-            )}
-          </button>
+              title={
+                showUsersCount
+                  ? tr('Gusa kuficha idadi', 'Tap to hide count')
+                  : tr('Gusa kuona jumla ya watumiaji', 'Tap to view total users count')
+              }
+              className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 ${
+                showUsersCount
+                  ? 'bg-white/12 text-amber-300 font-bold'
+                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              {showUsersCount ? (
+                <EyeOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
+              {showUsersCount && (
+                <span className="tabular-nums text-[11px] font-bold text-white">
+                  {loadingUsersCount && totalUsersCount === null
+                    ? '...'
+                    : `${tr('Watumiaji', 'Users')}: ${(totalUsersCount ?? 0).toLocaleString()}`}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Slim 1-tap Prompt for Malosha Forums Top-of-Screen & App Badge Alerts */}
       {isNotificationSupported() && notifPermission === 'default' && !notifBannerDismissed && (

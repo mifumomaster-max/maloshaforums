@@ -26,6 +26,7 @@ import {
   Plus,
   Search,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Users,
@@ -63,10 +64,16 @@ import {
   restoreTextareaSelectionAndScroll,
 } from '../utils/makalaSelectionFormatter';
 import {
+  loadSlideExportHeaderConfig,
+  saveSlideExportHeaderConfig,
+  SlideExportHeaderConfig,
+} from '../utils/exportHeaderSettings';
+import {
   downloadNoteAsPdf,
   downloadNoteAsTextFile,
   downloadUploadedPdfFile,
 } from '../utils/notePdfGenerator';
+import { ExportHeaderEditorModal } from './ExportHeaderEditorModal';
 import {
   InlineMediaInsertModal,
   InsertedInlineMedia,
@@ -200,6 +207,15 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     isOpen: boolean;
     selectedText: string;
     replaceRange: { start: number; end: number };
+  } | null>(null);
+  const [slideHeaderConfig, setSlideHeaderConfig] = useState<SlideExportHeaderConfig>(() =>
+    loadSlideExportHeaderConfig()
+  );
+  const [headerEditorOpen, setHeaderEditorOpen] = useState(false);
+  const [pendingHeaderDownload, setPendingHeaderDownload] = useState<{
+    type: 'pdf' | 'md';
+    note: MchartNote;
+    effectiveBody?: string;
   } | null>(null);
 
   // Access & Protected Content State
@@ -811,7 +827,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     }
   };
 
-  const handleDownloadPdf = async (note: MchartNote) => {
+  const handleDownloadPdf = async (note: MchartNote, overrideCfg?: SlideExportHeaderConfig) => {
     if (isNoteLockedForViewer(note)) {
       openNoteReader(note);
       onToast(
@@ -827,7 +843,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
       if (resolved.pdfUrl && resolved.noteType === 'pdf') {
         await downloadUploadedPdfFile(resolved.pdfUrl, resolved.pdfFileName || resolved.fileName);
       } else {
-        await downloadNoteAsPdf(resolved);
+        await downloadNoteAsPdf(resolved, overrideCfg ?? slideHeaderConfig);
       }
       onToast(
         tr(
@@ -1048,6 +1064,48 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         ? 'text-[17px] sm:text-[18px]'
         : 'text-[15.5px] sm:text-[16px]';
 
+  const slideHeaderEditorModal = headerEditorOpen ? (
+    <ExportHeaderEditorModal
+      open={headerEditorOpen}
+      mode="slide"
+      initialConfig={slideHeaderConfig}
+      ownerDisplayName={userDisplayName}
+      hasPendingDownload={Boolean(pendingHeaderDownload)}
+      onClose={() => {
+        setHeaderEditorOpen(false);
+        setPendingHeaderDownload(null);
+      }}
+      onSave={(nextCfg) => {
+        saveSlideExportHeaderConfig(nextCfg);
+        setSlideHeaderConfig(nextCfg);
+        setHeaderEditorOpen(false);
+        setPendingHeaderDownload(null);
+        onToast(tr('Mpangilio wa Header umehifadhiwa!', 'Export header settings saved!'));
+      }}
+      onSaveAndDownload={(nextCfg) => {
+        saveSlideExportHeaderConfig(nextCfg);
+        setSlideHeaderConfig(nextCfg);
+        const pending = pendingHeaderDownload;
+        setHeaderEditorOpen(false);
+        setPendingHeaderDownload(null);
+        if (pending) {
+          if (pending.type === 'md') {
+            downloadNoteAsTextFile(
+              {
+                ...pending.note,
+                body: pending.effectiveBody ?? pending.note.body,
+              },
+              nextCfg
+            );
+            onToast(tr('Faili la .MD lenye header yako limepakuliwa!', 'Markdown downloaded with custom header!'));
+          } else {
+            void handleDownloadPdf(pending.note, nextCfg);
+          }
+        }
+      }}
+    />
+  ) : null;
+
   // Dedicated Mobile-Friendly Note & PDF Reader Pane (or Payment Lock Gate)
   if (liveSelectedNote) {
     const lockedForViewer = isNoteLockedForViewer(liveSelectedNote);
@@ -1214,7 +1272,32 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  downloadNoteAsTextFile({ ...liveSelectedNote, body: effectiveBody });
+                  setPendingHeaderDownload({
+                    type: 'pdf',
+                    note: liveSelectedNote,
+                    effectiveBody,
+                  });
+                  setHeaderEditorOpen(true);
+                }}
+                title={tr(
+                  'Hariri au futa maneno/logo ya Header kabla ya kupakua PDF/.MD',
+                  'Customize or clear PDF/MD export header & logo'
+                )}
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-[#0E2640] hover:bg-slate-50"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                <span className="hidden md:inline">{tr('Hariri Header', 'Edit Header')}</span>
+              </button>
+            )}
+
+            {!lockedForViewer && !isPdfOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  downloadNoteAsTextFile(
+                    { ...liveSelectedNote, body: effectiveBody },
+                    slideHeaderConfig
+                  );
                   onToast(tr('Faili la .MD limepakuliwa.', 'Markdown file downloaded.'));
                 }}
                 title={tr('Pakua faili la maandishi (.md)', 'Export .md file')}
@@ -1612,6 +1695,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             )}
           </article>
         </div>
+        {slideHeaderEditorModal}
       </div>
     );
   }
@@ -1648,32 +1732,50 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             </div>
           </div>
 
-          {canAuthorNotes && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => {
-                if (composerOpen) {
-                  resetComposer();
-                } else {
-                  setEditingNoteId(null);
-                  setComposerOpen(true);
-                }
+                setPendingHeaderDownload(null);
+                setHeaderEditorOpen(true);
               }}
-              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#075E54] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#064E46]"
-            >
-              {composerOpen ? (
-                <>
-                  <X className="h-4 w-4" aria-hidden="true" />
-                  <span>{tr('Funga Fomu', 'Close Form')}</span>
-                </>
-              ) : (
-                <>
-                  <Plus className="h-4 w-4 text-[#25D366]" aria-hidden="true" />
-                  <span>{tr('Weka Slide / Pakia PDF', 'New Slide / PDF')}</span>
-                </>
+              title={tr(
+                'Hariri au ondoa maneno na logo ya Header kabla ya kupakua PDF/MD',
+                'Customize or clear export PDF/MD header & logo'
               )}
+              className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-[#0E2640] transition-colors hover:bg-slate-100"
+            >
+              <SlidersHorizontal className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+              <span>{tr('Header ya PDF', 'Edit Header')}</span>
             </button>
-          )}
+
+            {canAuthorNotes && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (composerOpen) {
+                    resetComposer();
+                  } else {
+                    setEditingNoteId(null);
+                    setComposerOpen(true);
+                  }
+                }}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#075E54] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#064E46]"
+              >
+                {composerOpen ? (
+                  <>
+                    <X className="h-4 w-4" aria-hidden="true" />
+                    <span>{tr('Funga Fomu', 'Close Form')}</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-4 w-4 text-[#25D366]" aria-hidden="true" />
+                    <span>{tr('Weka Slide / Pakia PDF', 'New Slide / PDF')}</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* File Folder Filter Strip + Owner Bulk Actions */}
@@ -2708,6 +2810,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           onInsertTable={handleInsertMarkdownTable}
         />
       )}
+      {slideHeaderEditorModal}
     </div>
   );
 };

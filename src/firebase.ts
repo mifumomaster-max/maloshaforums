@@ -12,11 +12,59 @@ import {
   reauthenticateWithPopup,
   signInWithPopup,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  Firestore,
+  doc,
+  enableNetwork,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentSingleTabManager,
+} from 'firebase/firestore';
+import {
+  Messaging,
+  getMessaging,
+  isSupported as isMessagingSupported,
+} from 'firebase/messaging';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+
+export const FIREBASE_VAPID_PUBLIC_KEY = (
+  import.meta.env.VITE_FIREBASE_VAPID_KEY ||
+  'BJx3-YfLJppnJddN7b1Fi5WJfJjeNxB0pvISsVtd-JZzHPvvGzqaV_7LoDVblHSSk0IUiVnwTPTuhz02P3KEQ2M'
+).trim();
+
+let messagingPromise: Promise<Messaging | null> | null = null;
+
+export function getFirebaseMessaging(): Promise<Messaging | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (!messagingPromise) {
+    messagingPromise = isMessagingSupported()
+      .then((supported) => (supported ? getMessaging(app) : null))
+      .catch(() => null);
+  }
+  return messagingPromise;
+}
+
+function createFirestoreInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentSingleTabManager({ forceOwnership: true }),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreInstance();
 
 function createPersistentAuth(): Auth {
   try {
@@ -138,21 +186,81 @@ export const whenFirestoreConnected: Promise<void> = new Promise((resolve) => {
   }
 });
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    void enableNetwork(db).catch(() => {});
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+      void enableNetwork(db).catch(() => {});
+    }
+  });
+}
+
+async function verifyFirestoreEndpointReachable(): Promise<boolean> {
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseConfig.projectId
+    )}/databases/${encodeURIComponent(
+      firebaseConfig.firestoreDatabaseId
+    )}/documents/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) return true;
+    if (res.status === 404) {
+      const text = await res.text().catch(() => '');
+      return text.includes('/documents/test/connection') || text.includes('NOT_FOUND');
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    resolveFirestoreConnected?.();
+    if (typeof window !== 'undefined') {
+      const onReconnect = () => {
+        window.removeEventListener('online', onReconnect);
+        void enableNetwork(db)
+          .catch(() => {})
+          .finally(() => {
+            void testConnection();
+          });
+      };
+      window.addEventListener('online', onReconnect, { once: true });
+    }
+    return;
+  }
+
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('the client is offline') || msg.includes('unavailable')) {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         resolveFirestoreConnected?.();
+        return;
+      }
+      const endpointOk = await verifyFirestoreEndpointReachable();
+      if (endpointOk) {
+        await enableNetwork(db).catch(() => {});
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 1500));
       try {
         await getDocFromServer(doc(db, 'test', 'connection'));
       } catch (retryError) {
-        if (retryError instanceof Error && retryError.message.includes('the client is offline')) {
-          console.error('Please check your Firebase configuration.');
+        const retryMsg = retryError instanceof Error ? retryError.message : String(retryError);
+        if (retryMsg.includes('the client is offline')) {
+          const retryEndpointOk = await verifyFirestoreEndpointReachable();
+          if (!retryEndpointOk) {
+            console.error('Please check your Firebase configuration.');
+          }
         }
       }
     }

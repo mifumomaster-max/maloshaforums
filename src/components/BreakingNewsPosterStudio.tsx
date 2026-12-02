@@ -302,6 +302,7 @@ interface PosterStudioDraftPayload {
   hideBottomHeadline?: boolean;
   topHeadlineCard?: TopHeadlineCardConfig;
   posterCardFrame?: PosterCardFrameMode;
+  posterFrameExplicit?: boolean;
   textBackdropOpacity: number;
   circlesBehindText: boolean;
   footerLink: string;
@@ -734,32 +735,32 @@ const POSTER_CARD_FRAME_OPTIONS: {
   descEn: string;
 }[] = [
   {
+    id: 'full_bleed',
+    labelSw: 'Poster Kamili (BBC / TBC / ITV)',
+    labelEn: 'Full Broadcast Poster',
+    descSw: 'Inajaa kingo zote bila nafasi pembeni',
+    descEn: 'Edge-to-edge news broadcast look',
+  },
+  {
     id: 'canva_light',
-    labelSw: 'Canva Safi',
-    labelEn: 'Canva Light',
-    descSw: 'Kadi nyeupe ya studio',
-    descEn: 'Crisp studio card mat',
+    labelSw: 'Kadi Nyeupe',
+    labelEn: 'Light Card Mat',
+    descSw: 'Kadi nyeupe yenye ukingo',
+    descEn: 'Centered studio mat',
   },
   {
     id: 'canva_dark',
-    labelSw: 'Canva Giza',
-    labelEn: 'Canva Dark',
-    descSw: 'Mandhari meusi ya kifahari',
-    descEn: 'Dark studio elevation',
+    labelSw: 'Kadi Nyeusi',
+    labelEn: 'Dark Card Mat',
+    descSw: 'Mandhari meusi pembeni',
+    descEn: 'Dark elevation border',
   },
   {
     id: 'canva_brand',
-    labelSw: 'Canva Rangi',
-    labelEn: 'Canva Brand',
-    descSw: 'Rangi ya mada ya poster',
-    descEn: 'Matched brand card mat',
-  },
-  {
-    id: 'full_bleed',
-    labelSw: 'Bila Fremu',
-    labelEn: 'Full Bleed',
-    descSw: 'Picha tupu bila ukingo',
-    descEn: 'Edge-to-edge export',
+    labelSw: 'Kadi ya Rangi',
+    labelEn: 'Brand Card Mat',
+    descSw: 'Rangi ya mada pembeni',
+    descEn: 'Matched brand border',
   },
 ];
 
@@ -1641,7 +1642,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
   const [topHeadlineCard, setTopHeadlineCard] = useState<TopHeadlineCardConfig>(
     DEFAULT_TOP_HEADLINE_CARD
   );
-  const [posterCardFrame, setPosterCardFrame] = useState<PosterCardFrameMode>('canva_light');
+  const [posterCardFrame, setPosterCardFrame] = useState<PosterCardFrameMode>('full_bleed');
+  const [posterFrameExplicit, setPosterFrameExplicit] = useState(false);
   const [textBackdropOpacity, setTextBackdropOpacity] = useState(0);
   const [circlesBehindText, setCirclesBehindText] = useState(false);
 
@@ -1913,6 +1915,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       hideBottomHeadline,
       topHeadlineCard,
       posterCardFrame,
+      posterFrameExplicit,
       textBackdropOpacity,
       circlesBehindText,
       footerLink,
@@ -2014,6 +2017,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       hideBottomHeadline,
       topHeadlineCard,
       posterCardFrame,
+      posterFrameExplicit,
       textBackdropOpacity,
       circlesBehindText,
       footerLink,
@@ -2124,9 +2128,12 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         if (draft.topHeadlineCard) {
           setTopHeadlineCard({ ...DEFAULT_TOP_HEADLINE_CARD, ...draft.topHeadlineCard });
         }
-        if (draft.posterCardFrame) {
+        if (draft.posterCardFrame && (draft.posterCardFrame === 'full_bleed' || draft.posterFrameExplicit === true)) {
           setPosterCardFrame(draft.posterCardFrame);
+        } else {
+          setPosterCardFrame('full_bleed');
         }
+        setPosterFrameExplicit(Boolean(draft.posterFrameExplicit));
         if (typeof draft.textBackdropOpacity === 'number') setTextBackdropOpacity(draft.textBackdropOpacity);
         setCirclesBehindText(Boolean(draft.circlesBehindText));
         if (typeof draft.footerLink === 'string') setFooterLink(draft.footerLink);
@@ -2652,7 +2659,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setShowOuterBorder(false);
     setHideBottomHeadline(false);
     setTopHeadlineCard(DEFAULT_TOP_HEADLINE_CARD);
-    setPosterCardFrame('canva_light');
+    setPosterCardFrame('full_bleed');
+    setPosterFrameExplicit(false);
     applyFilterPreset('none');
     applyPalettePreset(PALETTE_PRESETS[0]);
     setShowMonogram(true);
@@ -6622,7 +6630,13 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         <div className="grid grid-cols-1 gap-6 p-4 sm:p-6 lg:grid-cols-12 lg:items-start">
           {/* LEFT COLUMN: Interactive Live Canvas + Video Player + Direct Export/Share */}
           <div className="space-y-3.5 lg:sticky lg:top-[128px] lg:col-span-6">
-            <div className="rounded-xl border border-slate-200 bg-slate-950 p-3 sm:p-4">
+            <div
+              className={`border border-slate-200 bg-slate-950 ${
+                posterCardFrame === 'full_bleed'
+                  ? 'overflow-hidden rounded-none p-0 sm:p-1.5'
+                  : 'rounded-xl p-3 sm:p-4'
+              }`}
+            >
               {hasDraggables && (
                 <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
                   <span className="inline-flex items-center gap-1.5 font-medium">
@@ -6674,7 +6688,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
                 onPointerCancel={handleCanvasPointerUp}
-                className={`mx-auto block h-auto max-h-[72vh] w-auto max-w-full rounded-lg object-contain shadow-2xl sm:max-w-[440px] ${
+                className={`mx-auto block h-auto max-h-[72vh] w-full max-w-full object-contain shadow-2xl sm:max-w-[460px] ${
+                  posterCardFrame === 'full_bleed' ? 'rounded-none' : 'rounded-lg'
+                } ${
                   hasDraggables && dragModeEnabled && !positionsLocked
                     ? isDraggingCanvas
                       ? 'cursor-grabbing touch-none'
@@ -7577,11 +7593,11 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                   </div>
                 </div>
 
-                {/* Canva Poster Card Presentation Frame */}
+                {/* Broadcast Poster Presentation Frame */}
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-xs font-bold tracking-wide text-slate-800 uppercase">
-                      {tr('Muonekano wa Poster Card (Canva Style)', 'Canva Poster Card Frame')}
+                      {tr('Muonekano wa Poster (TBC / Star TV / BBC / ITV)', 'Broadcast Poster Format')}
                     </h3>
                     <span className="text-[10px] font-semibold text-slate-500">
                       {tr('Inaonekana hivi ukipakua & ukipost', 'Used on download & forum posts')}
@@ -7594,7 +7610,10 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => setPosterCardFrame(opt.id)}
+                          onClick={() => {
+                            setPosterCardFrame(opt.id);
+                            setPosterFrameExplicit(true);
+                          }}
                           className={`rounded-lg border px-2.5 py-2 text-left transition-all ${
                             active
                               ? 'border-[#082147] bg-[#082147]/5 text-[#082147] ring-1 ring-[#082147]'

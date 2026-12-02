@@ -441,42 +441,22 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                   </div>
 
                   {topic.coverImage && !coverFailed && (
-                    isPosterCard ? (
-                      <figure className="my-4 rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/80 p-3 sm:my-6 sm:p-4">
-                        <div className="overflow-hidden rounded-xl bg-white shadow-[0_14px_34px_-10px_rgba(15,23,42,0.26)] ring-1 ring-slate-900/10">
-                          <img
-                            src={optimizeCloudinaryUrl(resolveMakalaCover(topic.coverImage), 1440, { quality: 'ultra' })}
-                            alt={topic.title}
-                            loading="lazy"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            onError={() => setCoverFailed(true)}
-                            className="block h-auto max-h-[80vh] w-full bg-white object-contain"
-                          />
-                          <figcaption className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-4 py-2 text-[11px] leading-snug text-slate-600 sm:text-xs">
-                            <span>Malosha Studio · {topic.title}</span>
-                            <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
-                              Poster Card
-                            </span>
-                          </figcaption>
-                        </div>
-                      </figure>
-                    ) : (
-                      <figure className="-mx-4 my-4 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:my-6 sm:border">
-                        <img
-                          src={optimizeCloudinaryUrl(resolveMakalaCover(topic.coverImage), 1440, { quality: 'ultra' })}
-                          alt={topic.title}
-                          loading="lazy"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          onError={() => setCoverFailed(true)}
-                          className="block h-auto w-full"
-                        />
+                    <figure className="-mx-4 my-4 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:my-6 sm:border">
+                      <img
+                        src={optimizeCloudinaryUrl(resolveMakalaCover(topic.coverImage), 1440, { quality: 'ultra' })}
+                        alt={topic.title}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        onError={() => setCoverFailed(true)}
+                        className="block h-auto w-full"
+                      />
+                      {!isPosterCard && (
                         <figcaption className="break-words border-t border-slate-200 bg-[#F6F6F6] px-4 py-2 text-[11px] leading-snug text-slate-600 sm:text-xs">
                           {tr('Picha', 'Photo')}: Malosha Forums · {topic.title}
                         </figcaption>
-                      </figure>
-                    )
+                      )}
+                    </figure>
                   )}
 
                   <div className="min-w-0 py-1 sm:py-2">
@@ -1147,37 +1127,21 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
             <RichText content={topic.body} posterCardFrame={isPosterCard} />
 
             {topic.coverImage && !coverFailed && (
-              isPosterCard ? (
-                <figure className="mt-4 rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/80 p-3 sm:p-4">
-                  <div className="overflow-hidden rounded-xl bg-white shadow-[0_14px_34px_-10px_rgba(15,23,42,0.26)] ring-1 ring-slate-900/10">
-                    <img
-                      src={optimizeCloudinaryUrl(topic.coverImage, 1440, { quality: 'ultra' })}
-                      alt={topic.title}
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      onError={() => setCoverFailed(true)}
-                      className="block h-auto max-h-[80vh] w-full bg-white object-contain"
-                    />
-                    <figcaption className="flex items-center justify-between border-t border-slate-100 bg-white px-3 py-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                      <span>Malosha Studio</span>
-                      <span>Poster Card</span>
-                    </figcaption>
-                  </div>
-                </figure>
-              ) : (
-                <figure className="-mx-4 mt-4 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:rounded-lg sm:border">
-                  <img
-                    src={optimizeCloudinaryUrl(topic.coverImage, 1440, { quality: 'ultra' })}
-                    alt={topic.title}
-                    loading="lazy"
-                    decoding="async"
-                    referrerPolicy="no-referrer"
-                    onError={() => setCoverFailed(true)}
-                    className="block h-auto w-full"
-                  />
-                </figure>
-              )
+              <figure
+                className={`-mx-4 mt-4 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:border ${
+                  isPosterCard ? 'sm:rounded-none' : 'sm:rounded-lg'
+                }`}
+              >
+                <img
+                  src={optimizeCloudinaryUrl(topic.coverImage, 1440, { quality: 'ultra' })}
+                  alt={topic.title}
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  onError={() => setCoverFailed(true)}
+                  className="block h-auto w-full"
+                />
+              </figure>
             )}
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs">

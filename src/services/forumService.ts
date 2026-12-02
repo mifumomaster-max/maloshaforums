@@ -29,6 +29,7 @@ import {
   ContentRetentionPeriod,
   ContentRetentionSettings,
   DirectChatThread,
+  HeaderThemeSettings,
   KijiweniFontStyle,
   MAKALA_COVERS,
   MchartGroupReadCursor,
@@ -64,6 +65,10 @@ import {
   normalizeKijiweniFontStyle,
   normalizeVerificationBadge,
 } from '../types';
+import {
+  DEFAULT_HEADER_THEME_SETTINGS,
+  sanitizeHeaderThemeSettings,
+} from '../utils/headerThemePresets';
 import { sanitizeTextInput } from '../utils/formatters';
 
 const syncQueueByUid = new Map<string, Promise<void>>();
@@ -4423,6 +4428,94 @@ export async function updateNotificationSoundSettings(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export function subscribeHeaderThemeSettings(
+  onUpdate: (settings: HeaderThemeSettings) => void
+): () => void {
+  const ref = doc(db, 'site_settings', 'header_theme');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate({ ...DEFAULT_HEADER_THEME_SETTINGS });
+        return;
+      }
+      onUpdate(sanitizeHeaderThemeSettings(snap.data()));
+    },
+    () => {
+      onUpdate({ ...DEFAULT_HEADER_THEME_SETTINGS });
+    }
+  );
+}
+
+export async function saveHeaderThemeSettings(
+  ownerUid: string,
+  settings: HeaderThemeSettings
+): Promise<HeaderThemeSettings> {
+  const path = 'site_settings/header_theme';
+  const clean = sanitizeHeaderThemeSettings(settings);
+  const payload = {
+    enabled: clean.enabled,
+    presetId: clean.presetId,
+    occasion: clean.occasion,
+    occasionBadgeText: clean.occasionBadgeText,
+    topKickerText: clean.topKickerText,
+    welcomePrefixSw: clean.welcomePrefixSw,
+    welcomePrefixEn: clean.welcomePrefixEn,
+    taglineText: clean.taglineText,
+    layoutStyle: clean.layoutStyle,
+    surfaceStyle: clean.surfaceStyle,
+    fontStyle: clean.fontStyle,
+    accentStyle: clean.accentStyle,
+    topStripBgFrom: clean.topStripBgFrom,
+    topStripBgVia: clean.topStripBgVia,
+    topStripBgTo: clean.topStripBgTo,
+    mainBgFrom: clean.mainBgFrom,
+    mainBgVia: clean.mainBgVia,
+    mainBgTo: clean.mainBgTo,
+    bottomStripBg: clean.bottomStripBg,
+    kickerColor: clean.kickerColor,
+    textColor: clean.textColor,
+    accentColor: clean.accentColor,
+    borderColor: clean.borderColor,
+    backgroundImageUrl: clean.backgroundImageUrl,
+    backgroundImageOpacity: clean.backgroundImageOpacity,
+    backgroundScrimOpacity: clean.backgroundScrimOpacity,
+    backgroundImageBlur: clean.backgroundImageBlur,
+    backgroundImagePosition: clean.backgroundImagePosition,
+    animationEffect: clean.animationEffect,
+    animationSpeed: clean.animationSpeed,
+    animationIntensity: clean.animationIntensity,
+    peopleScene: clean.peopleScene,
+    showDateStrip: clean.showDateStrip,
+    brandMarkGlow: clean.brandMarkGlow,
+    wordmarkDoodleStyle: clean.wordmarkDoodleStyle,
+    wordmarkCustomText: clean.wordmarkCustomText,
+    wordmarkAnimation: clean.wordmarkAnimation,
+    letterColors: clean.letterColors,
+    letterDecor: clean.letterDecor,
+    customDoodleLogoUrl: clean.customDoodleLogoUrl,
+    doodleStoryTitle: clean.doodleStoryTitle,
+    doodleStoryBody: clean.doodleStoryBody,
+    marqueeEnabled: clean.marqueeEnabled,
+    marqueeText: clean.marqueeText,
+    stickers: clean.stickers,
+    updatedBy: ownerUid,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'site_settings', 'header_theme'), payload);
+    return { ...clean, updatedBy: ownerUid };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function resetHeaderThemeSettings(ownerUid: string): Promise<HeaderThemeSettings> {
+  return saveHeaderThemeSettings(ownerUid, { ...DEFAULT_HEADER_THEME_SETTINGS });
 }
 
 export const DEFAULT_PLATFORM_LOCK_SETTINGS: PlatformLockSettings = {

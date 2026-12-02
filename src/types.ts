@@ -1763,3 +1763,150 @@ export interface DiaryEntry {
   updatedAt: Timestamp | null;
 }
 
+export type HeaderOccasionCategory =
+  | 'default'
+  | 'new_year'
+  | 'christmas'
+  | 'religious'
+  | 'government'
+  | 'system'
+  | 'custom';
+
+export type HeaderLayoutStyle =
+  | 'classic'
+  | 'festive_ribbon'
+  | 'editorial_luxe'
+  | 'compact';
+
+export type HeaderSurfaceStyle = 'gradient' | 'glass' | 'solid' | 'image_scrim';
+
+export type HeaderAnimationEffect =
+  | 'none'
+  | 'snow'
+  | 'fireworks'
+  | 'confetti'
+  | 'sparkles'
+  | 'stars'
+  | 'flag_wave'
+  | 'aurora';
+
+export type HeaderAnimationSpeed = 'calm' | 'normal' | 'lively';
+
+export type HeaderPeopleScene =
+  | 'handshake'
+  | 'celebrating'
+  | 'greeting_pair'
+  | 'national_parade'
+  | 'lanterns_people'
+  | 'none';
+
+export type HeaderFontStyle = 'sans' | 'display' | 'serif' | 'mono';
+
+export type HeaderAccentStyle =
+  | 'default'
+  | 'gold'
+  | 'holiday'
+  | 'tz_flag'
+  | 'emerald'
+  | 'crimson'
+  | 'none';
+
+export type HeaderWordmarkDoodleStyle =
+  | 'classic'
+  | 'multicolor'
+  | 'festive_hats'
+  | 'neon_gold'
+  | 'national_colors'
+  | 'lantern_lit'
+  | 'custom_image';
+
+export type HeaderWordmarkAnimation = 'none' | 'wave' | 'bounce' | 'shimmer' | 'swing';
+
+export type HeaderLetterDecor =
+  | 'none'
+  | 'santa_hat'
+  | 'party_hat'
+  | 'star_crown'
+  | 'lantern_hang'
+  | 'mini_flag'
+  | 'spark_halo';
+
+export type HeaderStickerKind =
+  | 'firework'
+  | 'christmas_tree'
+  | 'santa_gift'
+  | 'crescent_lantern'
+  | 'tz_flag'
+  | 'balloon_cluster'
+  | 'confetti_popper'
+  | 'crown'
+  | 'dove_peace'
+  | 'star_burst'
+  | 'trophy'
+  | 'heart_spark'
+  | 'people_cheer'
+  | 'graduation';
+
+export type HeaderStickerMotion = 'static' | 'float' | 'sway' | 'pulse';
+
+export interface HeaderStickerItem {
+  id: string;
+  kind: HeaderStickerKind;
+  xPct: number;
+  yPct: number;
+  scalePct: number;
+  rotationDeg: number;
+  motion: HeaderStickerMotion;
+}
+
+export interface HeaderThemeSettings {
+  enabled: boolean;
+  presetId: string;
+  occasion: HeaderOccasionCategory;
+  occasionBadgeText: string;
+  topKickerText: string;
+  welcomePrefixSw: string;
+  welcomePrefixEn: string;
+  taglineText: string;
+  layoutStyle: HeaderLayoutStyle;
+  surfaceStyle: HeaderSurfaceStyle;
+  fontStyle: HeaderFontStyle;
+  accentStyle: HeaderAccentStyle;
+  topStripBgFrom: string;
+  topStripBgVia: string;
+  topStripBgTo: string;
+  mainBgFrom: string;
+  mainBgVia: string;
+  mainBgTo: string;
+  bottomStripBg: string;
+  kickerColor: string;
+  textColor: string;
+  accentColor: string;
+  borderColor: string;
+  backgroundImageUrl: string;
+  backgroundImageOpacity: number;
+  backgroundScrimOpacity: number;
+  backgroundImageBlur: number;
+  backgroundImagePosition: 'center' | 'top' | 'bottom';
+  animationEffect: HeaderAnimationEffect;
+  animationSpeed: HeaderAnimationSpeed;
+  animationIntensity: number;
+  peopleScene: HeaderPeopleScene;
+  showDateStrip: boolean;
+  brandMarkGlow: boolean;
+  wordmarkDoodleStyle: HeaderWordmarkDoodleStyle;
+  wordmarkCustomText: string;
+  wordmarkAnimation: HeaderWordmarkAnimation;
+  letterColors: string[];
+  letterDecor: HeaderLetterDecor;
+  customDoodleLogoUrl: string;
+  doodleStoryTitle: string;
+  doodleStoryBody: string;
+  marqueeEnabled: boolean;
+  marqueeText: string;
+  stickers: HeaderStickerItem[];
+  updatedBy?: string;
+  updatedAt?: Timestamp | null;
+}
+
+

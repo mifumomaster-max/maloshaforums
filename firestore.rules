@@ -142,6 +142,25 @@ service cloud.firestore {
         && data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 50000;
     }
 
+    function isValidFcmToken(data) {
+      return data.keys().hasAll([
+          'token', 'userId', 'platform', 'isStandalone', 'permission',
+          'userAgent', 'language', 'enabled', 'createdAt', 'updatedAt', 'lastSeenAt'
+        ])
+        && data.keys().hasOnly([
+          'token', 'userId', 'platform', 'isStandalone', 'permission',
+          'userAgent', 'language', 'enabled', 'createdAt', 'updatedAt', 'lastSeenAt'
+        ])
+        && data.token is string && data.token.size() >= 10 && data.token.size() <= 512
+        && data.userId is string && data.userId == request.auth.uid
+        && data.platform in ['android_pwa', 'web_mobile', 'web_desktop', 'ios_pwa']
+        && data.isStandalone is bool
+        && data.permission in ['granted', 'default', 'denied']
+        && data.userAgent is string && data.userAgent.size() <= 280
+        && data.language is string && data.language.size() <= 16
+        && data.enabled is bool;
+    }
+
     // 2.5 Test Connection Ping
     match /test/{docId} {
       allow read: if true;
@@ -230,6 +249,35 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(entryId) && isOwner(userId);
+      }
+
+      match /fcm_tokens/{tokenId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(tokenId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && ((isOwner(userId) && resource.data.userId == request.auth.uid) || isAdmin());
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(tokenId)
+          && tokenId.matches('^[a-zA-Z0-9_\\-]+$')
+          && isOwner(userId)
+          && isValidFcmToken(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().lastSeenAt == request.time;
+        allow update: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(tokenId)
+          && tokenId.matches('^[a-zA-Z0-9_\\-]+$')
+          && isOwner(userId)
+          && isValidFcmToken(incoming())
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().lastSeenAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'token', 'platform', 'isStandalone', 'permission',
+            'userAgent', 'language', 'enabled', 'updatedAt', 'lastSeenAt'
+          ]);
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(tokenId) && (isOwner(userId) || isAdmin());
       }
     }
 
@@ -578,7 +626,59 @@ service cloud.firestore {
       }
     }
 
-    // 13. Site Settings (Navigation, Community Stats, Mchart Group Settings, Retention)
+    function isValidHexOrEmpty(val) {
+      return val is string && val.size() <= 16;
+    }
+
+    function isValidHeaderThemeData(data) {
+      return data.enabled is bool
+        && data.presetId is string && data.presetId.size() <= 60
+        && data.occasion in ['default', 'new_year', 'christmas', 'religious', 'government', 'system', 'custom']
+        && data.occasionBadgeText is string && data.occasionBadgeText.size() <= 48
+        && data.topKickerText is string && data.topKickerText.size() <= 100
+        && data.welcomePrefixSw is string && data.welcomePrefixSw.size() <= 48
+        && data.welcomePrefixEn is string && data.welcomePrefixEn.size() <= 48
+        && data.taglineText is string && data.taglineText.size() <= 140
+        && data.layoutStyle in ['classic', 'festive_ribbon', 'editorial_luxe', 'compact']
+        && data.surfaceStyle in ['gradient', 'glass', 'solid', 'image_scrim']
+        && data.fontStyle in ['sans', 'display', 'serif', 'mono']
+        && data.accentStyle in ['default', 'gold', 'holiday', 'tz_flag', 'emerald', 'crimson', 'none']
+        && isValidHexOrEmpty(data.topStripBgFrom)
+        && isValidHexOrEmpty(data.topStripBgVia)
+        && isValidHexOrEmpty(data.topStripBgTo)
+        && isValidHexOrEmpty(data.mainBgFrom)
+        && isValidHexOrEmpty(data.mainBgVia)
+        && isValidHexOrEmpty(data.mainBgTo)
+        && isValidHexOrEmpty(data.bottomStripBg)
+        && isValidHexOrEmpty(data.kickerColor)
+        && isValidHexOrEmpty(data.textColor)
+        && isValidHexOrEmpty(data.accentColor)
+        && isValidHexOrEmpty(data.borderColor)
+        && data.backgroundImageUrl is string && data.backgroundImageUrl.size() <= 600
+        && data.backgroundImageOpacity is int && data.backgroundImageOpacity >= 10 && data.backgroundImageOpacity <= 100
+        && data.backgroundScrimOpacity is int && data.backgroundScrimOpacity >= 0 && data.backgroundScrimOpacity <= 90
+        && data.backgroundImageBlur is int && data.backgroundImageBlur >= 0 && data.backgroundImageBlur <= 12
+        && data.backgroundImagePosition in ['center', 'top', 'bottom']
+        && data.animationEffect in ['none', 'snow', 'fireworks', 'confetti', 'sparkles', 'stars', 'flag_wave', 'aurora']
+        && data.animationSpeed in ['calm', 'normal', 'lively']
+        && data.animationIntensity is int && data.animationIntensity >= 1 && data.animationIntensity <= 3
+        && data.peopleScene in ['handshake', 'celebrating', 'greeting_pair', 'national_parade', 'lanterns_people', 'none']
+        && data.showDateStrip is bool
+        && data.brandMarkGlow is bool
+        && data.wordmarkDoodleStyle in ['classic', 'multicolor', 'festive_hats', 'neon_gold', 'national_colors', 'lantern_lit', 'custom_image']
+        && data.wordmarkCustomText is string && data.wordmarkCustomText.size() <= 36
+        && data.wordmarkAnimation in ['none', 'wave', 'bounce', 'shimmer', 'swing']
+        && data.letterColors is list && data.letterColors.size() <= 16
+        && data.letterDecor in ['none', 'santa_hat', 'party_hat', 'star_crown', 'lantern_hang', 'mini_flag', 'spark_halo']
+        && data.customDoodleLogoUrl is string && data.customDoodleLogoUrl.size() <= 600
+        && data.doodleStoryTitle is string && data.doodleStoryTitle.size() <= 80
+        && data.doodleStoryBody is string && data.doodleStoryBody.size() <= 260
+        && data.marqueeEnabled is bool
+        && data.marqueeText is string && data.marqueeText.size() <= 200
+        && data.stickers is list && data.stickers.size() <= 8;
+    }
+
+    // 13. Site Settings (Navigation, Community Stats, Mchart Group Settings, Retention, Header Theme)
     match /site_settings/{settingId} {
       allow get: if isValidId(settingId) && (
         settingId == 'navigation' ||
@@ -586,13 +686,14 @@ service cloud.firestore {
         settingId == 'mchart_group' ||
         settingId == 'platform_lock' ||
         settingId == 'notification_sound' ||
+        settingId == 'header_theme' ||
         isAdmin()
       );
       allow list: if false;
 
       allow create, update: if isValidId(settingId) && (
-        isAdmin() ||
-        (settingId == 'community_stats' && isSignedIn())
+        (settingId == 'header_theme' && isAdmin() && isValidHeaderThemeData(incoming())) ||
+        (settingId != 'header_theme' && (isAdmin() || (settingId == 'community_stats' && isSignedIn())))
       );
 
       allow delete: if isAdmin() && isValidId(settingId);

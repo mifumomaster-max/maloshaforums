@@ -1,6 +1,11 @@
 import { jsPDF } from 'jspdf';
 import { optimizeCloudinaryPhotoUrl } from '../services/cloudinaryService';
 import { DiaryCategory, DiaryEntry, DiaryMood } from '../types';
+import {
+  DiaryExportHeaderConfig,
+  hexToRgbTuple,
+  loadDiaryExportHeaderConfig,
+} from './exportHeaderSettings';
 
 const CATEGORY_LABELS: Record<DiaryCategory, { sw: string; en: string }> = {
   notes: { sw: 'Private Notes', en: 'Private Notes' },
@@ -180,11 +185,16 @@ function createDiaryBrandLogoPngDataUrl(): string | null {
   }
 }
 
-export function downloadDiaryEntryAsMarkdown(entry: DiaryEntry): void {
+export function downloadDiaryEntryAsMarkdown(
+  entry: DiaryEntry,
+  headerCfg?: DiaryExportHeaderConfig
+): void {
+  const cfg = headerCfg || loadDiaryExportHeaderConfig();
   const catLabel = CATEGORY_LABELS[entry.category]?.en || entry.category;
+  const headerBannerParts = [cfg.mainHeading.trim(), cfg.eyebrowText.trim()].filter(Boolean);
   const metaLines: string[] = [
-    `> **MY PRIVATE DIARY** · Malosha Digital Archive · Confidential`,
-    '',
+    cfg.showHeader && headerBannerParts.length > 0 ? `> **${headerBannerParts.join(' · ')}**` : '',
+    cfg.showHeader && headerBannerParts.length > 0 ? '' : '',
     `# ${entry.title}`,
     entry.subtitle ? `## ${entry.subtitle}` : '',
     '',
@@ -222,15 +232,25 @@ export function downloadDiaryEntryAsMarkdown(entry: DiaryEntry): void {
   triggerFileDownload(blob, `${getSafeBaseName(entry)}.md`);
 }
 
-export function downloadDiaryEntryAsText(entry: DiaryEntry): void {
+export function downloadDiaryEntryAsText(
+  entry: DiaryEntry,
+  headerCfg?: DiaryExportHeaderConfig
+): void {
+  const cfg = headerCfg || loadDiaryExportHeaderConfig();
   const catLabel = CATEGORY_LABELS[entry.category]?.en || entry.category;
-  const lines: string[] = [
-    '====================================================================',
-    '  MY PRIVATE DIARY  |  MALOSHA PERSONAL DIGITAL ARCHIVE',
-    `  Category: ${catLabel.toUpperCase()}   |   Date: ${entry.entryDate}`,
-    '====================================================================',
-    `Title: ${entry.title}`,
-  ];
+  const headerBannerParts = [cfg.mainHeading.trim(), cfg.eyebrowText.trim()].filter(Boolean);
+  const lines: string[] = [];
+  if (cfg.showHeader) {
+    lines.push('====================================================================');
+    if (headerBannerParts.length > 0) {
+      lines.push(`  ${headerBannerParts.join('  |  ')}`);
+    }
+    if (cfg.showRightMetaBox) {
+      lines.push(`  Category: ${catLabel.toUpperCase()}   |   Date: ${entry.entryDate}`);
+    }
+    lines.push('====================================================================');
+  }
+  lines.push(`Title: ${entry.title}`);
   if (entry.subtitle) lines.push(`Subtitle: ${entry.subtitle}`);
   lines.push(`Folder: ${entry.folderName || 'General'}`);
   if (entry.mood && entry.mood !== 'none') lines.push(`Mood: ${MOOD_LABELS[entry.mood]}`);
@@ -267,10 +287,15 @@ export function downloadDiaryEntryAsText(entry: DiaryEntry): void {
 
 export function downloadDiaryEntryAsWordDoc(
   entry: DiaryEntry,
-  ownerName = 'Personal Owner'
+  ownerName = 'Personal Owner',
+  headerCfg?: DiaryExportHeaderConfig
 ): void {
+  const cfg = headerCfg || loadDiaryExportHeaderConfig();
   const catLabel = CATEGORY_LABELS[entry.category]?.en || entry.category;
-  const logoDataUrl = createDiaryBrandLogoPngDataUrl();
+  const logoDataUrl = cfg.showLogo
+    ? cfg.customLogoDataUrl || createDiaryBrandLogoPngDataUrl()
+    : null;
+  const resolvedOwnerText = cfg.ownerLabel.trim() || `Owner: ${ownerName}`;
   const bodyLines = stripInlineTags(entry.body).replace(/\r\n/g, '\n').split('\n');
   const htmlParts: string[] = [];
 
@@ -412,34 +437,64 @@ export function downloadDiaryEntryAsWordDoc(
           .join('')}</ul>`
       : '';
 
-  const docHtml = `<!DOCTYPE html>
-<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
-<head><meta charset="utf-8"><title>${escapeHtml(entry.title)} — My Private Diary</title></head>
-<body style="font-family:Calibri,Arial,sans-serif;color:#1e293b;max-width:760px;margin:20px auto;background:#ffffff;">
-  <!-- Modern Branded Masthead Header -->
-  <table cellspacing="0" cellpadding="0" style="width:100%;background:#0E2640;border-bottom:4px solid #D97706;margin-bottom:18px;">
+  const wordHeaderHtml = cfg.showHeader
+    ? `<table cellspacing="0" cellpadding="0" style="width:100%;background:${escapeHtml(
+        cfg.primaryColorHex
+      )};border-bottom:4px solid ${escapeHtml(cfg.accentColorHex)};margin-bottom:18px;">
     <tr>
-      <td style="padding:16px 20px;vertical-align:middle;width:62px;">
+      ${
+        logoDataUrl
+          ? `<td style="padding:16px 20px;vertical-align:middle;width:62px;"><img src="${logoDataUrl}" width="52" height="52" alt="Header Logo" style="display:block;border-radius:10px;object-fit:cover;" /></td>`
+          : ''
+      }
+      <td style="padding:16px ${logoDataUrl ? '12px 16px 0' : '20px'};vertical-align:middle;">
         ${
-          logoDataUrl
-            ? `<img src="${logoDataUrl}" width="52" height="52" alt="My Private Diary Logo" style="display:block;border-radius:10px;" />`
+          cfg.eyebrowText.trim()
+            ? `<p style="margin:0;font-size:10px;letter-spacing:1.6px;color:#FBBF24;font-weight:bold;text-transform:uppercase;">${escapeHtml(
+                cfg.eyebrowText.trim()
+              )}</p>`
+            : ''
+        }
+        ${
+          cfg.mainHeading.trim()
+            ? `<p style="margin:2px 0 0;font-size:20px;font-family:Georgia,serif;color:#ffffff;font-weight:bold;">${escapeHtml(
+                cfg.mainHeading.trim()
+              )}</p>`
+            : ''
+        }
+        ${
+          cfg.showOwnerLine && resolvedOwnerText
+            ? `<p style="margin:3px 0 0;font-size:11px;color:#CBD5E1;">${escapeHtml(resolvedOwnerText)}</p>`
             : ''
         }
       </td>
-      <td style="padding:16px 12px 16px 0;vertical-align:middle;">
-        <p style="margin:0;font-size:10px;letter-spacing:1.6px;color:#FBBF24;font-weight:bold;text-transform:uppercase;">MALOSHA DIGITAL ARCHIVE · CONFIDENTIAL</p>
-        <p style="margin:2px 0 0;font-size:20px;font-family:Georgia,serif;color:#ffffff;font-weight:bold;">My Private Diary</p>
-      </td>
-      <td style="padding:16px 20px;vertical-align:middle;text-align:right;">
+      ${
+        cfg.showRightMetaBox
+          ? `<td style="padding:16px 20px;vertical-align:middle;text-align:right;">
         <p style="margin:0;font-size:11px;color:#A7F3D0;font-weight:bold;text-transform:uppercase;">${escapeHtml(
           catLabel
         )}</p>
         <p style="margin:3px 0 0;font-size:11px;color:#CBD5E1;">${escapeHtml(
           entry.entryDate
         )}</p>
-      </td>
+      </td>`
+          : ''
+      }
     </tr>
-  </table>
+  </table>`
+    : '';
+
+  const wordFooterHtml = cfg.footerText.trim()
+    ? `<div style="margin-top:28px;border-top:1px solid #cbd5e1;padding-top:10px;font-size:10.5px;color:#64748b;text-align:center;">
+    ${escapeHtml(cfg.footerText.trim())} (${escapeHtml(entry.fileName)})
+  </div>`
+    : '';
+
+  const docHtml = `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+<head><meta charset="utf-8"><title>${escapeHtml(entry.title)}</title></head>
+<body style="font-family:Calibri,Arial,sans-serif;color:#1e293b;max-width:760px;margin:20px auto;background:#ffffff;">
+  ${wordHeaderHtml}
 
   <!-- Document Title & Metadata Summary -->
   <div style="border:1px solid #e2e8f0;background:#FCF9F2;padding:16px 20px;margin-bottom:18px;">
@@ -456,7 +511,7 @@ export function downloadDiaryEntryAsWordDoc(
     <p style="font-size:11.5px;color:#475569;margin:0;line-height:1.6;">
       <strong>Folder:</strong> ${escapeHtml(entry.folderName || 'General')}
       &nbsp;&middot;&nbsp; <strong>Date:</strong> ${escapeHtml(entry.entryDate)}
-      &nbsp;&middot;&nbsp; <strong>Owner:</strong> ${escapeHtml(ownerName)}
+      ${cfg.showOwnerLine ? `&nbsp;&middot;&nbsp; <strong>Owner:</strong> ${escapeHtml(ownerName)}` : ''}
       ${
         entry.mood && entry.mood !== 'none'
           ? `&nbsp;&middot;&nbsp; <strong>Mood:</strong> ${escapeHtml(MOOD_LABELS[entry.mood])}`
@@ -480,11 +535,7 @@ export function downloadDiaryEntryAsWordDoc(
   ${checklistHtml}
   ${attachmentsHtml}
 
-  <div style="margin-top:28px;border-top:1px solid #cbd5e1;padding-top:10px;font-size:10.5px;color:#64748b;text-align:center;">
-    My Private Diary &middot; Malosha Digital Archive &middot; Strictly Personal &amp; Confidential (${escapeHtml(
-      entry.fileName
-    )})
-  </div>
+  ${wordFooterHtml}
 </body></html>`;
 
   const blob = new Blob(['\ufeff', docHtml], { type: 'application/msword;charset=utf-8' });
@@ -541,10 +592,50 @@ async function fetchPdfImage(url: string): Promise<LoadedPdfImg | null> {
   }
 }
 
+async function normalizeCustomLogoForPdf(dataUrl: string): Promise<string | null> {
+  if (!dataUrl || typeof document === 'undefined') return null;
+  try {
+    return await new Promise<string | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const natW = img.naturalWidth || img.width;
+        const natH = img.naturalHeight || img.height;
+        if (!natW || !natH) {
+          resolve(null);
+          return;
+        }
+        const size = 240;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        const scale = Math.min(size / natW, size / natH);
+        const w = natW * scale;
+        const h = natH * scale;
+        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => resolve(null);
+      img.src = dataUrl;
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function downloadDiaryEntryAsPdf(
   entry: DiaryEntry,
-  ownerName = 'Personal Owner'
+  ownerName = 'Personal Owner',
+  headerCfg?: DiaryExportHeaderConfig
 ): Promise<void> {
+  const cfg = headerCfg || loadDiaryExportHeaderConfig();
+  const primaryRgb = hexToRgbTuple(cfg.primaryColorHex, [14, 38, 64]);
+  const accentRgb = hexToRgbTuple(cfg.accentColorHex, [217, 119, 6]);
+
   const imageUrls = new Set<string>();
   entry.attachments
     .filter((a) => a.type === 'image' && a.url.startsWith('https://'))
@@ -555,15 +646,20 @@ export async function downloadDiaryEntryAsPdf(
   });
 
   const imgCache = new Map<string, LoadedPdfImg | null>();
-  await Promise.all(
-    Array.from(imageUrls)
+  const [customLogoPng] = await Promise.all([
+    cfg.showHeader && cfg.showLogo && cfg.customLogoDataUrl
+      ? normalizeCustomLogoForPdf(cfg.customLogoDataUrl)
+      : Promise.resolve(null),
+    ...Array.from(imageUrls)
       .slice(0, 12)
       .map(async (u) => {
         imgCache.set(u, await fetchPdfImage(u));
-      })
-  );
+      }),
+  ]);
 
-  const logoDataUrl = createDiaryBrandLogoPngDataUrl();
+  const logoDataUrl = cfg.showHeader && cfg.showLogo
+    ? customLogoPng || createDiaryBrandLogoPngDataUrl()
+    : null;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -572,83 +668,111 @@ export async function downloadDiaryEntryAsPdf(
   const bottomLimit = pageHeight - 19;
   const catLabel = CATEGORY_LABELS[entry.category]?.en || entry.category;
 
-  // === MODERN BRANDED MASTHEAD HEADER WITH LOGO (PAGE 1) ===
-  const headerHeight = 28;
-  doc.setFillColor(14, 38, 64); // #0E2640 Deep Navy
-  doc.rect(0, 0, pageWidth, headerHeight, 'F');
-  doc.setFillColor(7, 94, 84); // #075E54 Forest Emerald side band
-  doc.rect(0, 0, 6, headerHeight, 'F');
-  doc.setFillColor(217, 119, 6); // #D97706 Gold trim bar
-  doc.rect(0, headerHeight, pageWidth, 1.4, 'F');
+  let y = 18;
 
-  let textStartX = marginX;
-  if (logoDataUrl) {
-    doc.addImage(logoDataUrl, 'PNG', marginX, 5.5, 17, 17);
-    textStartX = marginX + 21;
+  if (cfg.showHeader) {
+    // === CUSTOMIZABLE MASTHEAD HEADER WITH OPTIONAL LOGO (PAGE 1) ===
+    const headerHeight = 28;
+    doc.setFillColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+    doc.rect(0, 0, pageWidth, headerHeight, 'F');
+    doc.setFillColor(7, 94, 84);
+    doc.rect(0, 0, 6, headerHeight, 'F');
+    doc.setFillColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+    doc.rect(0, headerHeight, pageWidth, 1.4, 'F');
+
+    let textStartX = marginX;
+    if (logoDataUrl) {
+      doc.addImage(logoDataUrl, 'PNG', marginX, 5.5, 17, 17);
+      textStartX = marginX + 21;
+    }
+
+    const eyebrowClean = normalizePdfText(cfg.eyebrowText);
+    const headingClean = normalizePdfText(cfg.mainHeading);
+    const ownerClean = cfg.showOwnerLine
+      ? normalizePdfText(cfg.ownerLabel.trim() || `Owner: ${ownerName}`)
+      : '';
+
+    const textMaxWidth = cfg.showRightMetaBox ? pageWidth - textStartX - marginX - 62 : pageWidth - textStartX - marginX;
+
+    if (eyebrowClean) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.setTextColor(251, 191, 36);
+      doc.text(eyebrowClean.slice(0, 64), textStartX, 11);
+    }
+
+    if (headingClean) {
+      doc.setFont('times', 'bold');
+      doc.setFontSize(16);
+      doc.setTextColor(255, 255, 255);
+      const headingY = eyebrowClean ? 18.5 : 15;
+      const headLines = doc.splitTextToSize(headingClean, Math.max(40, textMaxWidth)) as string[];
+      doc.text(headLines[0] || '', textStartX, headingY);
+    }
+
+    if (ownerClean) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(203, 213, 225);
+      doc.text(ownerClean.slice(0, 56), textStartX, 23.8);
+    }
+
+    if (cfg.showRightMetaBox) {
+      doc.setFillColor(7, 75, 66);
+      doc.roundedRect(pageWidth - marginX - 58, 5.5, 58, 17, 2, 2, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(167, 243, 208);
+      doc.text(normalizePdfText(catLabel.toUpperCase()), pageWidth - marginX - 3, 11.5, {
+        align: 'right',
+      });
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(255, 255, 255);
+      doc.text(normalizePdfText(`Date: ${entry.entryDate}`), pageWidth - marginX - 3, 16.5, {
+        align: 'right',
+      });
+      doc.setFontSize(7);
+      doc.setTextColor(226, 232, 240);
+      doc.text(normalizePdfText(`Folder: ${entry.folderName || 'General'}`).slice(0, 28), pageWidth - marginX - 3, 20.8, {
+        align: 'right',
+      });
+    }
+
+    y = 38;
   }
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.5);
-  doc.setTextColor(251, 191, 36); // Gold label
-  doc.text('MALOSHA DIGITAL ARCHIVE  ·  CONFIDENTIAL', textStartX, 11);
-
-  doc.setFont('times', 'bold');
-  doc.setFontSize(16.5);
-  doc.setTextColor(255, 255, 255);
-  doc.text('My Private Diary', textStartX, 18.5);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(203, 213, 225);
-  doc.text(normalizePdfText(`Owner: ${ownerName}`), textStartX, 23.5);
-
-  // Right-side Category & Date metadata plaque inside masthead
-  doc.setFillColor(7, 75, 66);
-  doc.roundedRect(pageWidth - marginX - 58, 5.5, 58, 17, 2, 2, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(167, 243, 208);
-  doc.text(normalizePdfText(catLabel.toUpperCase()), pageWidth - marginX - 3, 11.5, {
-    align: 'right',
-  });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(255, 255, 255);
-  doc.text(normalizePdfText(`Date: ${entry.entryDate}`), pageWidth - marginX - 3, 16.5, {
-    align: 'right',
-  });
-  doc.setFontSize(7);
-  doc.setTextColor(226, 232, 240);
-  doc.text(normalizePdfText(`Folder: ${entry.folderName || 'General'}`).slice(0, 28), pageWidth - marginX - 3, 20.8, {
-    align: 'right',
-  });
-
-  let y = 38;
+  const contHeaderLabel = normalizePdfText(cfg.mainHeading).toUpperCase();
 
   const ensureSpace = (needed: number) => {
     if (y + needed <= bottomLimit) return;
     doc.addPage();
-    // Clean continuation top header strip
-    doc.setFillColor(14, 38, 64);
-    doc.rect(0, 0, pageWidth, 10, 'F');
-    doc.setFillColor(217, 119, 6);
-    doc.rect(0, 10, pageWidth, 0.7, 'F');
-    if (logoDataUrl) {
-      doc.addImage(logoDataUrl, 'PNG', marginX, 1.8, 6.4, 6.4);
+    if (cfg.showHeader) {
+      doc.setFillColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+      doc.rect(0, 0, pageWidth, 10, 'F');
+      doc.setFillColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+      doc.rect(0, 10, pageWidth, 0.7, 'F');
+      if (logoDataUrl) {
+        doc.addImage(logoDataUrl, 'PNG', marginX, 1.8, 6.4, 6.4);
+      }
+      if (contHeaderLabel) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(255, 255, 255);
+        doc.text(contHeaderLabel.slice(0, 42), logoDataUrl ? marginX + 9 : marginX, 6.4);
+      }
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(203, 213, 225);
+      doc.text(
+        normalizePdfText(`${entry.title}  ·  ${entry.entryDate}`).slice(0, 58),
+        pageWidth - marginX,
+        6.4,
+        { align: 'right' }
+      );
+      y = 19;
+      return;
     }
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(255, 255, 255);
-    doc.text('MY PRIVATE DIARY', logoDataUrl ? marginX + 9 : marginX, 6.4);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(203, 213, 225);
-    doc.text(
-      normalizePdfText(`${entry.title}  ·  ${entry.entryDate}`).slice(0, 65),
-      pageWidth - marginX,
-      6.4,
-      { align: 'right' }
-    );
-    y = 19;
+    y = 16;
   };
 
   // === TITLE & NOTEBOOK METADATA CARD ===
@@ -966,22 +1090,30 @@ export async function downloadDiaryEntryAsPdf(
     });
   }
 
-  // Modern Branded Footer on every page
+  // Custom Footer on every page
   const totalPages = doc.getNumberOfPages();
-  for (let p = 1; p <= totalPages; p++) {
-    doc.setPage(p);
-    doc.setDrawColor(226, 232, 240);
-    doc.setLineWidth(0.3);
-    doc.line(marginX, pageHeight - 13, pageWidth - marginX, pageHeight - 13);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(7, 94, 84);
-    doc.text('MY PRIVATE DIARY  ·  MALOSHA DIGITAL ARCHIVE', marginX, pageHeight - 8);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(100, 116, 139);
-    doc.text(`Page ${p} of ${totalPages}`, pageWidth - marginX, pageHeight - 8, {
-      align: 'right',
-    });
+  const cleanFooter = normalizePdfText(cfg.footerText);
+  if (cleanFooter || cfg.showPageNumbers) {
+    for (let p = 1; p <= totalPages; p++) {
+      doc.setPage(p);
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.3);
+      doc.line(marginX, pageHeight - 13, pageWidth - marginX, pageHeight - 13);
+      if (cleanFooter) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.setTextColor(7, 94, 84);
+        doc.text(cleanFooter.slice(0, 72), marginX, pageHeight - 8);
+      }
+      if (cfg.showPageNumbers) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Page ${p} of ${totalPages}`, pageWidth - marginX, pageHeight - 8, {
+          align: 'right',
+        });
+      }
+    }
   }
 
   doc.save(`${getSafeBaseName(entry)}.pdf`);

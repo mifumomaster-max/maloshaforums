@@ -40,6 +40,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Star,
@@ -87,10 +88,16 @@ import {
   parseImportedTextOrMarkdownFile,
 } from '../utils/diaryFileExporter';
 import {
+  DiaryExportHeaderConfig,
+  loadDiaryExportHeaderConfig,
+  saveDiaryExportHeaderConfig,
+} from '../utils/exportHeaderSettings';
+import {
   applyMakalaFormatAction,
   MakalaFormatAction,
   restoreTextareaSelectionAndScroll,
 } from '../utils/makalaSelectionFormatter';
+import { ExportHeaderEditorModal } from './ExportHeaderEditorModal';
 import {
   computeTextAfterInlineMediaInsert,
   InlineMediaInsertModal,
@@ -487,6 +494,14 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [saveFileMenuOpen, setSaveFileMenuOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [diaryHeaderConfig, setDiaryHeaderConfig] = useState<DiaryExportHeaderConfig>(() =>
+    loadDiaryExportHeaderConfig()
+  );
+  const [headerEditorOpen, setHeaderEditorOpen] = useState(false);
+  const [pendingDownloadAction, setPendingDownloadAction] = useState<{
+    type: 'pdf' | 'word' | 'md' | 'txt';
+    entry: DiaryEntry;
+  } | null>(null);
 
   // Composer / Editor State
   const [composerOpen, setComposerOpen] = useState(false);
@@ -1245,12 +1260,12 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
     }
   };
 
-  const handleExportPdf = async (entry: DiaryEntry) => {
+  const handleExportPdf = async (entry: DiaryEntry, overrideCfg?: DiaryExportHeaderConfig) => {
     setDownloadingKey(`pdf_${entry.id}`);
     setSaveFileMenuOpen(false);
     try {
-      await downloadDiaryEntryAsPdf(entry, userDisplayName);
-      onToast(tr('PDF ya kisasa yenye logo imepakuliwa!', 'Branded PDF saved to device!'));
+      await downloadDiaryEntryAsPdf(entry, userDisplayName, overrideCfg ?? diaryHeaderConfig);
+      onToast(tr('PDF imepakuliwa kwenye kifaa chako!', 'PDF saved to device!'));
     } catch {
       onToast(tr('Imeshindwa kutengeneza PDF.', 'Failed to export PDF.'), 'error');
     } finally {
@@ -2135,6 +2150,48 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
     );
   }
 
+  const diaryHeaderEditorModal = headerEditorOpen ? (
+    <ExportHeaderEditorModal
+      open={headerEditorOpen}
+      mode="diary"
+      initialConfig={diaryHeaderConfig}
+      ownerDisplayName={userDisplayName}
+      hasPendingDownload={Boolean(pendingDownloadAction)}
+      onClose={() => {
+        setHeaderEditorOpen(false);
+        setPendingDownloadAction(null);
+      }}
+      onSave={(nextCfg) => {
+        saveDiaryExportHeaderConfig(nextCfg);
+        setDiaryHeaderConfig(nextCfg);
+        setHeaderEditorOpen(false);
+        setPendingDownloadAction(null);
+        onToast(tr('Mpangilio wa Header ya Dayari umehifadhiwa!', 'Diary export header saved!'));
+      }}
+      onSaveAndDownload={(nextCfg) => {
+        saveDiaryExportHeaderConfig(nextCfg);
+        setDiaryHeaderConfig(nextCfg);
+        const pending = pendingDownloadAction;
+        setHeaderEditorOpen(false);
+        setPendingDownloadAction(null);
+        if (pending) {
+          if (pending.type === 'word') {
+            downloadDiaryEntryAsWordDoc(pending.entry, userDisplayName, nextCfg);
+            onToast(tr('Word (.doc) yenye header yako imepakuliwa!', 'Word (.doc) saved with custom header!'));
+          } else if (pending.type === 'md') {
+            downloadDiaryEntryAsMarkdown(pending.entry, nextCfg);
+            onToast(tr('Markdown (.md) imepakuliwa!', 'Markdown (.md) saved!'));
+          } else if (pending.type === 'txt') {
+            downloadDiaryEntryAsText(pending.entry, nextCfg);
+            onToast(tr('Text (.txt) imepakuliwa!', 'Text file (.txt) saved!'));
+          } else {
+            void handleExportPdf(pending.entry, nextCfg);
+          }
+        }
+      }}
+    />
+  ) : null;
+
   // 4. SLIDE-STYLE NOTEBOOK READER VIEW (Opens closed files cleanly for reading & branded download)
   if (liveSelectedEntry) {
     const catMeta = getCategoryMeta(liveSelectedEntry.category);
@@ -2254,9 +2311,22 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
               </button>
 
               {saveFileMenuOpen && (
-                <div className="absolute top-10 right-0 z-40 w-60 rounded-xl border border-stone-200 bg-white py-1.5 shadow-xl">
+                <div className="absolute top-10 right-0 z-40 w-64 rounded-xl border border-stone-200 bg-white py-1.5 shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaveFileMenuOpen(false);
+                      setPendingDownloadAction({ type: 'pdf', entry: liveSelectedEntry });
+                      setHeaderEditorOpen(true);
+                    }}
+                    className="flex min-h-[40px] w-full items-center gap-2 border-b border-stone-200 bg-emerald-50/70 px-4 text-left text-xs font-extrabold text-[#075E54] hover:bg-emerald-100/70"
+                  >
+                    <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{tr('Hariri / Safisha Header & Logo', 'Edit / Clear Header & Logo')}</span>
+                  </button>
+
                   <p className="border-b border-stone-100 px-4 py-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                    {tr('Faili Yenye Logo & Header Rasmi', 'Export with Branded Header & Logo')}
+                    {tr('Chagua Aina ya Faili la Kupakua', 'Choose File Format to Download')}
                   </p>
                   <button
                     type="button"
@@ -2265,26 +2335,30 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
                     className="flex min-h-[40px] w-full items-center gap-2.5 px-4 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
                   >
                     <FileText className="h-4 w-4 text-red-600" aria-hidden="true" />
-                    <span>{tr('Pakua PDF (.pdf) — Yenye Logo', 'Download PDF (.pdf)')}</span>
+                    <span>{tr('Pakua PDF (.pdf)', 'Download PDF (.pdf)')}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => {
-                      downloadDiaryEntryAsWordDoc(liveSelectedEntry, userDisplayName);
+                      downloadDiaryEntryAsWordDoc(
+                        liveSelectedEntry,
+                        userDisplayName,
+                        diaryHeaderConfig
+                      );
                       setSaveFileMenuOpen(false);
-                      onToast(tr('Word (.doc) yenye logo imepakuliwa!', 'Branded Word (.doc) saved!'));
+                      onToast(tr('Word (.doc) imepakuliwa!', 'Word (.doc) saved!'));
                     }}
                     className="flex min-h-[40px] w-full items-center gap-2.5 px-4 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
                   >
                     <FileSpreadsheet className="h-4 w-4 text-sky-700" aria-hidden="true" />
-                    <span>{tr('Pakua Word (.doc) — Yenye Logo', 'Download Word (.doc)')}</span>
+                    <span>{tr('Pakua Word (.doc)', 'Download Word (.doc)')}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => {
-                      downloadDiaryEntryAsMarkdown(liveSelectedEntry);
+                      downloadDiaryEntryAsMarkdown(liveSelectedEntry, diaryHeaderConfig);
                       setSaveFileMenuOpen(false);
                       onToast(tr('Markdown (.md) imepakuliwa!', 'Markdown (.md) saved!'));
                     }}
@@ -2297,7 +2371,7 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      downloadDiaryEntryAsText(liveSelectedEntry);
+                      downloadDiaryEntryAsText(liveSelectedEntry, diaryHeaderConfig);
                       setSaveFileMenuOpen(false);
                       onToast(tr('Text (.txt) imepakuliwa!', 'Text file (.txt) saved!'));
                     }}
@@ -2802,6 +2876,7 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
             </div>
           </div>
         )}
+        {diaryHeaderEditorModal}
       </div>
     );
   }
@@ -2894,6 +2969,22 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
                 <span className="hidden md:inline">{tr('Backup', 'Backup')}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setPendingDownloadAction(null);
+                setHeaderEditorOpen(true);
+              }}
+              title={tr(
+                'Hariri au safisha maneno na logo ya Header ya PDF/Word',
+                'Edit or clear PDF/Word export header & logo'
+              )}
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-bold text-white whitespace-nowrap hover:bg-white/20"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#FBBF24]" aria-hidden="true" />
+              <span className="hidden sm:inline">{tr('Header', 'Export Header')}</span>
+            </button>
 
             <button
               type="button"
@@ -3438,6 +3529,7 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
           </div>
         </div>
       )}
+      {diaryHeaderEditorModal}
     </div>
   );
 };

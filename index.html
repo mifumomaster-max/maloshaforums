@@ -174,7 +174,7 @@
   </head>
   <body class="bg-[#F1F4F8] text-slate-900 antialiased selection:bg-emerald-900/15 selection:text-emerald-950">
     <div id="root">
-      <div class="malosha-boot-splash" role="status" aria-live="polite" aria-label="Inapakia Malosha Forums">
+      <div id="malosha-boot-splash" class="malosha-boot-splash" role="status" aria-live="polite" aria-label="Inapakia Malosha Forums">
         <div class="malosha-boot-stripe" aria-hidden="true"></div>
         <div class="malosha-spinner-stage" aria-hidden="true">
           <div class="malosha-ring-outer"></div>
@@ -198,6 +198,14 @@
         </div>
       </div>
     </div>
+    <script>
+      try {
+        if (localStorage.getItem('malosha_auth_session_v1')) {
+          var splash = document.getElementById('malosha-boot-splash');
+          if (splash) splash.style.display = 'none';
+        }
+      } catch (e) {}
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
