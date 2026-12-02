@@ -19,8 +19,7 @@ import {
   getDocFromServer,
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentSingleTabManager,
+  memoryLocalCache,
 } from 'firebase/firestore';
 import {
   Messaging,
@@ -49,13 +48,18 @@ export function getFirebaseMessaging(): Promise<Messaging | null> {
 }
 
 function createFirestoreInstance(): Firestore {
+  if (typeof window !== 'undefined' && 'indexedDB' in window) {
+    try {
+      window.indexedDB.deleteDatabase(`firestore/${firebaseConfig.projectId}/${firebaseConfig.firestoreDatabaseId}/main`);
+    } catch {
+      // Ignore
+    }
+  }
   try {
     return initializeFirestore(
       app,
       {
-        localCache: persistentLocalCache({
-          tabManager: persistentSingleTabManager({ forceOwnership: true }),
-        }),
+        localCache: memoryLocalCache(),
       },
       firebaseConfig.firestoreDatabaseId
     );

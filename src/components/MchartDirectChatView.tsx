@@ -19,7 +19,6 @@ import {
   CheckCheck,
   ChevronDown,
   Clock,
-  Code2,
   Copy,
   Download,
   Edit3,
@@ -87,13 +86,7 @@ import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { ImageResizeModal } from './ImageResizeModal';
 import { MchartStatusTab } from './MchartStatusView';
 import { EditMessageModal, ForwardMessageModal, MessageInfoModal } from './MchartMessageModals';
-import {
-  detectSlashCommandTrigger,
-  MchartCodeShortcutModal,
-  MchartSlashCommandMenu,
-  SlashTriggerMatch,
-} from './MchartCodeShortcutModal';
-import { MchartMessageBody } from './MchartMessageBody';
+import { LinkedText } from './RichText';
 import { MobilePdfNoteReader } from './MobilePdfNoteReader';
 import { AuthorVerificationBadge } from './VerificationBadge';
 import { VoiceNoteBubble, VoiceRecorderBar, formatAudioSeconds } from './VoiceNoteControls';
@@ -1039,8 +1032,6 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [unseenWhileScrolled, setUnseenWhileScrolled] = useState(0);
-  const [slashMatch, setSlashMatch] = useState<SlashTriggerMatch | null>(null);
-  const [codeShortcutModalOpen, setCodeShortcutModalOpen] = useState(false);
 
   const scrollBoxRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -1478,7 +1469,6 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
 
     setOptimisticMessages((prev) => [...prev, optimisticItem]);
     setDraft('');
-    setSlashMatch(null);
     setPendingAttachment(null);
     setViewOnceDraft(false);
     setReplyTo(null);
@@ -2382,10 +2372,9 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                               })()}
 
                             {msg.text && (
-                              <MchartMessageBody
-                                text={msg.text}
-                                onCopied={() => onToast(tr('Code imenakiliwa!', 'Code copied!'))}
-                              />
+                              <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-slate-900">
+                                <LinkedText text={msg.text} />
+                              </p>
                             )}
 
                             {/* Reactions Summary Pills */}
@@ -2704,11 +2693,6 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
           </div>
         ) : (
           <>
-            <MchartSlashCommandMenu
-              visible={Boolean(slashMatch) && !recordingVoice}
-              onSelectInsertCode={() => setCodeShortcutModalOpen(true)}
-              onDismiss={() => setSlashMatch(null)}
-            />
             <form onSubmit={handleSend} className="flex items-end gap-2">
             {!recordingVoice && (
               <div className="relative flex min-h-[46px] flex-1 items-end rounded-[24px] bg-white px-2 py-1 shadow-xs ring-1 ring-black/5">
@@ -2752,7 +2736,6 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                   onChange={(e) => {
                     const nextVal = e.target.value;
                     setDraft(nextVal);
-                    setSlashMatch(detectSlashCommandTrigger(nextVal, e.target.selectionStart));
                     if (typingIdleTimerRef.current !== null) {
                       window.clearTimeout(typingIdleTimerRef.current);
                       typingIdleTimerRef.current = null;
@@ -2768,41 +2751,16 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                     }
                   }}
                   onKeyDown={(e) => {
-                    if (slashMatch) {
-                      if (e.key === 'Escape') {
-                        e.preventDefault();
-                        setSlashMatch(null);
-                        return;
-                      }
-                      if (e.key === 'Enter' || e.key === 'Tab') {
-                        e.preventDefault();
-                        setCodeShortcutModalOpen(true);
-                        return;
-                      }
-                    }
                     if (e.key === 'Enter' && !e.shiftKey && window.innerWidth >= 768) {
                       e.preventDefault();
                       void handleSend();
                     }
                   }}
-                  placeholder={tr('Andika ujumbe au piga / kuweka code...', 'Message (type / for code box)...')}
+                  placeholder={tr('Andika ujumbe...', 'Type a message...')}
                   className="max-h-[160px] flex-1 resize-none overflow-y-auto bg-transparent px-1.5 py-2 text-[15px] leading-snug text-[#111B21] placeholder-[#667781] outline-none sm:text-sm"
                 />
 
                 <div className="relative flex items-center" ref={attachMenuRef}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAttachMenuOpen(false);
-                      setEmojiOpen(false);
-                      setCodeShortcutModalOpen(true);
-                    }}
-                    title={tr('Weka Code (Box Jeusi) au andika /', 'Insert Copyable Code Box (or type /)')}
-                    aria-label={tr('Weka code box', 'Insert copyable code box')}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#075E54] transition-colors hover:bg-emerald-50"
-                  >
-                    <Code2 className="h-[18px] w-[18px]" aria-hidden="true" />
-                  </button>
 
                   <button
                     type="button"
@@ -3242,28 +3200,6 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
             }}
           />
         )}
-
-      <MchartCodeShortcutModal
-        open={codeShortcutModalOpen}
-        onClose={() => setCodeShortcutModalOpen(false)}
-        onInsert={(fence) => {
-          const activeMatch = slashMatch;
-          setCodeShortcutModalOpen(false);
-          setSlashMatch(null);
-          setDraft((prev) => {
-            if (activeMatch) {
-              const before = prev.slice(0, activeMatch.start);
-              const after = prev.slice(activeMatch.end);
-              const prefix = before && !before.endsWith('\n') ? `${before}\n` : before;
-              const suffix = after && !after.startsWith('\n') ? `\n${after}` : after;
-              return `${prefix}${fence}${suffix}`;
-            }
-            const trimmedEnd = prev.replace(/\s+$/, '');
-            return trimmedEnd ? `${trimmedEnd}\n${fence}` : fence;
-          });
-          window.setTimeout(() => inputRef.current?.focus(), 40);
-        }}
-      />
     </div>
   );
 };
