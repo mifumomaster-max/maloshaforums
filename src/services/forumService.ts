@@ -21,7 +21,14 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { ADMIN_EMAIL, auth, db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  ADMIN_EMAIL,
+  auth,
+  db,
+  handleFirestoreError,
+  isTransientFirestoreError,
+  OperationType,
+} from '../firebase';
 import { isFirestoreChatFileUrl } from './chatFileStorage';
 import {
   AccountStatus,
@@ -72,6 +79,74 @@ import {
 import { sanitizeTextInput } from '../utils/formatters';
 
 const syncQueueByUid = new Map<string, Promise<void>>();
+const docWriteInFlight = new Map<string, Promise<void>>();
+const docWriteQueued = new Map<string, { task: () => Promise<void>; minIntervalMs: number }>();
+const docWriteLastAt = new Map<string, number>();
+
+async function enqueueCoalescedWrite(
+  key: string,
+  task: () => Promise<void>,
+  minIntervalMs = 0
+): Promise<void> {
+  if (docWriteInFlight.has(key)) {
+    docWriteQueued.set(key, { task, minIntervalMs });
+    return docWriteInFlight.get(key);
+  }
+
+  const runner = (async () => {
+    let next: { task: () => Promise<void>; minIntervalMs: number } | undefined = {
+      task,
+      minIntervalMs,
+    };
+    while (next) {
+      const { task: runTask, minIntervalMs: waitMs } = next;
+      docWriteQueued.delete(key);
+      if (waitMs > 0) {
+        const elapsed = Date.now() - (docWriteLastAt.get(key) || 0);
+        if (elapsed < waitMs) {
+          await new Promise<void>((resolve) => setTimeout(resolve, waitMs - elapsed));
+        }
+      }
+      // If a newer write replaced this key while sleeping, run the newer one instead
+      const superseded = docWriteQueued.get(key);
+      if (superseded) {
+        next = superseded;
+        continue;
+      }
+      docWriteLastAt.set(key, Date.now());
+      try {
+        await runTask();
+      } catch {
+        // Non-blocking background write errors are handled by task
+      }
+      next = docWriteQueued.get(key);
+    }
+  })().finally(() => {
+    docWriteInFlight.delete(key);
+  });
+
+  docWriteInFlight.set(key, runner);
+  return runner;
+}
+
+async function commitWithRetry<T>(task: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await task();
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxRetries && isTransientFirestoreError(err)) {
+        const delay = 350 * Math.pow(2, attempt);
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
 const pendingRegMetaByEmail = new Map<
   string,
   { displayName?: string; phoneNumber?: string; photoURL?: string }
@@ -1494,25 +1569,27 @@ export async function sendChatMessage(
   const path = `forum_chat_messages/${msgRef.id}`;
 
   try {
-    await setDoc(msgRef, {
-      senderId: user.uid,
-      senderName: sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama',
-      senderPhoto: sanitizeTextInput(user.photoURL || '', 500),
-      text,
-      attachmentType,
-      attachmentUrl,
-      attachmentName,
-      attachmentSize,
-      attachmentMime,
-      ...(audioDurationSec !== undefined ? { audioDurationSec } : {}),
-      replyToId: sanitizeTextInput(input.replyToId || '', 128),
-      replyToSenderName: sanitizeTextInput(input.replyToSenderName || '', 80),
-      replyToPreview: sanitizeTextInput(input.replyToPreview || '', 160),
-      ...(forwardedFromName ? { forwardedFromName } : {}),
-      isDeleted: false,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await commitWithRetry(() =>
+      setDoc(msgRef, {
+        senderId: user.uid,
+        senderName: sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama',
+        senderPhoto: sanitizeTextInput(user.photoURL || '', 500),
+        text,
+        attachmentType,
+        attachmentUrl,
+        attachmentName,
+        attachmentSize,
+        attachmentMime,
+        ...(audioDurationSec !== undefined ? { audioDurationSec } : {}),
+        replyToId: sanitizeTextInput(input.replyToId || '', 128),
+        replyToSenderName: sanitizeTextInput(input.replyToSenderName || '', 80),
+        replyToPreview: sanitizeTextInput(input.replyToPreview || '', 160),
+        ...(forwardedFromName ? { forwardedFromName } : {}),
+        isDeleted: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
     return msgRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1787,16 +1864,25 @@ export async function markGroupChatRead(
   photoURL: string
 ): Promise<void> {
   if (!user.uid) return;
-  try {
-    await setDoc(doc(db, 'mchart_group_reads', user.uid), {
-      uid: user.uid,
-      displayName: sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama',
-      photoURL: sanitizeTextInput(photoURL || user.photoURL || '', 500),
-      lastReadAt: serverTimestamp(),
-    });
-  } catch {
-    // Non-blocking read receipt sync
-  }
+  const cleanName =
+    sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama';
+  const cleanPhoto = sanitizeTextInput(photoURL || user.photoURL || '', 500);
+  await enqueueCoalescedWrite(
+    `groupread:${user.uid}`,
+    async () => {
+      try {
+        await setDoc(doc(db, 'mchart_group_reads', user.uid), {
+          uid: user.uid,
+          displayName: cleanName,
+          photoURL: cleanPhoto,
+          lastReadAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-blocking read receipt sync
+      }
+    },
+    1800
+  );
 }
 
 export interface FormattedNoteResult {
@@ -3202,30 +3288,35 @@ export async function writeUserPresence(
       ? input.activeArea
       : 'forum';
 
-  try {
-    await setDoc(doc(db, 'user_presence', uid), {
-      uid,
-      displayName: cleanName,
-      photoURL: cleanPhoto,
-      isOnline: Boolean(input.isOnline),
-      isTypingInMchart: Boolean(input.isOnline && input.isTypingInMchart),
-      typingChatId: input.isOnline && input.isTypingInMchart ? cleanTypingChatId : '',
-      replyingToName: cleanReply,
-      activeArea: area,
-      lastSeenAt: serverTimestamp(),
-      typingUpdatedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    // Non-fatal during sign-out, offline, or tab-unload transitions
-    const current = auth.currentUser;
-    if (!current || current.uid !== uid || current.isAnonymous || !input.isOnline) {
-      return;
-    }
-    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
-      console.warn(`Presence update skipped for ${path}:`, error.message);
-    }
-  }
+  await enqueueCoalescedWrite(
+    `presence:${uid}`,
+    async () => {
+      try {
+        await setDoc(doc(db, 'user_presence', uid), {
+          uid,
+          displayName: cleanName,
+          photoURL: cleanPhoto,
+          isOnline: Boolean(input.isOnline),
+          isTypingInMchart: Boolean(input.isOnline && input.isTypingInMchart),
+          typingChatId: input.isOnline && input.isTypingInMchart ? cleanTypingChatId : '',
+          replyingToName: cleanReply,
+          activeArea: area,
+          lastSeenAt: serverTimestamp(),
+          typingUpdatedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        const current = auth.currentUser;
+        if (!current || current.uid !== uid || current.isAnonymous || !input.isOnline) {
+          return;
+        }
+        if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+          console.warn(`Presence update skipped for ${path}:`, error.message);
+        }
+      }
+    },
+    input.isOnline ? 400 : 0
+  );
 }
 
 export function getDeterministicDmId(uid1: string, uid2: string): string {
@@ -3488,41 +3579,43 @@ export async function sendDirectMessage(
   );
 
   try {
-    const batch = writeBatch(db);
-    batch.set(msgRef, {
-      chatId,
-      participants: thread.participants,
-      senderId: user.uid,
-      senderName: safeName,
-      senderPhoto: safePhoto,
-      text,
-      attachmentType,
-      attachmentUrl,
-      attachmentName,
-      attachmentSize,
-      attachmentMime,
-      ...(audioDurationSec !== undefined ? { audioDurationSec } : {}),
-      replyToId: sanitizeTextInput(input.replyToId || '', 128),
-      replyToSenderName: sanitizeTextInput(input.replyToSenderName || '', 80),
-      replyToPreview: sanitizeTextInput(input.replyToPreview || '', 160),
-      ...(forwardedFromName ? { forwardedFromName } : {}),
-      isDeleted: false,
-      ...(isViewOnce ? { viewOnce: true, viewOnceConsumed: false, viewOnceOpenedAt: null } : {}),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+    await commitWithRetry(async () => {
+      const batch = writeBatch(db);
+      batch.set(msgRef, {
+        chatId,
+        participants: thread.participants,
+        senderId: user.uid,
+        senderName: safeName,
+        senderPhoto: safePhoto,
+        text,
+        attachmentType,
+        attachmentUrl,
+        attachmentName,
+        attachmentSize,
+        attachmentMime,
+        ...(audioDurationSec !== undefined ? { audioDurationSec } : {}),
+        replyToId: sanitizeTextInput(input.replyToId || '', 128),
+        replyToSenderName: sanitizeTextInput(input.replyToSenderName || '', 80),
+        replyToPreview: sanitizeTextInput(input.replyToPreview || '', 160),
+        ...(forwardedFromName ? { forwardedFromName } : {}),
+        isDeleted: false,
+        ...(isViewOnce ? { viewOnce: true, viewOnceConsumed: false, viewOnceOpenedAt: null } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(threadRef, {
+        lastMessageText: previewText,
+        lastSenderId: user.uid,
+        lastMessageAt: serverTimestamp(),
+        [senderIsA ? 'unreadCountA' : 'unreadCountB']: 0,
+        [senderIsA ? 'unreadCountB' : 'unreadCountA']: increment(1),
+        [senderIsA ? 'lastReadAtA' : 'lastReadAtB']: serverTimestamp(),
+        [senderIsA ? 'participantAName' : 'participantBName']: safeName,
+        [senderIsA ? 'participantAPhoto' : 'participantBPhoto']: safePhoto,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
     });
-    batch.update(threadRef, {
-      lastMessageText: previewText,
-      lastSenderId: user.uid,
-      lastMessageAt: serverTimestamp(),
-      [senderIsA ? 'unreadCountA' : 'unreadCountB']: 0,
-      [senderIsA ? 'unreadCountB' : 'unreadCountA']: increment(1),
-      [senderIsA ? 'lastReadAtA' : 'lastReadAtB']: serverTimestamp(),
-      [senderIsA ? 'participantAName' : 'participantBName']: safeName,
-      [senderIsA ? 'participantAPhoto' : 'participantBPhoto']: safePhoto,
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
     return msgRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -3659,19 +3752,25 @@ export async function markDirectChatRead(
   uid: string,
   participantA: string
 ): Promise<void> {
-  const path = `direct_chats/${chatId}`;
+  if (!chatId || !uid) return;
   const selfIsA = uid === participantA;
-  try {
-    await updateDoc(doc(db, 'direct_chats', chatId), {
-      [selfIsA ? 'unreadCountA' : 'unreadCountB']: 0,
-      [selfIsA ? 'lastReadAtA' : 'lastReadAtB']: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
-      handleFirestoreError(error, OperationType.UPDATE, path);
-    }
-  }
+  await enqueueCoalescedWrite(
+    `dmread:${chatId}:${uid}`,
+    async () => {
+      try {
+        await updateDoc(doc(db, 'direct_chats', chatId), {
+          [selfIsA ? 'unreadCountA' : 'unreadCountB']: 0,
+          [selfIsA ? 'lastReadAtA' : 'lastReadAtB']: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+          console.warn(`DM read receipt skipped for direct_chats/${chatId}:`, error.message);
+        }
+      }
+    },
+    1200
+  );
 }
 
 export async function createMchartStatus(

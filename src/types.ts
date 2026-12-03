@@ -582,9 +582,9 @@ export const COMMUNITY_SAFETY_RULES: CommunitySafetyRule[] = [
     titleSw: 'Kuzuia Spam na Matangazo Yasiyo na Mpangilio',
     titleEn: 'No Spam or Repetitive Abuse',
     summarySw:
-      'Usirudie-rudie ujumbe uleule, viungo visivyohusiana, au maoni ya roboti yanayoharibu mijadala na Mchart.',
+      'Usirudie-rudie ujumbe uleule, viungo visivyohusiana, au maoni ya roboti yanayoharibu mijadala na Mchat.',
     summaryEn:
-      'Do not flood feeds, comments, or Mchart with repetitive spam, unsolicited links, or bot abuse.',
+      'Do not flood feeds, comments, or Mchat with repetitive spam, unsolicited links, or bot abuse.',
   },
   {
     number: 12,

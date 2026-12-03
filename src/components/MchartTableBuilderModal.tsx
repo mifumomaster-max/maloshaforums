@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlignLeft,
+  ArrowLeft,
   Columns,
   Grid,
   Minus,
@@ -8,7 +8,6 @@ import {
   Rows,
   Sparkles,
   Table,
-  Trash2,
   Wand2,
   X,
 } from 'lucide-react';
@@ -16,6 +15,7 @@ import { useLanguage } from '../context/LanguageContext';
 
 export interface MchartTableBuilderModalProps {
   isOpen: boolean;
+  inline?: boolean;
   onClose: () => void;
   initialSelectedText?: string;
   onInsertTable: (markdownTable: string) => void;
@@ -181,6 +181,7 @@ export function buildMarkdownTableString(headers: string[], rows: string[][]): s
 
 export const MchartTableBuilderModal: React.FC<MchartTableBuilderModalProps> = ({
   isOpen,
+  inline = false,
   onClose,
   initialSelectedText = '',
   onInsertTable,
@@ -305,35 +306,54 @@ export const MchartTableBuilderModal: React.FC<MchartTableBuilderModalProps> = (
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 backdrop-blur-xs sm:p-5">
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 bg-[#0E2640] px-4 py-3.5 text-white sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-[#25D366]">
+  const tableCard = (
+    <div
+      className={
+        inline
+          ? 'flex h-full min-h-0 w-full flex-col overflow-hidden bg-white'
+          : 'flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl'
+      }
+    >
+      {/* Header */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-[#0E2640] px-4 py-3 text-white sm:px-6">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {inline ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={tr('Rudi', 'Back')}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-bold text-white hover:bg-white/20"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>{tr('Rudi', 'Back')}</span>
+            </button>
+          ) : (
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-[#25D366]">
               <Table className="h-5 w-5" aria-hidden="true" />
             </div>
-            <div>
-              <h2 className="text-sm font-extrabold sm:text-base">
-                {tr('Unda & Chomeka Jedwali (Table Builder)', 'Insert & Build Table')}
-              </h2>
-              <p className="text-[11px] text-slate-300">
-                {tr(
-                  'Short cut ya @@ · Rekebisha idadi ya nguzo na mistari au tumia utambuzi wa maneno',
-                  'Shortcut @@ · Customize columns and rows or auto-convert raw text'
-                )}
-              </p>
-            </div>
+          )}
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-extrabold sm:text-base">
+              {tr('Unda & Chomeka Jedwali (Table Builder)', 'Insert & Build Table')}
+            </h2>
+            <p className="truncate text-[11px] text-slate-300">
+              {tr(
+                'Short cut ya @@ · Rekebisha idadi ya nguzo na mistari au tumia utambuzi wa maneno',
+                'Shortcut @@ · Customize columns and rows or auto-convert raw text'
+              )}
+            </p>
           </div>
+        </div>
+        {!inline && (
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-white/15 hover:text-white"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-white/15 hover:text-white"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
-        </div>
+        )}
+      </div>
 
         {/* Builder Toolbar & Tab Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-2.5 sm:px-6">
@@ -597,6 +617,15 @@ export const MchartTableBuilderModal: React.FC<MchartTableBuilderModalProps> = (
           </div>
         </div>
       </div>
+  );
+
+  if (inline) {
+    return tableCard;
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 backdrop-blur-xs sm:p-5">
+      {tableCard}
     </div>
   );
 };

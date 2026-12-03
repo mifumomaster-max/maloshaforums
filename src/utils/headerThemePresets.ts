@@ -501,7 +501,7 @@ export const HEADER_OCCASION_PRESETS: HeaderPresetItem[] = [
       letterDecor: 'star_crown',
       doodleStoryTitle: 'Sherehe ya Malosha Doodle!',
       doodleStoryBody:
-        'Asante kwa kutembelea Malosha Forums leo! Furahia habari, mijadala ya Kijiweni, Mchart na kura za Mpoll.',
+        'Asante kwa kutembelea Malosha Forums leo! Furahia habari, mijadala ya Kijiweni, Mchat na kura za Mpoll.',
       marqueeEnabled: false,
       marqueeText: '',
       stickers: [

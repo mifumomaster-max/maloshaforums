@@ -20,15 +20,23 @@ export class ErrorBoundary extends Component<Props, State> {
     try {
       const parsed = JSON.parse(error.message);
       if (parsed && parsed.error) {
-        if (String(parsed.error).toLowerCase().includes('permission')) {
+        const rawErr = String(parsed.error);
+        if (rawErr.toLowerCase().includes('permission')) {
           readable = 'Huna ruhusa ya kufanya kitendo hiki au taarifa imefungwa kwa usalama.';
+        } else if (rawErr.toLowerCase().includes('internal assertion failed')) {
+          readable = 'Mawasiliano ya mtandao yalipoteza mwelekeo kwa muda. Bonyeza hapa kupakia upya.';
         } else {
-          readable = String(parsed.error);
+          readable = rawErr;
         }
       }
     } catch {
       if (error.message) {
-        readable = error.message;
+        const low = error.message.toLowerCase();
+        if (low.includes('internal assertion failed') || low.includes('unexpected state')) {
+          readable = 'Mawasiliano ya mtandao yalipoteza mwelekeo kwa muda. Bonyeza hapa kupakia upya.';
+        } else {
+          readable = error.message;
+        }
       }
     }
     return { hasError: true, message: readable };

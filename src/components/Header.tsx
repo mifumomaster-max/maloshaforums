@@ -242,7 +242,7 @@ export const Header: React.FC<HeaderProps> = ({
 
     window.addEventListener('resize', updateHeaderHeightVar);
     return () => window.removeEventListener('resize', updateHeaderHeightVar);
-  }, []);
+  }, [headerTheme, notifBannerDismissed, lang, menuOpen]);
 
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -630,7 +630,7 @@ export const Header: React.FC<HeaderProps> = ({
     {
       id: 'chat',
       iconSection: 'chat',
-      label: 'Mchart',
+      label: 'Mchat',
       unread: counts.chat,
       badgeTone: 'green',
     },
@@ -792,7 +792,7 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Primary Fixed Navigation Bar */}
       <div
-        className={`relative z-10 mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 sm:gap-5 sm:px-6 ${
+        className={`relative z-30 mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 sm:gap-5 sm:px-6 ${
           isCompactTheme ? 'h-[46px] sm:h-[50px]' : 'h-[50px] sm:h-[54px]'
         }`}
       >
@@ -1127,7 +1127,7 @@ export const Header: React.FC<HeaderProps> = ({
                           : 'text-slate-600 hover:bg-slate-100'
                       }`}
                     >
-                      <span>Mchart</span>
+                      <span>Mchat</span>
                       {unreadMchartBellCount > 0 && (
                         <span
                           className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums ${
@@ -1477,7 +1477,7 @@ export const Header: React.FC<HeaderProps> = ({
                           <MessageSquare className="h-5 w-5" aria-hidden="true" />
                         </div>
                         <p className="mt-3 text-sm font-semibold text-slate-800">
-                          {tr('Hakuna ujumbe mpya wa Mchart', 'No unread Mchart messages')}
+                          {tr('Hakuna ujumbe mpya wa Mchat', 'No unread Mchat messages')}
                         </p>
                         <p className="mt-1 text-xs text-slate-500">
                           {tr(
@@ -1493,7 +1493,7 @@ export const Header: React.FC<HeaderProps> = ({
                           }}
                           className="mt-3 inline-flex min-h-[36px] items-center rounded-lg bg-[#075E54] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#064E46]"
                         >
-                          {tr('Fungua Kundi la Mchart', 'Open Mchart Group')}
+                          {tr('Fungua Kundi la Mchat', 'Open Mchat Group')}
                         </button>
                       </div>
                     ) : (
@@ -1512,7 +1512,7 @@ export const Header: React.FC<HeaderProps> = ({
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="text-[13px] font-bold text-slate-900">
-                                {tr('Kundi Kuu la Mchart', 'Mchart Group Chat')}
+                                {tr('Kundi Kuu la Mchat', 'Mchat Group Chat')}
                               </p>
                               <p className="mt-0.5 text-xs text-slate-600">
                                 {tr(
@@ -1568,7 +1568,7 @@ export const Header: React.FC<HeaderProps> = ({
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="text-[13px] font-bold text-slate-900">
-                                {tr('Mchart Slide Mpya', 'New Mchart Slides')}
+                                {tr('Mchat Slide Mpya', 'New Mchat Slides')}
                               </p>
                               <p className="mt-0.5 text-xs text-slate-600">
                                 {tr(
@@ -1596,8 +1596,8 @@ export const Header: React.FC<HeaderProps> = ({
                       </p>
                       <p className="mt-1 text-xs text-slate-500">
                         {tr(
-                          'Machapisho mapya ya Kijiweni, Makala, Fursa, Mpoll, na Mchart yataonekana hapa papo hapo.',
-                          'New Kijiweni, Articles, Jobs, Mpoll, and Mchart updates will appear here right away.'
+                          'Machapisho mapya ya Kijiweni, Makala, Fursa, Mpoll, na Mchat yataonekana hapa papo hapo.',
+                          'New Kijiweni, Articles, Jobs, Mpoll, and Mchat updates will appear here right away.'
                         )}
                       </p>
                     </div>
@@ -1619,7 +1619,7 @@ export const Header: React.FC<HeaderProps> = ({
                               </div>
                               <div className="min-w-0 flex-1">
                                 <p className="text-[13px] font-bold text-slate-900">
-                                  {tr('Mchart Kundi Kuu', 'Mchart Group Chat')}
+                                  {tr('Mchat Kundi Kuu', 'Mchat Group Chat')}
                                 </p>
                                 <p className="mt-0.5 text-xs text-slate-600">
                                   {tr(
@@ -1647,7 +1647,7 @@ export const Header: React.FC<HeaderProps> = ({
                               </div>
                               <div className="min-w-0 flex-1">
                                 <p className="text-[13px] font-bold text-slate-900">
-                                  {tr('Mchart Binafsi (DM)', 'Mchart Private DM')}
+                                  {tr('Mchat Binafsi (DM)', 'Mchat Private DM')}
                                 </p>
                                 <p className="mt-0.5 text-xs text-slate-600">
                                   {tr(
@@ -1986,14 +1986,16 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
 
                 {menuOpen && (
-                  <div className="absolute right-0 mt-2.5 w-64 rounded-2xl border border-slate-200 bg-white p-2 text-slate-900 shadow-2xl">
+                  <div className="fixed right-3 top-[calc(var(--malosha-header-h,106px)+6px)] z-50 w-[min(18.5rem,calc(100vw-1.5rem))] rounded-2xl border border-slate-200 bg-white p-2 text-slate-900 shadow-2xl sm:absolute sm:top-full sm:right-0 sm:mt-2.5 sm:w-72">
                     <div className="border-b border-slate-100 px-3 py-2.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="truncate text-sm font-semibold text-slate-900">
+                      <div className="flex min-w-0 items-start gap-1.5">
+                        <p className="min-w-0 flex-1 break-words text-sm font-semibold leading-snug text-slate-900">
                           {userProfile?.displayName || userDisplayName}
                         </p>
-                        <VerificationBadge badge={userProfile?.verificationBadge} size="sm" />
-                        <OnlineStatusPill uid={userUid} />
+                        <span className="mt-0.5 flex shrink-0 items-center gap-1">
+                          <VerificationBadge badge={userProfile?.verificationBadge} size="sm" />
+                          <OnlineStatusPill uid={userUid} />
+                        </span>
                       </div>
                       {isSuspended && !isAdmin && (
                         <div className="mt-1 inline-flex items-center gap-1 rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-bold text-red-800">

@@ -680,7 +680,7 @@ export const HeaderStickersOverlay: React.FC<{
             }}
             className={`absolute select-none ${
               editable
-                ? `cursor-grab active:cursor-grabbing rounded-xl p-1 transition-shadow ${
+                ? `touch-none cursor-grab active:cursor-grabbing rounded-xl p-1 transition-shadow ${
                     isSelected
                       ? 'ring-2 ring-amber-400 bg-white/15 shadow-lg'
                       : 'hover:ring-1 hover:ring-white/60'
@@ -1025,8 +1025,8 @@ export const HeaderPreviewCanvas: React.FC<{
   const isCompact = theme.layoutStyle === 'compact';
   const navSampleLinks =
     lang === 'en'
-      ? ['Kijiweni', 'Video', 'Opportunities', 'Articles', 'Mchart', 'Mpoll']
-      : ['Kijiweni', 'Video', 'Fursa', 'Makala', 'Mchart', 'Mpoll'];
+      ? ['Kijiweni', 'Video', 'Opportunities', 'Articles', 'Mchat', 'Mpoll']
+      : ['Kijiweni', 'Video', 'Fursa', 'Makala', 'Mchat', 'Mpoll'];
 
   const sampleDate = new Intl.DateTimeFormat(lang === 'sw' ? 'sw-TZ' : 'en-GB', {
     weekday: 'short',

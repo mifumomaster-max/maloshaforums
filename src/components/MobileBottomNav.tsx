@@ -80,7 +80,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     {
       id: 'chat',
       iconSection: 'chat',
-      label: 'Mchart',
+      label: 'Mchat',
       unread: counts.chat,
       badgeTone: 'green',
     },

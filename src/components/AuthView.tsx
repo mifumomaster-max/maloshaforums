@@ -498,7 +498,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
       : promptReason === 'comment'
         ? tr('Ingia au jisajili kutoa maoni yako.', 'Sign in or sign up to comment.')
         : promptReason === 'chat'
-          ? tr('Ingia au jisajili kushiriki Mchart.', 'Sign in or sign up to join Mchart.')
+          ? tr('Ingia au jisajili kushiriki Mchat.', 'Sign in or sign up to join Mchat.')
           : promptReason === 'post'
             ? tr('Ingia au jisajili kuchapisha mada mpya.', 'Sign in or sign up to create a post.')
             : null;
@@ -674,8 +674,8 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 <p className="mt-1 max-w-[300px] text-[11px] font-medium text-sky-100/90 leading-snug line-clamp-1">
                   {promptHintText ||
                     tr(
-                      'Mijadala, Makala, Fursa, Video, Mchart & Mpoll.',
-                      'Forums, Articles, Opportunities, Video, Mchart & Mpoll.'
+                      'Mijadala, Makala, Fursa, Video, Mchat & Mpoll.',
+                      'Forums, Articles, Opportunities, Video, Mchat & Mpoll.'
                     )}
                 </p>
               </div>

@@ -176,7 +176,7 @@ const DEFAULT_CREATOR_SETTINGS: CreatorDefaultSettings = {
   autoReplyEnabled: false,
   autoReplyTrigger: 'all',
   autoReplyKeyword: '',
-  autoReplyMessage: 'Asante sana kwa maoni yako! Karibu tuwasiliane pia kupitia Mchart.',
+  autoReplyMessage: 'Asante sana kwa maoni yako! Karibu tuwasiliane pia kupitia Mchat.',
 };
 
 function loadCreatorDefaultSettings(): CreatorDefaultSettings {

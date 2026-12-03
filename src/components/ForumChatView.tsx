@@ -434,9 +434,10 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     };
   }, [setMchartTyping]);
 
-  // Mark Group Chat read cursor in Firestore when visibly inside the Group Room
+  // Mark Group Chat read cursor in Firestore when visibly inside the Group Room (debounced)
   useEffect(() => {
     if (effectiveSubTab !== 'messages' || !user || isKickedFromGroup) return;
+    let readTimer: number | null = null;
     const syncGroupRead = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       let latestMsgMs = 0;
@@ -452,14 +453,21 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
         latestMsgMs === 0 ||
         (latestMsgMs > selfReadMs && latestMsgMs > lastMarkedGroupReadMsRef.current)
       ) {
-        if (latestMsgMs > 0) lastMarkedGroupReadMsRef.current = latestMsgMs;
-        void markGroupChatRead(user, userDisplayName, userPhoto);
-        onMarkGroupRead?.();
+        if (readTimer !== null) window.clearTimeout(readTimer);
+        readTimer = window.setTimeout(() => {
+          readTimer = null;
+          if (latestMsgMs > 0) lastMarkedGroupReadMsRef.current = latestMsgMs;
+          void markGroupChatRead(user, userDisplayName, userPhoto);
+          onMarkGroupRead?.();
+        }, 400);
       }
     };
     syncGroupRead();
     document.addEventListener('visibilitychange', syncGroupRead);
-    return () => document.removeEventListener('visibilitychange', syncGroupRead);
+    return () => {
+      if (readTimer !== null) window.clearTimeout(readTimer);
+      document.removeEventListener('visibilitychange', syncGroupRead);
+    };
   }, [
     effectiveSubTab,
     user,
@@ -1054,8 +1062,8 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
         : `${window.location.origin}/?tab=mchart`;
     const shareTitle =
       effectiveSubTab === 'notes'
-        ? tr('Malosha Forums · Mchart Slide', 'Malosha Forums · Mchart Slide')
-        : tr('Malosha Forums · Mchart', 'Malosha Forums · Mchart');
+        ? tr('Malosha Forums · Mchat Slide', 'Malosha Forums · Mchat Slide')
+        : tr('Malosha Forums · Mchat', 'Malosha Forums · Mchat');
     const shareText =
       effectiveSubTab === 'notes'
         ? tr(
@@ -1063,8 +1071,8 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
             'Read official study slides and archive files on Malosha Forums!'
           )
         : tr(
-            'Karibu tuwasiliane moja kwa moja kwenye Mchart ya Malosha Forums!',
-            'Join us directly on Malosha Forums Mchart!'
+            'Karibu tuwasiliane moja kwa moja kwenye Mchat ya Malosha Forums!',
+            'Join us directly on Malosha Forums Mchat!'
           );
 
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
@@ -1084,8 +1092,8 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       await navigator.clipboard.writeText(shareUrl);
       onToast(
         tr(
-          'Kiungo cha Mchart kimenakiliwa! Tuma kwa marafiki wajiunge moja kwa moja.',
-          'Mchart link copied! Share it so friends join Mchart directly.'
+          'Kiungo cha Mchat kimenakiliwa! Tuma kwa marafiki wajiunge moja kwa moja.',
+          'Mchat link copied! Share it so friends join Mchat directly.'
         )
       );
     } catch {
@@ -1137,7 +1145,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       className="fixed inset-x-0 z-30 mx-auto flex max-w-4xl flex-col overflow-hidden bg-[#EFEAE2] md:bg-transparent md:px-6 md:py-3"
     >
       <section
-        aria-label={tr('Mchart ya Jamii ya Malosha', 'Malosha Community Mchart')}
+        aria-label={tr('Mchat ya Jamii ya Malosha', 'Malosha Community Mchat')}
         className="relative flex h-full min-h-0 flex-col overflow-hidden border-slate-200 bg-[#EFEAE2] shadow-sm md:rounded-2xl md:border"
       >
         <div className={hasInlineOverlay ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
@@ -1440,7 +1448,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                       setSearchOpen((prev) => !prev);
                       if (searchOpen) setSearchQuery('');
                     }}
-                    aria-label={tr('Tafuta kwenye Mchart', 'Search Mchart')}
+                    aria-label={tr('Tafuta kwenye Mchat', 'Search Mchat')}
                     aria-expanded={searchOpen}
                     className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
                       searchOpen ? 'bg-slate-100 text-[#075E54]' : 'text-[#54656F] hover:bg-slate-100'
@@ -1494,8 +1502,8 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                             setRoomMenuOpen(false);
                             onToast(
                               nextMuted
-                                ? tr('Sauti ya Mchart imezimwa.', 'Mchart sound muted.')
-                                : tr('Sauti ya Mchart imewashwa!', 'Mchart notification sound on!')
+                                ? tr('Sauti ya Mchat imezimwa.', 'Mchat sound muted.')
+                                : tr('Sauti ya Mchat imewashwa!', 'Mchat notification sound on!')
                             );
                           }}
                           className="flex min-h-[42px] w-full items-center gap-3 px-4 text-left text-xs font-semibold hover:bg-slate-50"
@@ -1561,7 +1569,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 </div>
                 <div className="min-w-0">
                   <h1 className="truncate font-display text-sm font-bold text-white sm:text-base">
-                    Malosha Mchart
+                    Malosha Mchat
                   </h1>
                   <p className="truncate text-[11px] text-emerald-100/90">
                     {!user
@@ -1599,8 +1607,8 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleShareMchartLink()}
-                    title={tr('Shiriki kiungo cha Mchart', 'Share direct Mchart link')}
-                    aria-label={tr('Shiriki kiungo cha Mchart', 'Share direct Mchart link')}
+                    title={tr('Shiriki kiungo cha Mchat', 'Share direct Mchat link')}
+                    aria-label={tr('Shiriki kiungo cha Mchat', 'Share direct Mchat link')}
                     className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-3 text-xs font-bold text-white transition-colors hover:bg-white/25"
                   >
                     <Share2 className="h-4 w-4 text-[#25D366]" aria-hidden="true" />
@@ -1613,7 +1621,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
             {/* Clean 3-Tab Bar: Chats | Slide | Private Diary */}
             {user && (
               <nav
-                aria-label={tr('Vipengele vya Mchart', 'Mchart sections')}
+                aria-label={tr('Vipengele vya Mchat', 'Mchat sections')}
                 className="grid grid-cols-3 border-t border-white/10 bg-[#064E46]/70"
               >
                 <button
@@ -1694,7 +1702,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
               <Lock className="h-8 w-8" aria-hidden="true" />
             </div>
             <h2 className="mt-4 font-display text-lg font-bold text-slate-900 sm:text-xl">
-              {tr('Mchart ni kwa Wanachama Wenye Akaunti Pekee', 'Mchart Is for Signed-In Members Only')}
+              {tr('Mchat ni kwa Wanachama Wenye Akaunti Pekee', 'Mchat Is for Signed-In Members Only')}
             </h2>
             <p className="mt-2 max-w-md text-xs leading-relaxed text-slate-600 sm:text-sm">
               {tr(
@@ -2400,12 +2408,95 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
             </div>
           )}
 
-          {!user ? (
+          {pendingDeleteMsg ? (
+            <div className="rounded-2xl border border-red-200 bg-white p-3.5 shadow-sm">
+              <h4 className="text-sm font-bold text-slate-900">
+                {tr('Futa ujumbe huu?', 'Delete this message?')}
+              </h4>
+              <p className="mt-1 line-clamp-2 text-xs text-slate-500">
+                {pendingDeleteMsg.text.trim() ||
+                  pendingDeleteMsg.attachmentName ||
+                  tr('Kiambatisho', 'Attachment')}
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {!pendingDeleteMsg.isDeleted &&
+                  (pendingDeleteMsg.senderId === user?.uid || isAdmin) && (
+                    <button
+                      type="button"
+                      disabled={deletingMsg}
+                      onClick={async () => {
+                        setDeletingMsg(true);
+                        try {
+                          await softDeleteChatMessage(pendingDeleteMsg.id);
+                          setPendingDeleteMsg(null);
+                          onToast(tr('Ujumbe umefutwa kwa wote.', 'Deleted for everyone.'));
+                        } catch (err) {
+                          onToast(
+                            err instanceof Error
+                              ? err.message
+                              : tr('Imeshindwa kufuta.', 'Failed to delete.'),
+                            'error'
+                          );
+                        } finally {
+                          setDeletingMsg(false);
+                        }
+                      }}
+                      className="flex min-h-[38px] flex-1 items-center justify-center rounded-xl bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60"
+                    >
+                      {deletingMsg ? '...' : tr('Futa kwa wote', 'Delete for everyone')}
+                    </button>
+                  )}
+
+                {user && (
+                  <button
+                    type="button"
+                    disabled={deletingMsg}
+                    onClick={async () => {
+                      setDeletingMsg(true);
+                      try {
+                        if (pendingIdSet.has(pendingDeleteMsg.id)) {
+                          setOptimisticMessages((prev) =>
+                            prev.filter((m) => m.id !== pendingDeleteMsg.id)
+                          );
+                        } else {
+                          await deleteChatMessageForMe(pendingDeleteMsg.id, user.uid);
+                        }
+                        setPendingDeleteMsg(null);
+                        onToast(tr('Ujumbe umefutwa kwako tu.', 'Deleted for you.'));
+                      } catch (err) {
+                        onToast(
+                          err instanceof Error
+                            ? err.message
+                            : tr('Imeshindwa kufuta.', 'Failed to delete.'),
+                          'error'
+                        );
+                      } finally {
+                        setDeletingMsg(false);
+                      }
+                    }}
+                    className="flex min-h-[38px] flex-1 items-center justify-center rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                  >
+                    {deletingMsg ? '...' : tr('Futa kwangu tu', 'Delete for me')}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={deletingMsg}
+                  onClick={() => setPendingDeleteMsg(null)}
+                  className="flex min-h-[38px] items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  {tr('Ghairi', 'Cancel')}
+                </button>
+              </div>
+            </div>
+          ) : !user ? (
             <div className="flex flex-col items-center justify-between gap-2 rounded-2xl bg-white px-3.5 py-2.5 shadow-xs sm:flex-row">
               <p className="text-center text-xs font-medium text-slate-700 sm:text-left">
                 {tr(
-                  'Ingia au jisajili ili kutuma ujumbe, picha, na nyaraka kwenye Mchart.',
-                  'Sign in or register to send messages, photos, and documents in Mchart.'
+                  'Ingia au jisajili ili kutuma ujumbe, picha, na nyaraka kwenye Mchat.',
+                  'Sign in or register to send messages, photos, and documents in Mchat.'
                 )}
               </p>
               <button
@@ -2617,92 +2708,6 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
               )}
             </form>
             </>
-          )}
-          {pendingDeleteMsg && (
-            <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 sm:items-center">
-              <div className="w-full max-w-sm overflow-hidden rounded-2xl bg-white p-4 shadow-2xl">
-                <h4 className="text-sm font-bold text-slate-900">
-                  {tr('Futa ujumbe huu?', 'Delete this message?')}
-                </h4>
-                <p className="mt-1 line-clamp-2 text-xs text-slate-500">
-                  {pendingDeleteMsg.text.trim() ||
-                    pendingDeleteMsg.attachmentName ||
-                    tr('Kiambatisho', 'Attachment')}
-                </p>
-
-                <div className="mt-4 flex flex-col gap-2">
-                  {!pendingDeleteMsg.isDeleted &&
-                    (pendingDeleteMsg.senderId === user?.uid || isAdmin) && (
-                      <button
-                        type="button"
-                        disabled={deletingMsg}
-                        onClick={async () => {
-                          setDeletingMsg(true);
-                          try {
-                            await softDeleteChatMessage(pendingDeleteMsg.id);
-                            setPendingDeleteMsg(null);
-                            onToast(tr('Ujumbe umefutwa kwa wote.', 'Deleted for everyone.'));
-                          } catch (err) {
-                            onToast(
-                              err instanceof Error
-                                ? err.message
-                                : tr('Imeshindwa kufuta.', 'Failed to delete.'),
-                              'error'
-                            );
-                          } finally {
-                            setDeletingMsg(false);
-                          }
-                        }}
-                        className="flex min-h-[42px] w-full items-center justify-center rounded-xl bg-red-600 px-4 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60"
-                      >
-                        {deletingMsg ? '...' : tr('Futa kwa wote', 'Delete for everyone')}
-                      </button>
-                    )}
-
-                  {user && (
-                    <button
-                      type="button"
-                      disabled={deletingMsg}
-                      onClick={async () => {
-                        setDeletingMsg(true);
-                        try {
-                          if (pendingIdSet.has(pendingDeleteMsg.id)) {
-                            setOptimisticMessages((prev) =>
-                              prev.filter((m) => m.id !== pendingDeleteMsg.id)
-                            );
-                          } else {
-                            await deleteChatMessageForMe(pendingDeleteMsg.id, user.uid);
-                          }
-                          setPendingDeleteMsg(null);
-                          onToast(tr('Ujumbe umefutwa kwako tu.', 'Deleted for you.'));
-                        } catch (err) {
-                          onToast(
-                            err instanceof Error
-                              ? err.message
-                              : tr('Imeshindwa kufuta.', 'Failed to delete.'),
-                            'error'
-                          );
-                        } finally {
-                          setDeletingMsg(false);
-                        }
-                      }}
-                      className="flex min-h-[42px] w-full items-center justify-center rounded-xl border border-red-200 bg-red-50 px-4 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-60"
-                    >
-                      {deletingMsg ? '...' : tr('Futa kwangu tu', 'Delete for me')}
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={deletingMsg}
-                    onClick={() => setPendingDeleteMsg(null)}
-                    className="flex min-h-[40px] w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    {tr('Ghairi', 'Cancel')}
-                  </button>
-                </div>
-              </div>
-            </div>
           )}
         </footer>
           </>

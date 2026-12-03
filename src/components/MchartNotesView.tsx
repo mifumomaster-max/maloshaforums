@@ -1057,54 +1057,69 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     );
   }
 
+  if (tableBuilderState?.isOpen) {
+    return (
+      <MchartTableBuilderModal
+        inline
+        isOpen={tableBuilderState.isOpen}
+        onClose={() => setTableBuilderState(null)}
+        initialSelectedText={tableBuilderState.selectedText}
+        onInsertTable={handleInsertMarkdownTable}
+      />
+    );
+  }
+
+  if (headerEditorOpen) {
+    return (
+      <ExportHeaderEditorModal
+        inline
+        open={headerEditorOpen}
+        mode="slide"
+        initialConfig={slideHeaderConfig}
+        ownerDisplayName={userDisplayName}
+        hasPendingDownload={Boolean(pendingHeaderDownload)}
+        onClose={() => {
+          setHeaderEditorOpen(false);
+          setPendingHeaderDownload(null);
+        }}
+        onSave={(nextCfg) => {
+          saveSlideExportHeaderConfig(nextCfg);
+          setSlideHeaderConfig(nextCfg);
+          setHeaderEditorOpen(false);
+          setPendingHeaderDownload(null);
+          onToast(tr('Mpangilio wa Header umehifadhiwa!', 'Export header settings saved!'));
+        }}
+        onSaveAndDownload={(nextCfg) => {
+          saveSlideExportHeaderConfig(nextCfg);
+          setSlideHeaderConfig(nextCfg);
+          const pending = pendingHeaderDownload;
+          setHeaderEditorOpen(false);
+          setPendingHeaderDownload(null);
+          if (pending) {
+            if (pending.type === 'md') {
+              downloadNoteAsTextFile(
+                {
+                  ...pending.note,
+                  body: pending.effectiveBody ?? pending.note.body,
+                },
+                nextCfg
+              );
+              onToast(tr('Faili la .MD lenye header yako limepakuliwa!', 'Markdown downloaded with custom header!'));
+            } else {
+              void handleDownloadPdf(pending.note, nextCfg);
+            }
+          }
+        }}
+      />
+    );
+  }
+
   const fontSizeClass =
     fontStep === 'sm'
       ? 'text-[14px]'
       : fontStep === 'lg'
         ? 'text-[17px] sm:text-[18px]'
         : 'text-[15.5px] sm:text-[16px]';
-
-  const slideHeaderEditorModal = headerEditorOpen ? (
-    <ExportHeaderEditorModal
-      open={headerEditorOpen}
-      mode="slide"
-      initialConfig={slideHeaderConfig}
-      ownerDisplayName={userDisplayName}
-      hasPendingDownload={Boolean(pendingHeaderDownload)}
-      onClose={() => {
-        setHeaderEditorOpen(false);
-        setPendingHeaderDownload(null);
-      }}
-      onSave={(nextCfg) => {
-        saveSlideExportHeaderConfig(nextCfg);
-        setSlideHeaderConfig(nextCfg);
-        setHeaderEditorOpen(false);
-        setPendingHeaderDownload(null);
-        onToast(tr('Mpangilio wa Header umehifadhiwa!', 'Export header settings saved!'));
-      }}
-      onSaveAndDownload={(nextCfg) => {
-        saveSlideExportHeaderConfig(nextCfg);
-        setSlideHeaderConfig(nextCfg);
-        const pending = pendingHeaderDownload;
-        setHeaderEditorOpen(false);
-        setPendingHeaderDownload(null);
-        if (pending) {
-          if (pending.type === 'md') {
-            downloadNoteAsTextFile(
-              {
-                ...pending.note,
-                body: pending.effectiveBody ?? pending.note.body,
-              },
-              nextCfg
-            );
-            onToast(tr('Faili la .MD lenye header yako limepakuliwa!', 'Markdown downloaded with custom header!'));
-          } else {
-            void handleDownloadPdf(pending.note, nextCfg);
-          }
-        }
-      }}
-    />
-  ) : null;
 
   // Dedicated Mobile-Friendly Note & PDF Reader Pane (or Payment Lock Gate)
   if (liveSelectedNote) {
@@ -1695,7 +1710,6 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             )}
           </article>
         </div>
-        {slideHeaderEditorModal}
       </div>
     );
   }
@@ -2801,16 +2815,6 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           </section>
         )}
       </div>
-
-      {tableBuilderState?.isOpen && (
-        <MchartTableBuilderModal
-          isOpen={tableBuilderState.isOpen}
-          onClose={() => setTableBuilderState(null)}
-          initialSelectedText={tableBuilderState.selectedText}
-          onInsertTable={handleInsertMarkdownTable}
-        />
-      )}
-      {slideHeaderEditorModal}
     </div>
   );
 };

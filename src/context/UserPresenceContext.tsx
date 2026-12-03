@@ -82,49 +82,98 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
     return () => window.clearInterval(timer);
   }, []);
 
-  // Single real-time subscription to currently online members (rule-enforced: isOnline == true)
+  // Single real-time subscription to currently online members (with auto-reconnect on transient errors)
   useEffect(() => {
     if (!authReady) return;
     const path = 'user_presence';
     const q = query(collection(db, path), where('isOnline', '==', true));
+    let disposed = false;
+    let activeUnsub: (() => void) | null = null;
+    let retryTimer: number | null = null;
+    let retryCount = 0;
 
-    const unsub = onSnapshot(
-      q,
-      (snapshot) => {
-        const list: UserPresence[] = snapshot.docs.map((d) => {
-          const data = d.data();
-          return {
-            uid: String(data.uid || d.id),
-            displayName: String(data.displayName || 'Mwanachama'),
-            photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
-            isOnline: Boolean(data.isOnline),
-            isTypingInMchart: Boolean(data.isTypingInMchart),
-            typingChatId: typeof data.typingChatId === 'string' ? data.typingChatId : '',
-            replyingToName: typeof data.replyingToName === 'string' ? data.replyingToName : '',
-            activeArea:
-              data.activeArea === 'kijiweni' ||
-              data.activeArea === 'video' ||
-              data.activeArea === 'fursa' ||
-              data.activeArea === 'makala' ||
-              data.activeArea === 'mchart' ||
-              data.activeArea === 'votes' ||
-              data.activeArea === 'profile'
-                ? data.activeArea
-                : 'forum',
-            lastSeenAt: data.lastSeenAt || null,
-            typingUpdatedAt: data.typingUpdatedAt || null,
-            updatedAt: data.updatedAt || null,
-          };
-        });
-        setRawOnlineDocs(list);
-        setNowMs(Date.now());
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+    const clearRetry = () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
       }
-    );
+    };
 
-    return () => unsub();
+    const startSubscription = () => {
+      if (disposed) return;
+      clearRetry();
+      if (activeUnsub) {
+        activeUnsub();
+        activeUnsub = null;
+      }
+      activeUnsub = onSnapshot(
+        q,
+        (snapshot) => {
+          retryCount = 0;
+          const list: UserPresence[] = snapshot.docs.map((d) => {
+            const data = d.data();
+            return {
+              uid: String(data.uid || d.id),
+              displayName: String(data.displayName || 'Mwanachama'),
+              photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
+              isOnline: Boolean(data.isOnline),
+              isTypingInMchart: Boolean(data.isTypingInMchart),
+              typingChatId: typeof data.typingChatId === 'string' ? data.typingChatId : '',
+              replyingToName: typeof data.replyingToName === 'string' ? data.replyingToName : '',
+              activeArea:
+                data.activeArea === 'kijiweni' ||
+                data.activeArea === 'video' ||
+                data.activeArea === 'fursa' ||
+                data.activeArea === 'makala' ||
+                data.activeArea === 'mchart' ||
+                data.activeArea === 'votes' ||
+                data.activeArea === 'profile'
+                  ? data.activeArea
+                  : 'forum',
+              lastSeenAt: data.lastSeenAt || null,
+              typingUpdatedAt: data.typingUpdatedAt || null,
+              updatedAt: data.updatedAt || null,
+            };
+          });
+          setRawOnlineDocs(list);
+          setNowMs(Date.now());
+        },
+        (error) => {
+          if (disposed) return;
+          if (error && (error as { code?: string }).code === 'permission-denied') {
+            handleFirestoreError(error, OperationType.LIST, path);
+            return;
+          }
+          retryCount = Math.min(retryCount + 1, 5);
+          const delayMs = Math.min(15_000, 1500 * Math.pow(2, retryCount - 1));
+          clearRetry();
+          retryTimer = window.setTimeout(() => {
+            startSubscription();
+          }, delayMs);
+        }
+      );
+    };
+
+    startSubscription();
+
+    const handleResume = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        if (!activeUnsub || retryTimer !== null) {
+          retryCount = 0;
+          startSubscription();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('online', handleResume);
+
+    return () => {
+      disposed = true;
+      clearRetry();
+      activeUnsub?.();
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('online', handleResume);
+    };
   }, [authReady]);
 
   // Heartbeat + visibility + page unload presence writer for signed-in active user

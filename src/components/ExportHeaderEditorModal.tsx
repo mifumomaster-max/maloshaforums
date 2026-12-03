@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   Download,
   Eraser,
@@ -61,6 +62,7 @@ async function resizeLogoFileToPngDataUrl(file: File): Promise<string> {
 interface SlideHeaderModalProps {
   mode: 'slide';
   open: boolean;
+  inline?: boolean;
   initialConfig: SlideExportHeaderConfig;
   ownerDisplayName?: string;
   hasPendingDownload?: boolean;
@@ -72,6 +74,7 @@ interface SlideHeaderModalProps {
 interface DiaryHeaderModalProps {
   mode: 'diary';
   open: boolean;
+  inline?: boolean;
   initialConfig: DiaryExportHeaderConfig;
   ownerDisplayName?: string;
   hasPendingDownload?: boolean;
@@ -168,33 +171,48 @@ export const ExportHeaderEditorModal: React.FC<ExportHeaderEditorModalProps> = (
     }
   };
 
-  return (
+  const isInline = Boolean(props.inline);
+
+  const editorCard = (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
-      onClick={props.onClose}
+      className={
+        isInline
+          ? 'flex h-full min-h-0 w-full flex-col overflow-hidden bg-white'
+          : 'flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl'
+      }
+      onClick={(e) => e.stopPropagation()}
     >
-      <div
-        className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Top Modal Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-[#0E2640] px-4 py-3 text-white">
-          <div className="flex items-center gap-2.5 min-w-0">
+      {/* Top Header */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-[#0E2640] px-4 py-3 text-white">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {isInline ? (
+            <button
+              type="button"
+              onClick={props.onClose}
+              aria-label={tr('Rudi', 'Back')}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-bold text-white hover:bg-white/20"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>{tr('Rudi', 'Back')}</span>
+            </button>
+          ) : (
             <SlidersHorizontal className="h-4 w-4 shrink-0 text-[#FBBF24]" aria-hidden="true" />
-            <div className="min-w-0">
-              <h3 className="truncate text-sm font-bold">
-                {isSlide
-                  ? tr('Hariri Header ya Kupakua Slide', 'Edit Slide Export Header')
-                  : tr('Hariri Header ya Kupakua My Diary', 'Edit Diary Export Header')}
-              </h3>
-              <p className="truncate text-[11px] text-slate-300">
-                {tr(
-                  'Futa au badilisha neno lolote ili litoke unavyotaka wewe tu',
-                  'Edit or clear any field so only your chosen header appears'
-                )}
-              </p>
-            </div>
+          )}
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-bold">
+              {isSlide
+                ? tr('Hariri Header ya Kupakua Slide', 'Edit Slide Export Header')
+                : tr('Hariri Header ya Kupakua My Diary', 'Edit Diary Export Header')}
+            </h3>
+            <p className="truncate text-[11px] text-slate-300">
+              {tr(
+                'Futa au badilisha neno lolote ili litoke unavyotaka wewe tu',
+                'Edit or clear any field so only your chosen header appears'
+              )}
+            </p>
           </div>
+        </div>
+        {!isInline && (
           <button
             type="button"
             onClick={props.onClose}
@@ -203,7 +221,8 @@ export const ExportHeaderEditorModal: React.FC<ExportHeaderEditorModalProps> = (
           >
             <X className="h-4 w-4" />
           </button>
-        </div>
+        )}
+      </div>
 
         {/* Scrollable Editor Body */}
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
@@ -807,6 +826,18 @@ export const ExportHeaderEditorModal: React.FC<ExportHeaderEditorModalProps> = (
           )}
         </div>
       </div>
+  );
+
+  if (isInline) {
+    return editorCard;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
+      onClick={props.onClose}
+    >
+      {editorCard}
     </div>
   );
 };

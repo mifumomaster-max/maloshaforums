@@ -48,18 +48,12 @@ export function getFirebaseMessaging(): Promise<Messaging | null> {
 }
 
 function createFirestoreInstance(): Firestore {
-  if (typeof window !== 'undefined' && 'indexedDB' in window) {
-    try {
-      window.indexedDB.deleteDatabase(`firestore/${firebaseConfig.projectId}/${firebaseConfig.firestoreDatabaseId}/main`);
-    } catch {
-      // Ignore
-    }
-  }
   try {
     return initializeFirestore(
       app,
       {
         localCache: memoryLocalCache(),
+        experimentalForceLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -143,20 +137,47 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function isFirestoreInternalAssertionError(error: unknown): boolean {
+  const errMsg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    errMsg.includes('internal assertion failed') ||
+    errMsg.includes('unexpected state (id:') ||
+    errMsg.includes("reading 'mutations'")
+  );
+}
+
+export function isTransientFirestoreError(error: unknown): boolean {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  const errMsg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    isFirestoreInternalAssertionError(error) ||
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    code === 'cancelled' ||
+    code === 'resource-exhausted' ||
+    errMsg.includes('offline') ||
+    errMsg.includes('unavailable') ||
+    errMsg.includes('deadline-exceeded') ||
+    errMsg.includes('could not reach cloud firestore') ||
+    errMsg.includes('failed to get document because the client is offline') ||
+    errMsg.includes('network') ||
+    errMsg.includes('timeout')
+  );
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null
 ): never {
   const errMsg = error instanceof Error ? error.message : String(error);
-  if (
-    errMsg.includes('offline') ||
-    errMsg.includes('unavailable') ||
-    errMsg.includes('Could not reach Cloud Firestore') ||
-    errMsg.includes('Failed to get document because the client is offline')
-  ) {
-    console.warn('Firestore offline warning (suppressed):', errMsg);
-    throw new Error(errMsg);
+  if (isTransientFirestoreError(error)) {
+    console.warn(`Firestore transient warning (${operationType} ${path || ''}):`, errMsg);
+    throw new Error('Mawasiliano ya mtandao yalisuasua kwa muda. Tafadhali jaribu tena.');
   }
 
   const errInfo: FirestoreErrorInfo = {
@@ -190,12 +211,15 @@ export const whenFirestoreConnected: Promise<void> = new Promise((resolve) => {
   }
 });
 
+let wasBrowserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => {
-    void enableNetwork(db).catch(() => {});
+  window.addEventListener('offline', () => {
+    wasBrowserOffline = true;
   });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+  window.addEventListener('online', () => {
+    if (wasBrowserOffline) {
+      wasBrowserOffline = false;
       void enableNetwork(db).catch(() => {});
     }
   });
@@ -226,18 +250,8 @@ async function verifyFirestoreEndpointReachable(): Promise<boolean> {
 
 async function testConnection() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    wasBrowserOffline = true;
     resolveFirestoreConnected?.();
-    if (typeof window !== 'undefined') {
-      const onReconnect = () => {
-        window.removeEventListener('online', onReconnect);
-        void enableNetwork(db)
-          .catch(() => {})
-          .finally(() => {
-            void testConnection();
-          });
-      };
-      window.addEventListener('online', onReconnect, { once: true });
-    }
     return;
   }
 
@@ -247,12 +261,12 @@ async function testConnection() {
     const msg = error instanceof Error ? error.message : String(error);
     if (msg.includes('the client is offline') || msg.includes('unavailable')) {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        wasBrowserOffline = true;
         resolveFirestoreConnected?.();
         return;
       }
       const endpointOk = await verifyFirestoreEndpointReachable();
       if (endpointOk) {
-        await enableNetwork(db).catch(() => {});
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 1500));

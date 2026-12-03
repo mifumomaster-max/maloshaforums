@@ -819,12 +819,12 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                   </button>
                 )}
               </div>
-              <div className="min-w-0">
-                <div className="flex min-w-0 flex-nowrap items-center gap-1.5">
-                  <span className="min-w-0 truncate whitespace-nowrap text-sm font-bold text-[#0F1419]">
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-start gap-1.5">
+                  <span className="min-w-0 break-words text-sm font-bold leading-snug text-[#0F1419]">
                     {userProfile.displayName}
                   </span>
-                  <span className="inline-flex shrink-0 items-center">
+                  <span className="mt-0.5 inline-flex shrink-0 items-center">
                     <VerificationBadge badge={userProfile.verificationBadge} size="sm" />
                   </span>
                 </div>
@@ -2565,7 +2565,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                       )}
                       <div>
                         <p className="text-xs font-bold text-slate-900">
-                          {tr('Sauti ya Arifa (Mchart & Kengele)', 'Alert Sound (Mchart & Bell)')}
+                          {tr('Sauti ya Arifa (Mchat & Kengele)', 'Alert Sound (Mchat & Bell)')}
                         </p>
                         <p className="text-[11px] text-slate-600">
                           {notificationSoundSettings?.soundUrl
@@ -2574,8 +2574,8 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                                 `Platform tone: ${notificationSoundSettings.soundName || 'Custom Tone'}`
                               )
                             : tr(
-                                'Sauti ya juu ya Malosha inatumika kwenye Mchart na Kengele ya Arifa.',
-                                'High-volume Malosha chime active on Mchart and Notification Bell.'
+                                'Sauti ya juu ya Malosha inatumika kwenye Mchat na Kengele ya Arifa.',
+                                'High-volume Malosha chime active on Mchat and Notification Bell.'
                               )}
                         </p>
                       </div>
@@ -2708,8 +2708,8 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="truncate font-display text-sm font-bold text-slate-900 sm:text-base">
                         {tr(
-                          'Sauti ya Arifa za Jukwaa (Mchart & Kengele · Mmiliki)',
-                          'Global Notification Sound (Mchart & Bell · Owner)'
+                          'Sauti ya Arifa za Jukwaa (Mchat & Kengele · Mmiliki)',
+                          'Global Notification Sound (Mchat & Bell · Owner)'
                         )}
                       </h2>
                       <span
@@ -2726,8 +2726,8 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                     </div>
                     <p className="truncate text-xs text-slate-500">
                       {tr(
-                        'Weka sauti yako kutoka kwenye kifaa ihifadhiwe kwenye database na itumike Mchart & Kengele ya Arifa',
-                        'Upload custom audio saved to database and played across Mchart & Notification Bell'
+                        'Weka sauti yako kutoka kwenye kifaa ihifadhiwe kwenye database na itumike Mchat & Kengele ya Arifa',
+                        'Upload custom audio saved to database and played across Mchat & Notification Bell'
                       )}
                     </p>
                   </div>
@@ -2745,8 +2745,8 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                   <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs leading-relaxed text-slate-700">
                     <p>
                       {tr(
-                        'Sauti utakayochagua hapa itahifadhiwa moja kwa moja kwenye hifadhidata (database) na kusikika kwa sauti kubwa kwenye Mchart (group, private chat, slide) pamoja na Icon ya Arifa (Kenye kengele) kwa watumiaji wote.',
-                        'The audio selected here is saved directly in the database and plays loudly across Mchart and the Notification Bell for all members.'
+                        'Sauti utakayochagua hapa itahifadhiwa moja kwa moja kwenye hifadhidata (database) na kusikika kwa sauti kubwa kwenye Mchat (group, private chat, slide) pamoja na Icon ya Arifa (Kenye kengele) kwa watumiaji wote.',
+                        'The audio selected here is saved directly in the database and plays loudly across Mchat and the Notification Bell for all members.'
                       )}
                     </p>
                   </div>

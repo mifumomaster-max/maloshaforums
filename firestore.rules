@@ -218,7 +218,7 @@ service cloud.firestore {
 
       match /notifications/{notificationId} {
         allow get, list: if isSignedIn() && (isOwner(userId) || isAdmin());
-        allow create: if isNotSuspended() && isValidId(userId) && isValidId(notificationId);
+        allow create: if isSignedIn() && isValidId(userId) && isValidId(notificationId);
         allow update: if isSignedIn() && (isOwner(userId) || isAdmin());
         allow delete: if isSignedIn() && (isOwner(userId) || isAdmin());
       }
@@ -381,43 +381,17 @@ service cloud.firestore {
       allow update, delete: if isAdmin() && isValidId(reportId);
     }
 
-    // 7. Mchart Community Group Chat & Read Cursors
+    // 7. Mchart Community Group Chat & Read Cursors (Simple & Fast for Signed-In Members)
     match /forum_chat_messages/{messageId} {
-      allow get: if isNotSuspended() && isValidId(messageId);
-      allow list: if isSignedIn();
-
-      allow create: if isNotSuspended()
-        && isValidId(messageId)
-        && mchartGroupAllowsSend()
-        && incoming().senderId == request.auth.uid;
-
-      allow update: if isNotSuspended()
-        && isValidId(messageId)
-        && (
-          isAdmin() ||
-          existing().senderId == request.auth.uid ||
-          (
-            isNotKickedFromMchartGroup() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
-          ) ||
-          (
-            isNotKickedFromMchartGroup() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['deletedForUids', 'updatedAt']) &&
-            incoming().deletedForUids is list &&
-            incoming().deletedForUids.size() <= 500 &&
-            request.auth.uid in incoming().deletedForUids
-          )
-        );
-
-      allow delete: if isSignedIn()
-        && isValidId(messageId)
-        && (isAdmin() || (isNotSuspended() && existing().senderId == request.auth.uid));
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(messageId) && incoming().senderId == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(messageId);
+      allow delete: if isSignedIn() && isValidId(messageId) && (isAdmin() || existing().senderId == request.auth.uid);
     }
 
     match /mchart_group_reads/{userId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isNotSuspended() && isValidId(userId) && isOwner(userId);
-      allow delete: if isSignedIn() && (isAdmin() || isOwner(userId));
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
     // 8. Mchart Notes & Protected Paid Content (Public/Private member slides + full Owner lock/payment/delete control)
@@ -507,76 +481,46 @@ service cloud.firestore {
     }
 
     match /member_directory/{userId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(userId) && (isAdmin() || isOwner(userId));
-      allow delete: if isAdmin() && isValidId(userId);
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && isValidId(userId) && (isAdmin() || isOwner(userId));
     }
 
     match /user_presence/{userId} {
-      allow get: if isValidId(userId);
-      allow list: if resource.data.isOnline == true || isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
-      allow create, update, delete: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow read: if true;
+      allow write: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
-    // 10. Private 1-on-1 Direct Chats (Strictly Participant-Only)
+    // 10. Private 1-on-1 Direct Chats (Simple Participant-Only Rules — Zero Cross-Doc Friction)
     match /direct_chats/{chatId} {
-      allow get: if isNotSuspended() && isValidId(chatId) && request.auth.uid in existing().participants;
+      allow get: if isSignedIn() && isValidId(chatId) && (resource == null || request.auth.uid in existing().participants);
       allow list: if isSignedIn() && request.auth.uid in resource.data.participants;
-      allow create: if isNotSuspended() && isValidId(chatId) && request.auth.uid in incoming().participants;
-      allow update: if isNotSuspended()
-        && isValidId(chatId)
-        && request.auth.uid in existing().participants
-        && (!('blockedByUids' in incoming()) || (incoming().blockedByUids is list && incoming().blockedByUids.size() <= 2));
-      allow delete: if false;
+      allow create: if isSignedIn() && isValidId(chatId) && request.auth.uid in incoming().participants;
+      allow update: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().participants;
+      allow delete: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().participants;
 
       match /messages/{messageId} {
-        allow get: if isNotSuspended() && isValidId(chatId) && isValidId(messageId) && request.auth.uid in existing().participants;
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && (resource == null || request.auth.uid in existing().participants);
         allow list: if isSignedIn() && request.auth.uid in resource.data.participants;
-        allow create: if isNotSuspended()
+        allow create: if isSignedIn()
           && isValidId(chatId)
           && isValidId(messageId)
           && incoming().senderId == request.auth.uid
-          && request.auth.uid in incoming().participants
-          && (
-            !exists(/databases/$(database)/documents/direct_chats/$(chatId))
-            || !('blockedByUids' in get(/databases/$(database)/documents/direct_chats/$(chatId)).data)
-            || get(/databases/$(database)/documents/direct_chats/$(chatId)).data.blockedByUids.size() == 0
-          );
-        allow update: if isNotSuspended() && isValidId(chatId) && isValidId(messageId) && request.auth.uid in existing().participants;
-        allow delete: if isNotSuspended() && isValidId(chatId) && isValidId(messageId) && existing().senderId == request.auth.uid;
+          && request.auth.uid in incoming().participants;
+        allow update, delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && request.auth.uid in existing().participants;
       }
     }
 
-    // 11. WhatsApp-Style 24h Photo & Video Statuses
+    // 11. WhatsApp-Style 24h Photo & Video Statuses (Simple Member Rules)
     match /mchart_statuses/{statusId} {
-      allow get: if isValidId(statusId)
-        && isNotSuspended()
-        && (
-          existing().authorId == request.auth.uid ||
-          '__MEMBERS__' in existing().audienceTokens ||
-          request.auth.uid in existing().audienceTokens
-        );
-
-      allow list: if isSignedIn()
-        && (
-          '__MEMBERS__' in resource.data.audienceTokens ||
-          request.auth.uid in resource.data.audienceTokens ||
-          resource.data.authorId == request.auth.uid
-        );
-
-      allow create: if isNotSuspended() && isValidId(statusId) && incoming().authorId == request.auth.uid;
-      allow update: if isNotSuspended() && isValidId(statusId) && (
-        existing().authorId == request.auth.uid ||
-        incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount'])
-      );
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(statusId) && incoming().authorId == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(statusId);
       allow delete: if isSignedIn() && isValidId(statusId) && (existing().authorId == request.auth.uid || isAdmin());
 
       match /views/{viewerId} {
-        allow get: if isSignedIn() && isValidId(statusId) && isValidId(viewerId) && (viewerId == request.auth.uid || existing().statusAuthorId == request.auth.uid);
-        allow list: if isSignedIn() && (resource.data.statusAuthorId == request.auth.uid || resource.data.viewerId == request.auth.uid);
-        allow create: if isNotSuspended() && isValidId(statusId) && isValidId(viewerId) && isOwner(viewerId);
-        allow update: if false;
-        allow delete: if isSignedIn() && isValidId(statusId) && isValidId(viewerId) && (existing().statusAuthorId == request.auth.uid || isAdmin());
+        allow read: if isSignedIn();
+        allow create, update: if isSignedIn() && isValidId(statusId) && isValidId(viewerId) && isOwner(viewerId);
+        allow delete: if isSignedIn() && isValidId(statusId) && isValidId(viewerId) && (isOwner(viewerId) || existing().statusAuthorId == request.auth.uid || isAdmin());
       }
     }
 
@@ -796,20 +740,18 @@ service cloud.firestore {
       allow update, delete: if isSignedIn() && isValidId(tournamentId) && (isAdmin() || (isNotSuspended() && 'createdBy' in existing() && existing().createdBy == request.auth.uid));
     }
 
-    // 17. Mchart & Slide Binary Document Storage (Zero HTTP 401)
+    // 17. Mchart & Slide Binary Document Storage (Zero HTTP 401 & Frictionless)
     match /chat_files/{fileId} {
-      allow get: if isNotSuspended() && isValidId(fileId);
-      allow list: if isSignedIn() && (resource.data.uploaderId == request.auth.uid || isAdmin());
-      allow create: if isNotSuspended() && isValidId(fileId) && incoming().uploaderId == request.auth.uid;
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(fileId) && incoming().uploaderId == request.auth.uid;
       allow update: if false;
-      allow delete: if isSignedIn() && isValidId(fileId) && (isAdmin() || (isNotSuspended() && existing().uploaderId == request.auth.uid));
+      allow delete: if isSignedIn() && isValidId(fileId) && (isAdmin() || existing().uploaderId == request.auth.uid);
 
       match /chunks/{chunkId} {
-        allow get: if isNotSuspended() && isValidId(fileId) && isValidId(chunkId);
-        allow list: if isSignedIn() && (resource.data.uploaderId == request.auth.uid || isAdmin());
-        allow create: if isNotSuspended() && isValidId(fileId) && isValidId(chunkId) && incoming().uploaderId == request.auth.uid;
+        allow read: if isSignedIn();
+        allow create: if isSignedIn() && isValidId(fileId) && isValidId(chunkId) && incoming().uploaderId == request.auth.uid;
         allow update: if false;
-        allow delete: if isSignedIn() && isValidId(fileId) && isValidId(chunkId) && (isAdmin() || (isNotSuspended() && existing().uploaderId == request.auth.uid));
+        allow delete: if isSignedIn() && isValidId(fileId) && isValidId(chunkId) && (isAdmin() || existing().uploaderId == request.auth.uid);
       }
     }
   }

@@ -3,6 +3,7 @@ import { User } from 'firebase/auth';
 import {
   Timestamp,
   collection,
+  getDocsFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -1065,7 +1066,7 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
     };
   }, [thread.chatId, setMchartTyping]);
 
-  // Real-time messages subscription strictly filtered to participant UID (fast cached open + ordered limit)
+  // Real-time messages subscription strictly filtered to participant UID (auto-reconnect + server catch-up)
   useEffect(() => {
     initialScrolledRef.current = false;
     prevNewestIdRef.current = null;
@@ -1082,7 +1083,31 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
 
     const path = `direct_chats/${thread.chatId}/messages`;
     let activeUnsub: (() => void) | null = null;
+    let retryTimer: number | null = null;
+    let retryCount = 0;
+    let useOrderedQuery = true;
     let disposed = false;
+
+    const clearRetry = () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
+
+    const buildQuery = (ordered: boolean) =>
+      ordered
+        ? query(
+            collection(db, path),
+            where('participants', 'array-contains', user.uid),
+            orderBy('createdAt', 'desc'),
+            limit(80)
+          )
+        : query(
+            collection(db, path),
+            where('participants', 'array-contains', user.uid),
+            limit(200)
+          );
 
     const mapDocs = (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }): DirectChatMessage[] =>
       snapshot.docs.map((d) => {
@@ -1132,28 +1157,28 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
         };
       });
 
+    const applySnapshotDocs = (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => {
+      if (disposed) return;
+      const list = mapDocs(snapshot);
+      dmMessagesCache.set(thread.chatId, list);
+      setMessages(list);
+      setLoading(false);
+    };
+
     const subscribeWithFallback = (useOrder: boolean) => {
-      const q = useOrder
-        ? query(
-            collection(db, path),
-            where('participants', 'array-contains', user.uid),
-            orderBy('createdAt', 'desc'),
-            limit(80)
-          )
-        : query(
-            collection(db, path),
-            where('participants', 'array-contains', user.uid),
-            limit(200)
-          );
+      if (disposed) return;
+      clearRetry();
+      useOrderedQuery = useOrder;
+      if (activeUnsub) {
+        activeUnsub();
+        activeUnsub = null;
+      }
 
       activeUnsub = onSnapshot(
-        q,
+        buildQuery(useOrder),
         (snapshot) => {
-          if (disposed) return;
-          const list = mapDocs(snapshot);
-          dmMessagesCache.set(thread.chatId, list);
-          setMessages(list);
-          setLoading(false);
+          retryCount = 0;
+          applySnapshotDocs(snapshot);
         },
         (error: { code?: string }) => {
           if (disposed) return;
@@ -1161,17 +1186,74 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
             subscribeWithFallback(false);
             return;
           }
+          if (error?.code === 'permission-denied') {
+            setLoading(false);
+            handleFirestoreError(error, OperationType.LIST, path);
+            return;
+          }
           setLoading(false);
-          handleFirestoreError(error, OperationType.LIST, path);
+          retryCount = Math.min(retryCount + 1, 5);
+          const delayMs = Math.min(15_000, 1200 * Math.pow(2, retryCount - 1));
+          clearRetry();
+          retryTimer = window.setTimeout(() => {
+            subscribeWithFallback(useOrderedQuery);
+          }, delayMs);
         }
       );
     };
 
     subscribeWithFallback(true);
 
+    let syncingServer = false;
+    const syncRoomFromServer = async () => {
+      if (disposed || syncingServer) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      syncingServer = true;
+      try {
+        const snap = await getDocsFromServer(buildQuery(useOrderedQuery));
+        applySnapshotDocs(snap);
+      } catch (err) {
+        if (useOrderedQuery && (err as { code?: string })?.code === 'failed-precondition') {
+          useOrderedQuery = false;
+          try {
+            const snap = await getDocsFromServer(buildQuery(false));
+            applySnapshotDocs(snap);
+          } catch {
+            // Ignore transient server sync errors
+          }
+        }
+      } finally {
+        syncingServer = false;
+      }
+    };
+
+    const handleResume = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void syncRoomFromServer();
+      if (!activeUnsub || retryTimer !== null) {
+        retryCount = 0;
+        subscribeWithFallback(useOrderedQuery);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('online', handleResume);
+
+    const watchdogTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void syncRoomFromServer();
+      }
+    }, 35_000);
+
     return () => {
       disposed = true;
+      clearRetry();
+      window.clearInterval(watchdogTimer);
       activeUnsub?.();
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('online', handleResume);
     };
   }, [thread.chatId, thread.participants, user.uid]);
 
@@ -1180,9 +1262,10 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
     user.uid === thread.participantA ? thread.lastReadAtB : thread.lastReadAtA;
   const partnerLastReadMs = partnerLastReadAt ? partnerLastReadAt.toMillis() : 0;
 
-  // Mark DM thread read when visibly open AND there is unread count or newer incoming partner msg
+  // Mark DM thread read when visibly open AND there is unread count or newer incoming partner msg (debounced so it never collides with message sends)
   useEffect(() => {
-    const syncRead = () => {
+    let readTimer: number | null = null;
+    const scheduleSyncRead = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       const unread = user.uid === thread.participantA ? thread.unreadCountA : thread.unreadCountB;
       const selfLastReadMs =
@@ -1198,14 +1281,21 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
         unread > 0 ||
         (latestPartnerMsgMs > selfLastReadMs && latestPartnerMsgMs > lastMarkedReadMsgMsRef.current);
       if (needsRead) {
-        if (latestPartnerMsgMs > 0) lastMarkedReadMsgMsRef.current = latestPartnerMsgMs;
-        void markDirectChatRead(thread.chatId, user.uid, thread.participantA);
+        if (readTimer !== null) window.clearTimeout(readTimer);
+        readTimer = window.setTimeout(() => {
+          readTimer = null;
+          if (latestPartnerMsgMs > 0) lastMarkedReadMsgMsRef.current = latestPartnerMsgMs;
+          void markDirectChatRead(thread.chatId, user.uid, thread.participantA);
+        }, 380);
       }
     };
 
-    syncRead();
-    document.addEventListener('visibilitychange', syncRead);
-    return () => document.removeEventListener('visibilitychange', syncRead);
+    scheduleSyncRead();
+    document.addEventListener('visibilitychange', scheduleSyncRead);
+    return () => {
+      if (readTimer !== null) window.clearTimeout(readTimer);
+      document.removeEventListener('visibilitychange', scheduleSyncRead);
+    };
   }, [
     thread.chatId,
     thread.participantA,
@@ -1967,8 +2057,8 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                         setRoomMenuOpen(false);
                         onToast(
                           nextMuted
-                            ? tr('Sauti ya Mchart imezimwa.', 'Mchart sound muted.')
-                            : tr('Sauti ya Mchart imewashwa!', 'Mchart notification sound on!')
+                            ? tr('Sauti ya Mchat imezimwa.', 'Mchat sound muted.')
+                            : tr('Sauti ya Mchat imewashwa!', 'Mchat notification sound on!')
                         );
                       }}
                       className="flex min-h-[42px] w-full items-center gap-3 px-4 text-left text-xs font-semibold hover:bg-slate-50"
@@ -2634,7 +2724,83 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
           className="hidden"
         />
 
-        {isSuspended ? (
+        {pendingDeleteMsg ? (
+          <div className="rounded-2xl border border-red-200 bg-white p-3.5 shadow-sm">
+            <h4 className="text-sm font-bold text-slate-900">
+              {tr('Futa ujumbe huu?', 'Delete this message?')}
+            </h4>
+            <p className="mt-1 line-clamp-2 text-xs text-slate-500">
+              {pendingDeleteMsg.text.trim() ||
+                pendingDeleteMsg.attachmentName ||
+                tr('Kiambatisho', 'Attachment')}
+            </p>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {!pendingDeleteMsg.isDeleted && pendingDeleteMsg.senderId === user.uid && (
+                <button
+                  type="button"
+                  disabled={deletingMsg}
+                  onClick={async () => {
+                    setDeletingMsg(true);
+                    try {
+                      await softDeleteDirectMessage(thread.chatId, pendingDeleteMsg.id);
+                      setPendingDeleteMsg(null);
+                      onToast(tr('Ujumbe umefutwa kwa wote.', 'Deleted for everyone.'));
+                    } catch (err) {
+                      onToast(
+                        err instanceof Error ? err.message : tr('Imeshindwa kufuta.', 'Failed to delete.'),
+                        'error'
+                      );
+                    } finally {
+                      setDeletingMsg(false);
+                    }
+                  }}
+                  className="flex min-h-[38px] flex-1 items-center justify-center rounded-xl bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60"
+                >
+                  {deletingMsg ? '...' : tr('Futa kwa wote', 'Delete for everyone')}
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={deletingMsg}
+                onClick={async () => {
+                  setDeletingMsg(true);
+                  try {
+                    if (pendingIdSet.has(pendingDeleteMsg.id)) {
+                      setOptimisticMessages((prev) =>
+                        prev.filter((m) => m.id !== pendingDeleteMsg.id)
+                      );
+                    } else {
+                      await deleteDirectMessageForMe(thread.chatId, pendingDeleteMsg.id, user.uid);
+                    }
+                    setPendingDeleteMsg(null);
+                    onToast(tr('Ujumbe umefutwa kwako tu.', 'Deleted for you.'));
+                  } catch (err) {
+                    onToast(
+                      err instanceof Error ? err.message : tr('Imeshindwa kufuta.', 'Failed to delete.'),
+                      'error'
+                    );
+                  } finally {
+                    setDeletingMsg(false);
+                  }
+                }}
+                className="flex min-h-[38px] flex-1 items-center justify-center rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-60"
+              >
+                {deletingMsg ? '...' : tr('Futa kwangu tu', 'Delete for me')}
+              </button>
+
+              <button
+                type="button"
+                disabled={deletingMsg}
+                onClick={() => setPendingDeleteMsg(null)}
+                className="flex min-h-[38px] items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {tr('Ghairi', 'Cancel')}
+              </button>
+            </div>
+          </div>
+        ) : isSuspended ? (
           <div className="flex items-center gap-2 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700">
             <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
@@ -2864,87 +3030,6 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
             )}
             </form>
           </>
-        )}
-
-        {/* Delete Choice Modal: Delete for Everyone vs Delete for Me */}
-        {pendingDeleteMsg && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 sm:items-center">
-            <div className="w-full max-w-sm overflow-hidden rounded-2xl bg-white p-4 shadow-2xl">
-              <h4 className="text-sm font-bold text-slate-900">
-                {tr('Futa ujumbe huu?', 'Delete this message?')}
-              </h4>
-              <p className="mt-1 line-clamp-2 text-xs text-slate-500">
-                {pendingDeleteMsg.text.trim() ||
-                  pendingDeleteMsg.attachmentName ||
-                  tr('Kiambatisho', 'Attachment')}
-              </p>
-
-              <div className="mt-4 flex flex-col gap-2">
-                {!pendingDeleteMsg.isDeleted && pendingDeleteMsg.senderId === user.uid && (
-                  <button
-                    type="button"
-                    disabled={deletingMsg}
-                    onClick={async () => {
-                      setDeletingMsg(true);
-                      try {
-                        await softDeleteDirectMessage(thread.chatId, pendingDeleteMsg.id);
-                        setPendingDeleteMsg(null);
-                        onToast(tr('Ujumbe umefutwa kwa wote.', 'Deleted for everyone.'));
-                      } catch (err) {
-                        onToast(
-                          err instanceof Error ? err.message : tr('Imeshindwa kufuta.', 'Failed to delete.'),
-                          'error'
-                        );
-                      } finally {
-                        setDeletingMsg(false);
-                      }
-                    }}
-                    className="flex min-h-[42px] w-full items-center justify-center rounded-xl bg-red-600 px-4 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60"
-                  >
-                    {deletingMsg ? '...' : tr('Futa kwa wote', 'Delete for everyone')}
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={deletingMsg}
-                  onClick={async () => {
-                    setDeletingMsg(true);
-                    try {
-                      if (pendingIdSet.has(pendingDeleteMsg.id)) {
-                        setOptimisticMessages((prev) =>
-                          prev.filter((m) => m.id !== pendingDeleteMsg.id)
-                        );
-                      } else {
-                        await deleteDirectMessageForMe(thread.chatId, pendingDeleteMsg.id, user.uid);
-                      }
-                      setPendingDeleteMsg(null);
-                      onToast(tr('Ujumbe umefutwa kwako tu.', 'Deleted for you.'));
-                    } catch (err) {
-                      onToast(
-                        err instanceof Error ? err.message : tr('Imeshindwa kufuta.', 'Failed to delete.'),
-                        'error'
-                      );
-                    } finally {
-                      setDeletingMsg(false);
-                    }
-                  }}
-                  className="flex min-h-[42px] w-full items-center justify-center rounded-xl border border-red-200 bg-red-50 px-4 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-60"
-                >
-                  {deletingMsg ? '...' : tr('Futa kwangu tu', 'Delete for me')}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={deletingMsg}
-                  onClick={() => setPendingDeleteMsg(null)}
-                  className="flex min-h-[40px] w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  {tr('Ghairi', 'Cancel')}
-                </button>
-              </div>
-            </div>
-          </div>
         )}
       </footer>
       </div>

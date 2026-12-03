@@ -70,6 +70,7 @@ import {
   saveStudioMakalaSnapshot,
   setPendingStudioMakalaImportId,
 } from '../utils/studioMakalaBridge';
+import { SafeRangeSlider, ScrollGuardBanner, StudioAccordion } from './StudioUiPrimitives';
 
 interface EditorialCartoonStudioProps {
   onPublishToPlatform: (input: {
@@ -937,11 +938,38 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
   const [exporting, setExporting] = useState(false);
   const [sendingToMakala, setSendingToMakala] = useState(false);
 
-  // Reset confirm + Auto-save status
+  // Reset confirm + Auto-save status + Mobile Scroll Guard
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const draftHydratedRef = useRef(false);
   const [canvasRevision, setCanvasRevision] = useState(0);
+  const [scrollGuardLocked, setScrollGuardLocked] = useState<boolean>(true);
+  const unlockForEditing = useCallback(() => {
+    setScrollGuardLocked(false);
+    onToast(
+      tr(
+        'Ulinzi umefunguliwa — sasa unaweza kuchora na kusogeza vitu.',
+        'Editing unlocked — you can now draw and drag elements.'
+      )
+    );
+  }, [onToast, tr]);
+  const toggleScrollGuard = useCallback(() => {
+    setScrollGuardLocked((prev) => {
+      const next = !prev;
+      onToast(
+        next
+          ? tr(
+              'Ulinzi wa Scroll Umewashwa — huwezi kusogeza kimakosa.',
+              'Scroll Guard ON — elements locked for safe scrolling.'
+            )
+          : tr(
+              'Ulinzi Umezimwa — unaweza kuchora na kuburuta.',
+              'Scroll Guard OFF — drawing and dragging enabled.'
+            )
+      );
+      return next;
+    });
+  }, [onToast, tr]);
 
   // Latest arrays refs for snapshots without stale closures
   const sceneItemsRef = useRef<CartoonSceneItem[]>(sceneItems);
@@ -1473,6 +1501,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (scrollGuardLocked) return;
     const pt = toCanvasPoint(e.clientX, e.clientY);
     if (!pt) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -1646,6 +1675,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (scrollGuardLocked) return;
     const pt = toCanvasPoint(e.clientX, e.clientY);
     if (!pt) return;
 
@@ -2474,67 +2504,79 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
             </div>
           </div>
 
-          {/* Row 2: Drawing & Object Manipulation Tools */}
-          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-white p-2 sm:grid-cols-6">
-            {drawingTools.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => selectToolAndSmartLayer(t.id)}
-                className={`flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors ${
-                  tool === t.id
-                    ? 'bg-[#0E2640] text-amber-300 shadow-xs'
-                    : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                {t.icon}
-                <span className="truncate">{tr(t.labelSw, t.labelEn)}</span>
-              </button>
-            ))}
-          </div>
-
-          {/* Row 3: Brush Colors & Size (when using drawing tools) */}
-          {tool !== 'select_item' && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {CARTOON_SWATCHES.map((hex) => (
+          {/* Row 2 & 3: Drawing Tools & Brush Colors inside Closed Accordion */}
+          <StudioAccordion
+            title={tr('Zana za Kuchora & Rangi za Brashi', 'Drawing Tools & Brush Colors')}
+            subtitle={tr(
+              `Inayotumika: ${tr(drawingTools.find((d) => d.id === tool)?.labelSw || '', drawingTools.find((d) => d.id === tool)?.labelEn || '')}`,
+              `Active: ${tr(drawingTools.find((d) => d.id === tool)?.labelSw || '', drawingTools.find((d) => d.id === tool)?.labelEn || '')}`
+            )}
+            icon={<Brush className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />}
+            defaultOpen={false}
+            tone="slate"
+          >
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                {drawingTools.map((t) => (
                   <button
-                    key={hex}
+                    key={t.id}
                     type="button"
-                    onClick={() => setBrushColor(hex)}
-                    aria-label={hex}
-                    className={`h-6 w-6 rounded-full border-2 transition-transform ${
-                      brushColor.toLowerCase() === hex.toLowerCase()
-                        ? 'scale-110 border-[#0E2640] ring-2 ring-amber-400'
-                        : 'border-slate-300'
+                    onClick={() => selectToolAndSmartLayer(t.id)}
+                    className={`flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors ${
+                      tool === t.id
+                        ? 'bg-[#0E2640] text-amber-300 shadow-xs'
+                        : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
                     }`}
-                    style={{ backgroundColor: hex }}
-                  />
+                  >
+                    {t.icon}
+                    <span className="truncate">{tr(t.labelSw, t.labelEn)}</span>
+                  </button>
                 ))}
-                <input
-                  type="color"
-                  value={brushColor}
-                  onChange={(e) => setBrushColor(e.target.value)}
-                  title={tr('Chagua rangi yoyote', 'Custom color')}
-                  className="h-6 w-7 cursor-pointer rounded border border-slate-300"
-                />
               </div>
 
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-bold tabular-nums text-slate-700">
-                  {tr('Unene:', 'Size:')} {brushSize}px
-                </span>
-                <input
-                  type="range"
-                  min={2}
-                  max={40}
-                  value={brushSize}
-                  onChange={(e) => setBrushSize(Number(e.target.value))}
-                  className="w-24 accent-[#0E2640]"
-                />
-              </div>
+              {tool !== 'select_item' && (
+                <div className="space-y-2.5 border-t border-slate-100 pt-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {CARTOON_SWATCHES.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() => setBrushColor(hex)}
+                        aria-label={hex}
+                        className={`h-6 w-6 rounded-full border-2 transition-transform ${
+                          brushColor.toLowerCase() === hex.toLowerCase()
+                            ? 'scale-110 border-[#0E2640] ring-2 ring-amber-400'
+                            : 'border-slate-300'
+                        }`}
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      value={brushColor}
+                      onChange={(e) => setBrushColor(e.target.value)}
+                      title={tr('Chagua rangi yoyote', 'Custom color')}
+                      className="h-6 w-7 cursor-pointer rounded border border-slate-300"
+                    />
+                  </div>
+
+                  <SafeRangeSlider
+                    label={tr('Unene wa Brashi / Wino', 'Brush / Stroke Size')}
+                    valueText={`${brushSize}px`}
+                    value={brushSize}
+                    min={2}
+                    max={40}
+                    locked={scrollGuardLocked}
+                    onRequestUnlock={unlockForEditing}
+                    onChange={setBrushSize}
+                  />
+                </div>
+              )}
             </div>
-          )}
+          </StudioAccordion>
+
+          {/* Mobile Scroll Guard Banner */}
+          <ScrollGuardBanner locked={scrollGuardLocked} onToggle={toggleScrollGuard} compact />
 
           {/* Interactive Canvas Stage */}
           <div className="max-h-[72vh] overflow-auto rounded-xl border-2 border-slate-900 bg-slate-800 p-1.5 shadow-inner">
@@ -2545,34 +2587,40 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerUp}
-                className={`block w-full touch-none rounded-lg shadow-md ${
-                  tool === 'select_item'
-                    ? 'cursor-grab active:cursor-grabbing'
-                    : tool === 'fill' || tool === 'eyedropper'
-                      ? 'cursor-pointer'
-                      : 'cursor-crosshair'
+                className={`block w-full rounded-lg shadow-md ${
+                  scrollGuardLocked
+                    ? 'touch-pan-y cursor-default'
+                    : tool === 'select_item'
+                      ? 'touch-none cursor-grab active:cursor-grabbing'
+                      : tool === 'fill' || tool === 'eyedropper'
+                        ? 'touch-none cursor-pointer'
+                        : 'touch-none cursor-crosshair'
                 }`}
               />
             </div>
           </div>
 
-          {/* Live Selected Cartoon Piece Editor (Appearance, Colors & Words) */}
+          {/* Live Selected Cartoon Piece Editor (Closed Accordion by default) */}
           {selectedItem && selectedItemDef && (
-            <div className="rounded-xl border border-sky-300 bg-sky-50/70 p-3.5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-extrabold text-[#0E2640]">
-                    {tr('Hariri Katuni Iliyochaguliwa:', 'Edit Selected Cartoon:')}{' '}
-                    {tr(selectedItemDef.titleSw, selectedItemDef.titleEn)}
-                  </p>
-                  <p className="text-[10px] text-slate-600">
+            <StudioAccordion
+              title={tr(
+                `Hariri Katuni: ${tr(selectedItemDef.titleSw, selectedItemDef.titleEn)}`,
+                `Edit Selected: ${tr(selectedItemDef.titleSw, selectedItemDef.titleEn)}`
+              )}
+              subtitle={tr('Fungua kubadili rangi, maneno, ukubwa au mzunguko.', 'Open to customize colors, words, scale, or rotation.')}
+              icon={<MousePointer className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />}
+              defaultOpen={false}
+              tone="sky"
+            >
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[10.5px] text-slate-600">
                     {tr(
-                      'Buruta katikati kusogeza, buruta kona ya bluu kukuza, au duara la njano kuzungusha.',
-                      'Drag center to move, blue corner to resize, or yellow knob to rotate.'
+                      'Fungua ulinzi hapo juu kisha buruta katikati kusogeza au kona kukuza.',
+                      'Unlock editing above, then drag center to move or corner to resize.'
                     )}
                   </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
                     onClick={() => updateSelectedItem({ flipX: !selectedItem.flipX })}
@@ -2714,86 +2762,83 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
                 ))}
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <label className="text-[10px] font-bold text-slate-700">
-                  {tr('Ukubwa:', 'Size:')} {Math.round(selectedItem.widthPct)}%
-                  <input
-                    type="range"
-                    min={8}
-                    max={92}
-                    value={Math.round(selectedItem.widthPct)}
-                    onChange={(e) => {
-                      const nextW = Number(e.target.value);
-                      const ratio = selectedItem.heightPct / Math.max(1, selectedItem.widthPct);
-                      updateSelectedItem({
-                        widthPct: nextW,
-                        heightPct: Math.max(8, Math.min(92, nextW * ratio)),
-                      });
-                    }}
-                    className="mt-1 w-full accent-[#0E2640]"
-                  />
-                </label>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <SafeRangeSlider
+                  label={tr('Ukubwa', 'Size')}
+                  valueText={`${Math.round(selectedItem.widthPct)}%`}
+                  value={Math.round(selectedItem.widthPct)}
+                  min={8}
+                  max={92}
+                  locked={scrollGuardLocked}
+                  onRequestUnlock={unlockForEditing}
+                  onChange={(nextW) => {
+                    const ratio = selectedItem.heightPct / Math.max(1, selectedItem.widthPct);
+                    updateSelectedItem({
+                      widthPct: nextW,
+                      heightPct: Math.max(8, Math.min(92, nextW * ratio)),
+                    });
+                  }}
+                />
 
-                <label className="text-[10px] font-bold text-slate-700">
-                  {tr('Zungusha:', 'Rotate:')} {Math.round(selectedItem.rotationDeg)}°
-                  <input
-                    type="range"
-                    min={-180}
-                    max={180}
-                    value={Math.round(selectedItem.rotationDeg)}
-                    onChange={(e) => updateSelectedItem({ rotationDeg: Number(e.target.value) })}
-                    className="mt-1 w-full accent-[#0E2640]"
-                  />
-                </label>
+                <SafeRangeSlider
+                  label={tr('Zungusha', 'Rotate')}
+                  valueText={`${Math.round(selectedItem.rotationDeg)}°`}
+                  value={Math.round(selectedItem.rotationDeg)}
+                  min={-180}
+                  max={180}
+                  locked={scrollGuardLocked}
+                  onRequestUnlock={unlockForEditing}
+                  onChange={(val) => updateSelectedItem({ rotationDeg: val })}
+                />
 
-                <label className="text-[10px] font-bold text-slate-700">
-                  {tr('Uwazi:', 'Opacity:')} {Math.round(selectedItem.opacity * 100)}%
-                  <input
-                    type="range"
-                    min={20}
-                    max={100}
-                    value={Math.round(selectedItem.opacity * 100)}
-                    onChange={(e) => updateSelectedItem({ opacity: Number(e.target.value) / 100 })}
-                    className="mt-1 w-full accent-[#0E2640]"
-                  />
-                </label>
+                <SafeRangeSlider
+                  label={tr('Uwazi', 'Opacity')}
+                  valueText={`${Math.round(selectedItem.opacity * 100)}%`}
+                  value={Math.round(selectedItem.opacity * 100)}
+                  min={20}
+                  max={100}
+                  locked={scrollGuardLocked}
+                  onRequestUnlock={unlockForEditing}
+                  onChange={(val) => updateSelectedItem({ opacity: val / 100 })}
+                />
 
-                <label className="text-[10px] font-bold text-slate-700">
-                  {tr('Wino:', 'Ink Weight:')} {selectedItem.strokeWidthScale.toFixed(1)}x
-                  <input
-                    type="range"
-                    min={0.6}
-                    max={2.2}
-                    step={0.1}
-                    value={selectedItem.strokeWidthScale}
-                    onChange={(e) => updateSelectedItem({ strokeWidthScale: Number(e.target.value) })}
-                    className="mt-1 w-full accent-[#0E2640]"
-                  />
-                </label>
+                <SafeRangeSlider
+                  label={tr('Unene wa Wino', 'Ink Weight')}
+                  valueText={`${selectedItem.strokeWidthScale.toFixed(1)}x`}
+                  value={selectedItem.strokeWidthScale}
+                  min={0.6}
+                  max={2.2}
+                  step={0.1}
+                  locked={scrollGuardLocked}
+                  onRequestUnlock={unlockForEditing}
+                  onChange={(val) => updateSelectedItem({ strokeWidthScale: val })}
+                />
               </div>
             </div>
+            </StudioAccordion>
           )}
 
           {/* 570+ Political & Editorial Cartoon Asset Library Browser */}
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="flex items-center gap-1.5 font-display text-sm font-extrabold text-slate-900">
-                  <Sparkles className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                  <span>
-                    {tr(
-                      `Maktaba ya Katuni Tayari (${CARTOON_CATALOG.length} Michoro Tofauti · Bila AI)`,
-                      `Ready Political Cartoon Library (${CARTOON_CATALOG.length} Unique Assets · Zero AI)`
-                    )}
-                  </span>
-                </h3>
+          <StudioAccordion
+            title={tr(
+              `Maktaba ya Katuni Tayari (${CARTOON_CATALOG.length} Michoro Tofauti · Bila AI)`,
+              `Ready Political Cartoon Library (${CARTOON_CATALOG.length} Unique Assets · Zero AI)`
+            )}
+            subtitle={tr(
+              'Fungua kuchagua rais, uwanja, barabara, wananchi, bendera au matukio ya haraka.',
+              'Open to browse ready cartoons and starter scene combos.'
+            )}
+            icon={<Sparkles className="h-4 w-4 text-amber-600" aria-hidden="true" />}
+            defaultOpen={false}
+          >
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] text-slate-600">
                   {tr(
                     'Bonyeza mchoro wowote kuuweka kwenye karatasi, kisha unganisha na kuhariri rangi au maneno yake.',
                     'Tap any cartoon to place it on canvas, combine pieces, and edit appearance or words.'
                   )}
                 </p>
-              </div>
 
               {/* Search Input */}
               <div className="relative w-full sm:w-64">
@@ -2928,17 +2973,20 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
                 )}
               </>
             )}
-          </div>
+            </div>
+          </StudioAccordion>
         </div>
 
-        {/* Right 4 cols: Text Anywhere / Bubbles, Schart Guides, Layers, Paper, Publish */}
+        {/* Right 4 cols: Text Anywhere / Bubbles, Schart Guides, Layers, Paper, Publish (All Accordion Closed by Default) */}
         <div className="space-y-3 lg:col-span-4">
           {/* 1. Maneno Popote & Mabubble (!?) */}
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5">
-            <h3 className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-slate-900">
-              <Type className="h-3.5 w-3.5 text-[#0E2640]" aria-hidden="true" />
-              <span>{tr('1. Maneno Popote & Mabubble (!?)', '1. Place Text Anywhere & Bubbles')}</span>
-            </h3>
+          <StudioAccordion
+            title={tr('1. Maneno Popote & Mabubble (!?)', '1. Place Text Anywhere & Bubbles')}
+            subtitle={tr('Ongeza maneno huru, bubble ya mazungumzo au bango.', 'Add free text, speech bubbles, or headline banners.')}
+            icon={<Type className="h-3.5 w-3.5 text-[#0E2640]" aria-hidden="true" />}
+            defaultOpen={false}
+          >
+            <div className="space-y-2.5">
 
             <div className="grid grid-cols-2 gap-1.5">
               <button
@@ -3000,73 +3048,81 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
                   }
                   className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900"
                 />
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="range"
+                <div className="space-y-2">
+                  <SafeRangeSlider
+                    label={tr('Ukubwa wa Maandishi', 'Font Size')}
+                    valueText={`${selectedBubble.fontSize}px`}
+                    value={selectedBubble.fontSize}
                     min={18}
                     max={84}
-                    value={selectedBubble.fontSize}
-                    onChange={(e) =>
+                    locked={scrollGuardLocked}
+                    onRequestUnlock={unlockForEditing}
+                    onChange={(val) =>
                       setBubbles((prev) =>
                         prev.map((b) =>
-                          b.id === selectedBubble.id ? { ...b, fontSize: Number(e.target.value) } : b
+                          b.id === selectedBubble.id ? { ...b, fontSize: val } : b
                         )
                       )
                     }
-                    className="flex-1 accent-[#0E2640]"
                   />
-                  <input
-                    type="color"
-                    value={selectedBubble.textColor || '#0F172A'}
-                    onChange={(e) =>
-                      setBubbles((prev) =>
-                        prev.map((b) =>
-                          b.id === selectedBubble.id ? { ...b, textColor: e.target.value } : b
-                        )
-                      )
-                    }
-                    title={tr('Rangi ya Maandishi', 'Text Color')}
-                    className="h-7 w-7 cursor-pointer rounded border border-slate-300 bg-white"
-                  />
-                  {selectedBubble.kind !== 'free_text' && (
-                    <button
-                      type="button"
-                      onClick={() =>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="color"
+                      value={selectedBubble.textColor || '#0F172A'}
+                      onChange={(e) =>
                         setBubbles((prev) =>
                           prev.map((b) =>
-                            b.id === selectedBubble.id
-                              ? { ...b, tailSide: b.tailSide === 'left' ? 'right' : 'left' }
-                              : b
+                            b.id === selectedBubble.id ? { ...b, textColor: e.target.value } : b
                           )
                         )
                       }
-                      className="rounded border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold text-slate-700"
-                    >
-                      {tr('Geuza Mkia', 'Flip Tail')}
-                    </button>
-                  )}
+                      title={tr('Rangi ya Maandishi', 'Text Color')}
+                      className="h-7 w-7 cursor-pointer rounded border border-slate-300 bg-white"
+                    />
+                    {selectedBubble.kind !== 'free_text' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBubbles((prev) =>
+                            prev.map((b) =>
+                              b.id === selectedBubble.id
+                                ? { ...b, tailSide: b.tailSide === 'left' ? 'right' : 'left' }
+                                : b
+                            )
+                          )
+                        }
+                        className="rounded border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold text-slate-700"
+                      >
+                        {tr('Geuza Mkia', 'Flip Tail')}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
-          </div>
+            </div>
+          </StudioAccordion>
 
           {/* 2. Sketch Charts ("Schart") & Reference Photo Underlay */}
-          <div className="rounded-xl border border-amber-200 bg-white p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-slate-900">
-                <Grid className="h-3.5 w-3.5 text-[#D97706]" aria-hidden="true" />
-                <span>{tr('2. Schart za Msaada (Guides)', '2. Tracing Sketch Charts')}</span>
-              </h3>
-              {activeChart !== 'none' && (
+          <StudioAccordion
+            title={tr('2. Schart za Msaada (Guides)', '2. Tracing Sketch Charts')}
+            subtitle={tr('Mistari ya kupimia kichwa, mwili na picha ya kuangalizia.', 'Proportion guides & tracing reference photo.')}
+            icon={<Grid className="h-3.5 w-3.5 text-[#D97706]" aria-hidden="true" />}
+            defaultOpen={false}
+            tone="amber"
+            headerRight={
+              activeChart !== 'none' ? (
                 <button
                   type="button"
                   onClick={handleStampChartToPencilLayer}
                   className="rounded-md bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-950 hover:bg-amber-200"
                 >
-                  {tr('Chapa kwenye Penseli', 'Stamp to Pencil')}
+                  {tr('Chapa Penseli', 'Stamp')}
                 </button>
-              )}
-            </div>
+              ) : undefined
+            }
+          >
+            <div className="space-y-2.5">
 
             <div className="grid grid-cols-2 gap-1.5">
               {(
@@ -3128,27 +3184,29 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
                 )}
               </div>
               {refPhotoImg && showRefPhoto && (
-                <label className="block text-[11px] font-bold text-slate-600">
-                  {tr('Ukungu wa Picha:', 'Reference Opacity:')} {refPhotoOpacity}%
-                  <input
-                    type="range"
-                    min={10}
-                    max={75}
-                    value={refPhotoOpacity}
-                    onChange={(e) => setRefPhotoOpacity(Number(e.target.value))}
-                    className="mt-1 w-full accent-[#0E2640]"
-                  />
-                </label>
+                <SafeRangeSlider
+                  label={tr('Ukungu wa Picha', 'Reference Opacity')}
+                  valueText={`${refPhotoOpacity}%`}
+                  value={refPhotoOpacity}
+                  min={10}
+                  max={75}
+                  locked={scrollGuardLocked}
+                  onRequestUnlock={unlockForEditing}
+                  onChange={setRefPhotoOpacity}
+                />
               )}
             </div>
-          </div>
+            </div>
+          </StudioAccordion>
 
           {/* 3. 3-Layer Cartoonist Stack */}
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5">
-            <h3 className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-slate-900">
-              <Layers className="h-3.5 w-3.5 text-[#0E2640]" aria-hidden="true" />
-              <span>{tr('3. Tabaka 3 za Kuchora (Layers)', '3. 3 Drawing Layers')}</span>
-            </h3>
+          <StudioAccordion
+            title={tr('3. Tabaka 3 za Kuchora (Layers)', '3. 3 Drawing Layers')}
+            subtitle={tr('Wino, Rangi & Penseli.', 'Ink, Color Wash & Pencil.')}
+            icon={<Layers className="h-3.5 w-3.5 text-[#0E2640]" aria-hidden="true" />}
+            defaultOpen={false}
+          >
+            <div className="space-y-2.5">
 
             {(
               [
@@ -3231,25 +3289,28 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
                 />
                 <span>{tr('Ficha Penseli ukipakua', 'Hide Pencil on Export')}</span>
               </label>
-              <span className="font-mono text-[10px] tabular-nums text-slate-500">
-                {tr('Penseli:', 'Pencil:')} {pencilOpacity}%
-              </span>
             </div>
-            <input
-              type="range"
+            <SafeRangeSlider
+              label={tr('Uwazi wa Penseli', 'Pencil Opacity')}
+              valueText={`${pencilOpacity}%`}
+              value={pencilOpacity}
               min={15}
               max={100}
-              value={pencilOpacity}
-              onChange={(e) => setPencilOpacity(Number(e.target.value))}
-              className="w-full accent-[#0E2640]"
+              locked={scrollGuardLocked}
+              onRequestUnlock={unlockForEditing}
+              onChange={setPencilOpacity}
             />
-          </div>
+            </div>
+          </StudioAccordion>
 
           {/* 4. Paper Size, Tint, Emblem & Signature */}
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5">
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
-              {tr('4. Karatasi, Nembo & Saini', '4. Paper, Emblem & Signature')}
-            </h3>
+          <StudioAccordion
+            title={tr('4. Karatasi, Nembo & Saini', '4. Paper, Emblem & Signature')}
+            subtitle={tr(`Umbo: ${aspect}`, `Aspect: ${aspect}`)}
+            icon={<Square className="h-3.5 w-3.5 text-[#0E2640]" aria-hidden="true" />}
+            defaultOpen={false}
+          >
+            <div className="space-y-2.5">
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1">
@@ -3325,13 +3386,17 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
                 />
               </div>
             </div>
-          </div>
+            </div>
+          </StudioAccordion>
 
           {/* 5. Publish Directly to Malosha Forums */}
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5">
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
-              {tr('5. Chapisha Jukwaani', '5. Publish to Malosha Forums')}
-            </h3>
+          <StudioAccordion
+            title={tr('5. Chapisha Jukwaani', '5. Publish to Malosha Forums')}
+            subtitle={tr(`Jukwaa: ${publishBoard}`, `Board: ${publishBoard}`)}
+            icon={<Send className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />}
+            defaultOpen={false}
+          >
+            <div className="space-y-2.5">
             <div className="grid grid-cols-3 gap-1.5">
               {(['Kijiweni', 'Fursa', 'Makala'] as PrimaryBoard[]).map((b) => (
                 <button
@@ -3445,7 +3510,8 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
               {sendingToMakala ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Newspaper className="h-3.5 w-3.5" />}
               <span>{tr('Andika Makala na Katuni Hii (Jaza Automatic)', 'Use in Makala Article (Auto-Fill)')}</span>
             </button>
-          </div>
+            </div>
+          </StudioAccordion>
         </div>
       </div>
     </div>

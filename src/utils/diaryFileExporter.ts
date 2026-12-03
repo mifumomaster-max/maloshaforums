@@ -1124,7 +1124,7 @@ export function exportAllDiaryEntriesAsJsonBackup(
   ownerName = 'Member'
 ): void {
   const payload = {
-    app: 'Malosha Mchart - My Private Diary Backup',
+    app: 'Malosha Mchat - My Private Diary Backup',
     exportedAt: new Date().toISOString(),
     ownerName,
     totalEntries: entries.length,

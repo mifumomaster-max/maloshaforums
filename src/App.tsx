@@ -12,6 +12,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -784,7 +785,12 @@ function ForumShell() {
   const initialNotesLoadedRef = useRef(false);
   const knownNoteIdsRef = useRef<Set<string>>(new Set());
   const initialDmLoadedRef = useRef(false);
-  const lastDmUpdateByThreadRef = useRef<Record<string, number>>({});
+  const lastDmUpdateByThreadRef = useRef<
+    Record<
+      string,
+      { msgMs: number; unread: number; lastSenderId: string; lastMessageText: string }
+    >
+  >({});
   const initialUserNotifsLoadedRef = useRef(false);
   const knownUserNotifIdsRef = useRef<Set<string>>(new Set());
   const activeTabRef = useRef<NavTab>(activeTab);
@@ -833,6 +839,13 @@ function ForumShell() {
       return [item, ...rest].sort((a, b) => b.timestampMs - a.timestampMs);
     });
   }, []);
+
+  const trRef = useRef(tr);
+  trRef.current = tr;
+  const upsertPopRef = useRef(upsertPopNotification);
+  upsertPopRef.current = upsertPopNotification;
+  const mchartGroupNameRef = useRef(mchartGroupSettings.groupName);
+  mchartGroupNameRef.current = mchartGroupSettings.groupName;
 
   const removePopsWhere = useCallback((predicate: (pop: NotificationPopItem) => boolean) => {
     setPopNotifications((prev) => {
@@ -939,6 +952,8 @@ function ForumShell() {
     setPopNotifications([]);
     initialChatLoadedRef.current = false;
     knownChatIdsRef.current.clear();
+    initialDmLoadedRef.current = false;
+    lastDmUpdateByThreadRef.current = {};
     initialNotesLoadedRef.current = false;
     knownNoteIdsRef.current.clear();
     initialPollsLoadedRef.current = false;
@@ -1526,9 +1541,10 @@ function ForumShell() {
     return () => unsub();
   }, [authReady, user]);
 
-  // Real-time community group chat listener (signed-in permitted members only; filtered live by disappearing timer)
+  // Real-time community group chat listener (auto-reconnect + server catch-up sync so long sessions never stall)
   useEffect(() => {
-    if (!authReady || !user || isSuspended) {
+    const uid = user?.uid;
+    if (!authReady || !uid || isSuspended) {
       setRawChatMessages([]);
       setLoadingChat(false);
       return;
@@ -1540,128 +1556,211 @@ function ForumShell() {
       limit(80)
     );
 
-    const unsub = onSnapshot(
-      q,
-      (snapshot) => {
-        const list: ChatMessage[] = snapshot.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            senderId: String(data.senderId || ''),
-            senderName: String(data.senderName || 'Mwanachama'),
-            senderPhoto: String(data.senderPhoto || ''),
-            text: String(data.text || ''),
-            attachmentType: (
-              data.attachmentType === 'image' ||
-              data.attachmentType === 'document' ||
-              data.attachmentType === 'audio'
-                ? data.attachmentType
-                : 'none'
-            ) as ChatMessage['attachmentType'],
-            attachmentUrl: String(data.attachmentUrl || ''),
-            attachmentName: String(data.attachmentName || ''),
-            attachmentSize: Number(data.attachmentSize || 0),
-            attachmentMime: String(data.attachmentMime || ''),
-            audioDurationSec: Number(data.audioDurationSec || 0),
-            reactions:
-              data.reactions && typeof data.reactions === 'object'
-                ? (data.reactions as Record<string, string[]>)
-                : undefined,
-            isEdited: Boolean(data.isEdited),
-            forwardedFromName:
-              typeof data.forwardedFromName === 'string' ? data.forwardedFromName : '',
-            replyToId: String(data.replyToId || ''),
-            replyToSenderName: String(data.replyToSenderName || ''),
-            replyToPreview: String(data.replyToPreview || ''),
-            isDeleted: Boolean(data.isDeleted),
-            deletedForUids: Array.isArray(data.deletedForUids)
-              ? data.deletedForUids.filter((u): u is string => typeof u === 'string')
-              : [],
-            createdAt: data.createdAt || null,
-            updatedAt: data.updatedAt || null,
-          };
-        });
+    let disposed = false;
+    let activeUnsub: (() => void) | null = null;
+    let retryTimer: number | null = null;
+    let retryCount = 0;
 
-        setRawChatMessages(list);
-        setLoadingChat(false);
-
-        if (!initialChatLoadedRef.current) {
-          knownChatIdsRef.current = new Set(list.map((m) => m.id));
-          initialChatLoadedRef.current = true;
-          return;
-        }
-
-        const newestIncoming = list.find(
-          (m) =>
-            !knownChatIdsRef.current.has(m.id) &&
-            !m.isDeleted &&
-            !(m.deletedForUids && user?.uid && m.deletedForUids.includes(user.uid)) &&
-            m.senderId !== user?.uid
-        );
-        list.forEach((m) => knownChatIdsRef.current.add(m.id));
-
-        if (newestIncoming) {
-          playIncomingMessageSound();
-          const isViewingChat =
-            activeTabRef.current === 'chat' &&
-            mchartSubTabRef.current === 'messages' &&
-            !selectedTopicIdRef.current &&
-            typeof document !== 'undefined' &&
-            !document.hidden;
-
-          const preview =
-            newestIncoming.text.trim() ||
-            (newestIncoming.attachmentType === 'audio'
-              ? tr('Alituma ujumbe wa sauti', 'Sent a voice note')
-              : newestIncoming.attachmentType === 'image'
-                ? tr('Alituma picha mpya', 'Sent a new photo')
-                : `📄 ${newestIncoming.attachmentName || tr('Alituma nyaraka', 'Sent a document')}`);
-          const alertTitle = `${newestIncoming.senderName} · Mchart Group`;
-
-          if (!isViewingChat) {
-            if (typeof document !== 'undefined' && !document.hidden) {
-              const incomingMs = newestIncoming.createdAt ? newestIncoming.createdAt.toMillis() : Date.now();
-              upsertPopNotification({
-                id: 'pop:mchart_group',
-                source: 'mchart_group',
-                platform: 'whatsapp',
-                title: `${newestIncoming.senderName} · ${mchartGroupSettings.groupName || 'Mchart Group'}`,
-                sourceLabel: 'Mchart Group',
-                body: preview.slice(0, 140),
-                avatarName: newestIncoming.senderName,
-                avatarPhoto: newestIncoming.senderPhoto || '',
-                actorUid: newestIncoming.senderId || undefined,
-                thumbnailUrl:
-                  newestIncoming.attachmentType === 'image' ? newestIncoming.attachmentUrl : undefined,
-                timestampMs: incomingMs,
-                target: {
-                  tab: 'chat',
-                  mchartSubTab: 'messages',
-                },
-              });
-            } else {
-              latestBgAlertSummaryRef.current = `${alertTitle}: ${preview.slice(0, 95)}`;
-            }
-            void sendPhoneNotification({
-              title: alertTitle,
-              body: preview.slice(0, 140),
-              url: '/?tab=mchart&view=messages',
-              tag: 'malosha-chat-msg',
-              badgeCount: !isAppVisibleRef.current
-                ? Math.max(1, totalAppUnreadCountRef.current + 1 - (acknowledgedUnreadTotalRef.current ?? 0))
-                : undefined,
-            });
-          }
-        }
-      },
-      (error) => {
-        setLoadingChat(false);
-        handleFirestoreError(error, OperationType.LIST, path);
+    const clearRetry = () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
       }
-    );
+    };
 
-    return () => unsub();
-  }, [authReady, user?.uid, isSuspended, tr, upsertPopNotification, mchartGroupSettings.groupName]);
+    const handleGroupDocs = (snapshot: {
+      docs: Array<{ id: string; data: () => Record<string, unknown> }>;
+    }) => {
+      if (disposed) return;
+      const list: ChatMessage[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          senderId: String(data.senderId || ''),
+          senderName: String(data.senderName || 'Mwanachama'),
+          senderPhoto: String(data.senderPhoto || ''),
+          text: String(data.text || ''),
+          attachmentType: (
+            data.attachmentType === 'image' ||
+            data.attachmentType === 'document' ||
+            data.attachmentType === 'audio'
+              ? data.attachmentType
+              : 'none'
+          ) as ChatMessage['attachmentType'],
+          attachmentUrl: String(data.attachmentUrl || ''),
+          attachmentName: String(data.attachmentName || ''),
+          attachmentSize: Number(data.attachmentSize || 0),
+          attachmentMime: String(data.attachmentMime || ''),
+          audioDurationSec: Number(data.audioDurationSec || 0),
+          reactions:
+            data.reactions && typeof data.reactions === 'object'
+              ? (data.reactions as Record<string, string[]>)
+              : undefined,
+          isEdited: Boolean(data.isEdited),
+          forwardedFromName:
+            typeof data.forwardedFromName === 'string' ? data.forwardedFromName : '',
+          replyToId: String(data.replyToId || ''),
+          replyToSenderName: String(data.replyToSenderName || ''),
+          replyToPreview: String(data.replyToPreview || ''),
+          isDeleted: Boolean(data.isDeleted),
+          deletedForUids: Array.isArray(data.deletedForUids)
+            ? data.deletedForUids.filter((u): u is string => typeof u === 'string')
+            : [],
+          createdAt: (data.createdAt as Timestamp) || null,
+          updatedAt: (data.updatedAt as Timestamp) || null,
+        };
+      });
+
+      setRawChatMessages(list);
+      setLoadingChat(false);
+
+      if (!initialChatLoadedRef.current) {
+        knownChatIdsRef.current = new Set(list.map((m) => m.id));
+        initialChatLoadedRef.current = true;
+        return;
+      }
+
+      const newestIncoming = list.find(
+        (m) =>
+          !knownChatIdsRef.current.has(m.id) &&
+          !m.isDeleted &&
+          !(m.deletedForUids && m.deletedForUids.includes(uid)) &&
+          m.senderId !== uid
+      );
+      list.forEach((m) => knownChatIdsRef.current.add(m.id));
+
+      if (newestIncoming) {
+        playIncomingMessageSound();
+        const isViewingChat =
+          activeTabRef.current === 'chat' &&
+          mchartSubTabRef.current === 'messages' &&
+          !selectedTopicIdRef.current &&
+          typeof document !== 'undefined' &&
+          !document.hidden;
+
+        const tFn = trRef.current;
+        const preview =
+          newestIncoming.text.trim() ||
+          (newestIncoming.attachmentType === 'audio'
+            ? tFn('Alituma ujumbe wa sauti', 'Sent a voice note')
+            : newestIncoming.attachmentType === 'image'
+              ? tFn('Alituma picha mpya', 'Sent a new photo')
+              : `📄 ${newestIncoming.attachmentName || tFn('Alituma nyaraka', 'Sent a document')}`);
+        const alertTitle = `${newestIncoming.senderName} · Mchat Group`;
+
+        if (!isViewingChat) {
+          if (typeof document !== 'undefined' && !document.hidden) {
+            const incomingMs = newestIncoming.createdAt ? newestIncoming.createdAt.toMillis() : Date.now();
+            upsertPopRef.current({
+              id: 'pop:mchart_group',
+              source: 'mchart_group',
+              platform: 'whatsapp',
+              title: `${newestIncoming.senderName} · ${mchartGroupNameRef.current || 'Mchat Group'}`,
+              sourceLabel: 'Mchat Group',
+              body: preview.slice(0, 140),
+              avatarName: newestIncoming.senderName,
+              avatarPhoto: newestIncoming.senderPhoto || '',
+              actorUid: newestIncoming.senderId || undefined,
+              thumbnailUrl:
+                newestIncoming.attachmentType === 'image' ? newestIncoming.attachmentUrl : undefined,
+              timestampMs: incomingMs,
+              target: {
+                tab: 'chat',
+                mchartSubTab: 'messages',
+              },
+            });
+          } else {
+            latestBgAlertSummaryRef.current = `${alertTitle}: ${preview.slice(0, 95)}`;
+          }
+          void sendPhoneNotification({
+            title: alertTitle,
+            body: preview.slice(0, 140),
+            url: '/?tab=mchart&view=messages',
+            tag: 'malosha-chat-msg',
+            badgeCount: !isAppVisibleRef.current
+              ? Math.max(1, totalAppUnreadCountRef.current + 1 - (acknowledgedUnreadTotalRef.current ?? 0))
+              : undefined,
+          });
+        }
+      }
+    };
+
+    const startSubscription = () => {
+      if (disposed) return;
+      clearRetry();
+      if (activeUnsub) {
+        activeUnsub();
+        activeUnsub = null;
+      }
+      activeUnsub = onSnapshot(
+        q,
+        (snapshot) => {
+          retryCount = 0;
+          handleGroupDocs(snapshot);
+        },
+        (error) => {
+          if (disposed) return;
+          setLoadingChat(false);
+          if ((error as { code?: string })?.code === 'permission-denied') {
+            handleFirestoreError(error, OperationType.LIST, path);
+            return;
+          }
+          retryCount = Math.min(retryCount + 1, 5);
+          const delayMs = Math.min(15_000, 1200 * Math.pow(2, retryCount - 1));
+          clearRetry();
+          retryTimer = window.setTimeout(() => {
+            startSubscription();
+          }, delayMs);
+        }
+      );
+    };
+
+    startSubscription();
+
+    let syncingServer = false;
+    const syncGroupFromServer = async () => {
+      if (disposed || syncingServer) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      syncingServer = true;
+      try {
+        const snap = await getDocsFromServer(q);
+        handleGroupDocs(snap);
+      } catch {
+        // Ignore transient sync fetch errors
+      } finally {
+        syncingServer = false;
+      }
+    };
+
+    const handleResume = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void syncGroupFromServer();
+      if (!activeUnsub || retryTimer !== null) {
+        retryCount = 0;
+        startSubscription();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('online', handleResume);
+
+    const watchdogTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void syncGroupFromServer();
+      }
+    }, 35_000);
+
+    return () => {
+      disposed = true;
+      clearRetry();
+      window.clearInterval(watchdogTimer);
+      activeUnsub?.();
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('online', handleResume);
+    };
+  }, [authReady, user?.uid, isSuspended]);
 
   // Apply dynamic disappearing-messages filter in real time
   const chatMessages = useMemo(() => {
@@ -1751,16 +1850,17 @@ function ForumShell() {
 
         if (!isViewingNotes) {
           playIncomingMessageSound();
-          const alertTitle = tr('Slide Mpya · Mchart', 'New Slide · Mchart');
+          const tFn = trRef.current;
+          const alertTitle = tFn('Slide Mpya · Mchat', 'New Slide · Mchat');
           if (typeof document !== 'undefined' && !document.hidden) {
             const noteMs = newestNote.createdAt ? newestNote.createdAt.toMillis() : Date.now();
-            upsertPopNotification({
+            upsertPopRef.current({
               id: 'pop:mchart_note',
               source: 'mchart_note',
               platform: 'whatsapp',
               title: newestNote.title,
-              sourceLabel: 'Mchart Slide',
-              body: newestNote.summary || newestNote.body.slice(0, 130) || tr('Slide mpya imeongezwa.', 'New slide added.'),
+              sourceLabel: 'Mchat Slide',
+              body: newestNote.summary || newestNote.body.slice(0, 130) || tFn('Slide mpya imeongezwa.', 'New slide added.'),
               avatarName: newestNote.authorName || 'Mmiliki',
               actorUid: newestNote.authorId || undefined,
               timestampMs: noteMs,
@@ -1810,7 +1910,9 @@ function ForumShell() {
         },
         (error) => {
           setLoadingNotes(false);
-          handleFirestoreError(error, OperationType.LIST, path);
+          if ((error as { code?: string })?.code === 'permission-denied') {
+            handleFirestoreError(error, OperationType.LIST, path);
+          }
         }
       );
       return () => unsub();
@@ -1863,13 +1965,17 @@ function ForumShell() {
             },
             (fallbackErr) => {
               setLoadingNotes(false);
-              handleFirestoreError(fallbackErr, OperationType.LIST, path);
+              if ((fallbackErr as { code?: string })?.code === 'permission-denied') {
+                handleFirestoreError(fallbackErr, OperationType.LIST, path);
+              }
             }
           );
           return;
         }
         setLoadingNotes(false);
-        handleFirestoreError(error, OperationType.LIST, path);
+        if ((error as { code?: string })?.code === 'permission-denied') {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
       }
     );
 
@@ -1895,7 +2001,7 @@ function ForumShell() {
       unsubPublicFallback?.();
       unsubOwn();
     };
-  }, [authReady, user?.uid, isAdmin, isSuspended, tr, upsertPopNotification]);
+  }, [authReady, user?.uid, isAdmin, isSuspended]);
 
   const isKickedFromGroup = useMemo(
     () => Boolean(user?.uid && !isAdmin && mchartGroupSettings.kickedUids.includes(user.uid)),
@@ -2175,12 +2281,10 @@ function ForumShell() {
     removePopsWhere((p) => p.source === 'video');
   }, [videos, user?.uid, removePopsWhere]);
 
-  // Real-time Private 1-on-1 Direct Chat threads listener (strictly participant-only)
+  // Real-time Private 1-on-1 Direct Chat threads listener (auto-reconnect + server catch-up + instant notifications)
   useEffect(() => {
-    initialDmLoadedRef.current = false;
-    lastDmUpdateByThreadRef.current = {};
-
-    if (!authReady || !user || isSuspended) {
+    const uid = user?.uid;
+    if (!authReady || !uid || isSuspended) {
       setDirectChats([]);
       setActiveDirectChatId(null);
       return;
@@ -2189,123 +2293,235 @@ function ForumShell() {
     const path = 'direct_chats';
     const q = query(
       collection(db, path),
-      where('participants', 'array-contains', user.uid),
+      where('participants', 'array-contains', uid),
       limit(80)
     );
 
-    const unsub = onSnapshot(
-      q,
-      (snapshot) => {
-        const list: DirectChatThread[] = snapshot.docs.map((d) => {
-          const data = d.data();
-          const pA = String(data.participantA || '');
-          const pB = String(data.participantB || '');
-          return {
-            chatId: d.id,
-            participantA: pA,
-            participantB: pB,
-            participants: [pA, pB],
-            participantAName: String(data.participantAName || 'Mwanachama'),
-            participantAPhoto: String(data.participantAPhoto || ''),
-            participantBName: String(data.participantBName || 'Mwanachama'),
-            participantBPhoto: String(data.participantBPhoto || ''),
-            lastMessageText: String(data.lastMessageText || ''),
-            lastSenderId: String(data.lastSenderId || ''),
-            lastMessageAt: data.lastMessageAt || null,
-            unreadCountA: Number(data.unreadCountA || 0),
-            unreadCountB: Number(data.unreadCountB || 0),
-            lastReadAtA: data.lastReadAtA || null,
-            lastReadAtB: data.lastReadAtB || null,
-            blockedByUids: Array.isArray(data.blockedByUids)
-              ? data.blockedByUids.map((u) => String(u))
-              : [],
-            createdAt: data.createdAt || null,
-            updatedAt: data.updatedAt || null,
+    let disposed = false;
+    let activeUnsub: (() => void) | null = null;
+    let retryTimer: number | null = null;
+    let retryCount = 0;
+
+    const clearRetry = () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
+
+    const handleThreadDocs = (snapshot: {
+      docs: Array<{ id: string; data: () => Record<string, unknown> }>;
+    }) => {
+      if (disposed) return;
+      const list: DirectChatThread[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const pA = String(data.participantA || '');
+        const pB = String(data.participantB || '');
+        return {
+          chatId: d.id,
+          participantA: pA,
+          participantB: pB,
+          participants: [pA, pB],
+          participantAName: String(data.participantAName || 'Mwanachama'),
+          participantAPhoto: String(data.participantAPhoto || ''),
+          participantBName: String(data.participantBName || 'Mwanachama'),
+          participantBPhoto: String(data.participantBPhoto || ''),
+          lastMessageText: String(data.lastMessageText || ''),
+          lastSenderId: String(data.lastSenderId || ''),
+          lastMessageAt: (data.lastMessageAt as Timestamp) || null,
+          unreadCountA: Number(data.unreadCountA || 0),
+          unreadCountB: Number(data.unreadCountB || 0),
+          lastReadAtA: (data.lastReadAtA as Timestamp) || null,
+          lastReadAtB: (data.lastReadAtB as Timestamp) || null,
+          blockedByUids: Array.isArray(data.blockedByUids)
+            ? data.blockedByUids.map((u) => String(u))
+            : [],
+          createdAt: (data.createdAt as Timestamp) || null,
+          updatedAt: (data.updatedAt as Timestamp) || null,
+        };
+      });
+
+      setDirectChats(list);
+
+      if (!initialDmLoadedRef.current) {
+        const map: Record<
+          string,
+          { msgMs: number; unread: number; lastSenderId: string; lastMessageText: string }
+        > = {};
+        list.forEach((t) => {
+          const dmUnread = uid === t.participantA ? t.unreadCountA : t.unreadCountB;
+          map[t.chatId] = {
+            msgMs: t.lastMessageAt ? t.lastMessageAt.toMillis() : 0,
+            unread: dmUnread,
+            lastSenderId: t.lastSenderId,
+            lastMessageText: t.lastMessageText,
           };
         });
+        lastDmUpdateByThreadRef.current = map;
+        initialDmLoadedRef.current = true;
+        return;
+      }
 
-        setDirectChats(list);
+      // Notify user if another participant sent a newer DM while not viewing that exact DM room
+      for (const t of list) {
+        const msgMs = t.lastMessageAt ? t.lastMessageAt.toMillis() : 0;
+        const dmUnread = uid === t.participantA ? t.unreadCountA : t.unreadCountB;
+        const prev = lastDmUpdateByThreadRef.current[t.chatId];
+        const hasNewTimestamp = msgMs > (prev?.msgMs || 0);
+        const hasNewUnreadOrText =
+          Boolean(t.lastSenderId && t.lastSenderId !== uid && t.lastMessageText) &&
+          (!prev ||
+            dmUnread > prev.unread ||
+            (t.lastMessageText !== prev.lastMessageText && dmUnread > 0));
 
-        if (!initialDmLoadedRef.current) {
-          const map: Record<string, number> = {};
-          list.forEach((t) => {
-            map[t.chatId] = t.lastMessageAt ? t.lastMessageAt.toMillis() : 0;
-          });
-          lastDmUpdateByThreadRef.current = map;
-          initialDmLoadedRef.current = true;
-          return;
-        }
+        if (hasNewTimestamp || hasNewUnreadOrText) {
+          lastDmUpdateByThreadRef.current[t.chatId] = {
+            msgMs: Math.max(msgMs, prev?.msgMs || 0),
+            unread: dmUnread,
+            lastSenderId: t.lastSenderId,
+            lastMessageText: t.lastMessageText,
+          };
+          if (t.lastSenderId && t.lastSenderId !== uid && t.lastMessageText) {
+            playIncomingMessageSound();
+            const isViewingThisDm =
+              activeTabRef.current === 'chat' &&
+              mchartSubTabRef.current === 'direct' &&
+              activeDirectChatIdRef.current === t.chatId &&
+              !selectedTopicIdRef.current &&
+              typeof document !== 'undefined' &&
+              !document.hidden;
 
-        // Notify user if another participant sent a newer DM while not viewing that exact DM room
-        for (const t of list) {
-          const msgMs = t.lastMessageAt ? t.lastMessageAt.toMillis() : 0;
-          const prevMs = lastDmUpdateByThreadRef.current[t.chatId] || 0;
-          if (msgMs > prevMs) {
-            lastDmUpdateByThreadRef.current[t.chatId] = msgMs;
-            if (t.lastSenderId && t.lastSenderId !== user.uid && t.lastMessageText) {
-              playIncomingMessageSound();
-              const isViewingThisDm =
-                activeTabRef.current === 'chat' &&
-                mchartSubTabRef.current === 'direct' &&
-                activeDirectChatIdRef.current === t.chatId &&
-                !selectedTopicIdRef.current &&
-                typeof document !== 'undefined' &&
-                !document.hidden;
-
-              if (!isViewingThisDm) {
-                const senderName =
-                  t.lastSenderId === t.participantA ? t.participantAName : t.participantBName;
-                const senderPhoto =
-                  t.lastSenderId === t.participantA ? t.participantAPhoto : t.participantBPhoto;
-                const dmUnread = user.uid === t.participantA ? t.unreadCountA : t.unreadCountB;
-                const alertTitle = `${senderName} · ${tr('Ujumbe Binafsi', 'Private Message')}`;
-                if (typeof document !== 'undefined' && !document.hidden) {
-                  upsertPopNotification({
-                    id: `pop:mchart_dm:${t.chatId}`,
-                    source: 'mchart_dm',
-                    platform: 'whatsapp',
-                    title: senderName,
-                    sourceLabel: 'Mchart DM',
-                    body: t.lastMessageText.slice(0, 140),
-                    avatarName: senderName,
-                    avatarPhoto: senderPhoto || '',
-                    actorUid: t.lastSenderId || undefined,
-                    timestampMs: msgMs || Date.now(),
-                    unreadCount: dmUnread > 0 ? dmUnread : 1,
-                    target: {
-                      tab: 'chat',
-                      mchartSubTab: 'direct',
-                      chatId: t.chatId,
-                    },
-                  });
-                } else {
-                  latestBgAlertSummaryRef.current = `${alertTitle}: ${t.lastMessageText.slice(0, 95)}`;
-                }
-                void sendPhoneNotification({
-                  title: alertTitle,
+            if (!isViewingThisDm) {
+              const senderName =
+                t.lastSenderId === t.participantA ? t.participantAName : t.participantBName;
+              const senderPhoto =
+                t.lastSenderId === t.participantA ? t.participantAPhoto : t.participantBPhoto;
+              const tFn = trRef.current;
+              const alertTitle = `${senderName} · ${tFn('Ujumbe Binafsi', 'Private Message')}`;
+              if (typeof document !== 'undefined' && !document.hidden) {
+                upsertPopRef.current({
+                  id: `pop:mchart_dm:${t.chatId}`,
+                  source: 'mchart_dm',
+                  platform: 'whatsapp',
+                  title: senderName,
+                  sourceLabel: 'Mchat DM',
                   body: t.lastMessageText.slice(0, 140),
-                  url: '/?tab=mchart&view=direct',
-                  tag: `malosha-dm-${t.chatId}`,
-                  badgeCount: !isAppVisibleRef.current
-                    ? Math.max(1, totalAppUnreadCountRef.current + 1 - (acknowledgedUnreadTotalRef.current ?? 0))
-                    : undefined,
+                  avatarName: senderName,
+                  avatarPhoto: senderPhoto || '',
+                  actorUid: t.lastSenderId || undefined,
+                  timestampMs: msgMs || Date.now(),
+                  unreadCount: dmUnread > 0 ? dmUnread : 1,
+                  target: {
+                    tab: 'chat',
+                    mchartSubTab: 'direct',
+                    chatId: t.chatId,
+                  },
                 });
+              } else {
+                latestBgAlertSummaryRef.current = `${alertTitle}: ${t.lastMessageText.slice(0, 95)}`;
               }
+              void sendPhoneNotification({
+                title: alertTitle,
+                body: t.lastMessageText.slice(0, 140),
+                url: '/?tab=mchart&view=direct',
+                tag: `malosha-dm-${t.chatId}`,
+                badgeCount: !isAppVisibleRef.current
+                  ? Math.max(1, totalAppUnreadCountRef.current + 1 - (acknowledgedUnreadTotalRef.current ?? 0))
+                  : undefined,
+              });
             }
           }
+        } else {
+          lastDmUpdateByThreadRef.current[t.chatId] = {
+            msgMs: Math.max(msgMs, prev?.msgMs || 0),
+            unread: dmUnread,
+            lastSenderId: t.lastSenderId,
+            lastMessageText: t.lastMessageText,
+          };
         }
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
       }
-    );
+    };
 
-    return () => unsub();
-  }, [authReady, user, isSuspended, tr, upsertPopNotification]);
+    const startSubscription = () => {
+      if (disposed) return;
+      clearRetry();
+      if (activeUnsub) {
+        activeUnsub();
+        activeUnsub = null;
+      }
+      activeUnsub = onSnapshot(
+        q,
+        (snapshot) => {
+          retryCount = 0;
+          handleThreadDocs(snapshot);
+        },
+        (error) => {
+          if (disposed) return;
+          if ((error as { code?: string })?.code === 'permission-denied') {
+            handleFirestoreError(error, OperationType.LIST, path);
+            return;
+          }
+          retryCount = Math.min(retryCount + 1, 5);
+          const delayMs = Math.min(15_000, 1200 * Math.pow(2, retryCount - 1));
+          clearRetry();
+          retryTimer = window.setTimeout(() => {
+            startSubscription();
+          }, delayMs);
+        }
+      );
+    };
+
+    startSubscription();
+
+    let syncingServer = false;
+    const syncDirectFromServer = async () => {
+      if (disposed || syncingServer) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      syncingServer = true;
+      try {
+        const snap = await getDocsFromServer(q);
+        handleThreadDocs(snap);
+      } catch {
+        // Ignore transient server sync errors
+      } finally {
+        syncingServer = false;
+      }
+    };
+
+    const handleResume = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void syncDirectFromServer();
+      if (!activeUnsub || retryTimer !== null) {
+        retryCount = 0;
+        startSubscription();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('online', handleResume);
+
+    const watchdogTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void syncDirectFromServer();
+      }
+    }, 35_000);
+
+    return () => {
+      disposed = true;
+      clearRetry();
+      window.clearInterval(watchdogTimer);
+      activeUnsub?.();
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', handleResume);
+      window.removeEventListener('online', handleResume);
+    };
+  }, [authReady, user?.uid, isSuspended]);
 
   // Real-time 24h Mchart Photo Statuses (Members + Personal audience + Author's own statuses)
   useEffect(() => {
-    if (!authReady || !user || isSuspended) {
+    const uid = user?.uid;
+    if (!authReady || !uid || isSuspended) {
       setMchartStatuses([]);
       setLoadingStatuses(false);
       return;
@@ -2364,12 +2580,12 @@ function ForumShell() {
     );
     const qTargeted = query(
       collection(db, path),
-      where('audienceTokens', 'array-contains', user.uid),
+      where('audienceTokens', 'array-contains', uid),
       limit(100)
     );
     const qOwn = query(
       collection(db, path),
-      where('authorId', '==', user.uid),
+      where('authorId', '==', uid),
       limit(50)
     );
 
@@ -2381,7 +2597,9 @@ function ForumShell() {
       },
       (error) => {
         setLoadingStatuses(false);
-        handleFirestoreError(error, OperationType.LIST, path);
+        if ((error as { code?: string })?.code === 'permission-denied') {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
       }
     );
 
@@ -2393,7 +2611,9 @@ function ForumShell() {
       },
       (error) => {
         setLoadingStatuses(false);
-        handleFirestoreError(error, OperationType.LIST, path);
+        if ((error as { code?: string })?.code === 'permission-denied') {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
       }
     );
 
@@ -2405,7 +2625,9 @@ function ForumShell() {
       },
       (error) => {
         setLoadingStatuses(false);
-        handleFirestoreError(error, OperationType.LIST, path);
+        if ((error as { code?: string })?.code === 'permission-denied') {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
       }
     );
 
@@ -2414,7 +2636,7 @@ function ForumShell() {
       unsubTargeted();
       unsubOwn();
     };
-  }, [authReady, user, isSuspended]);
+  }, [authReady, user?.uid, isSuspended]);
 
   // Read shared photo from OS Share Sheet (Service Worker Cache) on launch or focus
   useEffect(() => {
@@ -2533,12 +2755,14 @@ function ForumShell() {
         setMemberDirectoryList(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        if ((error as { code?: string })?.code === 'permission-denied') {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
       }
     );
 
     return () => unsub();
-  }, [authReady, user]);
+  }, [authReady, user?.uid]);
 
   const memberDirectoryCandidates = useMemo<MemberDirectoryCandidate[]>(() => {
     const map = new Map<string, MemberDirectoryCandidate>();
@@ -3112,7 +3336,7 @@ function ForumShell() {
           source: 'mchart_dm',
           platform: 'whatsapp',
           title: payload.title,
-          sourceLabel: 'Mchart · Direct',
+          sourceLabel: 'Mchat · Direct',
           body: payload.body.slice(0, 140),
           avatarName: payload.title,
           thumbnailUrl: payload.image,
@@ -3136,7 +3360,7 @@ function ForumShell() {
           source: subTab === 'notes' ? 'mchart_note' : 'mchart_group',
           platform: 'whatsapp',
           title: payload.title,
-          sourceLabel: subTab === 'notes' ? 'Mchart · Status' : 'Mchart',
+          sourceLabel: subTab === 'notes' ? 'Mchat · Status' : 'Mchat',
           body: payload.body.slice(0, 140),
           avatarName: payload.title,
           thumbnailUrl: payload.image,
@@ -4198,7 +4422,7 @@ function ForumShell() {
           ? 'Malosha Forums — Community Discussion Platform'
           : 'Malosha Forums — Jukwaa la Mijadala';
       const defaultDesc =
-        'Mfumo wa kisasa wa mijadala, makala, fursa, video fupi, na Mchart kwa usalama na ufanisi.';
+        'Mfumo wa kisasa wa mijadala, makala, fursa, video fupi, na Mchat kwa usalama na ufanisi.';
       const defaultImage = `${origin}/pwa-512x512.png`;
 
       document.title = defaultTitle;
@@ -4705,8 +4929,8 @@ function ForumShell() {
           id: 'pop:mchart_group',
           source: 'mchart_group',
           platform: 'whatsapp',
-          title: `${latest.senderName} · ${mchartGroupSettings.groupName || 'Mchart Group'}`,
-          sourceLabel: 'Mchart Group',
+          title: `${latest.senderName} · ${mchartGroupSettings.groupName || 'Mchat Group'}`,
+          sourceLabel: 'Mchat Group',
           body: preview.slice(0, 140),
           avatarName: latest.senderName,
           avatarPhoto: latest.senderPhoto || '',
@@ -4733,7 +4957,7 @@ function ForumShell() {
           source: 'mchart_dm',
           platform: 'whatsapp',
           title: otherName,
-          sourceLabel: 'Mchart DM',
+          sourceLabel: 'Mchat DM',
           body: (t.lastMessageText || tr('Ujumbe mpya wa siri', 'New private message')).slice(0, 140),
           avatarName: otherName,
           avatarPhoto: otherPhoto || '',
@@ -4760,7 +4984,7 @@ function ForumShell() {
           source: 'mchart_note',
           platform: 'whatsapp',
           title: latest.title,
-          sourceLabel: 'Mchart Slide',
+          sourceLabel: 'Mchat Slide',
           body: latest.summary || latest.body.slice(0, 130) || tr('Slide mpya ipo tayari.', 'New slide ready.'),
           avatarName: latest.authorName || 'Mmiliki',
           actorUid: latest.authorId || undefined,
@@ -5840,8 +6064,8 @@ function ForumShell() {
                   })()}
                   <span>
                     {tr(
-                      'Makala, Fursa, Mchart na Mpoll zimefichwa. Unaweza kusoma Kijiweni pekee bila kuandika chochote.',
-                      'Articles, Opportunities, Mchart, and Mpoll are hidden. You can only read Kijiweni in read-only mode.'
+                      'Makala, Fursa, Mchat na Mpoll zimefichwa. Unaweza kusoma Kijiweni pekee bila kuandika chochote.',
+                      'Articles, Opportunities, Mchat, and Mpoll are hidden. You can only read Kijiweni in read-only mode.'
                     )}
                   </span>
                   {userProfile?.suspendedReason && (
@@ -6203,7 +6427,7 @@ function ForumShell() {
               {!isSuspended && (
                 <>
                   {!hideVideoTabForCurrentUser && ' · Video'} · {tr('Fursa', 'Opportunities')} ·{' '}
-                  {tr('Makala', 'Articles')} · Mchart · Mpoll
+                  {tr('Makala', 'Articles')} · Mchat · Mpoll
                 </>
               )}
               .
@@ -6246,7 +6470,7 @@ function ForumShell() {
                     onClick={() => handleSelectTab('chat')}
                     className={isMpollDarkBlue ? 'hover:text-white hover:underline' : 'hover:text-slate-900 hover:underline'}
                   >
-                    Mchart
+                    Mchat
                   </button>
                   <button
                     type="button"

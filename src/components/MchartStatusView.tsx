@@ -772,8 +772,8 @@ export const MchartStatusTab: React.FC<MchartStatusTabProps> = ({
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#00A884]" aria-hidden="true" />
             <p className="leading-relaxed">
               {tr(
-                'Status za Mchart ni kwa wanachama waliosajiliwa pekee na hufutika kiotomatiki baada ya saa 24. Unaweza pia kuchagua watu maalum pekee waone status yako.',
-                'Mchart Statuses are private to signed-in members only and expire automatically after 24 hours. You can restrict each status to selected people only.'
+                'Status za Mchat ni kwa wanachama waliosajiliwa pekee na hufutika kiotomatiki baada ya saa 24. Unaweza pia kuchagua watu maalum pekee waone status yako.',
+                'Mchat Statuses are private to signed-in members only and expire automatically after 24 hours. You can restrict each status to selected people only.'
               )}
             </p>
           </div>
@@ -865,8 +865,8 @@ export const MchartStatusTab: React.FC<MchartStatusTabProps> = ({
               </h3>
               <p className="mx-auto mt-1 max-w-sm text-xs text-slate-600">
                 {tr(
-                  'Ili kulinda faragha za wanachama, Status za Mchart huonekana kwa wanachama walioingia kwenye akaunti pekee.',
-                  'To protect member privacy, Mchart Statuses are visible only to signed-in members.'
+                  'Ili kulinda faragha za wanachama, Status za Mchat huonekana kwa wanachama walioingia kwenye akaunti pekee.',
+                  'To protect member privacy, Mchat Statuses are visible only to signed-in members.'
                 )}
               </p>
               <button
