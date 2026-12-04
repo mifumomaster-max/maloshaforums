@@ -1,3 +1,5 @@
+import { auth } from '../firebase';
+
 export interface SlideExportHeaderConfig {
   showHeader: boolean;
   showLogo: boolean;
@@ -58,13 +60,19 @@ export const DEFAULT_DIARY_EXPORT_HEADER: DiaryExportHeaderConfig = {
   accentColorHex: '#D97706',
 };
 
-const SLIDE_HEADER_STORAGE_KEY = 'malosha_slide_export_header_v1';
-const DIARY_HEADER_STORAGE_KEY = 'malosha_diary_export_header_v1';
+const SLIDE_HEADER_STORAGE_KEY = 'malosha_slide_export_header_v2';
+const DIARY_HEADER_STORAGE_KEY = 'malosha_diary_export_header_v2';
+
+function getScopedStorageKey(baseKey: string): string {
+  const rawUid = auth.currentUser?.uid?.trim() || 'guest';
+  const safeScope = rawUid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128) || 'guest';
+  return `${baseKey}__${safeScope}`;
+}
 
 export function loadSlideExportHeaderConfig(): SlideExportHeaderConfig {
   if (typeof window === 'undefined') return { ...DEFAULT_SLIDE_EXPORT_HEADER };
   try {
-    const raw = window.localStorage.getItem(SLIDE_HEADER_STORAGE_KEY);
+    const raw = window.localStorage.getItem(getScopedStorageKey(SLIDE_HEADER_STORAGE_KEY));
     if (!raw) return { ...DEFAULT_SLIDE_EXPORT_HEADER };
     const parsed = JSON.parse(raw) as Partial<SlideExportHeaderConfig>;
     return {
@@ -111,7 +119,7 @@ export function loadSlideExportHeaderConfig(): SlideExportHeaderConfig {
 export function saveSlideExportHeaderConfig(cfg: SlideExportHeaderConfig): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(SLIDE_HEADER_STORAGE_KEY, JSON.stringify(cfg));
+    window.localStorage.setItem(getScopedStorageKey(SLIDE_HEADER_STORAGE_KEY), JSON.stringify(cfg));
   } catch {
     // Ignore storage quota errors
   }
@@ -120,7 +128,7 @@ export function saveSlideExportHeaderConfig(cfg: SlideExportHeaderConfig): void 
 export function loadDiaryExportHeaderConfig(): DiaryExportHeaderConfig {
   if (typeof window === 'undefined') return { ...DEFAULT_DIARY_EXPORT_HEADER };
   try {
-    const raw = window.localStorage.getItem(DIARY_HEADER_STORAGE_KEY);
+    const raw = window.localStorage.getItem(getScopedStorageKey(DIARY_HEADER_STORAGE_KEY));
     if (!raw) return { ...DEFAULT_DIARY_EXPORT_HEADER };
     const parsed = JSON.parse(raw) as Partial<DiaryExportHeaderConfig>;
     return {
@@ -169,7 +177,7 @@ export function loadDiaryExportHeaderConfig(): DiaryExportHeaderConfig {
 export function saveDiaryExportHeaderConfig(cfg: DiaryExportHeaderConfig): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(DIARY_HEADER_STORAGE_KEY, JSON.stringify(cfg));
+    window.localStorage.setItem(getScopedStorageKey(DIARY_HEADER_STORAGE_KEY), JSON.stringify(cfg));
   } catch {
     // Ignore storage quota errors
   }

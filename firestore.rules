@@ -161,6 +161,18 @@ service cloud.firestore {
         && data.enabled is bool;
     }
 
+    function isValidStudioDraft(data, draftId) {
+      return data.keys().hasAll(['ownerId', 'draftType', 'payload', 'savedAtMs', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'draftType', 'payload', 'savedAtMs', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.draftType is string
+        && data.draftType == draftId
+        && data.draftType in ['poster', 'cartoon', 'poster_presets']
+        && data.payload is map
+        && data.payload.keys().size() <= 40
+        && data.savedAtMs is int && data.savedAtMs >= 0;
+    }
+
     // 2.5 Test Connection Ping
     match /test/{docId} {
       allow read: if true;
@@ -278,6 +290,40 @@ service cloud.firestore {
             'userAgent', 'language', 'enabled', 'updatedAt', 'lastSeenAt'
           ]);
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(tokenId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Strictly private per-account Studio drafts (zero admin snooping/override)
+      match /studio_drafts/{draftId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(draftId)
+          && draftId in ['poster', 'cartoon', 'poster_presets']
+          && isOwner(userId);
+        allow list: if isSignedIn()
+          && isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isNotSuspended()
+          && isValidId(userId)
+          && isValidId(draftId)
+          && draftId in ['poster', 'cartoon', 'poster_presets']
+          && isOwner(userId)
+          && isValidStudioDraft(incoming(), draftId)
+          && incoming().updatedAt == request.time;
+        allow update: if isNotSuspended()
+          && isValidId(userId)
+          && isValidId(draftId)
+          && draftId in ['poster', 'cartoon', 'poster_presets']
+          && isOwner(userId)
+          && isValidStudioDraft(incoming(), draftId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().draftType == existing().draftType
+          && incoming().updatedAt == request.time;
+        allow delete: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(draftId)
+          && draftId in ['poster', 'cartoon', 'poster_presets']
+          && isOwner(userId);
       }
     }
 

@@ -1,6 +1,90 @@
 var SHARE_CACHE_NAME = 'malosha-share-target-v1';
 var SHARE_IMAGE_KEY = '/_malosha_shared_image';
 var SHARE_META_KEY = '/_malosha_shared_meta';
+var BADGE_CACHE_NAME = 'malosha-badge-state-v1';
+var BADGE_STATE_KEY = '/_malosha_badge_state';
+
+function startOfTodayLocalMs() {
+  var d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+async function loadBadgeState() {
+  try {
+    var cache = await caches.open(BADGE_CACHE_NAME);
+    var res = await cache.match(BADGE_STATE_KEY);
+    if (res) {
+      var parsed = await res.json();
+      if (parsed && typeof parsed === 'object') {
+        return {
+          count: Math.max(0, Math.min(999, Number(parsed.count || 0))),
+          updatedAt: Number(parsed.updatedAt || 0),
+          recentEventIds:
+            parsed.recentEventIds && typeof parsed.recentEventIds === 'object'
+              ? parsed.recentEventIds
+              : {},
+        };
+      }
+    }
+  } catch (err) {
+    // Fallback to clean state
+  }
+  return { count: 0, updatedAt: 0, recentEventIds: {} };
+}
+
+async function saveBadgeState(state) {
+  try {
+    var now = Date.now();
+    var pruned = {};
+    var entries = Object.entries(state.recentEventIds || {})
+      .filter(function (pair) {
+        return now - Number(pair[1] || 0) < 12 * 60 * 60 * 1000;
+      })
+      .sort(function (a, b) {
+        return Number(b[1] || 0) - Number(a[1] || 0);
+      })
+      .slice(0, 250);
+    for (var i = 0; i < entries.length; i++) {
+      pruned[entries[i][0]] = entries[i][1];
+    }
+    var payload = {
+      count: Math.max(0, Math.min(999, Math.round(Number(state.count || 0)))),
+      updatedAt: Number(state.updatedAt || now),
+      recentEventIds: pruned,
+    };
+    var cache = await caches.open(BADGE_CACHE_NAME);
+    await cache.put(
+      BADGE_STATE_KEY,
+      new Response(JSON.stringify(payload), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+  } catch (err) {
+    // Ignore CacheStorage write errors
+  }
+}
+
+async function applyNumericBadge(rawCount) {
+  var count = Number.isFinite(Number(rawCount))
+    ? Math.max(0, Math.min(999, Math.round(Number(rawCount))))
+    : 0;
+  try {
+    if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
+      if (count >= 1) {
+        // Always pass an explicit positive integer so Android/desktop renders a count instead of a dot
+        await Promise.resolve(self.navigator.setAppBadge(count));
+      } else if (typeof self.navigator.clearAppBadge === 'function') {
+        await Promise.resolve(self.navigator.clearAppBadge());
+      } else {
+        await Promise.resolve(self.navigator.setAppBadge(0));
+      }
+    }
+  } catch (err) {
+    // Ignore unsupported badge API calls
+  }
+  return count;
+}
 
 self.addEventListener('fetch', function (event) {
   var request = event.request;
@@ -81,20 +165,34 @@ self.addEventListener('message', function (event) {
   if (!payload) return;
 
   if (payload.type === 'SET_BADGE') {
-    var count = Number(payload.count || 0);
-    try {
-      if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
-        if (count > 0) {
-          Promise.resolve(self.navigator.setAppBadge(count)).catch(function () {});
-        } else if (typeof self.navigator.clearAppBadge === 'function') {
-          Promise.resolve(self.navigator.clearAppBadge()).catch(function () {});
-        } else {
-          Promise.resolve(self.navigator.setAppBadge(0)).catch(function () {});
+    event.waitUntil(
+      (async function () {
+        var count = Number(payload.count || 0);
+        var state = await loadBadgeState();
+        state.count = Number.isFinite(count) ? Math.max(0, Math.min(999, Math.round(count))) : 0;
+        state.updatedAt = Date.now();
+        await saveBadgeState(state);
+        await applyNumericBadge(state.count);
+      })()
+    );
+    return;
+  }
+
+  if (payload.type === 'DISMISS_TAG' && payload.tag) {
+    event.waitUntil(
+      (async function () {
+        try {
+          if (self.registration && typeof self.registration.getNotifications === 'function') {
+            var matching = await self.registration.getNotifications({ tag: String(payload.tag) });
+            matching.forEach(function (n) {
+              n.close();
+            });
+          }
+        } catch (err) {
+          // Ignore getNotifications failures
         }
-      }
-    } catch (err) {
-      // Ignore unsupported badge calls in SW
-    }
+      })()
+    );
     return;
   }
 
@@ -111,14 +209,12 @@ self.addEventListener('message', function (event) {
         } catch (err) {
           // Ignore getNotifications failures
         }
-        try {
-          if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
-            await Promise.resolve(self.navigator.clearAppBadge());
-          } else if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
-            await Promise.resolve(self.navigator.setAppBadge(0));
-          }
-        } catch (err) {
-          // Ignore unsupported clearAppBadge calls
+        if (payload.clearBadge === true) {
+          var state = await loadBadgeState();
+          state.count = 0;
+          state.updatedAt = Date.now();
+          await saveBadgeState(state);
+          await applyNumericBadge(0);
         }
       })()
     );
@@ -207,29 +303,47 @@ self.addEventListener('push', function (event) {
             : 'malosha-fcm-push')
   );
   var targetUrl = resolvePushTargetUrl(payload);
-  var badgeCount = data.badgeCount ? Number(data.badgeCount) : 0;
+  var incomingBadgeCount = data.badgeCount ? Number(data.badgeCount) : 0;
+  var eventId = String(data.eventId || data.messageId || '');
+  var timestampMs = Number(data.timestampMs || 0);
 
   event.waitUntil(
     (async function () {
-      if (badgeCount > 0 && self.navigator && typeof self.navigator.setAppBadge === 'function') {
-        try {
-          await Promise.resolve(self.navigator.setAppBadge(badgeCount));
-        } catch (err) {
-          // Ignore unsupported badge API
-        }
+      var todayStart = startOfTodayLocalMs();
+      if (timestampMs > 0 && timestampMs < todayStart - 60000 && data.allowOld !== 'true') {
+        return;
       }
+
+      var state = await loadBadgeState();
+      if (eventId && state.recentEventIds[eventId]) {
+        return;
+      }
+      if (eventId) {
+        state.recentEventIds[eventId] = Date.now();
+      }
+
+      var effectiveBadgeCount =
+        Number.isFinite(incomingBadgeCount) && incomingBadgeCount >= 1
+          ? Math.max(1, Math.min(999, Math.round(incomingBadgeCount)))
+          : Math.max(1, Math.min(999, (state.count || 0) + 1));
+
+      state.count = effectiveBadgeCount;
+      state.updatedAt = Date.now();
+      await saveBadgeState(state);
+      await applyNumericBadge(effectiveBadgeCount);
 
       var clientList = await self.clients.matchAll({
         type: 'window',
         includeUncontrolled: true,
       });
 
-      var hasVisibleClient = false;
+      var hasFocusedClient = false;
       for (var i = 0; i < clientList.length; i++) {
         var client = clientList[i];
-        var isVisible = client.visibilityState === 'visible' || client.focused === true;
-        if (isVisible) {
-          hasVisibleClient = true;
+        var isFocusedAndVisible =
+          client.visibilityState === 'visible' && client.focused === true;
+        if (isFocusedAndVisible) {
+          hasFocusedClient = true;
         }
         try {
           client.postMessage({
@@ -246,8 +360,9 @@ self.addEventListener('push', function (event) {
         }
       }
 
-      var forceSystem = data.forceSystemNotification === 'true' || data.forceSystemNotification === true;
-      if (hasVisibleClient && !forceSystem) {
+      var forceSystem =
+        data.forceSystemNotification === 'true' || data.forceSystemNotification === true;
+      if (hasFocusedClient && !forceSystem) {
         return;
       }
 
@@ -257,12 +372,15 @@ self.addEventListener('push', function (event) {
         badge: badge,
         tag: tag,
         renotify: true,
-        vibrate: [180, 90, 180],
+        timestamp: timestampMs > 0 ? timestampMs : Date.now(),
+        vibrate: [200, 90, 200],
         requireInteraction: false,
         data: Object.assign({}, data, {
           url: targetUrl,
           title: title,
           body: body,
+          tag: tag,
+          badgeCount: effectiveBadgeCount,
         }),
       };
 
@@ -296,33 +414,38 @@ self.addEventListener('pushsubscriptionchange', function (event) {
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
   var data = (event.notification && event.notification.data) || {};
+  var clickedTag = event.notification && event.notification.tag;
   var targetUrl = resolvePushTargetUrl({ data: data });
 
   event.waitUntil(
     (async function () {
+      var remainingCount = 0;
       try {
         if (self.registration && typeof self.registration.getNotifications === 'function') {
           var remaining = await self.registration.getNotifications();
-          remaining.forEach(function (n) {
-            n.close();
-          });
+          for (var i = 0; i < remaining.length; i++) {
+            var n = remaining[i];
+            if (clickedTag && n.tag === clickedTag) {
+              n.close();
+            } else {
+              remainingCount++;
+            }
+          }
         }
       } catch (err) {
         // Ignore getNotifications failures
       }
-      try {
-        if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
-          await Promise.resolve(self.navigator.clearAppBadge());
-        } else if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
-          await Promise.resolve(self.navigator.setAppBadge(0));
-        }
-      } catch (err) {
-        // Ignore clearAppBadge failures
-      }
+
+      var state = await loadBadgeState();
+      var nextCount = remainingCount > 0 ? Math.max(remainingCount, Math.max(1, (state.count || 1) - 1)) : 0;
+      state.count = nextCount;
+      state.updatedAt = Date.now();
+      await saveBadgeState(state);
+      await applyNumericBadge(nextCount);
 
       var clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      for (var i = 0; i < clientList.length; i++) {
-        var client = clientList[i];
+      for (var j = 0; j < clientList.length; j++) {
+        var client = clientList[j];
         if ('focus' in client) {
           try {
             client.postMessage({

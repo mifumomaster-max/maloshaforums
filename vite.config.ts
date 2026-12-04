@@ -75,7 +75,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,mjs,css,html,ico,svg,woff,woff2}', 'pwa-*.png', 'apple-touch-icon.png'],
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/share-target/, /^\/robots\.txt$/],
+          navigateFallbackDenylist: [/^\/share-target/, /^\/api\//, /^\/robots\.txt$/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/res\.cloudinary\.com\/.*/i,

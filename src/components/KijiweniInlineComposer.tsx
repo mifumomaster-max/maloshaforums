@@ -492,51 +492,41 @@ export const KijiweniInlineComposer: React.FC<KijiweniInlineComposerProps> = ({
     const readyImages = queuedImages.filter((q) => q.status === 'ready' && q.url.length >= 10);
     const hasImages = readyImages.length > 0;
 
-    if (!hasImages) {
-      if (cleanTitle.length < 5 || cleanTitle.length > 140) {
-        setError(
-          tr(
-            'Andika kichwa cha chapisho (angalau herufi 5) au chagua picha.',
-            'Enter a post title (at least 5 characters) or attach photos.'
-          )
-        );
-        return;
-      }
-      if (cleanBody.length < 10 || cleanBody.length > 8000) {
-        setError(
-          tr(
-            'Andika maelezo (angalau herufi 10) au chagua picha.',
-            'Write a message (at least 10 characters) or attach photos.'
-          )
-        );
-        return;
-      }
-    } else {
-      if (cleanTitle.length > 140) {
-        setError(
-          tr(
-            'Kichwa cha chapisho kisizidi herufi 140.',
-            'Post title cannot exceed 140 characters.'
-          )
-        );
-        return;
-      }
-      if (cleanBody.length > 8000) {
-        setError(
-          tr(
-            'Maelezo yasizidi herufi 8000.',
-            'Post message cannot exceed 8000 characters.'
-          )
-        );
-        return;
-      }
-    }
-
     if (uploadingCount > 0) {
       setError(
         tr(
           'Subiri picha zote zikamilishe kupakiwa kabla ya kuchapisha.',
           'Wait for all photos to finish uploading before posting.'
+        )
+      );
+      return;
+    }
+
+    if (!cleanTitle && !cleanBody && !hasImages) {
+      setError(
+        tr(
+          'Huwezi kuchapisha chapisho tupu. Andika kichwa, maelezo au chagua picha angalau moja.',
+          'Cannot publish an empty post. Add a title, description, or at least one photo.'
+        )
+      );
+      return;
+    }
+
+    if (cleanTitle.length > 140) {
+      setError(
+        tr(
+          'Kichwa cha chapisho kisizidi herufi 140.',
+          'Post title cannot exceed 140 characters.'
+        )
+      );
+      return;
+    }
+
+    if (cleanBody.length > 8000) {
+      setError(
+        tr(
+          'Maelezo yasizidi herufi 8000.',
+          'Post message cannot exceed 8000 characters.'
         )
       );
       return;
@@ -665,14 +655,14 @@ export const KijiweniInlineComposer: React.FC<KijiweniInlineComposerProps> = ({
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder={
-            queuedImages.length > 0
+            queuedImages.length > 0 || body.trim().length > 0
               ? tr(
-                  'Kichwa cha chapisho (hiari — unaweza kuchapisha picha pekee)',
-                  'Post title (optional — you can post just photos)'
+                  'Kichwa cha chapisho (hiari — unaweza kuchapisha bila kichwa)',
+                  'Post title (optional — you can post without a title)'
                 )
               : tr(
-                  'Kichwa cha chapisho (mfano: Maoni yangu kuhusu...)',
-                  'Post title (e.g., My thoughts on...)'
+                  'Kichwa cha chapisho (hiari kama unaandika maelezo au unaweka picha)',
+                  'Post title (optional if adding a description or photos)'
                 )
           }
           aria-label={tr('Kichwa cha chapisho', 'Post title')}
@@ -723,14 +713,14 @@ export const KijiweniInlineComposer: React.FC<KijiweniInlineComposerProps> = ({
               onMouseUp={syncSelectionCount}
               style={{ fontFamily: activeFontMeta.fontFamilyCss }}
               placeholder={
-                queuedImages.length > 0
+                queuedImages.length > 0 || title.trim().length > 0
                   ? tr(
-                      'Maelezo ya picha (hiari — chagua mwandiko hapo juu na panga kisomi)...',
-                      'Photo caption (optional — pick a font above & format cleanly)...'
+                      'Maelezo ya chapisho (hiari — chagua mwandiko hapo juu na panga kisomi)...',
+                      'Post description (optional — pick a font above & format cleanly)...'
                     )
                   : tr(
-                      'Unawaza nini leo? Andika hapa, chagua mwandiko wako, au tumia Panga Kisomi...',
-                      "What's on your mind today? Write here, choose your font, or use Auto-Format..."
+                      'Unawaza nini leo? Andika maelezo pekee, kichwa pekee, au chagua picha...',
+                      "What's on your mind today? Write a description, just a title, or attach photos..."
                     )
               }
               aria-label={tr('Maelezo ya chapisho', 'Post body')}

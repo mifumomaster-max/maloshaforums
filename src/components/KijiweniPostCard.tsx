@@ -33,6 +33,7 @@ interface KijiweniPostCardProps {
   userPhoto: string;
   isAdmin: boolean;
   isSuspended?: boolean;
+  priorityLoad?: boolean;
   hasVoted: boolean;
   onToggleVote: (topic: Topic) => void;
   onShareTopic: (topic: Topic) => void;
@@ -61,6 +62,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   userPhoto,
   isAdmin,
   isSuspended = false,
+  priorityLoad = false,
   hasVoted,
   onToggleVote,
   onShareTopic,
@@ -403,6 +405,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
               images={albumImages}
               altBase={post.title.trim() || tr('Picha iliyochapishwa Kijiweni', 'Kijiweni photo post')}
               initialPreviewLimit={6}
+              priorityLoad={priorityLoad}
               variant={isPosterCard ? 'poster_card' : 'default'}
               className={post.title.trim() || post.body.trim() ? 'mt-4' : ''}
               enableDoubleTapLike={!(isSuspended && !isAdmin)}

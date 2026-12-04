@@ -36,6 +36,7 @@ import {
   TournamentStageGroup,
   TournamentStageRecord,
 } from '../types';
+import { dispatchBackgroundPush } from './fcmService';
 
 export const POLL_NO_DEADLINE_SENTINEL = new Date('2099-12-31T23:59:59.000Z');
 
@@ -669,6 +670,21 @@ export async function createPoll(
 
   try {
     await commitBatchWithTokenRefreshRetry(buildBatch);
+
+    if (input.status === 'open') {
+      void dispatchBackgroundPush({
+        eventId: `poll:${pollId}`,
+        scope: 'broadcast',
+        title: 'Kura Mpya · Mpoll',
+        body: cleanQuestion.slice(0, 180),
+        url: `/?tab=mpoll&p=${encodeURIComponent(pollId)}`,
+        tag: `malosha-poll-${pollId}`,
+        pollId,
+        tab: 'mpoll',
+        ...(validImageUrl && validImageUrl.startsWith('https://') ? { image: validImageUrl } : {}),
+      });
+    }
+
     return pollId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `polls/${pollId}`);

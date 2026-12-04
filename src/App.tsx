@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Bell, Lock, LogOut, Plus, ShieldAlert, Unlock, X } from 'lucide-react';
 import {
   User,
@@ -85,6 +85,7 @@ import {
   incrementTopicShareCount,
   lockEntirePlatform,
   markAllUserNotificationsRead,
+  markDirectChatRead,
   markGroupChatRead,
   markUserNotificationRead,
   propagateUserIdentityAcrossAccount,
@@ -128,10 +129,8 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { TopicList } from './components/TopicList';
-import { TopicDetail } from './components/TopicDetail';
 import { TopicComposerModal } from './components/TopicComposerModal';
 import { ReportModal } from './components/ReportModal';
-import { SafetyGuidelinesView } from './components/SafetyGuidelinesView';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { UserBadgesProvider, useUserBadges } from './context/UserBadgesContext';
@@ -140,13 +139,29 @@ import { AppLaunchLoader } from './components/AppLaunchLoader';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { FloatingScrollButton } from './components/FloatingScrollButton';
-import { AuthView } from './components/AuthView';
-import { ForumChatView, MchartSubTab } from './components/ForumChatView';
+import { type MchartSubTab } from './components/ForumChatView';
 import { MemberProfileModal } from './components/MemberProfileModal';
 import { NotificationPopStack } from './components/NotificationPopStack';
-import { VideosFeedView } from './components/VideosFeedView';
-import { VotingPollsView } from './components/VotingPollsView';
 import { usePWAInstall } from './hooks/usePWAInstall';
+
+const TopicDetail = lazy(() =>
+  import('./components/TopicDetail').then((m) => ({ default: m.TopicDetail }))
+);
+const SafetyGuidelinesView = lazy(() =>
+  import('./components/SafetyGuidelinesView').then((m) => ({ default: m.SafetyGuidelinesView }))
+);
+const AuthView = lazy(() =>
+  import('./components/AuthView').then((m) => ({ default: m.AuthView }))
+);
+const ForumChatView = lazy(() =>
+  import('./components/ForumChatView').then((m) => ({ default: m.ForumChatView }))
+);
+const VideosFeedView = lazy(() =>
+  import('./components/VideosFeedView').then((m) => ({ default: m.VideosFeedView }))
+);
+const VotingPollsView = lazy(() =>
+  import('./components/VotingPollsView').then((m) => ({ default: m.VotingPollsView }))
+);
 import {
   fetchUserBallotsForPolls,
   isPollEffectivelyOpen,
@@ -155,11 +170,8 @@ import {
 import {
   dismissPhoneNotifications,
   getNotificationPermission,
-  isMobileDeviceContext,
   isPhoneAlertsEnabled,
-  isStandalonePWA,
   sendPhoneNotification,
-  syncBackgroundSummaryNotification,
   updateAppBadgeCount,
 } from './services/notificationService';
 import {
@@ -168,6 +180,7 @@ import {
   registerFcmDeviceToken,
   subscribeForegroundPushMessages,
   subscribeNotificationClicks,
+  syncPushBadgeToServer,
   unregisterFcmDeviceToken,
 } from './services/fcmService';
 import {
@@ -187,12 +200,15 @@ const VOTES_LAST_SEEN_KEY = 'malosha_votes_last_seen_ms_v2';
 const READ_POLL_IDS_KEY = 'malosha_read_poll_ids_v1';
 const ADMIN_SIGNUP_LAST_SEEN_KEY = 'malosha_admin_signup_last_seen_v1';
 const MPOLL_BG_THEME_KEY = 'malosha_mpoll_bg_theme_v1';
-const DISMISSED_POP_SIGS_SESSION_KEY = 'malosha_dismissed_pop_sigs_v1';
+const DISMISSED_POP_SIGS_KEY = 'malosha_dismissed_pop_sigs_v2';
+const NOTIFIED_EVENT_IDS_KEY = 'malosha_notified_event_ids_v1';
+const OPTIMISTIC_READ_USER_NOTIF_IDS_KEY = 'malosha_read_user_notif_ids_v1';
 
-const DEFAULT_CHAT_LOOKBACK_MS = 7 * 86_400_000;
-const DEFAULT_BOARD_LOOKBACK_MS = 2 * 86_400_000;
-const DEFAULT_VIDEO_LOOKBACK_MS = 2 * 86_400_000;
-const DEFAULT_VOTES_LOOKBACK_MS = 7 * 86_400_000;
+function getStartOfTodayLocalMs(nowMs = Date.now()): number {
+  const d = new Date(nowMs);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
 
 function scopedStorageKey(base: string, uid?: string | null): string {
   return `${base}:${uid || 'guest'}`;
@@ -374,6 +390,216 @@ function clearCachedUserProfile(uid?: string | null) {
   }
 }
 
+const MALOSHA_TOPICS_CACHE_KEY = 'malosha_topics_cache_v1';
+const MALOSHA_RESUME_STATE_KEY = 'malosha_resume_state_v1';
+const MALOSHA_HIDE_GOOGLE_CACHE_KEY = 'malosha_hide_google_signin_v1';
+const RESUME_STATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface CachedTopicRecord {
+  id: string;
+  title: string;
+  body: string;
+  category: Topic['category'];
+  tags: string[];
+  authorId: string;
+  authorName: string;
+  authorPhoto: string;
+  status: Topic['status'];
+  isPinned: boolean;
+  repliesCount: number;
+  upvotesCount: number;
+  sharesCount: number;
+  acceptedReplyId: string;
+  company: string;
+  location: string;
+  jobType: string;
+  deadline: string;
+  applyInfo: string;
+  coverImage: string;
+  images: string[];
+  bodyFontStyle: Topic['bodyFontStyle'];
+  createdAtMs: number;
+  updatedAtMs: number;
+  lastActivityAtMs: number;
+}
+
+function readCachedTopics(): Topic[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(MALOSHA_TOPICS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Partial<CachedTopicRecord> => Boolean(item && typeof item.id === 'string'))
+      .map((d) => ({
+        id: String(d.id),
+        title: String(d.title || ''),
+        body: String(d.body || ''),
+        category: (d.category as Topic['category']) || 'Kijiweni',
+        tags: Array.isArray(d.tags) ? d.tags.map(String) : [],
+        authorId: String(d.authorId || ''),
+        authorName: String(d.authorName || 'Mwanachama'),
+        authorPhoto: String(d.authorPhoto || ''),
+        status: (d.status as Topic['status']) || 'open',
+        isPinned: Boolean(d.isPinned),
+        repliesCount: Number(d.repliesCount || 0),
+        upvotesCount: Number(d.upvotesCount || 0),
+        sharesCount: Number(d.sharesCount || 0),
+        acceptedReplyId: String(d.acceptedReplyId || ''),
+        company: String(d.company || ''),
+        location: String(d.location || ''),
+        jobType: String(d.jobType || ''),
+        deadline: String(d.deadline || ''),
+        applyInfo: String(d.applyInfo || ''),
+        coverImage: String(d.coverImage || ''),
+        images: Array.isArray(d.images) ? d.images.map(String).filter(Boolean) : [],
+        bodyFontStyle: normalizeKijiweniFontStyle(d.bodyFontStyle),
+        createdAt: d.createdAtMs ? Timestamp.fromMillis(Number(d.createdAtMs)) : null,
+        updatedAt: d.updatedAtMs ? Timestamp.fromMillis(Number(d.updatedAtMs)) : null,
+        lastActivityAt: d.lastActivityAtMs ? Timestamp.fromMillis(Number(d.lastActivityAtMs)) : null,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedTopics(topics: Topic[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const serializable: CachedTopicRecord[] = topics
+      .filter((t) => t.status === 'open' || t.status === 'locked')
+      .slice(0, 20)
+      .map((t) => ({
+        id: t.id,
+        title: t.title || '',
+        body: t.body || '',
+        category: t.category,
+        tags: Array.isArray(t.tags) ? t.tags : [],
+        authorId: t.authorId || '',
+        authorName: t.authorName || 'Mwanachama',
+        authorPhoto: t.authorPhoto || '',
+        status: t.status,
+        isPinned: Boolean(t.isPinned),
+        repliesCount: Number(t.repliesCount || 0),
+        upvotesCount: Number(t.upvotesCount || 0),
+        sharesCount: Number(t.sharesCount || 0),
+        acceptedReplyId: t.acceptedReplyId || '',
+        company: t.company || '',
+        location: t.location || '',
+        jobType: t.jobType || '',
+        deadline: t.deadline || '',
+        applyInfo: t.applyInfo || '',
+        coverImage: t.coverImage || '',
+        images: Array.isArray(t.images) ? t.images : [],
+        bodyFontStyle: normalizeKijiweniFontStyle(t.bodyFontStyle),
+        createdAtMs: t.createdAt ? t.createdAt.toMillis() : 0,
+        updatedAtMs: t.updatedAt ? t.updatedAt.toMillis() : 0,
+        lastActivityAtMs: t.lastActivityAt ? t.lastActivityAt.toMillis() : 0,
+      }));
+    window.localStorage.setItem(MALOSHA_TOPICS_CACHE_KEY, JSON.stringify(serializable));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+interface ResumeAppState {
+  uid: string;
+  activeTab: NavTab;
+  selectedCategory: TopicCategory | 'all';
+  selectedTopicId: string | null;
+  mchartSubTab: MchartSubTab;
+  activeDirectChatId: string | null;
+  selectedPollId: string | null;
+  scrollY: number;
+  savedAt: number;
+}
+
+function hasExplicitDeepLinkInUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  if (
+    params.has('tab') ||
+    params.has('mada') ||
+    params.has('m') ||
+    params.has('p') ||
+    params.has('poll') ||
+    params.has('v') ||
+    params.has('chat') ||
+    params.has('g') ||
+    params.get('join') === 'group' ||
+    params.has('unlock_platform')
+  ) {
+    return true;
+  }
+  return (
+    /^\/p\/[a-zA-Z0-9_-]+\/?$/.test(window.location.pathname) ||
+    /^\/m\/[a-zA-Z0-9_-]+\/?$/.test(window.location.pathname) ||
+    /^\/g\/[^/]+\/?$/.test(window.location.pathname)
+  );
+}
+
+function readResumeAppState(uid: string | null): ResumeAppState | null {
+  if (typeof window === 'undefined' || !uid || hasExplicitDeepLinkInUrl()) return null;
+  try {
+    const raw = window.localStorage.getItem(MALOSHA_RESUME_STATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ResumeAppState>;
+    if (!parsed || parsed.uid !== uid) return null;
+    if (
+      typeof parsed.savedAt !== 'number' ||
+      Date.now() - parsed.savedAt > RESUME_STATE_MAX_AGE_MS
+    ) {
+      return null;
+    }
+    const validTab: NavTab =
+      parsed.activeTab === 'kijiweni' ||
+      parsed.activeTab === 'video' ||
+      parsed.activeTab === 'fursa' ||
+      parsed.activeTab === 'makala' ||
+      parsed.activeTab === 'chat' ||
+      parsed.activeTab === 'votes' ||
+      parsed.activeTab === 'safety' ||
+      parsed.activeTab === 'all'
+        ? parsed.activeTab
+        : 'kijiweni';
+    return {
+      uid,
+      activeTab: validTab,
+      selectedCategory: (parsed.selectedCategory as TopicCategory | 'all') || 'Kijiweni',
+      selectedTopicId: typeof parsed.selectedTopicId === 'string' && parsed.selectedTopicId ? parsed.selectedTopicId : null,
+      mchartSubTab:
+        parsed.mchartSubTab === 'messages' ||
+        parsed.mchartSubTab === 'direct' ||
+        parsed.mchartSubTab === 'notes' ||
+        parsed.mchartSubTab === 'diary'
+          ? parsed.mchartSubTab
+          : 'direct',
+      activeDirectChatId:
+        typeof parsed.activeDirectChatId === 'string' && parsed.activeDirectChatId
+          ? parsed.activeDirectChatId
+          : null,
+      selectedPollId:
+        typeof parsed.selectedPollId === 'string' && parsed.selectedPollId
+          ? parsed.selectedPollId
+          : null,
+      scrollY: typeof parsed.scrollY === 'number' && Number.isFinite(parsed.scrollY) ? Math.max(0, parsed.scrollY) : 0,
+      savedAt: parsed.savedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function clearResumeAppState(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(MALOSHA_RESUME_STATE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 type NavOverlayType = 'composer' | 'profile' | 'share' | 'report' | 'confirm' | 'install' | null;
 
 interface NavHistorySnapshot {
@@ -447,6 +673,8 @@ function ForumShell() {
   const [cachedSession, setCachedSession] = useState<CachedAuthSession | null>(() =>
     readCachedAuthSession()
   );
+  const initialHydratedUid = cachedSession?.uid || null;
+  const [storageHydratedForUid, setStorageHydratedForUid] = useState<string | null>(initialHydratedUid);
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(() =>
@@ -458,25 +686,45 @@ function ForumShell() {
   );
   const [authBusy] = useState(false);
 
-  const [baseTopics, setBaseTopics] = useState<Topic[]>([]);
+  const initialCachedTopicsRef = useRef<Topic[] | null>(null);
+  if (initialCachedTopicsRef.current === null) {
+    initialCachedTopicsRef.current = readCachedTopics();
+  }
+  const initialResumeRef = useRef<ResumeAppState | null | undefined>(undefined);
+  if (initialResumeRef.current === undefined) {
+    initialResumeRef.current = readResumeAppState(initialHydratedUid);
+  }
+
+  const [baseTopics, setBaseTopics] = useState<Topic[]>(() => initialCachedTopicsRef.current || []);
   const [olderArchiveTopics, setOlderArchiveTopics] = useState<Topic[]>([]);
-  const [topicsFetchLimit, setTopicsFetchLimit] = useState(250);
+  const [topicsFetchLimit, setTopicsFetchLimit] = useState(24);
   const [hasMoreCloudTopics, setHasMoreCloudTopics] = useState(false);
   const [loadingMoreCloudTopics, setLoadingMoreCloudTopics] = useState(false);
-  const [loadingTopics, setLoadingTopics] = useState(true);
-  const hasLoadedInitialTopicsRef = useRef(false);
+  const [loadingTopics, setLoadingTopics] = useState(
+    () => (initialCachedTopicsRef.current?.length || 0) === 0
+  );
+  const hasLoadedInitialTopicsRef = useRef((initialCachedTopicsRef.current?.length || 0) > 0);
   const [votedTopicIds, setVotedTopicIds] = useState<Set<string>>(new Set());
   const [videos, setVideos] = useState<VideoPost[]>([]);
   const [loadingVideos, setLoadingVideos] = useState(true);
   const [likedVideoIds, setLikedVideoIds] = useState<Set<string>>(new Set());
   const [videosLastSeenMs, setVideosLastSeenMs] = useState<number>(() =>
-    readStoredNumber(scopedStorageKey(VIDEO_LAST_SEEN_KEY, null), Date.now() - DEFAULT_VIDEO_LOOKBACK_MS)
+    Math.max(
+      getStartOfTodayLocalMs(),
+      readStoredNumber(scopedStorageKey(VIDEO_LAST_SEEN_KEY, initialHydratedUid), getStartOfTodayLocalMs())
+    )
   );
   const [votesLastSeenMs, setVotesLastSeenMs] = useState<number>(() =>
-    readStoredNumber(scopedStorageKey(VOTES_LAST_SEEN_KEY, null), Date.now() - DEFAULT_VOTES_LOOKBACK_MS)
+    Math.max(
+      getStartOfTodayLocalMs(),
+      readStoredNumber(scopedStorageKey(VOTES_LAST_SEEN_KEY, initialHydratedUid), getStartOfTodayLocalMs())
+    )
   );
   const [readPollIds, setReadPollIds] = useState<Set<string>>(() =>
-    readStoredStringSet(scopedStorageKey(READ_POLL_IDS_KEY, null))
+    readStoredStringSet(scopedStorageKey(READ_POLL_IDS_KEY, initialHydratedUid))
+  );
+  const [optimisticReadUserNotifIds, setOptimisticReadUserNotifIds] = useState<Set<string>>(() =>
+    readStoredStringSet(scopedStorageKey(OPTIMISTIC_READ_USER_NOTIF_IDS_KEY, initialHydratedUid))
   );
   const [mpollBgTheme, setMpollBgTheme] = useState<'darkblue' | 'light'>(() => {
     if (typeof window === 'undefined') return 'darkblue';
@@ -507,6 +755,14 @@ function ForumShell() {
   const [userNotifications, setUserNotifications] = useState<UserNotification[]>([]);
   const [hideVideoTabForUsers, setHideVideoTabForUsers] = useState(false);
   const [hideMpollTabForUsers, setHideMpollTabForUsers] = useState(false);
+  const [hideGoogleSignInForUsers, setHideGoogleSignInForUsers] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem(MALOSHA_HIDE_GOOGLE_CACHE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [notificationSoundSettings, setNotificationSoundSettings] =
     useState<NotificationSoundSettings>(() => ({
       ...DEFAULT_NOTIFICATION_SOUND_SETTINGS,
@@ -556,11 +812,11 @@ function ForumShell() {
   });
   const [adminRecentSignups, setAdminRecentSignups] = useState<UserProfile[]>([]);
   const [adminSignupLastSeenMs, setAdminSignupLastSeenMs] = useState<number>(() => {
-    const fallback = Date.now() - 86_400_000;
+    const fallback = getStartOfTodayLocalMs();
     if (typeof window === 'undefined') return fallback;
     try {
       const saved = Number(window.localStorage.getItem(ADMIN_SIGNUP_LAST_SEEN_KEY) || 0);
-      return Number.isFinite(saved) && saved > 0 ? saved : fallback;
+      return Number.isFinite(saved) && saved > 0 ? Math.max(fallback, saved) : fallback;
     } catch {
       return fallback;
     }
@@ -572,6 +828,7 @@ function ForumShell() {
   const [rawChatMessages, setRawChatMessages] = useState<ChatMessage[]>([]);
   const [loadingChat, setLoadingChat] = useState(true);
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
+  const todayStartMs = useMemo(() => getStartOfTodayLocalMs(nowTickMs), [nowTickMs]);
   const [mchartGroupSettings, setMchartGroupSettings] = useState<MchartGroupSettings>(() => ({
     ...DEFAULT_MCHART_GROUP_SETTINGS,
   }));
@@ -586,15 +843,27 @@ function ForumShell() {
     );
   });
   const [lastSeenChatMs, setLastSeenChatMs] = useState<number>(() =>
-    readStoredNumber(scopedStorageKey(CHAT_LAST_SEEN_KEY, null), Date.now() - DEFAULT_CHAT_LOOKBACK_MS)
+    Math.max(
+      getStartOfTodayLocalMs(),
+      readStoredNumber(scopedStorageKey(CHAT_LAST_SEEN_KEY, initialHydratedUid), getStartOfTodayLocalMs())
+    )
   );
 
-  const [boardLastSeen, setBoardLastSeen] = useState<Record<PrimaryBoard, number>>(() =>
-    readStoredBoardLastSeen(scopedStorageKey(BOARD_LAST_SEEN_KEY, null), Date.now() - DEFAULT_BOARD_LOOKBACK_MS)
-  );
+  const [boardLastSeen, setBoardLastSeen] = useState<Record<PrimaryBoard, number>>(() => {
+    const todayStart = getStartOfTodayLocalMs();
+    const raw = readStoredBoardLastSeen(
+      scopedStorageKey(BOARD_LAST_SEEN_KEY, initialHydratedUid),
+      todayStart
+    );
+    return {
+      Kijiweni: Math.max(todayStart, raw.Kijiweni),
+      Fursa: Math.max(todayStart, raw.Fursa),
+      Makala: Math.max(todayStart, raw.Makala),
+    };
+  });
 
   const [readTopicIds, setReadTopicIds] = useState<Set<string>>(() =>
-    readStoredStringSet(scopedStorageKey(READ_TOPIC_IDS_KEY, null))
+    readStoredStringSet(scopedStorageKey(READ_TOPIC_IDS_KEY, initialHydratedUid))
   );
 
   const [mchartNotes, setMchartNotes] = useState<MchartNote[]>([]);
@@ -604,7 +873,8 @@ function ForumShell() {
   const [activeDirectChatId, setActiveDirectChatId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const raw = new URLSearchParams(window.location.search).get('chat');
-    return raw && raw.trim() ? raw.trim() : null;
+    if (raw && raw.trim()) return raw.trim();
+    return initialResumeRef.current?.activeDirectChatId || null;
   });
   const [mchartStatuses, setMchartStatuses] = useState<MchartStatus[]>([]);
   const [loadingStatuses, setLoadingStatuses] = useState(true);
@@ -612,10 +882,13 @@ function ForumShell() {
     useState<SharedMediaPayload | null>(null);
 
   const [lastSeenNotesMs, setLastSeenNotesMs] = useState<number>(() =>
-    readStoredNumber(scopedStorageKey(NOTES_LAST_SEEN_KEY, null), Date.now() - DEFAULT_CHAT_LOOKBACK_MS)
+    Math.max(
+      getStartOfTodayLocalMs(),
+      readStoredNumber(scopedStorageKey(NOTES_LAST_SEEN_KEY, initialHydratedUid), getStartOfTodayLocalMs())
+    )
   );
   const [readNoteIds, setReadNoteIds] = useState<Set<string>>(() =>
-    readStoredStringSet(scopedStorageKey(READ_NOTE_IDS_KEY, null))
+    readStoredStringSet(scopedStorageKey(READ_NOTE_IDS_KEY, initialHydratedUid))
   );
 
   const [polls, setPolls] = useState<Poll[]>([]);
@@ -627,7 +900,8 @@ function ForumShell() {
     const shortParam = params.get('p') || params.get('poll');
     if (shortParam && shortParam.trim()) return shortParam.trim();
     const pathMatch = window.location.pathname.match(/^\/p\/([a-zA-Z0-9_-]+)\/?$/);
-    return pathMatch ? pathMatch[1] : null;
+    if (pathMatch) return pathMatch[1];
+    return initialResumeRef.current?.selectedPollId || null;
   });
 
   const [activeTab, setActiveTab] = useState<NavTab>(() => {
@@ -655,6 +929,9 @@ function ForumShell() {
     ) {
       return 'votes';
     }
+    if (initialResumeRef.current?.activeTab) {
+      return initialResumeRef.current.activeTab;
+    }
     return 'kijiweni';
   });
   const [initialVideoId, setInitialVideoId] = useState<string | null>(() => {
@@ -668,16 +945,13 @@ function ForumShell() {
     if (viewParam === 'notes') return 'notes';
     if (viewParam === 'diary') return 'diary';
     if (viewParam === 'messages' || viewParam === 'group') return 'messages';
-    return 'direct';
+    return initialResumeRef.current?.mchartSubTab || 'direct';
   });
   const [isAppVisible, setIsAppVisible] = useState<boolean>(() =>
     typeof document === 'undefined' ? true : document.visibilityState === 'visible'
   );
   const isAppVisibleRef = useRef<boolean>(isAppVisible);
   const totalAppUnreadCountRef = useRef<number>(0);
-  const acknowledgedUnreadTotalRef = useRef<number | null>(null);
-  const lastBgBadgeSentRef = useRef<number>(0);
-  const latestBgAlertSummaryRef = useRef<string>('');
   const [authPromptReason, setAuthPromptReason] = useState<AuthPromptReason | null>(null);
   const returnDestinationRef = useRef<{ tab: NavTab; topicId: string | null; pollId: string | null }>({
     tab: 'kijiweni',
@@ -690,7 +964,8 @@ function ForumShell() {
     const raw = params.get('mada') || params.get('m');
     if (raw && raw.trim()) return raw.trim();
     const makalaMatch = window.location.pathname.match(/^\/m\/([a-zA-Z0-9_-]+)\/?$/);
-    return makalaMatch ? makalaMatch[1] : null;
+    if (makalaMatch) return makalaMatch[1];
+    return initialResumeRef.current?.selectedTopicId || null;
   });
   const [selectedCategory, setSelectedCategory] = useState<TopicCategory | 'all'>(() => {
     if (typeof window === 'undefined') return 'Kijiweni';
@@ -718,6 +993,9 @@ function ForumShell() {
       isShortPollPath
     ) {
       return 'all';
+    }
+    if (initialResumeRef.current?.selectedCategory) {
+      return initialResumeRef.current.selectedCategory;
     }
     return 'Kijiweni';
   });
@@ -750,19 +1028,10 @@ function ForumShell() {
   const [toast, setToast] = useState<{ id: number; kind: 'success' | 'error'; text: string } | null>(null);
   const [popNotifications, setPopNotifications] = useState<NotificationPopItem[]>([]);
   const dismissedPopSignaturesRef = useRef<Set<string>>(
-    typeof window !== 'undefined'
-      ? (() => {
-          try {
-            const raw = window.sessionStorage.getItem(DISMISSED_POP_SIGS_SESSION_KEY);
-            const parsed = raw ? JSON.parse(raw) : [];
-            return Array.isArray(parsed)
-              ? new Set(parsed.filter((x): x is string => typeof x === 'string'))
-              : new Set();
-          } catch {
-            return new Set();
-          }
-        })()
-      : new Set()
+    readStoredStringSet(scopedStorageKey(DISMISSED_POP_SIGS_KEY, initialHydratedUid))
+  );
+  const notifiedEventIdsRef = useRef<Set<string>>(
+    readStoredStringSet(scopedStorageKey(NOTIFIED_EVENT_IDS_KEY, initialHydratedUid))
   );
   const seededPopSourcesRef = useRef<Set<string>>(new Set());
 
@@ -831,7 +1100,80 @@ function ForumShell() {
     setToast({ id: Date.now() + Math.random(), text, kind });
   }, []);
 
+  const todayStartMsRef = useRef<number>(todayStartMs);
+  todayStartMsRef.current = todayStartMs;
+  const activeUidRef = useRef<string | null>(initialHydratedUid);
+  const readNoteIdsRef = useRef<Set<string>>(readNoteIds);
+  readNoteIdsRef.current = readNoteIds;
+  const readTopicIdsRef = useRef<Set<string>>(readTopicIds);
+  readTopicIdsRef.current = readTopicIds;
+  const readPollIdsRef = useRef<Set<string>>(readPollIds);
+  readPollIdsRef.current = readPollIds;
+  const lastSeenNotesMsRef = useRef<number>(lastSeenNotesMs);
+  lastSeenNotesMsRef.current = lastSeenNotesMs;
+  const videosLastSeenMsRef = useRef<number>(videosLastSeenMs);
+  videosLastSeenMsRef.current = videosLastSeenMs;
+  const votesLastSeenMsRef = useRef<number>(votesLastSeenMs);
+  votesLastSeenMsRef.current = votesLastSeenMs;
+  const optimisticReadUserNotifIdsRef = useRef<Set<string>>(optimisticReadUserNotifIds);
+  optimisticReadUserNotifIdsRef.current = optimisticReadUserNotifIds;
+  const effectiveGroupReadMsRef = useRef<number>(lastSeenChatMs);
+
+  const persistDismissedPopSig = useCallback((sig: string, uidOverride?: string | null) => {
+    if (!sig) return;
+    dismissedPopSignaturesRef.current.add(sig);
+    try {
+      const uid = uidOverride !== undefined ? uidOverride : activeUidRef.current;
+      const arr = Array.from(dismissedPopSignaturesRef.current).slice(-300);
+      window.localStorage.setItem(scopedStorageKey(DISMISSED_POP_SIGS_KEY, uid), JSON.stringify(arr));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const hasNotifiedEventId = useCallback((eventId: string): boolean => {
+    return Boolean(eventId && notifiedEventIdsRef.current.has(eventId));
+  }, []);
+
+  const markNotifiedEventId = useCallback((eventId: string, uidOverride?: string | null) => {
+    if (!eventId) return;
+    notifiedEventIdsRef.current.add(eventId);
+    try {
+      const uid = uidOverride !== undefined ? uidOverride : activeUidRef.current;
+      const arr = Array.from(notifiedEventIdsRef.current).slice(-400);
+      window.localStorage.setItem(scopedStorageKey(NOTIFIED_EVENT_IDS_KEY, uid), JSON.stringify(arr));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const markUserNotifIdsReadOptimistic = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    setOptimisticReadUserNotifIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      ids.forEach((id) => {
+        if (id && !next.has(id)) {
+          next.add(id);
+          changed = true;
+        }
+      });
+      if (!changed) return prev;
+      try {
+        const arr = Array.from(next).slice(-350);
+        window.localStorage.setItem(
+          scopedStorageKey(OPTIMISTIC_READ_USER_NOTIF_IDS_KEY, activeUidRef.current),
+          JSON.stringify(arr)
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   const upsertPopNotification = useCallback((item: NotificationPopItem) => {
+    if (item.timestampMs > 0 && item.timestampMs < todayStartMsRef.current) return;
     const sig = `${item.id}:${item.timestampMs}`;
     if (dismissedPopSignaturesRef.current.has(sig)) return;
     setPopNotifications((prev) => {
@@ -854,17 +1196,13 @@ function ForumShell() {
     });
   }, []);
 
-  const handleDismissPopNotification = useCallback((pop: NotificationPopItem) => {
-    const sig = `${pop.id}:${pop.timestampMs}`;
-    dismissedPopSignaturesRef.current.add(sig);
-    try {
-      const arr = Array.from(dismissedPopSignaturesRef.current).slice(-250);
-      window.sessionStorage.setItem(DISMISSED_POP_SIGS_SESSION_KEY, JSON.stringify(arr));
-    } catch {
-      // Ignore storage errors
-    }
-    setPopNotifications((prev) => prev.filter((p) => p.id !== pop.id));
-  }, []);
+  const handleDismissPopNotification = useCallback(
+    (pop: NotificationPopItem) => {
+      persistDismissedPopSig(`${pop.id}:${pop.timestampMs}`);
+      setPopNotifications((prev) => prev.filter((p) => p.id !== pop.id));
+    },
+    [persistDismissedPopSig]
+  );
 
   const handleDismissAllPops = useCallback(() => {
     setPopNotifications((prev) => {
@@ -872,8 +1210,11 @@ function ForumShell() {
         dismissedPopSignaturesRef.current.add(`${pop.id}:${pop.timestampMs}`);
       });
       try {
-        const arr = Array.from(dismissedPopSignaturesRef.current).slice(-250);
-        window.sessionStorage.setItem(DISMISSED_POP_SIGS_SESSION_KEY, JSON.stringify(arr));
+        const arr = Array.from(dismissedPopSignaturesRef.current).slice(-300);
+        window.localStorage.setItem(
+          scopedStorageKey(DISMISSED_POP_SIGS_KEY, activeUidRef.current),
+          JSON.stringify(arr)
+        );
       } catch {
         // Ignore storage errors
       }
@@ -894,6 +1235,37 @@ function ForumShell() {
       if (currentUser) {
         const nextCached = writeCachedAuthSession(currentUser);
         setCachedSession(nextCached);
+        if (activeTabRef.current === 'auth') {
+          const dest = returnDestinationRef.current;
+          setAuthPromptReason(null);
+          if (dest.topicId) {
+            const nextTab = dest.tab === 'auth' || dest.tab === 'all' ? 'kijiweni' : dest.tab;
+            setActiveTab(nextTab);
+            setSelectedCategory(
+              nextTab === 'kijiweni'
+                ? 'Kijiweni'
+                : nextTab === 'fursa'
+                  ? 'Fursa'
+                  : nextTab === 'makala'
+                    ? 'Makala'
+                    : 'all'
+            );
+            setSelectedTopicId(dest.topicId);
+          } else if (dest.tab === 'votes') {
+            setActiveTab('votes');
+            setSelectedCategory('all');
+            setSelectedTopicId(null);
+            setSelectedPollId(dest.pollId);
+          } else if (dest.tab === 'chat') {
+            setActiveTab('chat');
+            setSelectedCategory('all');
+            setSelectedTopicId(null);
+          } else {
+            setActiveTab('kijiweni');
+            setSelectedCategory('Kijiweni');
+            setSelectedTopicId(null);
+          }
+        }
         void (async () => {
           try {
             const [, adminSnap, privInfo] = await Promise.all([
@@ -917,6 +1289,7 @@ function ForumShell() {
           return null;
         });
         clearCachedAuthSession();
+        clearResumeAppState();
         setUserProfile(null);
         setUserPhone('');
         setIsAdminDoc(false);
@@ -925,29 +1298,143 @@ function ForumShell() {
     return () => unsub();
   }, []);
 
+  // Persist user's exact active screen & scroll offset so reopening the app returns right where they left off
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const uid = user?.uid || cachedSession?.uid || null;
+    if (!uid || activeTab === 'auth') return;
+
+    const persistSnapshot = () => {
+      try {
+        const payload: ResumeAppState = {
+          uid,
+          activeTab,
+          selectedCategory,
+          selectedTopicId,
+          mchartSubTab,
+          activeDirectChatId,
+          selectedPollId,
+          scrollY: Math.max(0, Math.round(window.scrollY || window.pageYOffset || 0)),
+          savedAt: Date.now(),
+        };
+        window.localStorage.setItem(MALOSHA_RESUME_STATE_KEY, JSON.stringify(payload));
+      } catch {
+        // Ignore storage quota errors
+      }
+    };
+
+    persistSnapshot();
+
+    let scrollTimer: number | null = null;
+    const onScroll = () => {
+      if (scrollTimer !== null) return;
+      scrollTimer = window.setTimeout(() => {
+        scrollTimer = null;
+        persistSnapshot();
+      }, 320);
+    };
+    const onVisibilityOrHide = () => {
+      if (document.visibilityState === 'hidden') {
+        persistSnapshot();
+      }
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('visibilitychange', onVisibilityOrHide);
+    window.addEventListener('pagehide', persistSnapshot);
+
+    return () => {
+      if (scrollTimer !== null) window.clearTimeout(scrollTimer);
+      window.removeEventListener('scroll', onScroll);
+      document.removeEventListener('visibilitychange', onVisibilityOrHide);
+      window.removeEventListener('pagehide', persistSnapshot);
+    };
+  }, [
+    user?.uid,
+    cachedSession?.uid,
+    activeTab,
+    selectedCategory,
+    selectedTopicId,
+    mchartSubTab,
+    activeDirectChatId,
+    selectedPollId,
+  ]);
+
+  // Restore scroll position once upon reopening app into a scrollable feed/topic view
+  const didRestoreScrollRef = useRef(false);
+  useEffect(() => {
+    if (didRestoreScrollRef.current || typeof window === 'undefined') return;
+    const targetY = initialResumeRef.current?.scrollY || 0;
+    if (targetY <= 24) {
+      didRestoreScrollRef.current = true;
+      return;
+    }
+    if (loadingTopics && baseTopics.length === 0) return;
+
+    didRestoreScrollRef.current = true;
+    const raf = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: targetY, behavior: 'auto' });
+    });
+    const timer = window.setTimeout(() => {
+      window.scrollTo({ top: targetY, behavior: 'auto' });
+    }, 90);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [loadingTopics, baseTopics.length]);
+
+  useEffect(() => {
+    if (!authReady) return;
     const uid = user?.uid || null;
+    activeUidRef.current = uid;
+    const todayStart = getStartOfTodayLocalMs();
+
     setLastSeenChatMs(
-      readStoredNumber(scopedStorageKey(CHAT_LAST_SEEN_KEY, uid), Date.now() - DEFAULT_CHAT_LOOKBACK_MS)
-    );
-    setLastSeenNotesMs(
-      readStoredNumber(scopedStorageKey(NOTES_LAST_SEEN_KEY, uid), Date.now() - DEFAULT_CHAT_LOOKBACK_MS)
-    );
-    setReadNoteIds(readStoredStringSet(scopedStorageKey(READ_NOTE_IDS_KEY, uid)));
-    setBoardLastSeen(
-      readStoredBoardLastSeen(
-        scopedStorageKey(BOARD_LAST_SEEN_KEY, uid),
-        Date.now() - DEFAULT_BOARD_LOOKBACK_MS
+      Math.max(
+        todayStart,
+        readStoredNumber(scopedStorageKey(CHAT_LAST_SEEN_KEY, uid), todayStart)
       )
     );
+    setLastSeenNotesMs(
+      Math.max(
+        todayStart,
+        readStoredNumber(scopedStorageKey(NOTES_LAST_SEEN_KEY, uid), todayStart)
+      )
+    );
+    setReadNoteIds(readStoredStringSet(scopedStorageKey(READ_NOTE_IDS_KEY, uid)));
+    const storedBoard = readStoredBoardLastSeen(
+      scopedStorageKey(BOARD_LAST_SEEN_KEY, uid),
+      todayStart
+    );
+    setBoardLastSeen({
+      Kijiweni: Math.max(todayStart, storedBoard.Kijiweni),
+      Fursa: Math.max(todayStart, storedBoard.Fursa),
+      Makala: Math.max(todayStart, storedBoard.Makala),
+    });
     setReadTopicIds(readStoredStringSet(scopedStorageKey(READ_TOPIC_IDS_KEY, uid)));
     setVideosLastSeenMs(
-      readStoredNumber(scopedStorageKey(VIDEO_LAST_SEEN_KEY, uid), Date.now() - DEFAULT_VIDEO_LOOKBACK_MS)
+      Math.max(
+        todayStart,
+        readStoredNumber(scopedStorageKey(VIDEO_LAST_SEEN_KEY, uid), todayStart)
+      )
     );
     setVotesLastSeenMs(
-      readStoredNumber(scopedStorageKey(VOTES_LAST_SEEN_KEY, uid), Date.now() - DEFAULT_VOTES_LOOKBACK_MS)
+      Math.max(
+        todayStart,
+        readStoredNumber(scopedStorageKey(VOTES_LAST_SEEN_KEY, uid), todayStart)
+      )
     );
     setReadPollIds(readStoredStringSet(scopedStorageKey(READ_POLL_IDS_KEY, uid)));
+    setOptimisticReadUserNotifIds(
+      readStoredStringSet(scopedStorageKey(OPTIMISTIC_READ_USER_NOTIF_IDS_KEY, uid))
+    );
+    dismissedPopSignaturesRef.current = readStoredStringSet(
+      scopedStorageKey(DISMISSED_POP_SIGS_KEY, uid)
+    );
+    notifiedEventIdsRef.current = readStoredStringSet(
+      scopedStorageKey(NOTIFIED_EVENT_IDS_KEY, uid)
+    );
     seededPopSourcesRef.current.clear();
     setPopNotifications([]);
     initialChatLoadedRef.current = false;
@@ -958,7 +1445,8 @@ function ForumShell() {
     knownNoteIdsRef.current.clear();
     initialPollsLoadedRef.current = false;
     knownPollIdsRef.current.clear();
-  }, [user?.uid]);
+    setStorageHydratedForUid(uid);
+  }, [authReady, user?.uid]);
 
   const isAdmin = useMemo(() => {
     const activeEmail = user?.email || (!authReady ? cachedSession?.email || '' : '');
@@ -1086,6 +1574,7 @@ function ForumShell() {
       });
       hasLoadedInitialTopicsRef.current = true;
       setBaseTopics(merged);
+      writeCachedTopics(merged);
       setLoadingTopics(false);
       setLoadingMoreCloudTopics(false);
     };
@@ -1203,7 +1692,7 @@ function ForumShell() {
     if (loadingMoreCloudTopics || !hasMoreCloudTopics) return;
     suppressNextTopicsAlertRef.current = true;
     setLoadingMoreCloudTopics(true);
-    setTopicsFetchLimit((prev) => prev + 100);
+    setTopicsFetchLimit((prev) => prev + 24);
   }, [loadingMoreCloudTopics, hasMoreCloudTopics]);
 
   // Real-time Malosha Reels short videos & photo-music feed listener (plus signed-in author's private posts)
@@ -1355,7 +1844,7 @@ function ForumShell() {
     return () => unsub();
   }, [authReady, isAdmin, user?.uid, isSuspended]);
 
-  // Real-time Facebook-style pop, sound & phone notification when a new Mpoll is published
+  // Real-time Facebook-style pop, sound & phone notification when a new Mpoll is published today
   useEffect(() => {
     if (loadingPolls || isSuspended) return;
     if (!initialPollsLoadedRef.current) {
@@ -1364,17 +1853,20 @@ function ForumShell() {
       return;
     }
 
-    const nowMs = Date.now();
+    const todayCutoff = Math.max(todayStartMsRef.current, votesLastSeenMsRef.current);
     const newestPoll = polls.find((p) => {
       if (knownPollIdsRef.current.has(p.id)) return false;
       if (!isPollEffectivelyOpen(p)) return false;
       if (user?.uid && p.createdBy === user.uid) return false;
-      const ageMs = p.createdAt ? nowMs - p.createdAt.toMillis() : 0;
-      return ageMs <= 15 * 60 * 1000;
+      if (readPollIdsRef.current.has(p.id)) return false;
+      if (hasNotifiedEventId(`poll:${p.id}`)) return false;
+      const createdMs = p.createdAt ? p.createdAt.toMillis() : 0;
+      return createdMs >= todayCutoff;
     });
     knownPollIdsRef.current = new Set(polls.map((p) => p.id));
 
     if (newestPoll) {
+      markNotifiedEventId(`poll:${newestPoll.id}`);
       playIncomingMessageSound();
       const alertTitle = tr('Kura Mpya · Mpoll', 'New Poll · Mpoll');
       const alertBody = newestPoll.question.trim() || 'Mpoll';
@@ -1398,20 +1890,17 @@ function ForumShell() {
             pollId: newestPoll.id,
           },
         });
-      } else {
-        latestBgAlertSummaryRef.current = `${alertTitle}: ${alertBody.slice(0, 95)}`;
       }
       void sendPhoneNotification({
         title: alertTitle,
         body: alertBody.slice(0, 140),
         url: `/?tab=mpoll&p=${encodeURIComponent(newestPoll.id)}`,
         tag: `malosha-poll-${newestPoll.id}`,
-        badgeCount: !isAppVisibleRef.current
-          ? Math.max(1, totalAppUnreadCountRef.current + 1 - (acknowledgedUnreadTotalRef.current ?? 0))
-          : undefined,
+        timestampMs: createdMs,
+        badgeCount: Math.max(1, totalAppUnreadCountRef.current + 1),
       });
     }
-  }, [loadingPolls, polls, user?.uid, isSuspended, tr, upsertPopNotification]);
+  }, [loadingPolls, polls, user?.uid, isSuspended, tr, upsertPopNotification, hasNotifiedEventId, markNotifiedEventId]);
 
   // Sync current user's ballots across loaded polls
   useEffect(() => {
@@ -1620,17 +2109,19 @@ function ForumShell() {
         return;
       }
 
-      const newestIncoming = list.find(
-        (m) =>
-          !knownChatIdsRef.current.has(m.id) &&
-          !m.isDeleted &&
-          !(m.deletedForUids && m.deletedForUids.includes(uid)) &&
-          m.senderId !== uid
-      );
+      const groupReadCutoff = Math.max(todayStartMsRef.current, effectiveGroupReadMsRef.current);
+      const newestIncoming = list.find((m) => {
+        if (knownChatIdsRef.current.has(m.id)) return false;
+        if (m.isDeleted || m.senderId === uid) return false;
+        if (m.deletedForUids && m.deletedForUids.includes(uid)) return false;
+        if (hasNotifiedEventId(`chat:${m.id}`)) return false;
+        const msgMs = m.createdAt ? m.createdAt.toMillis() : Date.now();
+        return msgMs >= todayStartMsRef.current && msgMs > groupReadCutoff;
+      });
       list.forEach((m) => knownChatIdsRef.current.add(m.id));
 
       if (newestIncoming) {
-        playIncomingMessageSound();
+        markNotifiedEventId(`chat:${newestIncoming.id}`, uid);
         const isViewingChat =
           activeTabRef.current === 'chat' &&
           mchartSubTabRef.current === 'messages' &&
@@ -1638,19 +2129,20 @@ function ForumShell() {
           typeof document !== 'undefined' &&
           !document.hidden;
 
-        const tFn = trRef.current;
-        const preview =
-          newestIncoming.text.trim() ||
-          (newestIncoming.attachmentType === 'audio'
-            ? tFn('Alituma ujumbe wa sauti', 'Sent a voice note')
-            : newestIncoming.attachmentType === 'image'
-              ? tFn('Alituma picha mpya', 'Sent a new photo')
-              : `📄 ${newestIncoming.attachmentName || tFn('Alituma nyaraka', 'Sent a document')}`);
-        const alertTitle = `${newestIncoming.senderName} · Mchat Group`;
-
         if (!isViewingChat) {
+          playIncomingMessageSound();
+          const tFn = trRef.current;
+          const preview =
+            newestIncoming.text.trim() ||
+            (newestIncoming.attachmentType === 'audio'
+              ? tFn('Alituma ujumbe wa sauti', 'Sent a voice note')
+              : newestIncoming.attachmentType === 'image'
+                ? tFn('Alituma picha mpya', 'Sent a new photo')
+                : `📄 ${newestIncoming.attachmentName || tFn('Alituma nyaraka', 'Sent a document')}`);
+          const alertTitle = `${newestIncoming.senderName} · Mchat Group`;
+          const incomingMs = newestIncoming.createdAt ? newestIncoming.createdAt.toMillis() : Date.now();
+
           if (typeof document !== 'undefined' && !document.hidden) {
-            const incomingMs = newestIncoming.createdAt ? newestIncoming.createdAt.toMillis() : Date.now();
             upsertPopRef.current({
               id: 'pop:mchart_group',
               source: 'mchart_group',
@@ -1669,17 +2161,14 @@ function ForumShell() {
                 mchartSubTab: 'messages',
               },
             });
-          } else {
-            latestBgAlertSummaryRef.current = `${alertTitle}: ${preview.slice(0, 95)}`;
           }
           void sendPhoneNotification({
             title: alertTitle,
             body: preview.slice(0, 140),
             url: '/?tab=mchart&view=messages',
             tag: 'malosha-chat-msg',
-            badgeCount: !isAppVisibleRef.current
-              ? Math.max(1, totalAppUnreadCountRef.current + 1 - (acknowledgedUnreadTotalRef.current ?? 0))
-              : undefined,
+            timestampMs: incomingMs,
+            badgeCount: Math.max(1, totalAppUnreadCountRef.current + 1),
           });
         }
       }
@@ -1831,16 +2320,19 @@ function ForumShell() {
         return;
       }
 
-      const newestNote = list.find(
-        (n) =>
-          !knownNoteIdsRef.current.has(n.id) &&
-          !n.isArchived &&
-          n.visibility !== 'private' &&
-          n.authorId !== user?.uid
-      );
+      const notesCutoff = Math.max(todayStartMsRef.current, lastSeenNotesMsRef.current);
+      const newestNote = list.find((n) => {
+        if (knownNoteIdsRef.current.has(n.id)) return false;
+        if (n.isArchived || n.visibility === 'private' || n.authorId === user?.uid) return false;
+        if (readNoteIdsRef.current.has(n.id)) return false;
+        if (hasNotifiedEventId(`note:${n.id}`)) return false;
+        const ms = n.createdAt ? n.createdAt.toMillis() : Date.now();
+        return ms >= todayStartMsRef.current && ms > notesCutoff;
+      });
       list.forEach((n) => knownNoteIdsRef.current.add(n.id));
 
       if (newestNote) {
+        markNotifiedEventId(`note:${newestNote.id}`, user?.uid || null);
         const isViewingNotes =
           activeTabRef.current === 'chat' &&
           mchartSubTabRef.current === 'notes' &&
@@ -1852,8 +2344,8 @@ function ForumShell() {
           playIncomingMessageSound();
           const tFn = trRef.current;
           const alertTitle = tFn('Slide Mpya · Mchat', 'New Slide · Mchat');
+          const noteMs = newestNote.createdAt ? newestNote.createdAt.toMillis() : Date.now();
           if (typeof document !== 'undefined' && !document.hidden) {
-            const noteMs = newestNote.createdAt ? newestNote.createdAt.toMillis() : Date.now();
             upsertPopRef.current({
               id: 'pop:mchart_note',
               source: 'mchart_note',
@@ -1869,17 +2361,14 @@ function ForumShell() {
                 mchartSubTab: 'notes',
               },
             });
-          } else {
-            latestBgAlertSummaryRef.current = `${alertTitle}: ${newestNote.title}`;
           }
           void sendPhoneNotification({
             title: alertTitle,
             body: newestNote.title,
             url: '/?tab=mchart&view=notes',
             tag: 'malosha-mchart-note',
-            badgeCount: !isAppVisibleRef.current
-              ? Math.max(1, totalAppUnreadCountRef.current + 1 - (acknowledgedUnreadTotalRef.current ?? 0))
-              : undefined,
+            timestampMs: noteMs,
+            badgeCount: Math.max(1, totalAppUnreadCountRef.current + 1),
           });
         }
       }
@@ -2015,9 +2504,10 @@ function ForumShell() {
   }, [groupReadCursors, user?.uid]);
 
   const effectiveGroupReadMs = useMemo(
-    () => Math.max(lastSeenChatMs, selfGroupReadMs),
-    [lastSeenChatMs, selfGroupReadMs]
+    () => Math.max(lastSeenChatMs, selfGroupReadMs, todayStartMs),
+    [lastSeenChatMs, selfGroupReadMs, todayStartMs]
   );
+  effectiveGroupReadMsRef.current = effectiveGroupReadMs;
 
   const markGroupMessagesSeen = useCallback(() => {
     let latestMs = Date.now();
@@ -2128,11 +2618,12 @@ function ForumShell() {
     if (isAppVisible && activeTab === 'chat' && mchartSubTab === 'messages' && !selectedTopicId) {
       return 0;
     }
+    const cutoff = Math.max(effectiveGroupReadMs, todayStartMs);
     return chatMessages.filter((m) => {
       if (m.isDeleted || m.senderId === user.uid) return false;
       if (m.deletedForUids && m.deletedForUids.includes(user.uid)) return false;
       const ms = m.createdAt ? m.createdAt.toMillis() : Date.now();
-      return ms > effectiveGroupReadMs;
+      return ms >= todayStartMs && ms > cutoff;
     }).length;
   }, [
     isAppVisible,
@@ -2144,6 +2635,7 @@ function ForumShell() {
     isSuspended,
     isKickedFromGroup,
     effectiveGroupReadMs,
+    todayStartMs,
   ]);
 
   const unreadNotesCount = useMemo(() => {
@@ -2151,11 +2643,12 @@ function ForumShell() {
     if (isAppVisible && activeTab === 'chat' && mchartSubTab === 'notes' && !selectedTopicId) {
       return 0;
     }
+    const cutoff = Math.max(lastSeenNotesMs, todayStartMs);
     return mchartNotes.filter((n) => {
       if (n.isArchived || n.visibility === 'private' || n.authorId === user.uid) return false;
       if (readNoteIds.has(n.id)) return false;
       const ms = n.createdAt ? n.createdAt.toMillis() : Date.now();
-      return ms > lastSeenNotesMs;
+      return ms >= todayStartMs && ms > cutoff;
     }).length;
   }, [
     isAppVisible,
@@ -2167,6 +2660,7 @@ function ForumShell() {
     isSuspended,
     lastSeenNotesMs,
     readNoteIds,
+    todayStartMs,
   ]);
 
   const markBoardSeen = useCallback(
@@ -2381,8 +2875,17 @@ function ForumShell() {
             lastSenderId: t.lastSenderId,
             lastMessageText: t.lastMessageText,
           };
-          if (t.lastSenderId && t.lastSenderId !== uid && t.lastMessageText) {
-            playIncomingMessageSound();
+          const resolvedMsgMs = msgMs > 0 ? msgMs : Date.now();
+          const dmEventKey = `dm:${t.chatId}:${resolvedMsgMs}:${t.lastMessageText.slice(0, 32)}`;
+          if (
+            t.lastSenderId &&
+            t.lastSenderId !== uid &&
+            t.lastMessageText &&
+            dmUnread > 0 &&
+            resolvedMsgMs >= todayStartMsRef.current &&
+            !hasNotifiedEventId(dmEventKey)
+          ) {
+            markNotifiedEventId(dmEventKey, uid);
             const isViewingThisDm =
               activeTabRef.current === 'chat' &&
               mchartSubTabRef.current === 'direct' &&
@@ -2392,6 +2895,7 @@ function ForumShell() {
               !document.hidden;
 
             if (!isViewingThisDm) {
+              playIncomingMessageSound();
               const senderName =
                 t.lastSenderId === t.participantA ? t.participantAName : t.participantBName;
               const senderPhoto =
@@ -2409,7 +2913,7 @@ function ForumShell() {
                   avatarName: senderName,
                   avatarPhoto: senderPhoto || '',
                   actorUid: t.lastSenderId || undefined,
-                  timestampMs: msgMs || Date.now(),
+                  timestampMs: resolvedMsgMs,
                   unreadCount: dmUnread > 0 ? dmUnread : 1,
                   target: {
                     tab: 'chat',
@@ -2417,17 +2921,14 @@ function ForumShell() {
                     chatId: t.chatId,
                   },
                 });
-              } else {
-                latestBgAlertSummaryRef.current = `${alertTitle}: ${t.lastMessageText.slice(0, 95)}`;
               }
               void sendPhoneNotification({
                 title: alertTitle,
                 body: t.lastMessageText.slice(0, 140),
-                url: '/?tab=mchart&view=direct',
+                url: `/?tab=mchart&view=direct&chat=${encodeURIComponent(t.chatId)}`,
                 tag: `malosha-dm-${t.chatId}`,
-                badgeCount: !isAppVisibleRef.current
-                  ? Math.max(1, totalAppUnreadCountRef.current + 1 - (acknowledgedUnreadTotalRef.current ?? 0))
-                  : undefined,
+                timestampMs: resolvedMsgMs,
+                badgeCount: Math.max(1, totalAppUnreadCountRef.current + 1),
               });
             }
           }
@@ -2826,36 +3327,45 @@ function ForumShell() {
         return sum;
       }
       const count = user.uid === t.participantA ? t.unreadCountA : t.unreadCountB;
-      return sum + (count > 0 ? count : 0);
+      if (count <= 0) return sum;
+      const msgMs = t.lastMessageAt
+        ? t.lastMessageAt.toMillis()
+        : t.updatedAt
+          ? t.updatedAt.toMillis()
+          : 0;
+      if (msgMs < todayStartMs) return sum;
+      return sum + count;
     }, 0);
-  }, [isAppVisible, user, directChats, activeTab, mchartSubTab, activeDirectChatId, selectedTopicId]);
+  }, [isAppVisible, user, directChats, activeTab, mchartSubTab, activeDirectChatId, selectedTopicId, todayStartMs]);
 
   const unreadCounts: NavUnreadCounts = useMemo(() => {
     const countBoard = (board: PrimaryBoard): number => {
-      const cutoff = boardLastSeen[board] || 0;
+      const cutoff = Math.max(boardLastSeen[board] || 0, todayStartMs);
       return topics.filter((t) => {
         if (t.status === 'private' || t.status === 'archived') return false;
         if (normalizeBoardCategory(t.category) !== board) return false;
         if (user?.uid && t.authorId === user.uid) return false;
         if (readTopicIds.has(t.id)) return false;
         const createdMs = t.createdAt ? t.createdAt.toMillis() : Date.now();
-        return createdMs > cutoff;
+        return createdMs >= todayStartMs && createdMs > cutoff;
       }).length;
     };
 
+    const videoCutoff = Math.max(videosLastSeenMs, todayStartMs);
     const unreadVideoCount = videos.filter((v) => {
       if (v.isArchived) return false;
       if (user?.uid && v.authorId === user.uid) return false;
       const ms = v.createdAt ? v.createdAt.toMillis() : Date.now();
-      return ms > videosLastSeenMs;
+      return ms >= todayStartMs && ms > videoCutoff;
     }).length;
 
+    const votesCutoff = Math.max(votesLastSeenMs, todayStartMs);
     const unvotedOpenPollsCount = polls.filter((p) => {
       if (!isPollEffectivelyOpen(p)) return false;
       if (user?.uid && (userPollBallots[p.id] || p.createdBy === user.uid)) return false;
       if (readPollIds.has(p.id)) return false;
       const ms = p.createdAt ? p.createdAt.toMillis() : Date.now();
-      return ms > votesLastSeenMs;
+      return ms >= todayStartMs && ms > votesCutoff;
     }).length;
 
     return {
@@ -2881,22 +3391,42 @@ function ForumShell() {
     unreadDirectCount,
     polls,
     userPollBallots,
+    todayStartMs,
   ]);
 
-  const unreadRepliesModCount = useMemo(
-    () => userNotifications.filter((n) => !n.isRead).length,
-    [userNotifications]
+  const effectiveUserNotifications = useMemo(
+    () =>
+      userNotifications.map((n) =>
+        !n.isRead && optimisticReadUserNotifIds.has(n.id) ? { ...n, isRead: true } : n
+      ),
+    [userNotifications, optimisticReadUserNotifIds]
   );
 
-  // Real-time owner-controlled navigation setting (hideVideoTabForUsers & hideMpollTabForUsers)
+  const unreadRepliesModCount = useMemo(
+    () =>
+      effectiveUserNotifications.filter((n) => {
+        if (n.isRead) return false;
+        const ms = n.createdAt ? n.createdAt.toMillis() : Date.now();
+        return ms >= todayStartMs;
+      }).length,
+    [effectiveUserNotifications, todayStartMs]
+  );
+
+  // Real-time owner-controlled navigation setting (hideVideoTabForUsers, hideMpollTabForUsers, hideGoogleSignInForUsers)
   useEffect(() => {
-    if (!authReady) return;
     const unsub = subscribeSiteNavSettings((settings) => {
       setHideVideoTabForUsers(settings.hideVideoTabForUsers);
       setHideMpollTabForUsers(Boolean(settings.hideMpollTabForUsers));
+      const hideGoogle = Boolean(settings.hideGoogleSignInForUsers);
+      setHideGoogleSignInForUsers(hideGoogle);
+      try {
+        window.localStorage.setItem(MALOSHA_HIDE_GOOGLE_CACHE_KEY, hideGoogle ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
     });
     return () => unsub();
-  }, [authReady]);
+  }, []);
 
   // Real-time global platform lock listener
   useEffect(() => {
@@ -3236,12 +3766,13 @@ function ForumShell() {
 
   const unreadSignupCount = useMemo(() => {
     if (!isAdmin) return 0;
+    const cutoff = Math.max(adminSignupLastSeenMs, todayStartMs);
     return adminRecentSignups.filter((u) => {
       if (user?.uid && u.uid === user.uid) return false;
       const ms = u.createdAt ? u.createdAt.toMillis() : 0;
-      return ms > adminSignupLastSeenMs;
+      return ms >= todayStartMs && ms > cutoff;
     }).length;
-  }, [isAdmin, adminRecentSignups, adminSignupLastSeenMs, user?.uid]);
+  }, [isAdmin, adminRecentSignups, adminSignupLastSeenMs, user?.uid, todayStartMs]);
 
   const markAdminSignupsSeen = useCallback(() => {
     const now = Date.now();
@@ -3273,24 +3804,18 @@ function ForumShell() {
       setIsAppVisible(visible);
       isAppVisibleRef.current = visible;
       if (visible) {
-        acknowledgedUnreadTotalRef.current = totalAppUnreadCountRef.current;
-        lastBgBadgeSentRef.current = 0;
-        latestBgAlertSummaryRef.current = '';
-        void dismissPhoneNotifications();
-        if (isMobileDeviceContext() || isStandalonePWA()) {
-          void updateAppBadgeCount(0);
+        void dismissPhoneNotifications('malosha-unread-summary');
+        if (totalAppUnreadCountRef.current <= 0) {
+          void dismissPhoneNotifications(undefined, { clearBadge: true });
         }
       }
     };
     const handleFocusOrShow = () => {
       setIsAppVisible(true);
       isAppVisibleRef.current = true;
-      acknowledgedUnreadTotalRef.current = totalAppUnreadCountRef.current;
-      lastBgBadgeSentRef.current = 0;
-      latestBgAlertSummaryRef.current = '';
-      void dismissPhoneNotifications();
-      if (isMobileDeviceContext() || isStandalonePWA()) {
-        void updateAppBadgeCount(0);
+      void dismissPhoneNotifications('malosha-unread-summary');
+      if (totalAppUnreadCountRef.current <= 0) {
+        void dismissPhoneNotifications(undefined, { clearBadge: true });
       }
     };
     const handleHide = () => {
@@ -3303,12 +3828,8 @@ function ForumShell() {
     window.addEventListener('pageshow', handleFocusOrShow);
     window.addEventListener('pagehide', handleHide);
 
-    // Clear any stale OS tray alerts & mobile icon badge right on opening the app
     if (document.visibilityState === 'visible') {
-      void dismissPhoneNotifications();
-      if (isMobileDeviceContext() || isStandalonePWA()) {
-        void updateAppBadgeCount(0);
-      }
+      void dismissPhoneNotifications('malosha-unread-summary');
     }
 
     return () => {
@@ -3475,7 +3996,6 @@ function ForumShell() {
     const unsubForeground = subscribeForegroundPushMessages(
       (payload) => {
         playIncomingMessageSound();
-        latestBgAlertSummaryRef.current = `${payload.title}: ${payload.body.slice(0, 95)}`;
         if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
           upsertPopNotification(mapPushToPopItem(payload));
         }
@@ -3488,10 +4008,7 @@ function ForumShell() {
     );
 
     const unsubClicks = subscribeNotificationClicks((clickData: ParsedPushClickData) => {
-      void dismissPhoneNotifications();
-      if (isMobileDeviceContext() || isStandalonePWA()) {
-        void updateAppBadgeCount(0);
-      }
+      void dismissPhoneNotifications('malosha-unread-summary');
 
       if (clickData.topicId) {
         const targetTab: NavTab =
@@ -3579,48 +4096,24 @@ function ForumShell() {
     };
   }, [user?.uid, upsertPopNotification]);
 
-  // Sync unread count onto PC & Mobile App Icon badge (clear automatically when opened on mobile; increment & show tray summary while backgrounded)
+  // Always keep App Icon numeric count badge synced to actual unread notifications (both mobile PWA & desktop)
   useEffect(() => {
-    const isMobileOrInstalled = isMobileDeviceContext() || isStandalonePWA();
-    if (acknowledgedUnreadTotalRef.current === null) {
-      acknowledgedUnreadTotalRef.current = isAppVisible ? totalAppUnreadCount : 0;
-    } else if (totalAppUnreadCount < acknowledgedUnreadTotalRef.current) {
-      acknowledgedUnreadTotalRef.current = totalAppUnreadCount;
-    }
-
-    if (isAppVisible) {
-      acknowledgedUnreadTotalRef.current = totalAppUnreadCount;
-      lastBgBadgeSentRef.current = 0;
-      void dismissPhoneNotifications();
-      if (isMobileOrInstalled) {
-        void updateAppBadgeCount(0);
-      } else {
-        void updateAppBadgeCount(totalAppUnreadCount);
+    if (!authReady || storageHydratedForUid !== (user?.uid || null)) return;
+    if (totalAppUnreadCount <= 0) {
+      void updateAppBadgeCount(0);
+      void dismissPhoneNotifications(undefined, { clearBadge: true });
+      if (user?.uid) {
+        void syncPushBadgeToServer(0);
       }
       return;
     }
-
-    const backgroundUnread = Math.max(
-      0,
-      totalAppUnreadCount - (acknowledgedUnreadTotalRef.current ?? 0)
-    );
-    const badgeValue = isMobileOrInstalled ? backgroundUnread : Math.max(backgroundUnread, totalAppUnreadCount);
-    const hasIncreased = badgeValue > lastBgBadgeSentRef.current;
-    lastBgBadgeSentRef.current = badgeValue;
-
-    void updateAppBadgeCount(badgeValue);
-    if (isMobileOrInstalled && badgeValue > 0) {
-      const summary =
-        latestBgAlertSummaryRef.current ||
-        tr(
-          `Una taarifa ${badgeValue} mpya zinazosubiri Malosha Forums.`,
-          `You have ${badgeValue} new updates on Malosha Forums.`
-        );
-      void syncBackgroundSummaryNotification(badgeValue, summary, { renotify: hasIncreased });
+    void updateAppBadgeCount(totalAppUnreadCount);
+    if (user?.uid) {
+      void syncPushBadgeToServer(totalAppUnreadCount);
     }
-  }, [totalAppUnreadCount, isAppVisible, tr]);
+  }, [authReady, storageHydratedForUid, user?.uid, totalAppUnreadCount]);
 
-  // Phone + toast notification when a new video is posted by another member
+  // Phone + toast notification when a new video is posted today by another member
   useEffect(() => {
     if (loadingVideos) return;
     if (!initialVideosLoadedRef.current) {
@@ -3629,15 +4122,18 @@ function ForumShell() {
       return;
     }
 
-    const newestVideo = videos.find(
-      (v) =>
-        !knownVideoIdsRef.current.has(v.id) &&
-        !v.isArchived &&
-        v.authorId !== user?.uid
-    );
+    const videoCutoff = Math.max(todayStartMsRef.current, videosLastSeenMsRef.current);
+    const newestVideo = videos.find((v) => {
+      if (knownVideoIdsRef.current.has(v.id)) return false;
+      if (v.isArchived || v.authorId === user?.uid) return false;
+      if (hasNotifiedEventId(`video:${v.id}`)) return false;
+      const vidMs = v.createdAt ? v.createdAt.toMillis() : Date.now();
+      return vidMs >= todayStartMsRef.current && vidMs > videoCutoff;
+    });
     knownVideoIdsRef.current = new Set(videos.map((v) => v.id));
 
     if (newestVideo && !hideVideoTabForCurrentUser) {
+      markNotifiedEventId(`video:${newestVideo.id}`);
       const isViewingVideoFeed =
         activeTabRef.current === 'video' &&
         !selectedTopicIdRef.current &&
@@ -3653,8 +4149,8 @@ function ForumShell() {
             `${newestVideo.authorName} amepakia video mpya`,
             `${newestVideo.authorName} posted a new video`
           );
+        const vidMs = newestVideo.createdAt ? newestVideo.createdAt.toMillis() : Date.now();
         if (typeof document !== 'undefined' && !document.hidden) {
-          const vidMs = newestVideo.createdAt ? newestVideo.createdAt.toMillis() : Date.now();
           upsertPopNotification({
             id: 'pop:video',
             source: 'video',
@@ -3672,21 +4168,18 @@ function ForumShell() {
               videoId: newestVideo.id,
             },
           });
-        } else {
-          latestBgAlertSummaryRef.current = `${alertTitle}: ${alertBody.slice(0, 95)}`;
         }
         void sendPhoneNotification({
           title: alertTitle,
           body: alertBody.slice(0, 140),
           url: `/?tab=video&v=${encodeURIComponent(newestVideo.id)}`,
           tag: `malosha-video-${newestVideo.id}`,
-          badgeCount: !isAppVisibleRef.current
-            ? Math.max(1, totalAppUnreadCountRef.current + 1 - (acknowledgedUnreadTotalRef.current ?? 0))
-            : undefined,
+          timestampMs: vidMs,
+          badgeCount: Math.max(1, totalAppUnreadCountRef.current + 1),
         });
       }
     }
-  }, [loadingVideos, videos, user?.uid, hideVideoTabForCurrentUser, tr, upsertPopNotification]);
+  }, [loadingVideos, videos, user?.uid, hideVideoTabForCurrentUser, tr, upsertPopNotification, hasNotifiedEventId, markNotifiedEventId]);
 
   // Owner-Only Real-time Listener for Newly Registered Members
   const initialAdminSignupsLoadedRef = useRef(false);
@@ -3847,12 +4340,17 @@ function ForumShell() {
           return;
         }
 
-        const newestUnread = visibleList.find(
-          (n) => !n.isRead && !knownUserNotifIdsRef.current.has(n.id)
-        );
+        const newestUnread = visibleList.find((n) => {
+          if (n.isRead || optimisticReadUserNotifIdsRef.current.has(n.id)) return false;
+          if (knownUserNotifIdsRef.current.has(n.id)) return false;
+          if (hasNotifiedEventId(`reply:${n.id}`)) return false;
+          const nMs = n.createdAt ? n.createdAt.toMillis() : Date.now();
+          return nMs >= todayStartMsRef.current;
+        });
         visibleList.forEach((n) => knownUserNotifIdsRef.current.add(n.id));
 
         if (newestUnread) {
+          markNotifiedEventId(`reply:${newestUnread.id}`, user.uid);
           const isModerationAlert =
             newestUnread.type === 'account_moderation' ||
             newestUnread.type === 'video_moderation' ||
@@ -3864,6 +4362,7 @@ function ForumShell() {
             !document.hidden;
 
           if (isViewingSameTopic) {
+            markUserNotifIdsReadOptimistic([newestUnread.id]);
             void markUserNotificationRead(user.uid, newestUnread.id);
           } else {
             playIncomingMessageSound();
@@ -3885,8 +4384,8 @@ function ForumShell() {
               : newestUnread.topicTitle
                 ? ` · ${newestUnread.topicTitle.slice(0, 50)}`
                 : '';
+            const notifMs = newestUnread.createdAt ? newestUnread.createdAt.toMillis() : Date.now();
             if (typeof document !== 'undefined' && !document.hidden) {
-              const notifMs = newestUnread.createdAt ? newestUnread.createdAt.toMillis() : Date.now();
               upsertPopNotification({
                 id: `pop:reply:${newestUnread.id}`,
                 source: isModerationAlert ? 'moderation' : 'reply',
@@ -3908,17 +4407,14 @@ function ForumShell() {
                   notificationId: newestUnread.id,
                 },
               });
-            } else {
-              latestBgAlertSummaryRef.current = `${actionText}${topicLabel}`;
             }
             void sendPhoneNotification({
               title: `${actionText}${topicLabel}`,
               body: newestUnread.replyPreview.slice(0, 140),
               topicId: isModerationAlert ? '' : newestUnread.topicId,
               tag: `malosha-reply-${newestUnread.id}`,
-              badgeCount: !isAppVisibleRef.current
-                ? Math.max(1, totalAppUnreadCountRef.current + 1 - (acknowledgedUnreadTotalRef.current ?? 0))
-                : undefined,
+              timestampMs: notifMs,
+              badgeCount: Math.max(1, totalAppUnreadCountRef.current + 1),
             });
           }
         }
@@ -4517,6 +5013,7 @@ function ForumShell() {
     const uidToClear = user?.uid || cachedSession?.uid || null;
     clearCachedAuthSession();
     clearCachedUserProfile(uidToClear);
+    clearResumeAppState();
     setCachedSession(null);
     setUserProfile(null);
     if (user) {
@@ -4566,7 +5063,6 @@ function ForumShell() {
     const next = !hideMpollTabForUsers;
     try {
       await updateSiteNavSettings(user.uid, {
-        hideVideoTabForUsers,
         hideMpollTabForUsers: next,
       });
       showToast(
@@ -4588,7 +5084,41 @@ function ForumShell() {
         'error'
       );
     }
-  }, [user, isAdmin, hideMpollTabForUsers, hideVideoTabForUsers, showToast, tr]);
+  }, [user, isAdmin, hideMpollTabForUsers, showToast, tr]);
+
+  const handleToggleHideGoogleSignIn = useCallback(async () => {
+    if (!user || !isAdmin) return;
+    const next = !hideGoogleSignInForUsers;
+    try {
+      await updateSiteNavSettings(user.uid, {
+        hideGoogleSignInForUsers: next,
+      });
+      setHideGoogleSignInForUsers(next);
+      try {
+        window.localStorage.setItem(MALOSHA_HIDE_GOOGLE_CACHE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      showToast(
+        next
+          ? tr(
+              'Icon ya kuingia kwa Google imefichwa. Watumiaji watatumia Email na Password.',
+              'Google Sign-In button is now hidden. Users will use Email and Password.'
+            )
+          : tr(
+              'Icon ya kuingia kwa Google imefunguliwa tena kwa watumiaji wote.',
+              'Google Sign-In button is now visible again.'
+            )
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : tr('Imeshindwa kubadilisha mpangilio wa Google Sign-In.', 'Failed to update Google Sign-In visibility.'),
+        'error'
+      );
+    }
+  }, [user, isAdmin, hideGoogleSignInForUsers, showToast, tr]);
 
   const handleOpenAdminMembers = useCallback(() => {
     setAuthPromptReason(null);
@@ -4790,31 +5320,37 @@ function ForumShell() {
     markTopicRead(selectedTopicId);
     if (!user?.uid) return;
     const matchingUnreadIds = userNotifications
-      .filter((n) => !n.isRead && n.topicId === selectedTopicId)
+      .filter((n) => !n.isRead && !optimisticReadUserNotifIds.has(n.id) && n.topicId === selectedTopicId)
       .map((n) => n.id);
     if (matchingUnreadIds.length > 0) {
+      markUserNotifIdsReadOptimistic(matchingUnreadIds);
       void markAllUserNotificationsRead(user.uid, matchingUnreadIds);
       matchingUnreadIds.forEach((id) => {
         void dismissPhoneNotifications(`malosha-reply-${id}`);
       });
     }
-  }, [selectedTopicId, user?.uid, userNotifications, markTopicRead]);
+  }, [selectedTopicId, user?.uid, userNotifications, optimisticReadUserNotifIds, markTopicRead, markUserNotifIdsReadOptimistic]);
 
   const handleMarkNotificationRead = useCallback(
     async (notificationId: string) => {
       if (!user?.uid) return;
+      markUserNotifIdsReadOptimistic([notificationId]);
       await markUserNotificationRead(user.uid, notificationId);
       void dismissPhoneNotifications(`malosha-reply-${notificationId}`);
     },
-    [user?.uid]
+    [user?.uid, markUserNotifIdsReadOptimistic]
   );
 
   const handleMarkAllNotificationsRead = useCallback(
     async (notificationIds: string[]) => {
       if (!user?.uid || notificationIds.length === 0) return;
+      markUserNotifIdsReadOptimistic(notificationIds);
       await markAllUserNotificationsRead(user.uid, notificationIds);
+      notificationIds.forEach((id) => {
+        void dismissPhoneNotifications(`malosha-reply-${id}`);
+      });
     },
-    [user?.uid]
+    [user?.uid, markUserNotifIdsReadOptimistic]
   );
 
   const returnToFeed = useCallback(() => {
@@ -4841,15 +5377,17 @@ function ForumShell() {
       return;
     }
 
-    const nowMs = Date.now();
     const newlyPublished = topics.find((t) => {
-      if (knownTopicIdsRef.current.has(t.id) || t.status === 'private') return false;
-      const ageMs = t.createdAt ? nowMs - t.createdAt.toMillis() : 0;
-      return ageMs <= 10 * 60 * 1000;
+      if (knownTopicIdsRef.current.has(t.id) || t.status === 'private' || t.status === 'archived') return false;
+      if (readTopicIdsRef.current.has(t.id)) return false;
+      if (hasNotifiedEventId(`topic:${t.id}`)) return false;
+      const createdMs = t.createdAt ? t.createdAt.toMillis() : 0;
+      return createdMs >= todayStartMsRef.current;
     });
     knownTopicIdsRef.current = new Set(topics.map((t) => t.id));
 
     if (newlyPublished && newlyPublished.authorId !== user?.uid && newlyPublished.status !== 'private') {
+      markNotifiedEventId(`topic:${newlyPublished.id}`);
       const board = normalizeBoardCategory(newlyPublished.category);
       if (isSuspended && board !== 'Kijiweni') {
         return;
@@ -4870,9 +5408,9 @@ function ForumShell() {
         board === 'Makala'
           ? resolveMakalaCover(newlyPublished.coverImage || newlyPublished.images?.[0]) || undefined
           : newlyPublished.coverImage || newlyPublished.images?.[0] || undefined;
+      const createdMs = newlyPublished.createdAt ? newlyPublished.createdAt.toMillis() : Date.now();
 
       if (typeof document !== 'undefined' && !document.hidden) {
-        const createdMs = newlyPublished.createdAt ? newlyPublished.createdAt.toMillis() : Date.now();
         upsertPopNotification({
           id: `pop:board:${board}`,
           source: popSource,
@@ -4890,31 +5428,36 @@ function ForumShell() {
             topicId: newlyPublished.id,
           },
         });
-      } else {
-        latestBgAlertSummaryRef.current = `${alertTitle}: ${alertBody.slice(0, 95)}`;
       }
       void sendPhoneNotification({
         title: alertTitle,
         body: alertBody,
         topicId: newlyPublished.id,
-        badgeCount: !isAppVisibleRef.current
-          ? Math.max(1, totalAppUnreadCountRef.current + 1 - (acknowledgedUnreadTotalRef.current ?? 0))
-          : undefined,
+        timestampMs: createdMs,
+        badgeCount: Math.max(1, totalAppUnreadCountRef.current + 1),
       });
     }
-  }, [loadingTopics, topics, user?.uid, isSuspended, tr, upsertPopNotification]);
+  }, [loadingTopics, topics, user?.uid, isSuspended, tr, upsertPopNotification, hasNotifiedEventId, markNotifiedEventId]);
 
-  // Seed initial WhatsApp/Facebook pop notifications once on load for existing unread items
+  // Seed initial WhatsApp/Facebook pop notifications once on load ONLY for today's remaining unread items
   useEffect(() => {
-    if (!authReady || isSuspended || activeTab === 'auth') return;
+    if (
+      !authReady ||
+      storageHydratedForUid !== (user?.uid || null) ||
+      isSuspended ||
+      activeTab === 'auth'
+    ) {
+      return;
+    }
 
     if (!loadingChat && user && !isKickedFromGroup && !seededPopSourcesRef.current.has('mchart_group')) {
       seededPopSourcesRef.current.add('mchart_group');
+      const chatCutoff = Math.max(effectiveGroupReadMs, todayStartMs);
       const unreadGroupMsgs = chatMessages.filter((m) => {
         if (m.isDeleted || m.senderId === user.uid) return false;
         if (m.deletedForUids && m.deletedForUids.includes(user.uid)) return false;
         const ms = m.createdAt ? m.createdAt.toMillis() : Date.now();
-        return ms > effectiveGroupReadMs;
+        return ms >= todayStartMs && ms > chatCutoff;
       });
       if (unreadGroupMsgs.length > 0 && !(activeTab === 'chat' && mchartSubTab === 'messages')) {
         const latest = unreadGroupMsgs[0];
@@ -4947,6 +5490,12 @@ function ForumShell() {
       directChats.forEach((t) => {
         const unread = user.uid === t.participantA ? t.unreadCountA : t.unreadCountB;
         if (unread <= 0) return;
+        const msgMs = t.lastMessageAt
+          ? t.lastMessageAt.toMillis()
+          : t.updatedAt
+            ? t.updatedAt.toMillis()
+            : 0;
+        if (msgMs < todayStartMs) return;
         if (activeTab === 'chat' && mchartSubTab === 'direct' && activeDirectChatId === t.chatId) return;
         const otherIsA = t.participantA !== user.uid;
         const otherName = otherIsA ? t.participantAName : t.participantBName;
@@ -4962,7 +5511,7 @@ function ForumShell() {
           avatarName: otherName,
           avatarPhoto: otherPhoto || '',
           actorUid: otherUid || undefined,
-          timestampMs: t.lastMessageAt ? t.lastMessageAt.toMillis() : Date.now(),
+          timestampMs: msgMs,
           unreadCount: unread,
           target: { tab: 'chat', mchartSubTab: 'direct', chatId: t.chatId },
         });
@@ -4971,11 +5520,12 @@ function ForumShell() {
 
     if (!loadingNotes && user && !seededPopSourcesRef.current.has('mchart_note')) {
       seededPopSourcesRef.current.add('mchart_note');
+      const notesCutoff = Math.max(lastSeenNotesMs, todayStartMs);
       const unreadNotes = mchartNotes.filter((n) => {
         if (n.isArchived || n.visibility === 'private' || n.authorId === user.uid) return false;
         if (readNoteIds.has(n.id)) return false;
         const ms = n.createdAt ? n.createdAt.toMillis() : Date.now();
-        return ms > lastSeenNotesMs;
+        return ms >= todayStartMs && ms > notesCutoff;
       });
       if (unreadNotes.length > 0 && !(activeTab === 'chat' && mchartSubTab === 'notes')) {
         const latest = unreadNotes[0];
@@ -4998,14 +5548,14 @@ function ForumShell() {
     if (!loadingTopics && !seededPopSourcesRef.current.has('boards')) {
       seededPopSourcesRef.current.add('boards');
       (['Kijiweni', 'Makala', 'Fursa'] as PrimaryBoard[]).forEach((board) => {
-        const cutoff = boardLastSeen[board] || 0;
+        const cutoff = Math.max(boardLastSeen[board] || 0, todayStartMs);
         const unreadForBoard = topics.filter((t) => {
           if (t.status === 'private' || t.status === 'archived') return false;
           if (normalizeBoardCategory(t.category) !== board) return false;
           if (user?.uid && t.authorId === user.uid) return false;
           if (readTopicIds.has(t.id)) return false;
           const ms = t.createdAt ? t.createdAt.toMillis() : Date.now();
-          return ms > cutoff;
+          return ms >= todayStartMs && ms > cutoff;
         });
         if (unreadForBoard.length > 0) {
           const latest = unreadForBoard[0];
@@ -5038,12 +5588,13 @@ function ForumShell() {
 
     if (!loadingPolls && !seededPopSourcesRef.current.has('mpoll')) {
       seededPopSourcesRef.current.add('mpoll');
+      const votesCutoff = Math.max(votesLastSeenMs, todayStartMs);
       const unreadPolls = polls.filter((p) => {
         if (!isPollEffectivelyOpen(p)) return false;
         if (user?.uid && (userPollBallots[p.id] || p.createdBy === user.uid)) return false;
         if (readPollIds.has(p.id)) return false;
         const ms = p.createdAt ? p.createdAt.toMillis() : Date.now();
-        return ms > votesLastSeenMs;
+        return ms >= todayStartMs && ms > votesCutoff;
       });
       if (unreadPolls.length > 0) {
         const latest = unreadPolls[0];
@@ -5066,7 +5617,11 @@ function ForumShell() {
 
     if (user && userNotifications.length > 0 && !seededPopSourcesRef.current.has('replies')) {
       seededPopSourcesRef.current.add('replies');
-      const unreadNotifs = userNotifications.filter((n) => !n.isRead);
+      const unreadNotifs = userNotifications.filter((n) => {
+        if (n.isRead || optimisticReadUserNotifIds.has(n.id)) return false;
+        const ms = n.createdAt ? n.createdAt.toMillis() : Date.now();
+        return ms >= todayStartMs;
+      });
       if (unreadNotifs.length > 0) {
         const latest = unreadNotifs[0];
         const isModerationAlert =
@@ -5101,6 +5656,8 @@ function ForumShell() {
     }
   }, [
     authReady,
+    storageHydratedForUid,
+    todayStartMs,
     isSuspended,
     activeTab,
     mchartSubTab,
@@ -5126,14 +5683,24 @@ function ForumShell() {
     readPollIds,
     votesLastSeenMs,
     userNotifications,
+    optimisticReadUserNotifIds,
     tr,
     upsertPopNotification,
   ]);
 
   // Keep NotificationPopStack synchronized when unread counts become zero via reading
   useEffect(() => {
-    const unreadNotifIds = new Set(userNotifications.filter((n) => !n.isRead).map((n) => n.id));
+    const unreadNotifIds = new Set(
+      userNotifications
+        .filter((n) => {
+          if (n.isRead || optimisticReadUserNotifIds.has(n.id)) return false;
+          const ms = n.createdAt ? n.createdAt.toMillis() : Date.now();
+          return ms >= todayStartMs;
+        })
+        .map((n) => n.id)
+    );
     removePopsWhere((pop) => {
+      if (pop.timestampMs > 0 && pop.timestampMs < todayStartMs) return true;
       if (pop.source === 'mchart_group' && unreadChatCount === 0) return true;
       if (pop.source === 'mchart_note' && unreadNotesCount === 0) return true;
       if (pop.source === 'kijiweni' && unreadCounts.kijiweni === 0) return true;
@@ -5159,14 +5726,15 @@ function ForumShell() {
     directChats,
     user,
     userNotifications,
+    optimisticReadUserNotifIds,
+    todayStartMs,
     removePopsWhere,
   ]);
 
   const handleOpenPopNotification = useCallback(
     (pop: NotificationPopItem) => {
       setPopNotifications((prev) => prev.filter((p) => p.id !== pop.id));
-      const sig = `${pop.id}:${pop.timestampMs}`;
-      dismissedPopSignaturesRef.current.add(sig);
+      persistDismissedPopSig(`${pop.id}:${pop.timestampMs}`);
 
       if (pop.source === 'mchart_group') {
         markGroupMessagesSeen();
@@ -5180,6 +5748,12 @@ function ForumShell() {
 
       if (pop.source === 'mchart_dm') {
         if (pop.target.chatId) {
+          if (user?.uid) {
+            const thread = directChats.find((t) => t.chatId === pop.target.chatId);
+            if (thread) {
+              void markDirectChatRead(thread.chatId, user.uid, thread.participantA);
+            }
+          }
           void dismissPhoneNotifications(`malosha-dm-${pop.target.chatId}`);
         }
         setSelectedTopicId(null);
@@ -5241,6 +5815,7 @@ function ForumShell() {
 
       if (pop.source === 'reply' || pop.source === 'moderation') {
         if (pop.target.notificationId && user?.uid) {
+          markUserNotifIdsReadOptimistic([pop.target.notificationId]);
           void markUserNotificationRead(user.uid, pop.target.notificationId);
           void dismissPhoneNotifications(`malosha-reply-${pop.target.notificationId}`);
         }
@@ -5255,6 +5830,7 @@ function ForumShell() {
       }
     },
     [
+      persistDismissedPopSig,
       markGroupMessagesSeen,
       markNotesSeen,
       markVotesSeen,
@@ -5262,6 +5838,8 @@ function ForumShell() {
       markVideosSeen,
       markBoardSeen,
       markTopicRead,
+      markUserNotifIdsReadOptimistic,
+      directChats,
       user?.uid,
     ]
   );
@@ -5306,7 +5884,25 @@ function ForumShell() {
     markGroupMessagesSeen();
     markNotesSeen();
     markAdminSignupsSeen();
-    setPopNotifications([]);
+    if (user?.uid) {
+      const unreadIds = userNotifications
+        .filter((n) => !n.isRead && !optimisticReadUserNotifIds.has(n.id))
+        .map((n) => n.id);
+      if (unreadIds.length > 0) {
+        markUserNotifIdsReadOptimistic(unreadIds);
+        void markAllUserNotificationsRead(user.uid, unreadIds);
+      }
+      directChats.forEach((t) => {
+        const unread = user.uid === t.participantA ? t.unreadCountA : t.unreadCountB;
+        if (unread > 0) {
+          void markDirectChatRead(t.chatId, user.uid, t.participantA);
+        }
+      });
+      void syncPushBadgeToServer(0);
+    }
+    handleDismissAllPops();
+    void dismissPhoneNotifications(undefined, { clearBadge: true });
+    void updateAppBadgeCount(0);
   }, [
     markBoardSeen,
     markVotesSeen,
@@ -5314,6 +5910,12 @@ function ForumShell() {
     markGroupMessagesSeen,
     markNotesSeen,
     markAdminSignupsSeen,
+    user?.uid,
+    userNotifications,
+    optimisticReadUserNotifIds,
+    markUserNotifIdsReadOptimistic,
+    directChats,
+    handleDismissAllPops,
   ]);
 
   const blockIfSuspended = useCallback(() => {
@@ -5818,13 +6420,16 @@ function ForumShell() {
                 )}
           </div>
           <div className="flex-1 overflow-hidden">
-            <AuthView
-              promptReason={null}
-              onBack={() => setActiveTab('kijiweni')}
-              onSuccess={() => {
-                setActiveTab('kijiweni');
-              }}
-            />
+            <Suspense fallback={null}>
+              <AuthView
+                promptReason={null}
+                hideGoogleSignIn={hideGoogleSignInForUsers}
+                onBack={() => setActiveTab('kijiweni')}
+                onSuccess={() => {
+                  setActiveTab('kijiweni');
+                }}
+              />
+            </Suspense>
           </div>
         </div>
       );
@@ -5950,6 +6555,7 @@ function ForumShell() {
             onSelectTab={handleSelectTab}
             onOpenTopic={openTopicFromFeed}
             topics={topics}
+            videos={videos}
             userUid={user?.uid || (!authReady ? cachedSession?.uid || null : null)}
             userProfile={userProfile}
             userDisplayName={
@@ -5979,7 +6585,7 @@ function ForumShell() {
             readPollIds={readPollIds}
             boardLastSeen={boardLastSeen}
             votesLastSeenMs={votesLastSeenMs}
-            userNotifications={userNotifications}
+            userNotifications={effectiveUserNotifications}
             onMarkNotificationRead={handleMarkNotificationRead}
             onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
             onOpenPoll={handleOpenPollFromAlert}
@@ -6086,6 +6692,14 @@ function ForumShell() {
           </div>
         )}
 
+        <Suspense
+          fallback={
+            <div className="mx-auto max-w-4xl space-y-4 px-4 py-6">
+              <div className="h-8 w-44 animate-pulse rounded-lg bg-slate-200/80" />
+              <div className="h-40 animate-pulse rounded-xl bg-white/80" />
+            </div>
+          }
+        >
         {selectedTopic && (!isSuspended || normalizeBoardCategory(selectedTopic.category) === 'Kijiweni') ? (
           <TopicDetail
             topic={selectedTopic}
@@ -6124,84 +6738,79 @@ function ForumShell() {
             onToast={showToast}
             onRequestConfirm={(opts) => setConfirmState(opts)}
           />
-        ) : activeTab === 'auth' ? (
-          authReady && !user ? (
-            <AuthView
-              promptReason={authPromptReason}
-              onBack={() => {
-                const dest = returnDestinationRef.current;
-                setAuthPromptReason(null);
-                const fallbackTab =
+        ) : activeTab === 'auth' && authReady && !user && !cachedSession ? (
+          <AuthView
+            promptReason={authPromptReason}
+            hideGoogleSignIn={hideGoogleSignInForUsers}
+            onBack={() => {
+              const dest = returnDestinationRef.current;
+              setAuthPromptReason(null);
+              const fallbackTab =
+                dest.tab === 'auth' || dest.tab === 'all' ? 'kijiweni' : dest.tab;
+              setActiveTab(fallbackTab);
+              setSelectedCategory(
+                fallbackTab === 'kijiweni'
+                  ? 'Kijiweni'
+                  : fallbackTab === 'fursa'
+                    ? 'Fursa'
+                    : fallbackTab === 'makala'
+                      ? 'Makala'
+                      : 'all'
+              );
+              if (dest.topicId) {
+                setSelectedTopicId(dest.topicId);
+              }
+              if (fallbackTab === 'votes' && dest.pollId) {
+                setSelectedPollId(dest.pollId);
+              }
+            }}
+            onSuccess={(_signedInUser, isNewUser, phoneFromReg) => {
+              if (phoneFromReg) {
+                setUserPhone(phoneFromReg);
+              }
+              const dest = returnDestinationRef.current;
+              setAuthPromptReason(null);
+              if (dest.tab === 'votes') {
+                setActiveTab('votes');
+                setSelectedCategory('all');
+                setSelectedTopicId(null);
+                setSelectedPollId(dest.pollId);
+              } else if (dest.topicId && !isNewUser) {
+                const targetTab =
                   dest.tab === 'auth' || dest.tab === 'all' ? 'kijiweni' : dest.tab;
-                setActiveTab(fallbackTab);
+                setActiveTab(targetTab);
                 setSelectedCategory(
-                  fallbackTab === 'kijiweni'
+                  targetTab === 'kijiweni'
                     ? 'Kijiweni'
-                    : fallbackTab === 'fursa'
+                    : targetTab === 'fursa'
                       ? 'Fursa'
-                      : fallbackTab === 'makala'
+                      : targetTab === 'makala'
                         ? 'Makala'
                         : 'all'
                 );
-                if (dest.topicId) {
-                  setSelectedTopicId(dest.topicId);
-                }
-                if (fallbackTab === 'votes' && dest.pollId) {
-                  setSelectedPollId(dest.pollId);
-                }
-              }}
-              onSuccess={(_signedInUser, isNewUser, phoneFromReg) => {
-                if (phoneFromReg) {
-                  setUserPhone(phoneFromReg);
-                }
-                const dest = returnDestinationRef.current;
-                setAuthPromptReason(null);
-                if (dest.tab === 'votes') {
-                  setActiveTab('votes');
-                  setSelectedCategory('all');
-                  setSelectedTopicId(null);
-                  setSelectedPollId(dest.pollId);
-                } else if (dest.topicId && !isNewUser) {
-                  const targetTab =
-                    dest.tab === 'auth' || dest.tab === 'all' ? 'kijiweni' : dest.tab;
-                  setActiveTab(targetTab);
-                  setSelectedCategory(
-                    targetTab === 'kijiweni'
-                      ? 'Kijiweni'
-                      : targetTab === 'fursa'
-                        ? 'Fursa'
-                        : targetTab === 'makala'
-                          ? 'Makala'
-                          : 'all'
-                  );
-                  setSelectedTopicId(dest.topicId);
-                } else if (dest.tab === 'chat' && !isNewUser) {
-                  setActiveTab('chat');
-                  setSelectedCategory('all');
-                  setSelectedTopicId(null);
-                } else {
-                  setActiveTab('kijiweni');
-                  setSelectedCategory('Kijiweni');
-                  setSelectedTopicId(null);
-                }
-                showToast(
-                  isNewUser
-                    ? tr(
-                        'Akaunti yako imesajiliwa kikamilifu! Karibu Kijiweni.',
-                        'Your account has been created! Welcome to Kijiweni.'
-                      )
-                    : tr(
-                        'Karibu Kijiweni! Umeingia kikamilifu.',
-                        'Welcome to Kijiweni! You are signed in.'
-                      )
-                );
-              }}
-            />
-          ) : (
-            <div className="mx-auto max-w-md px-4 py-16 text-center text-xs font-semibold text-slate-500">
-              {tr('Inakupeleka kwenye jukwaa...', 'Opening forum...')}
-            </div>
-          )
+                setSelectedTopicId(dest.topicId);
+              } else if (dest.tab === 'chat' && !isNewUser) {
+                setActiveTab('chat');
+                setSelectedCategory('all');
+                setSelectedTopicId(null);
+              } else {
+                setActiveTab('kijiweni');
+                setSelectedCategory('Kijiweni');
+                setSelectedTopicId(null);
+              }
+              showToast(
+                isNewUser
+                  ? tr(
+                      'Akaunti yako imesajiliwa kikamilifu! Karibu Kijiweni.',
+                      'Your account has been created! Welcome to Kijiweni.'
+                    )
+                  : tr(
+                      'Karibu Kijiweni! Umeingia kikamilifu.',
+                      'Welcome to Kijiweni! You are signed in.'
+                    )
+              );
+            }}
+          />
         ) : activeTab === 'safety' ? (
           <SafetyGuidelinesView
             userUid={user?.uid || null}
@@ -6249,6 +6858,8 @@ function ForumShell() {
             onToggleHideVideoTab={isAdmin ? handleToggleHideVideoTab : undefined}
             hideMpollTabForUsers={hideMpollTabForUsers}
             onToggleHideMpollTab={isAdmin ? handleToggleHideMpollTab : undefined}
+            hideGoogleSignInForUsers={hideGoogleSignInForUsers}
+            onToggleHideGoogleSignIn={isAdmin ? handleToggleHideGoogleSignIn : undefined}
             retentionSettings={retentionSettings}
             retentionProgress={retentionProgress}
             onUpdateRetentionSettings={isAdmin ? handleUpdateRetentionSettings : undefined}
@@ -6407,8 +7018,14 @@ function ForumShell() {
             loadingMoreCloudTopics={loadingMoreCloudTopics}
             onLoadMoreCloudTopics={handleLoadMoreCloudTopics}
             kijiweniEntryToken={kijiweniEntryToken}
+            initialVisibleCount={
+              initialResumeRef.current?.scrollY
+                ? Math.min(20, Math.max(3, Math.ceil(initialResumeRef.current.scrollY / 420)))
+                : 3
+            }
           />
         )}
+        </Suspense>
       </main>
 
       {!isFullStageView && !isAuthView && !mobileKeyboardOpen && (

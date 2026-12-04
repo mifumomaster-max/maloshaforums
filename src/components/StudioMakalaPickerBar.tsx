@@ -7,7 +7,9 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { useLanguage } from '../context/LanguageContext';
+import { auth } from '../firebase';
 import {
   STUDIO_MAKALA_EVENT,
   StudioMakalaItem,
@@ -82,12 +84,16 @@ export const StudioMakalaPickerBar: React.FC<StudioMakalaPickerBarProps> = ({
   const [expanded, setExpanded] = useState<boolean>(false);
   const [busyAction, setBusyAction] = useState<'full' | 'append' | 'cover' | 'inline' | null>(null);
 
-  const loadItems = async (tryAutoConsume = false) => {
-    const loaded = await listStudioMakalaItems();
+  const loadItems = async (tryAutoConsume = false, uidOverride?: string | null) => {
+    const activeScope = uidOverride !== undefined ? uidOverride : auth.currentUser?.uid || null;
+    const loaded = await listStudioMakalaItems(activeScope);
     setItems(loaded);
-    if (loaded.length === 0) return;
+    if (loaded.length === 0) {
+      setSelectedId('');
+      return;
+    }
 
-    const pendingId = tryAutoConsume ? consumePendingStudioMakalaImportId() : null;
+    const pendingId = tryAutoConsume ? consumePendingStudioMakalaImportId(activeScope) : null;
     const chosen =
       (pendingId ? loaded.find((x) => x.id === pendingId) : null) || loaded[0];
     setSelectedId((prev) =>
@@ -140,7 +146,13 @@ export const StudioMakalaPickerBar: React.FC<StudioMakalaPickerBarProps> = ({
       void loadItems(false);
     };
     window.addEventListener(STUDIO_MAKALA_EVENT, handler);
-    return () => window.removeEventListener(STUDIO_MAKALA_EVENT, handler);
+    const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      void loadItems(autoConsumePending, firebaseUser?.uid || null);
+    });
+    return () => {
+      window.removeEventListener(STUDIO_MAKALA_EVENT, handler);
+      unsubscribeAuth();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoConsumePending]);
 

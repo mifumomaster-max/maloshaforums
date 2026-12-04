@@ -106,7 +106,8 @@ export async function updateAppBadgeCount(
       clearAppBadge?: () => Promise<void>;
     };
     if (typeof nav.setAppBadge === 'function') {
-      if (count > 0) {
+      if (count >= 1) {
+        // Explicit positive integer so OS renders numeric badge count instead of a dot
         await nav.setAppBadge(count);
       } else if (typeof nav.clearAppBadge === 'function') {
         await nav.clearAppBadge();
@@ -142,13 +143,14 @@ export interface PhoneNotificationPayload {
   badgeCount?: number;
   silent?: boolean;
   renotify?: boolean;
+  timestampMs?: number;
 }
 
 export async function sendPhoneNotification(
   payload: PhoneNotificationPayload
 ): Promise<boolean> {
-  if (typeof payload.badgeCount === 'number') {
-    void updateAppBadgeCount(payload.badgeCount);
+  if (typeof payload.badgeCount === 'number' && payload.badgeCount >= 1) {
+    await updateAppBadgeCount(payload.badgeCount);
   }
   if (!isNotificationSupported()) return false;
   if (window.Notification.permission !== 'granted') return false;
@@ -161,6 +163,7 @@ export async function sendPhoneNotification(
   const swOptions: NotificationOptions & {
     renotify?: boolean;
     vibrate?: number[];
+    timestamp?: number;
   } = {
     body: payload.body,
     icon: '/pwa-192x192.png',
@@ -168,9 +171,10 @@ export async function sendPhoneNotification(
     tag: payload.tag || (payload.topicId ? `malosha-topic-${payload.topicId}` : 'malosha-update'),
     renotify: payload.renotify ?? true,
     silent: Boolean(payload.silent),
-    vibrate: payload.silent ? undefined : [180, 90, 180],
+    timestamp: payload.timestampMs || Date.now(),
+    vibrate: payload.silent ? undefined : [200, 90, 200],
     requireInteraction: false,
-    data: { url: targetUrl },
+    data: { url: targetUrl, tag: payload.tag || '' },
   };
 
   try {
@@ -215,6 +219,7 @@ export async function syncBackgroundSummaryNotification(
     await dismissPhoneNotifications('malosha-unread-summary');
     return;
   }
+  await updateAppBadgeCount(unreadCount);
   if (!isNotificationSupported() || window.Notification.permission !== 'granted') return;
   if (!isPhoneAlertsEnabled()) return;
 
@@ -236,16 +241,23 @@ export async function syncBackgroundSummaryNotification(
   }
 }
 
-export async function dismissPhoneNotifications(tag?: string): Promise<void> {
+export async function dismissPhoneNotifications(
+  tag?: string,
+  options?: { clearBadge?: boolean }
+): Promise<void> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
   try {
-    if (!tag && navigator.serviceWorker.controller) {
-      navigator.serviceWorker.controller.postMessage({ type: 'DISMISS_ALL_NOTIFICATIONS' });
+    const message = tag
+      ? { type: 'DISMISS_TAG', tag }
+      : { type: 'DISMISS_ALL_NOTIFICATIONS', clearBadge: Boolean(options?.clearBadge) };
+
+    if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage(message);
     }
     const registration = await getActiveServiceWorkerRegistration(900);
     if (!registration) return;
-    if (!tag && registration.active) {
-      registration.active.postMessage({ type: 'DISMISS_ALL_NOTIFICATIONS' });
+    if (registration.active) {
+      registration.active.postMessage(message);
     }
     if (typeof registration.getNotifications === 'function') {
       const notifications = await registration.getNotifications(tag ? { tag } : undefined);

@@ -360,9 +360,37 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
         : kijiweniImage.trim().length >= 10
           ? [kijiweniImage.trim()]
           : [];
-    const isImageOnlyKijiweni = isKijiweni && effectiveKijiweniImages.length > 0;
+    const hasKijiweniImages = effectiveKijiweniImages.length > 0;
 
-    if (!isImageOnlyKijiweni) {
+    if (isKijiweni) {
+      if (uploadingImage) {
+        setError(
+          tr(
+            'Subiri picha ikamilishe kupakiwa kabla ya kuchapisha.',
+            'Wait for the photo upload to finish before posting.'
+          )
+        );
+        return;
+      }
+      if (!cleanTitle && !cleanBody && !hasKijiweniImages) {
+        setError(
+          tr(
+            'Huwezi kuchapisha chapisho tupu Kijiweni. Weka kichwa, maelezo au picha angalau moja.',
+            'Cannot publish an empty Kijiweni post. Enter a title, message, or attach at least one photo.'
+          )
+        );
+        return;
+      }
+      if (cleanTitle.length > 140 || cleanBody.length > maxBodyLength) {
+        setError(
+          tr(
+            `Kichwa kisizidi herufi 140 na maelezo yasizidi herufi ${maxBodyLength}.`,
+            `Title max 140 chars and body max ${maxBodyLength} chars.`
+          )
+        );
+        return;
+      }
+    } else {
       if (cleanTitle.length < 5 || cleanTitle.length > 140) {
         setError(
           tr(
@@ -381,14 +409,6 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
         );
         return;
       }
-    } else if (cleanTitle.length > 140 || cleanBody.length > maxBodyLength) {
-      setError(
-        tr(
-          `Kichwa kisizidi herufi 140 na maelezo yasizidi herufi ${maxBodyLength}.`,
-          `Title max 140 chars and body max ${maxBodyLength} chars.`
-        )
-      );
-      return;
     }
 
     setSaving(true);
@@ -592,8 +612,8 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
             <input
               id="topic-title"
               type="text"
-              required={!(isKijiweni && kijiweniImage.trim().length >= 10)}
-              minLength={isKijiweni && kijiweniImage.trim().length >= 10 ? 0 : 5}
+              required={!isKijiweni}
+              minLength={isKijiweni ? 0 : 5}
               maxLength={140}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -609,8 +629,8 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
                         'Example: How renewable energy is transforming rural economies'
                       )
                     : tr(
-                        'Andika mada fupi ya kuvutia mjadala...',
-                        'Write a clear, engaging topic title...'
+                        'Kichwa cha posti (hiari kama umeandika maelezo au umeweka picha)...',
+                        'Post title (optional if you added text or photos)...'
                       )
               }
               className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4E89] focus:outline-none"
@@ -1095,8 +1115,8 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
                           'Write your analysis, select text to format quotes/bullets/colors, or type @ to insert media...'
                         )
                       : tr(
-                          'Shiriki mawazo yako, chagua mwandiko unaovutia hapo juu, au tumia Panga Kisomi...',
-                          'Share your thoughts, choose an expressive font above, or use Auto-Format...'
+                          'Shiriki mawazo yako (hiari kama umeweka kichwa au picha), chagua mwandiko hapo juu...',
+                          'Share your thoughts (optional if you added a title or photos), pick a font above...'
                         )
                 }
                 className={`w-full border border-slate-300 bg-white p-3.5 leading-relaxed text-slate-900 focus:border-[#1D4E89] focus:outline-none ${

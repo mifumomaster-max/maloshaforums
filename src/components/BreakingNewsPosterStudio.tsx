@@ -16,6 +16,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileText,
   Film,
   FlipHorizontal2,
   Globe,
@@ -30,7 +31,9 @@ import {
   Newspaper,
   Palette,
   Pause,
+  PenTool,
   Play,
+  QrCode,
   RotateCcw,
   Save,
   Send,
@@ -45,6 +48,7 @@ import {
   Type,
   Undo2,
   Unlock,
+  Upload,
   UserCircle2,
   Volume2,
   VolumeX,
@@ -59,6 +63,10 @@ import {
   uploadImageToCloudinary,
   uploadVideoToCloudinary,
 } from '../services/cloudinaryService';
+import {
+  loadUserStudioDraftCloud,
+  saveUserStudioDraftCloud,
+} from '../services/forumService';
 import { POSTER_CARD_TAG, PrimaryBoard, TopicCategory } from '../types';
 import { parseTagsInput } from '../utils/formatters';
 import {
@@ -69,6 +77,7 @@ import {
 } from '../utils/studioDraftStorage';
 import {
   buildStudioMakalaBody,
+  resolveStudioAccountScope,
   saveStudioMakalaSnapshot,
   setPendingStudioMakalaImportId,
 } from '../utils/studioMakalaBridge';
@@ -76,89 +85,58 @@ import {
   exportPosterVideoWithAudio,
   formatVideoClock,
 } from './posterStudioVideoExport';
-
-type PosterTemplateId = 'poster_1' | 'poster_2';
-type PosterMediaMode = 'image' | 'video';
-
-type PosterLayoutId =
-  | 'bbc_classic'
-  | 'portrait_transparent'
-  | 'split_editorial'
-  | 'diagonal_magazine'
-  | 'framed_spotlight'
-  | 'urgent_ticker'
-  | 'social_quote_stage';
-
-type PosterAspect = '5:6' | '3:4' | '1:1' | '4:5' | '4:3' | '16:9';
-type HeadlineSize = 'small' | 'normal' | 'large' | 'xlarge';
-type FontStyleId =
-  | 'sans'
-  | 'montserrat'
-  | 'oswald'
-  | 'bebas'
-  | 'anton'
-  | 'space'
-  | 'serif'
-  | 'playfair'
-  | 'merriweather'
-  | 'cormorant'
-  | 'lora'
-  | 'caveat';
-type HeadlineAlign = 'left' | 'center' | 'right' | 'justify';
-type HeadlineBoxStyle =
-  | 'classic'
-  | 'highlight_strips'
-  | 'double_rule'
-  | 'quote_accent'
-  | 'solid_accent'
-  | 'pill_badge'
-  | 'floating_shadow'
-  | 'split_divider';
-type HeadlineLineSpacing = 'tight' | 'normal' | 'relaxed';
-type HeadlineTracking = 'tight' | 'normal' | 'wide';
-type SocialIconStyle = 'color' | 'white_circle';
-type MediaFilterPreset = 'none' | 'vivid' | 'cinema' | 'bw';
-type MediaFitMode = 'cover' | 'contain_blur' | 'contain_solid';
-type FactStampStyle = 'grunge_stamp' | 'solid_banner' | 'outline_box' | 'circular_seal';
-type ExportScale = 1 | 2;
-type PublishMode = 'image_only' | 'with_text';
-type XVerifyType = 'blue' | 'gold' | 'gray' | 'none';
-type XCardTheme = 'light' | 'dark' | 'dim';
-type StudioTabId = 'design' | 'media' | 'xcard' | 'stamp' | 'text' | 'publish';
-type SocialPlatformKey = 'x' | 'facebook' | 'instagram' | 'youtube' | 'whatsapp';
-type StampSealId = 'none' | 'verified' | 'exclusive' | 'breaking';
-type HeadlineBgMode = 'solid' | 'transparent';
-type TopHeadlineCardStyle =
-  | 'solid_editorial'
-  | 'glass_dark'
-  | 'news_banner'
-  | 'pill_floating'
-  | 'accent_split'
-  | 'minimal_clean';
-type PosterCardFrameMode = 'canva_light' | 'canva_dark' | 'canva_brand' | 'full_bleed';
-
-interface TopHeadlineCardConfig {
-  enabled: boolean;
-  style: TopHeadlineCardStyle;
-  bgColor: string;
-  textColor: string;
-  accentColor: string;
-  borderColor: string;
-  opacityPct: number;
-}
-
-interface FactStampConfig {
-  enabled: boolean;
-  text: string;
-  subtitle: string;
-  style: FactStampStyle;
-  color: string;
-  scalePct: number;
-  rotationDeg: number;
-  opacityPct: number;
-  xPct: number;
-  yPct: number;
-}
+import {
+  createAllDefaultTemplatesMap,
+  createDefaultTemplateState,
+  DEFAULT_FACT_STAMP,
+  DEFAULT_TOP_HEADLINE_CARD,
+  DocumentStudioConfig,
+  ExportScale,
+  FactStampConfig,
+  FactStampStyle,
+  FontStyleId,
+  getFormattedSwahiliTodayStamp,
+  getFormattedTodayStamp,
+  getFormattedXTimeStamp,
+  HeadlineAlign,
+  HeadlineBgMode,
+  HeadlineBoxStyle,
+  HeadlineLineSpacing,
+  HeadlineSize,
+  HeadlineTracking,
+  isDocumentLetterTemplate,
+  isDocumentOrQuoteTemplate,
+  LETTER_INK_THEMES,
+  LetterEmblemStyle,
+  MediaFilterPreset,
+  MediaFitMode,
+  PALETTE_PRESETS,
+  POSTER_TEMPLATE_CARDS,
+  PosterAspect,
+  PosterCardFrameMode,
+  PosterLayoutId,
+  PosterMediaMode,
+  PosterPalette,
+  PosterTemplateId,
+  PublishMode,
+  QUOTE_EDITORIAL_THEMES,
+  QuoteFrameShape,
+  SocialIconStyle,
+  SocialPlatformKey,
+  StampSealId,
+  StudioTabId,
+  TemplateSnapshotState,
+  TopHeadlineCardConfig,
+  TopHeadlineCardStyle,
+  WatermarkPatternMode,
+  XCardTheme,
+  XVerifyType,
+} from './posterStudioTemplates';
+import {
+  renderInstitutionalLetterPoster,
+  renderOfficialStatementPoster,
+  renderQuoteEditorialPoster,
+} from './posterStudioCustomRenderers';
 
 interface SavedPosterPreset {
   id: string;
@@ -197,28 +175,6 @@ interface SavedPosterPreset {
   topHeadlineCard?: TopHeadlineCardConfig;
 }
 
-interface PosterPalette {
-  id: string;
-  nameSw: string;
-  nameEn: string;
-  topBarBg: string;
-  topBarText: string;
-  blockBg: string;
-  blockText: string;
-  ribbonBg: string;
-  ribbonText: string;
-  accentColor: string;
-  cardSurfaceBg: string;
-  headlineColor: string;
-  subheadlineColor: string;
-  footerBg: string;
-  footerText: string;
-  studioBgTop: string;
-  studioBgBottom: string;
-  promoBg: string;
-  promoText: string;
-}
-
 interface CirclePhotoItem {
   id: string;
   objectUrl: string;
@@ -251,95 +207,16 @@ interface XCardConfig {
   widthPct: number;
 }
 
-const POSTER_DRAFT_KEY = 'poster_studio_draft_v1';
-const POSTER_VIDEO_BLOB_KEY = 'poster_studio_video_blob_v1';
-const SAVED_POSTER_PRESETS_KEY = 'malosha_poster_saved_presets_v1';
+const POSTER_DRAFT_KEY_V3_PREFIX = 'poster_studio_draft_v3';
+const POSTER_VIDEO_BLOB_KEY_V2_PREFIX = 'poster_studio_video_blob_v2';
+const SAVED_POSTER_PRESETS_KEY_V2_PREFIX = 'malosha_poster_saved_presets_v2';
 
-interface PosterStudioDraftPayload {
-  posterTemplate?: PosterTemplateId;
-  mediaMode?: PosterMediaMode;
-  activeTab: StudioTabId;
-  layoutId: PosterLayoutId;
-  aspect: PosterAspect;
-  fontStyle: FontStyleId;
-  headlineAlign?: HeadlineAlign;
-  headlineStyle?: HeadlineBoxStyle;
-  headlineItalic?: boolean;
-  headlineFirstLineAccent?: boolean;
-  headlineLineSpacing?: HeadlineLineSpacing;
-  headlineLetterSpacing?: HeadlineTracking;
-  headlineTextShadow?: boolean;
-  headlineUppercase?: boolean;
-  mastheadUppercase?: boolean;
-  socialIconStyle?: SocialIconStyle;
-  bylineText?: string;
-  photoCredit?: string;
-  showOuterBorder?: boolean;
-  outerBorderColor?: string;
-  outerBorderWidth?: number;
-  mediaFilterPreset?: MediaFilterPreset;
-  mediaBrightness?: number;
-  mediaContrast?: number;
-  mediaSaturation?: number;
-  mediaFitMode?: MediaFitMode;
-  mediaFlipX?: boolean;
-  mediaVignette?: number;
-  exportScale?: ExportScale;
-  paletteId: string;
-  colors: PosterPalette;
-  showMonogram: boolean;
-  monogramText: string;
-  channelLabel: string;
-  showVerifiedMasthead: boolean;
-  stampSeal: StampSealId;
-  showWatermarkMark: boolean;
-  showHeaderBar: boolean;
-  showLivePill: boolean;
-  dateStamp: string;
-  showRibbon: boolean;
-  ribbonText: string;
-  locationTag: string;
-  headline: string;
-  subheadline: string;
-  headlineSize: HeadlineSize;
-  scrimStrength: number;
-  headlineBgMode: HeadlineBgMode;
-  hideBottomHeadline?: boolean;
-  topHeadlineCard?: TopHeadlineCardConfig;
-  posterCardFrame?: PosterCardFrameMode;
-  posterFrameExplicit?: boolean;
-  textBackdropOpacity: number;
-  circlesBehindText: boolean;
-  footerLink: string;
-  footerHandle: string;
-  enabledSocials: SocialPlatformKey[];
-  showResultsBanner: boolean;
-  resultsPromoText: string;
-  photoZoom: number;
-  photoOffsetX: number;
-  photoOffsetY: number;
-  mainPhotoBlob: Blob | null;
-  circles: {
-    id: string;
-    blob: Blob | null;
-    xPct: number;
-    yPct: number;
-    sizePct: number;
-    borderWidth: number;
-    borderColor: string;
-    caption: string;
-  }[];
-  xCard: Omit<XCardConfig, 'avatarUrl' | 'avatarImg'> & { avatarBlob: Blob | null };
-  factStamp?: FactStampConfig;
-  dragModeEnabled: boolean;
-  positionsLocked: boolean;
-  publishBoard: PrimaryBoard;
-  publishMode: PublishMode;
-  postTitle: string;
-  postBody: string;
-  postTagsRaw: string;
+interface PosterStudioDraftV2Payload {
+  activeTemplate: PosterTemplateId;
+  templates: Record<PosterTemplateId, TemplateSnapshotState>;
   savedAt: number;
 }
+
 
 const LAYOUT_OPTIONS: {
   id: PosterLayoutId;
@@ -415,198 +292,6 @@ const ASPECT_OPTIONS: {
   { id: '16:9', labelSw: '16:9 Wide', labelEn: '16:9 Landscape', width: 1200, height: 675, hintSw: 'X / FB / YT' },
 ];
 
-const PALETTE_PRESETS: PosterPalette[] = [
-  {
-    id: 'bbc_crimson',
-    nameSw: 'BBC Nyekundu',
-    nameEn: 'BBC Crimson',
-    topBarBg: '#BB1919',
-    topBarText: '#FFFFFF',
-    blockBg: '#FFFFFF',
-    blockText: '#111827',
-    ribbonBg: '#DC2626',
-    ribbonText: '#FFFFFF',
-    accentColor: '#FACC15',
-    cardSurfaceBg: '#0B1220',
-    headlineColor: '#FFFFFF',
-    subheadlineColor: '#E2E8F0',
-    footerBg: '#090D16',
-    footerText: '#F8FAFC',
-    studioBgTop: '#450A0A',
-    studioBgBottom: '#090D16',
-    promoBg: '#141B2D',
-    promoText: '#FACC15',
-  },
-  {
-    id: 'malosha_press_navy',
-    nameSw: 'Malosha Press (Navy & Gold)',
-    nameEn: 'Malosha Press (Navy & Gold)',
-    topBarBg: '#082147',
-    topBarText: '#FFFFFF',
-    blockBg: '#F5A623',
-    blockText: '#082147',
-    ribbonBg: '#F5A623',
-    ribbonText: '#FFFFFF',
-    accentColor: '#F5A623',
-    cardSurfaceBg: '#FFFFFF',
-    headlineColor: '#0F172A',
-    subheadlineColor: '#475569',
-    footerBg: '#082147',
-    footerText: '#FFFFFF',
-    studioBgTop: '#0B2B5C',
-    studioBgBottom: '#061633',
-    promoBg: '#05152E',
-    promoText: '#FACC15',
-  },
-  {
-    id: 'malosha_navy',
-    nameSw: 'Malosha Buluu',
-    nameEn: 'Malosha Navy',
-    topBarBg: '#0E2640',
-    topBarText: '#FFFFFF',
-    blockBg: '#F59E0B',
-    blockText: '#0E2640',
-    ribbonBg: '#D97706',
-    ribbonText: '#FFFFFF',
-    accentColor: '#38BDF8',
-    cardSurfaceBg: '#091A2E',
-    headlineColor: '#FFFFFF',
-    subheadlineColor: '#CBD5E1',
-    footerBg: '#071422',
-    footerText: '#F8FAFC',
-    studioBgTop: '#163A5F',
-    studioBgBottom: '#071422',
-    promoBg: '#0F2E4D',
-    promoText: '#FBBF24',
-  },
-  {
-    id: 'clean_broadsheet',
-    nameSw: 'Nyeupe Safi',
-    nameEn: 'Crisp White',
-    topBarBg: '#BB1919',
-    topBarText: '#FFFFFF',
-    blockBg: '#FFFFFF',
-    blockText: '#111827',
-    ribbonBg: '#BB1919',
-    ribbonText: '#FFFFFF',
-    accentColor: '#1D4ED8',
-    cardSurfaceBg: '#FFFFFF',
-    headlineColor: '#0F172A',
-    subheadlineColor: '#475569',
-    footerBg: '#0F172A',
-    footerText: '#FFFFFF',
-    studioBgTop: '#E2E8F0',
-    studioBgBottom: '#CBD5E1',
-    promoBg: '#1E293B',
-    promoText: '#FDE047',
-  },
-  {
-    id: 'emerald_civic',
-    nameSw: 'Kijani Kijanja',
-    nameEn: 'Emerald Press',
-    topBarBg: '#064E3B',
-    topBarText: '#FFFFFF',
-    blockBg: '#A7F3D0',
-    blockText: '#064E3B',
-    ribbonBg: '#059669',
-    ribbonText: '#FFFFFF',
-    accentColor: '#FDE047',
-    cardSurfaceBg: '#022C22',
-    headlineColor: '#FFFFFF',
-    subheadlineColor: '#D1FAE5',
-    footerBg: '#02221A',
-    footerText: '#ECFDF5',
-    studioBgTop: '#065F46',
-    studioBgBottom: '#02221A',
-    promoBg: '#064E3B',
-    promoText: '#6EE7B7',
-  },
-  {
-    id: 'midnight_obsidian',
-    nameSw: 'Usiku (Obsidian)',
-    nameEn: 'Midnight Dark',
-    topBarBg: '#111827',
-    topBarText: '#FFFFFF',
-    blockBg: '#1D9BF0',
-    blockText: '#FFFFFF',
-    ribbonBg: '#1D9BF0',
-    ribbonText: '#FFFFFF',
-    accentColor: '#38BDF8',
-    cardSurfaceBg: '#090D16',
-    headlineColor: '#F8FAFC',
-    subheadlineColor: '#94A3B8',
-    footerBg: '#030712',
-    footerText: '#F8FAFC',
-    studioBgTop: '#1E293B',
-    studioBgBottom: '#030712',
-    promoBg: '#0F172A',
-    promoText: '#38BDF8',
-  },
-  {
-    id: 'royal_indigo',
-    nameSw: 'Zambarau Royal',
-    nameEn: 'Royal Indigo',
-    topBarBg: '#311042',
-    topBarText: '#FFFFFF',
-    blockBg: '#F43F5E',
-    blockText: '#FFFFFF',
-    ribbonBg: '#E11D48',
-    ribbonText: '#FFFFFF',
-    accentColor: '#FBBF24',
-    cardSurfaceBg: '#1E092B',
-    headlineColor: '#FFFFFF',
-    subheadlineColor: '#E9D5FF',
-    footerBg: '#14051D',
-    footerText: '#FAF5FF',
-    studioBgTop: '#4C1D95',
-    studioBgBottom: '#14051D',
-    promoBg: '#2E1065',
-    promoText: '#FDE047',
-  },
-  {
-    id: 'warm_cream_press',
-    nameSw: 'Gazeti (Cream)',
-    nameEn: 'Print Cream',
-    topBarBg: '#1C1917',
-    topBarText: '#FAFAF9',
-    blockBg: '#EA580C',
-    blockText: '#FFFFFF',
-    ribbonBg: '#C2410C',
-    ribbonText: '#FFFFFF',
-    accentColor: '#EA580C',
-    cardSurfaceBg: '#FAF7F2',
-    headlineColor: '#1C1917',
-    subheadlineColor: '#57534E',
-    footerBg: '#1C1917',
-    footerText: '#FAFAF9',
-    studioBgTop: '#E7E5E4',
-    studioBgBottom: '#D6D3D1',
-    promoBg: '#292524',
-    promoText: '#FDBA74',
-  },
-  {
-    id: 'gold_sport',
-    nameSw: 'Dhahabu Michezo',
-    nameEn: 'Gold Sports',
-    topBarBg: '#18181B',
-    topBarText: '#FFFFFF',
-    blockBg: '#EAB308',
-    blockText: '#18181B',
-    ribbonBg: '#CA8A04',
-    ribbonText: '#FFFFFF',
-    accentColor: '#FACC15',
-    cardSurfaceBg: '#18181B',
-    headlineColor: '#FFFFFF',
-    subheadlineColor: '#D4D4D8',
-    footerBg: '#09090B',
-    footerText: '#FAFAFA',
-    studioBgTop: '#3F3F46',
-    studioBgBottom: '#09090B',
-    promoBg: '#27272A',
-    promoText: '#FACC15',
-  },
-];
-
 const RIBBON_PRESETS = [
   'HABARI',
   'BREAKING NEWS',
@@ -637,29 +322,6 @@ const FACT_STAMP_PRESETS: {
 ];
 
 const STAMP_COLOR_SWATCHES = ['#DC2626', '#B91C1C', '#EA580C', '#15803D', '#082147', '#0F172A'];
-
-const DEFAULT_FACT_STAMP: FactStampConfig = {
-  enabled: false,
-  text: 'FAKE',
-  subtitle: 'TAARIFA YA UONGO',
-  style: 'grunge_stamp',
-  color: '#DC2626',
-  scalePct: 110,
-  rotationDeg: -14,
-  opacityPct: 95,
-  xPct: 50,
-  yPct: 38,
-};
-
-const DEFAULT_TOP_HEADLINE_CARD: TopHeadlineCardConfig = {
-  enabled: false,
-  style: 'solid_editorial',
-  bgColor: '#082147',
-  textColor: '#FFFFFF',
-  accentColor: '#F5A623',
-  borderColor: '#F5A623',
-  opacityPct: 96,
-};
 
 const TOP_HEADLINE_CARD_STYLES: {
   id: TopHeadlineCardStyle;
@@ -1492,55 +1154,6 @@ function drawVectorLocationPin(ctx: CanvasRenderingContext2D, cx: number, cy: nu
   ctx.restore();
 }
 
-function getFormattedTodayStamp(): string {
-  try {
-    const d = new Date();
-    const day = String(d.getDate()).padStart(2, '0');
-    const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-    return `${day} ${months[d.getMonth()]} ${d.getFullYear()}`;
-  } catch {
-    return 'LEO';
-  }
-}
-
-function getFormattedSwahiliTodayStamp(): string {
-  try {
-    const d = new Date();
-    const day = d.getDate();
-    const months = [
-      'Januari',
-      'Februari',
-      'Machi',
-      'Aprili',
-      'Mei',
-      'Juni',
-      'Julai',
-      'Agosti',
-      'Septemba',
-      'Oktoba',
-      'Novemba',
-      'Desemba',
-    ];
-    return `${day} ${months[d.getMonth()]} ${d.getFullYear()}`;
-  } catch {
-    return '30 Novemba 2026';
-  }
-}
-
-function getFormattedXTimeStamp(): string {
-  try {
-    const d = new Date();
-    const hours = d.getHours();
-    const mins = String(d.getMinutes()).padStart(2, '0');
-    const ampm = hours >= 12 ? 'PM' : 'AM';
-    const h12 = hours % 12 || 12;
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return `${h12}:${mins} ${ampm} · ${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
-  } catch {
-    return '10:30 AM · Leo';
-  }
-}
-
 function isLightHex(hex: string): boolean {
   const clean = hex.replace('#', '');
   if (clean.length !== 6) return false;
@@ -1564,6 +1177,7 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 interface BreakingNewsPosterStudioProps {
+  userUid?: string | null;
   onPublishToPlatform: (data: {
     title: string;
     body: string;
@@ -1577,12 +1191,17 @@ interface BreakingNewsPosterStudioProps {
 }
 
 export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> = ({
+  userUid = null,
   onPublishToPlatform,
   onOpenPublishedTopic,
   onNavigateBoard,
   onToast,
 }) => {
   const { tr } = useLanguage();
+  const accountScope = resolveStudioAccountScope(userUid);
+  const posterDraftKey = `${POSTER_DRAFT_KEY_V3_PREFIX}__${accountScope}`;
+  const posterVideoBlobKey = `${POSTER_VIDEO_BLOB_KEY_V2_PREFIX}__${accountScope}`;
+  const savedPresetsKey = `${SAVED_POSTER_PRESETS_KEY_V2_PREFIX}__${accountScope}`;
   const [studioExpanded, setStudioExpanded] = useState(true);
   const [activeTab, setActiveTab] = useState<StudioTabId>('design');
 
@@ -1715,10 +1334,19 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
   // Big Resizable & Draggable Verification / Refutation Stamp (FAKE, UZUSHI, UKWELI, etc.)
   const [factStamp, setFactStamp] = useState<FactStampConfig>(DEFAULT_FACT_STAMP);
 
-  // Saved Custom Studio Presets & Undo Stack
+  // Document & Academic Quote Template Config + Independent Custom Emblem & Signature Media
+  const [docConfig, setDocConfig] = useState<DocumentStudioConfig>(
+    () => createDefaultTemplateState('poster_1').docConfig
+  );
+  const [emblemObjectUrl, setEmblemObjectUrl] = useState<string | null>(null);
+  const [loadedEmblemImg, setLoadedEmblemImg] = useState<HTMLImageElement | null>(null);
+  const [signatureObjectUrl, setSignatureObjectUrl] = useState<string | null>(null);
+  const [loadedSignatureImg, setLoadedSignatureImg] = useState<HTMLImageElement | null>(null);
+
+  // Saved Custom Studio Presets & Undo Stack (strictly isolated per account)
   const [savedPresets, setSavedPresets] = useState<SavedPosterPreset[]>(() => {
     try {
-      const raw = localStorage.getItem(SAVED_POSTER_PRESETS_KEY);
+      const raw = localStorage.getItem(savedPresetsKey);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? parsed : [];
@@ -1757,6 +1385,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       posterCardFrame: PosterCardFrameMode;
       showResultsBanner: boolean;
       factStamp: FactStampConfig;
+      docConfig: DocumentStudioConfig;
     }[]
   >([]);
 
@@ -1792,6 +1421,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
   const mainVideoInputRef = useRef<HTMLInputElement>(null);
   const circleFileInputRef = useRef<HTMLInputElement>(null);
   const xAvatarFileInputRef = useRef<HTMLInputElement>(null);
+  const emblemFileInputRef = useRef<HTMLInputElement>(null);
+  const signatureFileInputRef = useRef<HTMLInputElement>(null);
 
   // Keep latest hitboxes & stage bounds in refs for exact 1:1 pointer dragging
   const circleHitboxesRef = useRef<{ id: string; cx: number; cy: number; r: number }[]>([]);
@@ -1840,6 +1471,18 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
   useEffect(() => {
     return () => {
+      if (emblemObjectUrl) URL.revokeObjectURL(emblemObjectUrl);
+    };
+  }, [emblemObjectUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (signatureObjectUrl) URL.revokeObjectURL(signatureObjectUrl);
+    };
+  }, [signatureObjectUrl]);
+
+  useEffect(() => {
+    return () => {
       if (xCard.avatarUrl) URL.revokeObjectURL(xCard.avatarUrl);
     };
   }, [xCard.avatarUrl]);
@@ -1862,6 +1505,45 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     };
   }, []);
 
+  // Load Custom Emblem / Logo & Signature Images
+  useEffect(() => {
+    if (!emblemObjectUrl) {
+      setLoadedEmblemImg(null);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled) setLoadedEmblemImg(img);
+    };
+    img.onerror = () => {
+      if (!cancelled) setLoadedEmblemImg(null);
+    };
+    img.src = emblemObjectUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [emblemObjectUrl]);
+
+  useEffect(() => {
+    if (!signatureObjectUrl) {
+      setLoadedSignatureImg(null);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled) setLoadedSignatureImg(img);
+    };
+    img.onerror = () => {
+      if (!cancelled) setLoadedSignatureImg(null);
+    };
+    img.src = signatureObjectUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [signatureObjectUrl]);
+
   // Publish State
   const [publishBoard, setPublishBoard] = useState<PrimaryBoard>('Kijiweni');
   const [publishMode, setPublishMode] = useState<PublishMode>('with_text');
@@ -1879,17 +1561,22 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     board: PrimaryBoard;
   } | null>(null);
 
-  // Persistent Draft State & File Blob Refs (survives tab switching and phone restart)
+  // Independent Per-Template Persistent Vault & Blob Refs
+  const templateVaultRef = useRef<Record<PosterTemplateId, TemplateSnapshotState>>(
+    createAllDefaultTemplatesMap()
+  );
   const mainPhotoBlobRef = useRef<Blob | null>(null);
+  const emblemBlobRef = useRef<Blob | null>(null);
+  const signatureBlobRef = useRef<Blob | null>(null);
   const mainVideoBlobRef = useRef<File | Blob | null>(null);
   const circleBlobsRef = useRef<Map<string, Blob>>(new Map());
   const xAvatarBlobRef = useRef<Blob | null>(null);
   const draftHydratedRef = useRef(false);
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
 
-  const buildDraftPayload = useCallback(
-    (): PosterStudioDraftPayload => ({
-      posterTemplate,
+  const snapshotCurrentTemplate = useCallback(
+    (targetId: PosterTemplateId = posterTemplate): TemplateSnapshotState => ({
+      posterTemplate: targetId,
       mediaMode,
       activeTab,
       layoutId,
@@ -1952,6 +1639,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       photoOffsetX,
       photoOffsetY,
       mainPhotoBlob: mainPhotoBlobRef.current,
+      emblemBlob: emblemBlobRef.current,
+      signatureBlob: signatureBlobRef.current,
       circles: circlePhotos.map((c) => ({
         id: c.id,
         blob: circleBlobsRef.current.get(c.id) || null,
@@ -1981,6 +1670,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         avatarBlob: xAvatarBlobRef.current,
       },
       factStamp,
+      docConfig,
       dragModeEnabled,
       positionsLocked,
       publishBoard,
@@ -1988,7 +1678,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       postTitle,
       postBody,
       postTagsRaw,
-      savedAt: Date.now(),
+      hasCustomPostTitle,
+      hasCustomPostBody,
     }),
     [
       posterTemplate,
@@ -2056,6 +1747,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       circlePhotos,
       xCard,
       factStamp,
+      docConfig,
       dragModeEnabled,
       positionsLocked,
       publishBoard,
@@ -2063,22 +1755,246 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       postTitle,
       postBody,
       postTagsRaw,
+      hasCustomPostTitle,
+      hasCustomPostBody,
     ]
   );
+
+  const hydrateSeqRef = useRef(0);
+
+  const hydrateTemplateState = useCallback((snap: TemplateSnapshotState) => {
+    const seq = ++hydrateSeqRef.current;
+
+    setPosterTemplate(snap.posterTemplate);
+    setMediaMode(snap.mediaMode || 'image');
+    if (snap.activeTab) setActiveTab(snap.activeTab);
+    setLayoutId(snap.layoutId || 'bbc_classic');
+    setAspect(snap.aspect || '5:6');
+    setFontStyle(snap.fontStyle || 'sans');
+    setHeadlineAlign(snap.headlineAlign || 'left');
+    setHeadlineStyle(snap.headlineStyle || 'classic');
+    setHeadlineItalic(Boolean(snap.headlineItalic));
+    setHeadlineFirstLineAccent(Boolean(snap.headlineFirstLineAccent));
+    setHeadlineLineSpacing(snap.headlineLineSpacing || 'normal');
+    setHeadlineLetterSpacing(snap.headlineLetterSpacing || 'normal');
+    setHeadlineTextShadow(Boolean(snap.headlineTextShadow));
+    setHeadlineUppercase(Boolean(snap.headlineUppercase));
+    setMastheadUppercase(snap.mastheadUppercase !== false);
+    setSocialIconStyle(snap.socialIconStyle || 'color');
+    setBylineText(snap.bylineText || '');
+    setPhotoCredit(snap.photoCredit || '');
+    setShowOuterBorder(Boolean(snap.showOuterBorder));
+    setOuterBorderColor(snap.outerBorderColor || '#F5A623');
+    setOuterBorderWidth(typeof snap.outerBorderWidth === 'number' ? snap.outerBorderWidth : 6);
+    setMediaFilterPreset(snap.mediaFilterPreset || 'none');
+    setMediaBrightness(typeof snap.mediaBrightness === 'number' ? snap.mediaBrightness : 100);
+    setMediaContrast(typeof snap.mediaContrast === 'number' ? snap.mediaContrast : 100);
+    setMediaSaturation(typeof snap.mediaSaturation === 'number' ? snap.mediaSaturation : 100);
+    setMediaFitMode(snap.mediaFitMode || 'cover');
+    setMediaFlipX(Boolean(snap.mediaFlipX));
+    setMediaVignette(typeof snap.mediaVignette === 'number' ? snap.mediaVignette : 0);
+    setExportScale(snap.exportScale === 2 ? 2 : 1);
+    setPaletteId(snap.paletteId || 'bbc_crimson');
+    setColors(snap.colors || PALETTE_PRESETS[0]);
+    setShowMonogram(Boolean(snap.showMonogram));
+    setMonogramText(typeof snap.monogramText === 'string' ? snap.monogramText : 'MLS');
+    setChannelLabel(typeof snap.channelLabel === 'string' ? snap.channelLabel : 'MALOSHA FORUMS');
+    setShowVerifiedMasthead(Boolean(snap.showVerifiedMasthead));
+    setStampSeal(snap.stampSeal || 'none');
+    setShowWatermarkMark(Boolean(snap.showWatermarkMark));
+    setShowHeaderBar(snap.showHeaderBar !== false);
+    setShowLivePill(Boolean(snap.showLivePill));
+    setDateStamp(typeof snap.dateStamp === 'string' ? snap.dateStamp : getFormattedTodayStamp());
+    setShowRibbon(Boolean(snap.showRibbon));
+    setRibbonText(typeof snap.ribbonText === 'string' ? snap.ribbonText : 'BREAKING NEWS');
+    setLocationTag(typeof snap.locationTag === 'string' ? snap.locationTag : '');
+    setHeadline(typeof snap.headline === 'string' ? snap.headline : '');
+    setSubheadline(typeof snap.subheadline === 'string' ? snap.subheadline : '');
+    setHeadlineSize(snap.headlineSize || 'normal');
+    setScrimStrength(typeof snap.scrimStrength === 'number' ? snap.scrimStrength : 44);
+    setHeadlineBgMode(snap.headlineBgMode || 'solid');
+    setHideBottomHeadline(Boolean(snap.hideBottomHeadline));
+    setTopHeadlineCard({ ...DEFAULT_TOP_HEADLINE_CARD, ...(snap.topHeadlineCard || {}) });
+    setPosterCardFrame(
+      snap.posterCardFrame === 'full_bleed' || snap.posterFrameExplicit
+        ? snap.posterCardFrame
+        : 'full_bleed'
+    );
+    setPosterFrameExplicit(Boolean(snap.posterFrameExplicit));
+    setTextBackdropOpacity(typeof snap.textBackdropOpacity === 'number' ? snap.textBackdropOpacity : 0);
+    setCirclesBehindText(Boolean(snap.circlesBehindText));
+    setFooterLink(typeof snap.footerLink === 'string' ? snap.footerLink : 'https://maloshaforums.web.app');
+    setFooterHandle(typeof snap.footerHandle === 'string' ? snap.footerHandle : '');
+    setEnabledSocials(Array.isArray(snap.enabledSocials) ? snap.enabledSocials : []);
+    setShowResultsBanner(Boolean(snap.showResultsBanner));
+    setResultsPromoText(
+      typeof snap.resultsPromoText === 'string'
+        ? snap.resultsPromoText
+        : 'Powered by Malosha Results System — Mfumo wa Matokeo Mtandaoni'
+    );
+    setPhotoZoom(typeof snap.photoZoom === 'number' ? snap.photoZoom : 1);
+    setPhotoOffsetX(typeof snap.photoOffsetX === 'number' ? snap.photoOffsetX : 0);
+    setPhotoOffsetY(typeof snap.photoOffsetY === 'number' ? snap.photoOffsetY : 0);
+    setDragModeEnabled(snap.dragModeEnabled !== false);
+    setPositionsLocked(Boolean(snap.positionsLocked));
+    setPublishBoard(snap.publishBoard || 'Kijiweni');
+    setPublishMode(snap.publishMode || 'with_text');
+    setPostTitle(typeof snap.postTitle === 'string' ? snap.postTitle : '');
+    setPostBody(typeof snap.postBody === 'string' ? snap.postBody : '');
+    setPostTagsRaw(typeof snap.postTagsRaw === 'string' ? snap.postTagsRaw : 'habari, malosha');
+    setHasCustomPostTitle(Boolean(snap.hasCustomPostTitle));
+    setHasCustomPostBody(Boolean(snap.hasCustomPostBody));
+    setFactStamp({ ...DEFAULT_FACT_STAMP, ...(snap.factStamp || {}) });
+    setDocConfig({
+      ...createDefaultTemplateState(snap.posterTemplate).docConfig,
+      ...(snap.docConfig || {}),
+    });
+    setSelectedTarget(null);
+    setSelectedCircleId(null);
+
+    // Main Photo Blob
+    mainPhotoBlobRef.current = snap.mainPhotoBlob || null;
+    if (snap.mainPhotoBlob && snap.mainPhotoBlob.size > 0) {
+      setPhotoObjectUrl(URL.createObjectURL(snap.mainPhotoBlob));
+    } else {
+      setPhotoObjectUrl(null);
+      setLoadedPhoto(null);
+    }
+
+    // Emblem Blob
+    emblemBlobRef.current = snap.emblemBlob || null;
+    if (snap.emblemBlob && snap.emblemBlob.size > 0) {
+      setEmblemObjectUrl(URL.createObjectURL(snap.emblemBlob));
+    } else {
+      setEmblemObjectUrl(null);
+      setLoadedEmblemImg(null);
+    }
+
+    // Signature Blob
+    signatureBlobRef.current = snap.signatureBlob || null;
+    if (snap.signatureBlob && snap.signatureBlob.size > 0) {
+      setSignatureObjectUrl(URL.createObjectURL(snap.signatureBlob));
+    } else {
+      setSignatureObjectUrl(null);
+      setLoadedSignatureImg(null);
+    }
+
+    // Circles & X Card Avatar Blobs
+    circleBlobsRef.current.clear();
+    if (!Array.isArray(snap.circles) || snap.circles.length === 0) {
+      setCirclePhotos([]);
+    } else {
+      void (async () => {
+        const restoredCircles: CirclePhotoItem[] = [];
+        for (const c of snap.circles) {
+          const loaded = await blobToImageElement(c.blob);
+          if (hydrateSeqRef.current !== seq) return;
+          if (loaded && c.blob) {
+            circleBlobsRef.current.set(c.id, c.blob);
+            restoredCircles.push({
+              id: c.id,
+              objectUrl: loaded.objectUrl,
+              img: loaded.img,
+              xPct: c.xPct,
+              yPct: c.yPct,
+              sizePct: c.sizePct,
+              borderWidth: c.borderWidth,
+              borderColor: c.borderColor,
+              caption: c.caption,
+            });
+          }
+        }
+        if (hydrateSeqRef.current === seq) {
+          setCirclePhotos(restoredCircles);
+        }
+      })();
+    }
+
+    const xSnap = snap.xCard;
+    xAvatarBlobRef.current = xSnap?.avatarBlob || null;
+    if (xSnap?.avatarBlob && xSnap.avatarBlob.size > 0) {
+      void blobToImageElement(xSnap.avatarBlob).then((loadedAvatar) => {
+        if (hydrateSeqRef.current !== seq) return;
+        const { avatarBlob: _b, ...restX } = xSnap;
+        setXCard({
+          ...restX,
+          avatarUrl: loadedAvatar?.objectUrl || null,
+          avatarImg: loadedAvatar?.img || null,
+        });
+      });
+    } else {
+      const { avatarBlob: _b, ...restX } = xSnap || createDefaultTemplateState(snap.posterTemplate).xCard;
+      setXCard({
+        ...restX,
+        avatarUrl: null,
+        avatarImg: null,
+      });
+    }
+  }, []);
+
+  const buildDraftPayload = useCallback((): PosterStudioDraftV2Payload => {
+    const activeSnap = snapshotCurrentTemplate(posterTemplate);
+    const updatedMap: Record<PosterTemplateId, TemplateSnapshotState> = {
+      ...templateVaultRef.current,
+      [posterTemplate]: activeSnap,
+    };
+    templateVaultRef.current = updatedMap;
+    return {
+      activeTemplate: posterTemplate,
+      templates: updatedMap,
+      savedAt: Date.now(),
+    };
+  }, [posterTemplate, snapshotCurrentTemplate]);
 
   const latestDraftBuilderRef = useRef(buildDraftPayload);
   useEffect(() => {
     latestDraftBuilderRef.current = buildDraftPayload;
   }, [buildDraftPayload]);
 
-  // Hydrate saved draft once on mount
+  const persistPosterDraft = useCallback(
+    async (payload: PosterStudioDraftV2Payload) => {
+      await saveStudioDraft(posterDraftKey, payload);
+      setDraftSavedAt(payload.savedAt);
+      if (userUid) {
+        void saveUserStudioDraftCloud(
+          userUid,
+          'poster',
+          {
+            activeTemplate: payload.activeTemplate,
+            templates: payload.templates,
+          },
+          payload.savedAt
+        ).catch(() => {});
+      }
+    },
+    [posterDraftKey, userUid]
+  );
+
+  const latestPersistRef = useRef(persistPosterDraft);
+  useEffect(() => {
+    latestPersistRef.current = persistPosterDraft;
+  }, [persistPosterDraft]);
+
+  // Hydrate strictly per-account multi-template draft (uid-scoped local + owner-only private cloud)
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const [draft, savedVideo] = await Promise.all([
-          loadStudioDraft<PosterStudioDraftPayload>(POSTER_DRAFT_KEY),
-          loadStudioDraft<{ blob: Blob; fileName: string }>(POSTER_VIDEO_BLOB_KEY),
+        const [draftV3Local, savedVideo, cloudDraft, cloudPresets] = await Promise.all([
+          loadStudioDraft<PosterStudioDraftV2Payload>(posterDraftKey),
+          loadStudioDraft<{ blob: Blob; fileName: string }>(posterVideoBlobKey),
+          userUid
+            ? loadUserStudioDraftCloud<{
+                activeTemplate?: PosterTemplateId;
+                templates?: Partial<Record<PosterTemplateId, Partial<TemplateSnapshotState>>>;
+              }>(userUid, 'poster').catch(() => null)
+            : Promise.resolve(null),
+          userUid
+            ? loadUserStudioDraftCloud<{ items?: SavedPosterPreset[] }>(
+                userUid,
+                'poster_presets'
+              ).catch(() => null)
+            : Promise.resolve(null),
         ]);
         if (cancelled) return;
 
@@ -2088,149 +2004,83 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           setVideoObjectUrl(URL.createObjectURL(savedVideo.blob));
         }
 
-        if (!draft) {
-          draftHydratedRef.current = true;
-          return;
-        }
-        if (draft.posterTemplate) setPosterTemplate(draft.posterTemplate);
-        if (draft.mediaMode) setMediaMode(draft.mediaMode);
-        setActiveTab(draft.activeTab || 'design');
-        setLayoutId(draft.layoutId || 'bbc_classic');
-        setAspect(draft.aspect || '5:6');
-        setFontStyle(draft.fontStyle || 'sans');
-        if (draft.headlineAlign) setHeadlineAlign(draft.headlineAlign);
-        if (draft.headlineStyle) setHeadlineStyle(draft.headlineStyle);
-        if (typeof draft.headlineItalic === 'boolean') setHeadlineItalic(draft.headlineItalic);
-        if (typeof draft.headlineFirstLineAccent === 'boolean') {
-          setHeadlineFirstLineAccent(draft.headlineFirstLineAccent);
-        }
-        if (draft.headlineLineSpacing) setHeadlineLineSpacing(draft.headlineLineSpacing);
-        if (draft.headlineLetterSpacing) setHeadlineLetterSpacing(draft.headlineLetterSpacing);
-        if (typeof draft.headlineTextShadow === 'boolean') {
-          setHeadlineTextShadow(draft.headlineTextShadow);
-        }
-        if (typeof draft.headlineUppercase === 'boolean') setHeadlineUppercase(draft.headlineUppercase);
-        if (typeof draft.mastheadUppercase === 'boolean') setMastheadUppercase(draft.mastheadUppercase);
-        if (draft.socialIconStyle) setSocialIconStyle(draft.socialIconStyle);
-        if (typeof draft.bylineText === 'string') setBylineText(draft.bylineText);
-        if (typeof draft.photoCredit === 'string') setPhotoCredit(draft.photoCredit);
-        if (typeof draft.showOuterBorder === 'boolean') setShowOuterBorder(draft.showOuterBorder);
-        if (typeof draft.outerBorderColor === 'string') setOuterBorderColor(draft.outerBorderColor);
-        if (typeof draft.outerBorderWidth === 'number') setOuterBorderWidth(draft.outerBorderWidth);
-        if (draft.mediaFilterPreset) setMediaFilterPreset(draft.mediaFilterPreset);
-        if (typeof draft.mediaBrightness === 'number') setMediaBrightness(draft.mediaBrightness);
-        if (typeof draft.mediaContrast === 'number') setMediaContrast(draft.mediaContrast);
-        if (typeof draft.mediaSaturation === 'number') setMediaSaturation(draft.mediaSaturation);
-        if (draft.mediaFitMode) setMediaFitMode(draft.mediaFitMode);
-        if (typeof draft.mediaFlipX === 'boolean') setMediaFlipX(draft.mediaFlipX);
-        if (typeof draft.mediaVignette === 'number') setMediaVignette(draft.mediaVignette);
-        if (draft.exportScale === 1 || draft.exportScale === 2) setExportScale(draft.exportScale);
-        if (draft.factStamp) setFactStamp({ ...DEFAULT_FACT_STAMP, ...draft.factStamp });
-        setPaletteId(draft.paletteId || 'bbc_crimson');
-        if (draft.colors) setColors(draft.colors);
-        setShowMonogram(Boolean(draft.showMonogram));
-        if (typeof draft.monogramText === 'string') setMonogramText(draft.monogramText);
-        if (typeof draft.channelLabel === 'string') setChannelLabel(draft.channelLabel);
-        setShowVerifiedMasthead(Boolean(draft.showVerifiedMasthead));
-        setStampSeal(draft.stampSeal || 'none');
-        setShowWatermarkMark(Boolean(draft.showWatermarkMark));
-        setShowHeaderBar(draft.showHeaderBar !== false);
-        setShowLivePill(draft.showLivePill !== false);
-        if (typeof draft.dateStamp === 'string') setDateStamp(draft.dateStamp);
-        setShowRibbon(draft.showRibbon !== false);
-        if (typeof draft.ribbonText === 'string') setRibbonText(draft.ribbonText);
-        if (typeof draft.locationTag === 'string') setLocationTag(draft.locationTag);
-        if (typeof draft.headline === 'string') {
-          setHeadline(draft.headline.replace(/\s*\n+\s*/g, ' '));
-        }
-        if (typeof draft.subheadline === 'string') setSubheadline(draft.subheadline);
-        setHeadlineSize(draft.headlineSize || 'normal');
-        if (typeof draft.scrimStrength === 'number') setScrimStrength(draft.scrimStrength);
-        setHeadlineBgMode(draft.headlineBgMode || 'solid');
-        if (typeof draft.hideBottomHeadline === 'boolean') {
-          setHideBottomHeadline(draft.hideBottomHeadline);
-        }
-        if (draft.topHeadlineCard) {
-          setTopHeadlineCard({ ...DEFAULT_TOP_HEADLINE_CARD, ...draft.topHeadlineCard });
-        }
-        if (draft.posterCardFrame && (draft.posterCardFrame === 'full_bleed' || draft.posterFrameExplicit === true)) {
-          setPosterCardFrame(draft.posterCardFrame);
-        } else {
-          setPosterCardFrame('full_bleed');
-        }
-        setPosterFrameExplicit(Boolean(draft.posterFrameExplicit));
-        if (typeof draft.textBackdropOpacity === 'number') setTextBackdropOpacity(draft.textBackdropOpacity);
-        setCirclesBehindText(Boolean(draft.circlesBehindText));
-        if (typeof draft.footerLink === 'string') setFooterLink(draft.footerLink);
-        if (typeof draft.footerHandle === 'string') setFooterHandle(draft.footerHandle);
-        if (Array.isArray(draft.enabledSocials)) setEnabledSocials(draft.enabledSocials);
-        setShowResultsBanner(draft.showResultsBanner !== false);
-        if (typeof draft.resultsPromoText === 'string') setResultsPromoText(draft.resultsPromoText);
-        if (typeof draft.photoZoom === 'number') setPhotoZoom(draft.photoZoom);
-        if (typeof draft.photoOffsetX === 'number') setPhotoOffsetX(draft.photoOffsetX);
-        if (typeof draft.photoOffsetY === 'number') setPhotoOffsetY(draft.photoOffsetY);
-        setDragModeEnabled(draft.dragModeEnabled !== false);
-        setPositionsLocked(Boolean(draft.positionsLocked));
-        if (draft.publishBoard) setPublishBoard(draft.publishBoard);
-        if (draft.publishMode) setPublishMode(draft.publishMode);
-        if (typeof draft.postTitle === 'string' && draft.postTitle.trim()) {
-          setPostTitle(draft.postTitle);
-          const draftHeadline = (typeof draft.headline === 'string' ? draft.headline : '').trim().slice(0, 140);
-          setHasCustomPostTitle(draft.postTitle.trim() !== draftHeadline);
-        }
-        if (typeof draft.postBody === 'string' && draft.postBody.trim()) {
-          setPostBody(draft.postBody);
-          setHasCustomPostBody(true);
-        }
-        if (typeof draft.postTagsRaw === 'string') setPostTagsRaw(draft.postTagsRaw);
-
-        if (draft.mainPhotoBlob) {
-          mainPhotoBlobRef.current = draft.mainPhotoBlob;
-          const url = URL.createObjectURL(draft.mainPhotoBlob);
-          setPhotoObjectUrl(url);
-        }
-
-        if (Array.isArray(draft.circles) && draft.circles.length > 0) {
-          const restoredCircles: CirclePhotoItem[] = [];
-          for (const c of draft.circles) {
-            const loaded = await blobToImageElement(c.blob);
-            if (loaded && c.blob) {
-              circleBlobsRef.current.set(c.id, c.blob);
-              restoredCircles.push({
-                id: c.id,
-                objectUrl: loaded.objectUrl,
-                img: loaded.img,
-                xPct: c.xPct,
-                yPct: c.yPct,
-                sizePct: c.sizePct,
-                borderWidth: c.borderWidth,
-                borderColor: c.borderColor,
-                caption: c.caption,
-              });
+        if (cloudPresets?.payload && Array.isArray(cloudPresets.payload.items)) {
+          const cloudPresetItems = cloudPresets.payload.items;
+          setSavedPresets((localList) => {
+            if (localList.length === 0 && cloudPresetItems.length > 0) {
+              try {
+                localStorage.setItem(savedPresetsKey, JSON.stringify(cloudPresetItems));
+              } catch {
+                // Ignore
+              }
+              return cloudPresetItems;
             }
-          }
-          if (!cancelled && restoredCircles.length > 0) {
-            setCirclePhotos(restoredCircles);
-          }
+            return localList;
+          });
         }
 
-        if (draft.xCard) {
-          const loadedAvatar = await blobToImageElement(draft.xCard.avatarBlob);
-          if (loadedAvatar && draft.xCard.avatarBlob) {
-            xAvatarBlobRef.current = draft.xCard.avatarBlob;
-          }
-          const { avatarBlob: _ignoredBlob, ...restX } = draft.xCard;
-          if (!cancelled) {
-            setXCard({
-              ...restX,
-              avatarUrl: loadedAvatar?.objectUrl || null,
-              avatarImg: loadedAvatar?.img || null,
-            });
-          }
-        }
+        const mergeSnap = (
+          baseSnap: TemplateSnapshotState,
+          cloudSnap?: Partial<TemplateSnapshotState> | null
+        ): TemplateSnapshotState => {
+          if (!cloudSnap) return baseSnap;
+          return {
+            ...baseSnap,
+            ...cloudSnap,
+            docConfig: cloudSnap.docConfig
+              ? { ...baseSnap.docConfig, ...cloudSnap.docConfig }
+              : baseSnap.docConfig,
+            xCard: cloudSnap.xCard
+              ? {
+                  ...baseSnap.xCard,
+                  ...cloudSnap.xCard,
+                  avatarBlob: baseSnap.xCard?.avatarBlob ?? null,
+                }
+              : baseSnap.xCard,
+            mainPhotoBlob: baseSnap.mainPhotoBlob ?? null,
+            emblemBlob: baseSnap.emblemBlob ?? null,
+            signatureBlob: baseSnap.signatureBlob ?? null,
+            circles: Array.isArray(baseSnap.circles) ? baseSnap.circles : [],
+          };
+        };
 
-        if (!cancelled && draft.savedAt) {
-          setDraftSavedAt(draft.savedAt);
+        const defaults = createAllDefaultTemplatesMap();
+        const localTemplates = draftV3Local?.templates;
+        const cloudTemplates = cloudDraft?.payload?.templates;
+        const cloudIsNewer = Boolean(
+          cloudDraft && cloudDraft.savedAtMs > (draftV3Local?.savedAt || 0)
+        );
+
+        if (localTemplates || cloudTemplates) {
+          const baseMap: Record<PosterTemplateId, TemplateSnapshotState> = {
+            poster_1: { ...defaults.poster_1, ...(localTemplates?.poster_1 || {}) },
+            poster_2: { ...defaults.poster_2, ...(localTemplates?.poster_2 || {}) },
+            quote_editorial: { ...defaults.quote_editorial, ...(localTemplates?.quote_editorial || {}) },
+            letter_family: { ...defaults.letter_family, ...(localTemplates?.letter_family || {}) },
+            letter_official: { ...defaults.letter_official, ...(localTemplates?.letter_official || {}) },
+          };
+          const mergedMap: Record<PosterTemplateId, TemplateSnapshotState> = cloudIsNewer
+            ? {
+                poster_1: mergeSnap(baseMap.poster_1, cloudTemplates?.poster_1),
+                poster_2: mergeSnap(baseMap.poster_2, cloudTemplates?.poster_2),
+                quote_editorial: mergeSnap(baseMap.quote_editorial, cloudTemplates?.quote_editorial),
+                letter_family: mergeSnap(baseMap.letter_family, cloudTemplates?.letter_family),
+                letter_official: mergeSnap(baseMap.letter_official, cloudTemplates?.letter_official),
+              }
+            : baseMap;
+
+          templateVaultRef.current = mergedMap;
+          const activeId =
+            (cloudIsNewer ? cloudDraft?.payload?.activeTemplate : draftV3Local?.activeTemplate) ||
+            draftV3Local?.activeTemplate ||
+            cloudDraft?.payload?.activeTemplate ||
+            'poster_1';
+          hydrateTemplateState(mergedMap[activeId] || mergedMap.poster_1);
+          const effectiveSavedAt = Math.max(
+            draftV3Local?.savedAt || 0,
+            cloudDraft?.savedAtMs || 0
+          );
+          if (effectiveSavedAt > 0) setDraftSavedAt(effectiveSavedAt);
         }
       } finally {
         draftHydratedRef.current = true;
@@ -2240,25 +2090,23 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [posterDraftKey, posterVideoBlobKey, savedPresetsKey, userUid, hydrateTemplateState]);
 
-  // Debounced Auto-Save on every edit
+  // Debounced Auto-Save on every edit (strictly scoped per user account)
   useEffect(() => {
     if (!draftHydratedRef.current) return;
     const timer = window.setTimeout(() => {
       const payload = buildDraftPayload();
-      void saveStudioDraft(POSTER_DRAFT_KEY, payload).then(() => {
-        setDraftSavedAt(payload.savedAt);
-      });
+      void persistPosterDraft(payload);
     }, 320);
     return () => window.clearTimeout(timer);
-  }, [buildDraftPayload]);
+  }, [buildDraftPayload, persistPosterDraft]);
 
   // Immediate flush on unmount / tab switch / phone sleep / pagehide
   useEffect(() => {
     const flushNow = () => {
       if (!draftHydratedRef.current) return;
-      void saveStudioDraft(POSTER_DRAFT_KEY, latestDraftBuilderRef.current());
+      void latestPersistRef.current(latestDraftBuilderRef.current());
     };
     const onVisChange = () => {
       if (document.visibilityState === 'hidden') flushNow();
@@ -2293,74 +2141,41 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setStampSeal('none');
     setShowWatermarkMark(false);
 
-    const isDefaultHeadline =
-      headline.trim() ===
-      'Taarifa Muhimu: Fursa Mpya za Kidijitali na Elimu kwa Vijana Zazinduliwa Rasmi';
-    const isDefaultSubheadline =
-      subheadline.trim() ===
-      'Fuata uchambuzi kamili na majadiliano ya wadau moja kwa moja ndani ya jukwaa.';
-    const isEnglishCapDate = /^\d{2}\s[A-Z]{3}\s\d{4}$/.test(dateStamp.trim());
-
-    if (force || channelLabel === 'MALOSHA FORUMS') setChannelLabel('maloshaforums.com');
-    if (force || footerLink === 'https://maloshaforums.web.app') setFooterLink('maloshaforums.com');
-    if (force || ribbonText === 'BREAKING NEWS') setRibbonText('HABARI');
-    if (force || locationTag === 'TANZANIA') setLocationTag('Pwani, Tanzania');
-    if (force || isEnglishCapDate) setDateStamp(getFormattedSwahiliTodayStamp());
-    if (force || isDefaultHeadline) {
+    if (force) {
+      setChannelLabel('maloshaforums.com');
+      setFooterLink('maloshaforums.com');
+      setRibbonText('HABARI');
+      setLocationTag('Pwani, Tanzania');
+      setDateStamp(getFormattedSwahiliTodayStamp());
       setHeadline('RAIS SAMIA AZINDUA MRADI MKUBWA WA MAJI MKURANGA LEO');
-    }
-    if (force || isDefaultSubheadline) {
       setSubheadline('');
     }
   };
 
   const handleSelectPosterTemplate = (next: PosterTemplateId) => {
     if (next === posterTemplate) return;
-    setPosterTemplate(next);
-    if (next === 'poster_2') {
-      applyPoster2SignatureLook(false);
-      onToast(
-        tr(
-          'Poster 2 (Malosha Press Card) imewashwa — hariri kila kipengele unavyotaka!',
-          'Poster 2 (Malosha Press Card) active — fully editable!'
-        )
-      );
-    } else {
-      if (paletteId === 'malosha_press_navy') {
-        applyPalettePreset(PALETTE_PRESETS[0]);
-        setHeadlineAlign('left');
-        setHeadlineUppercase(false);
-        setMastheadUppercase(true);
-        setSocialIconStyle('color');
-        setEnabledSocials(['x', 'facebook', 'instagram', 'youtube', 'whatsapp']);
-        setShowMonogram(true);
-        setShowLivePill(true);
-        setShowVerifiedMasthead(true);
-        if (channelLabel === 'maloshaforums.com') setChannelLabel('MALOSHA FORUMS');
-        if (footerLink === 'maloshaforums.com') setFooterLink('https://maloshaforums.web.app');
-        if (ribbonText === 'HABARI') setRibbonText('BREAKING NEWS');
-        if (locationTag === 'Pwani, Tanzania') setLocationTag('TANZANIA');
-        if (/^\d{1,2}\s[A-Za-z]+\s\d{4}$/.test(dateStamp.trim())) {
-          setDateStamp(getFormattedTodayStamp());
-        }
-        if (
-          headline.trim().replace(/\s*\n+\s*/g, ' ') ===
-          'RAIS SAMIA AZINDUA MRADI MKUBWA WA MAJI MKURANGA LEO'
-        ) {
-          setHeadline('Taarifa Muhimu: Fursa Mpya za Kidijitali na Elimu kwa Vijana Zazinduliwa Rasmi');
-        }
-        if (!subheadline.trim()) {
-          setSubheadline('Fuata uchambuzi kamili na majadiliano ya wadau moja kwa moja ndani ya jukwaa.');
-        }
-        setShowResultsBanner(true);
-      }
-      onToast(
-        tr(
-          'Poster 1 (Studio ya Awali · Miundo 7) imewashwa.',
-          'Poster 1 (Classic Studio · 7 Layouts) active.'
-        )
-      );
+    // Freeze active template edits inside its own independent vault slot before switching
+    templateVaultRef.current[posterTemplate] = snapshotCurrentTemplate(posterTemplate);
+    const nextSnap = templateVaultRef.current[next] || createDefaultTemplateState(next);
+    hydrateTemplateState(nextSnap);
+
+    // Immediately persist so reload keeps the chosen template & saved slot
+    if (draftHydratedRef.current) {
+      const nextPayload: PosterStudioDraftV2Payload = {
+        activeTemplate: next,
+        templates: templateVaultRef.current,
+        savedAt: Date.now(),
+      };
+      void persistPosterDraft(nextPayload);
     }
+
+    const cardInfo = POSTER_TEMPLATE_CARDS.find((c) => c.id === next);
+    onToast(
+      tr(
+        `${cardInfo?.nameSw || next} imefunguliwa — kila muundo unahifadhiwa peke yake!`,
+        `${cardInfo?.nameEn || next} active — each template keeps independent edits!`
+      )
+    );
   };
 
   const applyFilterPreset = (preset: MediaFilterPreset) => {
@@ -2414,6 +2229,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         posterCardFrame,
         showResultsBanner,
         factStamp,
+        docConfig,
       },
     ];
     setUndoCount(undoStackRef.current.length);
@@ -2449,6 +2265,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setPosterCardFrame(prev.posterCardFrame);
     setShowResultsBanner(prev.showResultsBanner);
     setFactStamp(prev.factStamp);
+    setDocConfig(prev.docConfig);
     onToast(tr('Hatua iliyopita imerudishwa.', 'Previous design restored.'));
   };
 
@@ -2585,9 +2402,14 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setSavedPresets(next);
     setPresetSaveName('');
     try {
-      localStorage.setItem(SAVED_POSTER_PRESETS_KEY, JSON.stringify(next));
+      localStorage.setItem(savedPresetsKey, JSON.stringify(next));
     } catch {
       // Ignore storage quota issues
+    }
+    if (userUid) {
+      void saveUserStudioDraftCloud(userUid, 'poster_presets', { items: next }, Date.now()).catch(
+        () => {}
+      );
     }
     onToast(tr(`Kiolezo "${item.name}" kimehifadhiwa!`, `Preset "${item.name}" saved!`));
   };
@@ -2633,79 +2455,36 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     const next = savedPresets.filter((p) => p.id !== id);
     setSavedPresets(next);
     try {
-      localStorage.setItem(SAVED_POSTER_PRESETS_KEY, JSON.stringify(next));
+      localStorage.setItem(savedPresetsKey, JSON.stringify(next));
     } catch {
       // Ignore
+    }
+    if (userUid) {
+      void saveUserStudioDraftCloud(userUid, 'poster_presets', { items: next }, Date.now()).catch(
+        () => {}
+      );
     }
   };
 
   const handleResetPosterDraft = async () => {
-    await Promise.all([
-      clearStudioDraft(POSTER_DRAFT_KEY),
-      clearStudioDraft(POSTER_VIDEO_BLOB_KEY),
-    ]);
-    mainPhotoBlobRef.current = null;
-    mainVideoBlobRef.current = null;
-    circleBlobsRef.current.clear();
-    xAvatarBlobRef.current = null;
-    if (photoObjectUrl) URL.revokeObjectURL(photoObjectUrl);
-    if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl);
-    setPhotoObjectUrl(null);
-    setLoadedPhoto(null);
-    setVideoObjectUrl(null);
-    setVideoLoaded(false);
-    setVideoDuration(0);
-    setVideoCurrentTime(0);
-    setVideoFileName('');
-    setMediaMode('image');
-    setMediaFitMode('cover');
-    setMediaFlipX(false);
-    setMediaVignette(0);
-    setPhotoCredit('');
-    setCirclePhotos([]);
-    setSelectedCircleId(null);
-    setFactStamp(DEFAULT_FACT_STAMP);
-    setSelectedTarget(null);
-    setPosterTemplate('poster_1');
-    setLayoutId('bbc_classic');
-    setAspect('5:6');
-    setFontStyle('sans');
-    setHeadlineAlign('left');
-    setHeadlineStyle('classic');
-    setHeadlineItalic(false);
-    setHeadlineFirstLineAccent(false);
-    setHeadlineLineSpacing('normal');
-    setHeadlineLetterSpacing('normal');
-    setHeadlineTextShadow(false);
-    setHeadlineUppercase(false);
-    setMastheadUppercase(true);
-    setSocialIconStyle('color');
-    setBylineText('');
-    setShowOuterBorder(false);
-    setHideBottomHeadline(false);
-    setTopHeadlineCard(DEFAULT_TOP_HEADLINE_CARD);
-    setPosterCardFrame('full_bleed');
-    setPosterFrameExplicit(false);
-    applyFilterPreset('none');
-    applyPalettePreset(PALETTE_PRESETS[0]);
-    setShowMonogram(true);
-    setShowLivePill(true);
-    setShowVerifiedMasthead(true);
-    setChannelLabel('MALOSHA FORUMS');
-    setFooterLink('https://maloshaforums.web.app');
-    setRibbonText('BREAKING NEWS');
-    setLocationTag('TANZANIA');
-    setShowResultsBanner(true);
-    setHeadline('Taarifa Muhimu: Fursa Mpya za Kidijitali na Elimu kwa Vijana Zazinduliwa Rasmi');
-    setSubheadline('Fuata uchambuzi kamili na majadiliano ya wadau moja kwa moja ndani ya jukwaa.');
-    setHasCustomPostTitle(false);
-    setHasCustomPostBody(false);
-    setPostTitle('');
-    setPostBody('');
-    setDraftSavedAt(null);
+    const fresh = createDefaultTemplateState(posterTemplate);
+    templateVaultRef.current[posterTemplate] = fresh;
+    hydrateTemplateState(fresh);
+    if (draftHydratedRef.current) {
+      await persistPosterDraft({
+        activeTemplate: posterTemplate,
+        templates: templateVaultRef.current,
+        savedAt: Date.now(),
+      });
+    }
     undoStackRef.current = [];
     setUndoCount(0);
-    onToast(tr('Rasimu imefutwa — umeanza ukurasa mpya wa Poster Studio.', 'Draft cleared — fresh poster ready.'));
+    onToast(
+      tr(
+        'Muundo huu umeanzishwa upya — miundo yako mingine imebaki salama!',
+        'This template was reset — your other templates remain untouched!'
+      )
+    );
   };
 
   const applyPalettePreset = (preset: PosterPalette) => {
@@ -2719,6 +2498,32 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
   };
 
   const handleRandomizeDesign = () => {
+    if (posterTemplate === 'quote_editorial') {
+      const idx = QUOTE_EDITORIAL_THEMES.findIndex((t) => t.paperBg === docConfig.paperBg);
+      const next = QUOTE_EDITORIAL_THEMES[(idx + 1) % QUOTE_EDITORIAL_THEMES.length];
+      setDocConfig((prev) => ({
+        ...prev,
+        paperBg: next.paperBg,
+        accentColor: next.accentColor,
+        inkColor: next.inkColor,
+        mutedColor: next.mutedColor,
+      }));
+      onToast(tr(`Mandhari ya Nukuu: ${next.labelSw}`, `Quote theme: ${next.labelSw}`));
+      return;
+    }
+    if (isDocumentLetterTemplate(posterTemplate)) {
+      const idx = LETTER_INK_THEMES.findIndex((t) => t.accentColor === docConfig.accentColor);
+      const next = LETTER_INK_THEMES[(idx + 1) % LETTER_INK_THEMES.length];
+      setDocConfig((prev) => ({
+        ...prev,
+        paperBg: next.paperBg,
+        accentColor: next.accentColor,
+        inkColor: next.inkColor,
+        signatureColor: next.signatureColor,
+      }));
+      onToast(tr(`Rangi ya Barua: ${next.labelSw}`, `Letter theme: ${next.labelSw}`));
+      return;
+    }
     const otherPalettes = PALETTE_PRESETS.filter((p) => p.id !== paletteId);
     const nextPalette = otherPalettes[Math.floor(Math.random() * otherPalettes.length)] || PALETTE_PRESETS[0];
     applyPalettePreset(nextPalette);
@@ -2794,6 +2599,51 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setPhotoOffsetY(0);
   };
 
+  const handleSelectCustomEmblem = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !file.type.startsWith('image/')) {
+      if (file) onToast(tr('Chagua faili la picha pekee.', 'Choose an image file only.'), 'error');
+      return;
+    }
+    if (emblemObjectUrl) URL.revokeObjectURL(emblemObjectUrl);
+    emblemBlobRef.current = file;
+    setEmblemObjectUrl(URL.createObjectURL(file));
+    setDocConfig((prev) => ({ ...prev, emblemStyle: 'custom' }));
+    onToast(tr('Nembo yako maalum imepakiwa!', 'Custom emblem uploaded!'));
+  };
+
+  const handleClearCustomEmblem = () => {
+    if (emblemObjectUrl) URL.revokeObjectURL(emblemObjectUrl);
+    emblemBlobRef.current = null;
+    setEmblemObjectUrl(null);
+    setLoadedEmblemImg(null);
+    setDocConfig((prev) => ({
+      ...prev,
+      emblemStyle: posterTemplate === 'letter_official' ? 'state_arms' : 'malosha_crest',
+    }));
+  };
+
+  const handleSelectCustomSignature = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !file.type.startsWith('image/')) {
+      if (file) onToast(tr('Chagua picha ya sahihi (PNG/JPG).', 'Choose signature image (PNG/JPG).'), 'error');
+      return;
+    }
+    if (signatureObjectUrl) URL.revokeObjectURL(signatureObjectUrl);
+    signatureBlobRef.current = file;
+    setSignatureObjectUrl(URL.createObjectURL(file));
+    onToast(tr('Picha ya sahihi imewekwa kwenye barua!', 'Custom signature attached!'));
+  };
+
+  const handleClearCustomSignature = () => {
+    if (signatureObjectUrl) URL.revokeObjectURL(signatureObjectUrl);
+    signatureBlobRef.current = null;
+    setSignatureObjectUrl(null);
+    setLoadedSignatureImg(null);
+  };
+
   const handleSelectMainVideo = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -2828,7 +2678,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setPhotoOffsetX(0);
     setPhotoOffsetY(0);
     setPublishedResult(null);
-    void saveStudioDraft(POSTER_VIDEO_BLOB_KEY, { blob: file, fileName: file.name });
+    void saveStudioDraft(posterVideoBlobKey, { blob: file, fileName: file.name });
     onToast(
       tr(
         'Video imepakiwa kamili bila kukatwa! Unaweza pia kuwasha Card ya Headline kwa juu.',
@@ -2846,7 +2696,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     setVideoCurrentTime(0);
     setVideoFileName('');
     setMediaMode('image');
-    void clearStudioDraft(POSTER_VIDEO_BLOB_KEY);
+    void clearStudioDraft(posterVideoBlobKey);
   };
 
   // Add Draggable Circular Photo
@@ -3876,6 +3726,71 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           factStampHitboxRef.current = { cx, cy, w: hitW, h: hitH, angleRad };
         }
       };
+
+      // =========================================================================
+      // TEMPLATES 3, 4 & 5: ACADEMIC EDITORIAL QUOTE + 2 OFFICIAL LETTERHEADS
+      // =========================================================================
+      if (isDocumentOrQuoteTemplate(posterTemplate)) {
+        const docRenderArgs = {
+          ctx,
+          W,
+          H,
+          doc: docConfig,
+          fontStyle,
+          headlineAlign,
+          headlineSize,
+          headline,
+          subheadline,
+          bylineText,
+          channelLabel,
+          dateStamp,
+          locationTag,
+          footerLink,
+          enabledSocials,
+          socialIconStyle,
+          activeMedia,
+          mediaFilterCss,
+          mediaFitMode,
+          mediaFlipX,
+          mediaVignette,
+          photoZoom,
+          photoOffsetX,
+          photoOffsetY,
+          customEmblemImg: loadedEmblemImg,
+          customSigImg: loadedSignatureImg,
+          showWatermarkMark,
+          showOuterBorder,
+          outerBorderColor,
+          outerBorderWidth,
+          isLightHex,
+          wrapCanvasText,
+          drawCoverImageInRect,
+          drawSocialGlyph,
+          drawWhiteCircleSocialGlyph,
+        };
+
+        const bounds =
+          posterTemplate === 'quote_editorial'
+            ? renderQuoteEditorialPoster(docRenderArgs)
+            : posterTemplate === 'letter_family'
+              ? renderInstitutionalLetterPoster(docRenderArgs)
+              : renderOfficialStatementPoster(docRenderArgs);
+
+        if (!isExportCanvas) {
+          stageBoundsRef.current = {
+            top: bounds.stageTop,
+            bottom: bounds.stageBottom,
+            width: W,
+            height: H,
+          };
+        }
+
+        drawCircleCutoutsLayer(bounds.stageTop, bounds.stageBottom);
+        drawXCardOverlay(bounds.stageTop, bounds.stageBottom);
+        drawFactStampOverlay(showSelectionGuide);
+        finishPosterCanvas();
+        return;
+      }
 
       // =========================================================================
       // POSTER 2: MALOSHA PRESS CARD (100% Editable Replica of Reference Design)
@@ -5577,6 +5492,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       hideBottomHeadline,
       topHeadlineCard,
       posterCardFrame,
+      docConfig,
+      loadedEmblemImg,
+      loadedSignatureImg,
     ]
   );
 
@@ -5950,13 +5868,42 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     videoExportAbortRef.current?.abort();
   };
 
-  const buildAutoTopTitle = useCallback(
-    () => headline.trim().slice(0, 140),
-    [headline]
-  );
+  const buildAutoTopTitle = useCallback(() => {
+    if (isDocumentLetterTemplate(posterTemplate)) {
+      return (docConfig.subject || headline || docConfig.headerLine1)
+        .trim()
+        .replace(/\n+/g, ' ')
+        .slice(0, 140);
+    }
+    return headline.trim().slice(0, 140);
+  }, [posterTemplate, docConfig.subject, docConfig.headerLine1, headline]);
 
   const buildAutoTopBody = useCallback(
     (forMakala: boolean) => {
+      if (isDocumentLetterTemplate(posterTemplate)) {
+        const blocks = [
+          docConfig.headerLine1.trim(),
+          [docConfig.metaLeft.trim(), docConfig.metaRight.trim()].filter(Boolean).join(' · '),
+          docConfig.subject.trim(),
+          docConfig.bodyText.trim(),
+          [docConfig.closingPhrase.trim(), docConfig.signerName.trim(), docConfig.signerTitle.trim()]
+            .filter(Boolean)
+            .join('\n'),
+        ].filter(Boolean);
+        return blocks.join('\n\n') || headline.trim();
+      }
+      if (posterTemplate === 'quote_editorial') {
+        const speaker = (bylineText.trim() || docConfig.signerName.trim()).trim();
+        const role = (subheadline.trim() || docConfig.signerTitle.trim()).trim();
+        const parts = [
+          headline.trim() ? `“${headline.trim()}”` : '',
+          [speaker, role].filter(Boolean).join(' — '),
+          xCard.enabled && xCard.body.trim()
+            ? `${xCard.body.trim()} — ${xCard.displayName}`
+            : '',
+        ].filter(Boolean);
+        return parts.join('\n\n') || headline.trim();
+      }
       if (forMakala) {
         return buildStudioMakalaBody({
           headline,
@@ -5976,10 +5923,22 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       ].filter(Boolean);
       return parts.join('\n\n') || headline.trim();
     },
-    [headline, subheadline, xCard.enabled, xCard.body, xCard.displayName, showRibbon, ribbonText, locationTag]
+    [
+      posterTemplate,
+      docConfig,
+      bylineText,
+      headline,
+      subheadline,
+      xCard.enabled,
+      xCard.body,
+      xCard.displayName,
+      showRibbon,
+      ribbonText,
+      locationTag,
+    ]
   );
 
-  // Auto-sync top Studio headline/subheadline/X-card text into Publish fields so owner never retypes
+  // Auto-sync top Studio headline/subheadline/X-card text into Publish fields so user never retypes
   useEffect(() => {
     if (!hasCustomPostTitle) {
       setPostTitle(buildAutoTopTitle());
@@ -6005,6 +5964,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             : buildAutoTopBody(true);
           await saveStudioMakalaSnapshot({
             id: 'latest_poster',
+            ownerUid: accountScope,
             source: 'poster',
             title: finalTitle,
             subheadline: subheadline.trim(),
@@ -6052,9 +6012,12 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     paletteId,
     colors,
     loadedPhoto,
+    loadedEmblemImg,
+    loadedSignatureImg,
     videoLoaded,
     circlePhotos,
     factStamp,
+    docConfig,
     mediaFitMode,
     mediaFlipX,
     mediaVignette,
@@ -6096,6 +6059,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       await saveStudioMakalaSnapshot(
         {
           id: 'latest_poster',
+          ownerUid: accountScope,
           source: 'poster',
           title: (postTitle.trim() || buildAutoTopTitle()).slice(0, 140),
           subheadline: subheadline.trim(),
@@ -6215,6 +6179,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       await saveStudioMakalaSnapshot(
         {
           id: 'latest_poster',
+          ownerUid: accountScope,
           source: 'poster',
           title: (postTitle.trim() || buildAutoTopTitle()).slice(0, 140),
           subheadline: subheadline.trim(),
@@ -6285,6 +6250,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       await saveStudioMakalaSnapshot(
         {
           id: 'latest_poster',
+          ownerUid: accountScope,
           source: 'poster',
           title: finalTitle,
           subheadline: subheadline.trim(),
@@ -6297,7 +6263,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         },
         { saveHistory: true }
       );
-      setPendingStudioMakalaImportId('latest_poster');
+      setPendingStudioMakalaImportId('latest_poster', accountScope);
       onToast(
         tr(
           'Inafungua Makala — picha, kichwa na maelezo ya Studio yatajijaza kiotomatiki!',
@@ -6438,6 +6404,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         await saveStudioMakalaSnapshot(
           {
             id: 'latest_poster',
+            ownerUid: accountScope,
             source: 'poster',
             title: cleanTitle,
             subheadline: subheadline.trim(),
@@ -6485,6 +6452,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       await saveStudioMakalaSnapshot(
         {
           id: 'latest_poster',
+          ownerUid: accountScope,
           source: 'poster',
           title: cleanTitle || headline.trim().slice(0, 140),
           subheadline: subheadline.trim(),
@@ -6542,8 +6510,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
   return (
     <section
-      aria-label={tr('Studio Kamili ya Poster za Mmiliki', 'Owner Complete Poster Studio')}
-      className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+      aria-label={tr('Malosha Studio Kamili ya Poster na Barua', 'Malosha Complete Poster & Letter Studio')}
+      className="overflow-hidden rounded-none border-x-0 border-y border-slate-200 bg-white sm:rounded-2xl sm:border sm:shadow-sm"
     >
       {/* Hidden video element driving real-time canvas video mode */}
       <video
@@ -6578,7 +6546,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       />
 
       {/* Top Studio Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#8B0000] via-[#0E2640] to-[#0A1929] px-5 py-4 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 bg-gradient-to-r from-[#8B0000] via-[#0E2640] to-[#0A1929] px-3 py-3 text-white sm:gap-3 sm:px-5 sm:py-4">
         <div className="flex items-start gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/25">
             <LayoutGrid className="h-5 w-5 text-amber-300" aria-hidden="true" />
@@ -6586,16 +6554,16 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-lg font-bold tracking-tight sm:text-xl">
-                {tr('Malosha Poster Studio (Pro)', 'Malosha Poster Studio (Pro)')}
+                {tr('Malosha Poster & Barua Studio', 'Malosha Poster & Letter Studio')}
               </h2>
-              <span className="rounded bg-white/15 px-2 py-0.5 text-[10px] font-bold tracking-wider text-amber-200 uppercase">
-                {tr('Mmiliki Pekee', 'Owner Only')}
+              <span className="rounded bg-white/15 px-2 py-0.5 text-[10px] font-bold tracking-wider text-emerald-200 uppercase">
+                {tr('Kwa Wote · Miundo 5', 'Open Studio · 5 Templates')}
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-200">
               {tr(
-                'Chagua kati ya Poster 2 za kitaalamu, pakia picha au video, weka Kadi ya X, rangi, vichujio na uchapishe moja kwa moja.',
-                'Choose between 2 pro poster templates, upload photo or video, customize colors, filters & publish.'
+                'Poster 3 za kisasa na Barua 2 rasmi zinazojitegemea — hariri rangi, watermark, sahihi, QR, picha/video na uchapishe.',
+                '5 independent templates (3 modern posters + 2 official letters) — edit colors, watermarks, signatures, QR codes, media & publish.'
               )}
             </p>
           </div>
@@ -6603,7 +6571,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
         <div className="flex flex-wrap items-center gap-2">
           {draftSavedAt && (
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-200">
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-emerald-200">
               <Save className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{tr('Imehifadhiwa', 'Auto-saved')}</span>
             </span>
@@ -6613,7 +6581,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             <button
               type="button"
               onClick={handleUndoDesign}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-sky-300/40 bg-sky-400/15 px-3 py-1.5 text-xs font-bold text-sky-100 transition-colors hover:bg-sky-400/25"
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-300/40 bg-sky-400/15 px-3 py-1.5 text-xs font-bold text-sky-100 transition-colors hover:bg-sky-400/25"
             >
               <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{tr(`Tengua (${undoCount})`, `Undo (${undoCount})`)}</span>
@@ -6623,7 +6591,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           <button
             type="button"
             onClick={() => void handleResetPosterDraft()}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/20"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/20"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{tr('Anza Upya', 'Reset')}</span>
@@ -6632,7 +6600,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           <button
             type="button"
             onClick={handleRandomizeDesign}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-amber-300/40 bg-amber-400/15 px-3 py-1.5 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-400/25"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-amber-300/40 bg-amber-400/15 px-3 py-1.5 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-400/25"
           >
             <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{tr('Badili Muonekano', 'Shuffle Look')}</span>
@@ -6641,7 +6609,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           <button
             type="button"
             onClick={() => setStudioExpanded((p) => !p)}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/20"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/20"
           >
             <span>{studioExpanded ? tr('Kunja', 'Minimize') : tr('Fungua', 'Open')}</span>
             {studioExpanded ? (
@@ -6654,16 +6622,16 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       </div>
 
       {studioExpanded && (
-        <div className="grid grid-cols-1 gap-4 p-3.5 sm:gap-6 sm:p-6 lg:grid-cols-12 lg:items-start">
+        <div className="grid grid-cols-1 gap-4 px-2 py-3 sm:gap-6 sm:p-6 lg:grid-cols-12 lg:items-start xl:gap-7">
           {/* BLOCK 1: Scroll Guard + Interactive Live Poster Canvas + Video Scrub Bar */}
-          <div className="space-y-3 lg:col-span-6 lg:col-start-1 lg:row-start-1">
+          <div className="min-w-0 space-y-3 lg:col-span-5 lg:col-start-1 lg:row-start-1">
             <ScrollGuardBanner locked={isEditingLocked} onToggle={toggleScrollGuard} />
 
             <div
-              className={`border border-slate-200 bg-slate-950 ${
+              className={`border-y border-slate-200 bg-slate-950 sm:border ${
                 posterCardFrame === 'full_bleed'
                   ? 'overflow-hidden rounded-none p-0 sm:p-1.5'
-                  : 'rounded-xl p-3 sm:p-4'
+                  : 'rounded-none -mx-2 px-2 py-2.5 sm:mx-0 sm:rounded-xl sm:p-4'
               }`}
             >
               {hasDraggables && (
@@ -6717,7 +6685,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
                 onPointerCancel={handleCanvasPointerUp}
-                className={`mx-auto block h-auto max-h-[72vh] w-full max-w-full object-contain shadow-2xl sm:max-w-[460px] ${
+                className={`mx-auto block h-auto max-h-[72vh] w-full max-w-full object-contain shadow-2xl sm:max-w-[460px] lg:max-h-[76vh] lg:max-w-full ${
                   posterCardFrame === 'full_bleed' ? 'rounded-none' : 'rounded-lg'
                 } ${
                   hasDraggables && dragModeEnabled && !isEditingLocked
@@ -6809,8 +6777,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             )}
           </div>
 
-          {/* BLOCK 2: 6 Studio Navigation Tabs FIRST (Directly under poster on mobile) + Closed Accordions */}
-          <div className="space-y-3 lg:col-span-6 lg:col-start-2 lg:row-start-1 lg:row-span-2">
+          {/* BLOCK 2: 6 Studio Navigation Tabs FIRST (Directly under poster on mobile, right 7 cols on desktop without overlap) */}
+          <div className="min-w-0 space-y-3 lg:col-span-7 lg:col-start-6 lg:row-start-1 lg:row-span-2">
             {/* PRIMARY 6-TAB NAVIGATION BAR — Directly under the poster */}
             <div
               role="tablist"
@@ -6839,14 +6807,30 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
               })}
             </div>
 
-            {/* PRIMARY 2-POSTER TEMPLATE SWITCHER (Accordion - Closed by default) */}
+            {/* Hidden file inputs for Custom Letterhead Emblem & Handwritten Signature */}
+            <input
+              ref={emblemFileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleSelectCustomEmblem}
+              className="hidden"
+            />
+            <input
+              ref={signatureFileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleSelectCustomSignature}
+              className="hidden"
+            />
+
+            {/* PRIMARY 5-TEMPLATE INDEPENDENT SWITCHER (Accordion - Closed by default) */}
             <StudioAccordion
-              title={tr('Aina ya Poster (Poster 1 / Poster 2)', 'Poster Template (Poster 1 / Poster 2)')}
-              subtitle={
-                posterTemplate === 'poster_2'
-                  ? tr('Sasa: Poster 2 · Malosha Press Card', 'Active: Poster 2 · Malosha Press Card')
-                  : tr('Sasa: Poster 1 · Studio ya Awali', 'Active: Poster 1 · Classic Studio')
-              }
+              title={tr('Chagua Muundo wa Poster au Barua (5)', 'Poster & Letter Templates (5)')}
+              subtitle={(() => {
+                const currentCard =
+                  POSTER_TEMPLATE_CARDS.find((c) => c.id === posterTemplate) || POSTER_TEMPLATE_CARDS[0];
+                return tr(`Sasa: ${currentCard.nameSw}`, `Active: ${currentCard.nameEn}`);
+              })()}
               icon={<LayoutGrid className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />}
               tone="slate"
               defaultOpen={false}
@@ -6859,598 +6843,1213 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                   >
                     {tr('Navy & Gold', 'Reset')}
                   </button>
-                ) : undefined
+                ) : (
+                  <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                    {tr('Zinajitegemea', 'Isolated')}
+                  </span>
+                )
               }
             >
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => handleSelectPosterTemplate('poster_1')}
-                  className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-all ${
-                    posterTemplate === 'poster_1'
-                      ? 'border-[#BB1919] bg-white text-slate-900 ring-2 ring-[#BB1919]/25'
-                      : 'border-slate-200 bg-white/70 text-slate-700 hover:bg-white'
-                  }`}
-                >
-                  <span className="flex h-9 w-9 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200">
-                    <span className="h-2.5 bg-[#BB1919]" />
-                    <span className="flex-1 bg-slate-800" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-extrabold">
-                      {tr('Poster 1 · Studio ya Awali', 'Poster 1 · Classic Studio')}
-                    </div>
-                    <div className="truncate text-[10px] text-slate-500">
-                      {tr('Miundo 7 ya habari na jarida', '7 news & magazine layouts')}
-                    </div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSelectPosterTemplate('poster_2')}
-                  className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-all ${
-                    posterTemplate === 'poster_2'
-                      ? 'border-[#082147] bg-white text-[#082147] ring-2 ring-[#082147]/25'
-                      : 'border-slate-200 bg-white/70 text-slate-700 hover:bg-white'
-                  }`}
-                >
-                  <span className="flex h-9 w-9 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200">
-                    <span className="h-2.5 border-b-2 border-[#F5A623] bg-[#082147]" />
-                    <span className="flex-1 bg-white px-1 py-0.5">
-                      <span className="block h-full w-1 bg-[#F5A623]" />
-                    </span>
-                    <span className="h-2 bg-[#082147]" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-extrabold">
-                      {tr('Poster 2 · Malosha Press Card', 'Poster 2 · Malosha Press Card')}
-                    </div>
-                    <div className="truncate text-[10px] text-slate-500">
-                      {tr('Navy, kadi nyeupe, mstari dhahabu & mahali', 'Navy, white headline card & gold badge')}
-                    </div>
-                  </div>
-                </button>
+              <div className="space-y-2.5">
+                <p className="text-[11px] leading-snug text-slate-600">
+                  {tr(
+                    'Kila muundo unahifadhi maandishi, picha, rangi na mipangilio yake binafsi — ukihama utaikuta kama ulivyoiacha.',
+                    'Each template saves its own independent text, photos, colors & settings — switching back preserves everything.'
+                  )}
+                </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {POSTER_TEMPLATE_CARDS.map((card) => {
+                    const active = posterTemplate === card.id;
+                    return (
+                      <button
+                        key={card.id}
+                        type="button"
+                        onClick={() => handleSelectPosterTemplate(card.id)}
+                        className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-all ${
+                          active
+                            ? 'border-[#082147] bg-white text-[#082147] ring-2 ring-[#082147]/25 shadow-2xs'
+                            : 'border-slate-200 bg-white/75 text-slate-700 hover:bg-white'
+                        }`}
+                      >
+                        {/* Bespoke miniature visual swatch */}
+                        {card.id === 'poster_1' && (
+                          <span className="flex h-10 w-10 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200">
+                            <span className="h-2.5 bg-[#BB1919]" />
+                            <span className="flex-1 bg-slate-800" />
+                            <span className="h-2 bg-[#090D16]" />
+                          </span>
+                        )}
+                        {card.id === 'poster_2' && (
+                          <span className="flex h-10 w-10 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200">
+                            <span className="h-2.5 border-b-2 border-[#F5A623] bg-[#082147]" />
+                            <span className="flex-1 bg-white px-1 py-0.5">
+                              <span className="block h-full w-1 bg-[#F5A623]" />
+                            </span>
+                            <span className="h-2 bg-[#082147]" />
+                          </span>
+                        )}
+                        {card.id === 'quote_editorial' && (
+                          <span className="relative flex h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-stone-300 bg-[#DFD5C8] p-1">
+                            <span className="h-full w-4 rounded-br-lg bg-[#64748B]/45" />
+                            <span className="ml-1 flex flex-1 flex-col justify-between">
+                              <span className="h-1 w-full bg-[#0A254E]" />
+                              <span className="h-2 w-2 rounded-xs bg-[#0A254E]" />
+                              <span className="h-1 w-full bg-slate-600/60" />
+                            </span>
+                          </span>
+                        )}
+                        {card.id === 'letter_family' && (
+                          <span className="flex h-10 w-10 shrink-0 flex-col items-center justify-between overflow-hidden rounded-lg border border-slate-300 bg-white pt-1">
+                            <span className="h-2.5 w-2.5 rounded-full bg-slate-200 ring-1 ring-[#0A3678]" />
+                            <span className="h-0.5 w-7 bg-[#0A3678]" />
+                            <span className="h-2.5 w-7 rounded-2xs bg-slate-100" />
+                            <span className="h-1.5 w-full bg-[#0A3678]" />
+                          </span>
+                        )}
+                        {card.id === 'letter_official' && (
+                          <span className="flex h-10 w-10 shrink-0 flex-col items-center justify-between overflow-hidden rounded-lg border border-slate-300 bg-white pt-1">
+                            <span className="h-1 w-7 bg-slate-800" />
+                            <span className="h-2 w-2 rounded-full bg-amber-400 ring-1 ring-emerald-700" />
+                            <span className="flex h-0.5 w-8 overflow-hidden">
+                              <span className="flex-1 bg-[#16A34A]" />
+                              <span className="flex-1 bg-[#111827]" />
+                              <span className="flex-1 bg-[#FACC15]" />
+                              <span className="flex-1 bg-[#2563EB]" />
+                            </span>
+                            <span className="h-3 w-7 bg-slate-100" />
+                            <span className="h-0.5 w-8 bg-[#16A34A]" />
+                          </span>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate text-xs font-extrabold">
+                              {tr(card.nameSw, card.nameEn)}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                active ? 'bg-[#082147] text-amber-300' : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {card.badgeSw}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 truncate text-[10px] text-slate-500">
+                            {tr(card.descSw, card.descEn)}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </StudioAccordion>
 
-            {/* HEADLINE EDITOR (Accordion - Closed by default) */}
-            <StudioAccordion
-              title={tr('Kichwa Kikuu (Headline) & Mwandiko', 'Headline & Typography')}
-              subtitle={headline.trim() ? headline.trim().slice(0, 48) : tr('Gusa kufungua na kuhariri headline', 'Tap to edit headline')}
-              icon={<Type className="h-4 w-4 text-[#BB1919]" aria-hidden="true" />}
-              tone="white"
-              defaultOpen={false}
-            >
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label
-                    htmlFor="poster-headline"
-                    className="text-xs font-bold tracking-wide text-slate-800 uppercase"
-                  >
-                    {tr('Sehemu ya Headline', 'Headline Box')}
-                  </label>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                  {/* 4 Alignments: Left / Center / Right / Justify */}
-                  <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setHeadlineAlign('left')}
-                      title={tr('Pangilia Kushoto', 'Align Left')}
-                      className={`rounded p-1 ${
-                        headlineAlign === 'left' ? 'bg-[#0E2640] text-white' : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <AlignLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setHeadlineAlign('center')}
-                      title={tr('Pangilia Katikati', 'Align Center')}
-                      className={`rounded p-1 ${
-                        headlineAlign === 'center' ? 'bg-[#0E2640] text-white' : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <AlignCenter className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setHeadlineAlign('right')}
-                      title={tr('Pangilia Kulia', 'Align Right')}
-                      className={`rounded p-1 ${
-                        headlineAlign === 'right' ? 'bg-[#0E2640] text-white' : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <AlignRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setHeadlineAlign('justify')}
-                      title={tr('Sawazisha Pande Zote (Justify)', 'Justify Headline')}
-                      className={`rounded p-1 ${
-                        headlineAlign === 'justify' ? 'bg-[#0E2640] text-white' : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <AlignJustify className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  {/* Quick FAKE / Fact-Check Stamp Shortcut */}
-                  <button
-                    type="button"
-                    onClick={handleToggleQuickFakeStamp}
-                    title={tr('Washa au zima muhuri wa FAKE', 'Toggle FAKE Refutation Stamp')}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-extrabold transition-colors ${
-                      factStamp.enabled
-                        ? 'border-red-700 bg-red-600 text-white shadow-2xs'
-                        : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
-                    }`}
-                  >
-                    <ShieldAlert className="h-3 w-3" aria-hidden="true" />
-                    <span>{factStamp.enabled ? `${factStamp.text || 'FAKE'} ✓` : 'FAKE'}</span>
-                  </button>
-
-                  {/* Uppercase Toggle */}
-                  <button
-                    type="button"
-                    onClick={() => setHeadlineUppercase((v) => !v)}
-                    title={tr('Herufi Kubwa Zote', 'ALL CAPS Headline')}
-                    className={`rounded-md border px-2 py-1 text-[10px] font-extrabold ${
-                      headlineUppercase
-                        ? 'border-[#082147] bg-[#082147] text-amber-300'
-                        : 'border-slate-200 bg-slate-50 text-slate-600'
-                    }`}
-                  >
-                    AA
-                  </button>
-
-                  {/* Italic Toggle */}
-                  <button
-                    type="button"
-                    onClick={() => setHeadlineItalic((v) => !v)}
-                    title={tr('Mwandiko wa Mlazo (Italic)', 'Italic Headline')}
-                    className={`rounded-md border p-1 ${
-                      headlineItalic
-                        ? 'border-[#082147] bg-[#082147] text-amber-300'
-                        : 'border-slate-200 bg-slate-50 text-slate-600'
-                    }`}
-                  >
-                    <Italic className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-
-                  {/* Solid vs Transparent Headline Mode Selector */}
-                  <div
-                    role="group"
-                    aria-label={tr('Muonekano wa Headline', 'Headline Background Mode')}
-                    className="inline-flex rounded-lg border border-slate-300 bg-slate-100 p-0.5 text-[11px] font-bold"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setHeadlineBgMode('solid')}
-                      className={`rounded-md px-2 py-0.5 transition-colors ${
-                        headlineBgMode === 'solid'
-                          ? 'bg-[#0E2640] text-white shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {tr('Solid', 'Solid')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setHeadlineBgMode('transparent')}
-                      className={`rounded-md px-2 py-0.5 transition-colors ${
-                        headlineBgMode === 'transparent'
-                          ? 'bg-[#1D4E89] text-white shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {tr('Transparent', 'Transparent')}
-                    </button>
-                  </div>
-
-                  {/* Headline Size */}
-                  <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[10px] font-bold">
-                    {(
-                      [
-                        { id: 'small', label: tr('Ndogo', 'S') },
-                        { id: 'normal', label: tr('Wastani', 'M') },
-                        { id: 'large', label: tr('Kubwa', 'L') },
-                        { id: 'xlarge', label: tr('XL', 'XL') },
-                      ] as { id: HeadlineSize; label: string }[]
-                    ).map((sz) => (
-                      <button
-                        key={sz.id}
-                        type="button"
-                        onClick={() => setHeadlineSize(sz.id)}
-                        className={`rounded px-1.5 py-0.5 ${
-                          headlineSize === sz.id ? 'bg-[#0E2640] text-white' : 'text-slate-600'
-                        }`}
-                      >
-                        {sz.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <textarea
-                id="poster-headline"
-                maxLength={190}
-                value={headline}
-                onChange={(e) => setHeadline(e.target.value)}
-                placeholder={tr('Andika kichwa kikuu hapa...', 'Enter main headline here...')}
-                className="mt-2 h-[84px] w-full resize-none overflow-y-auto rounded-lg border border-slate-300 bg-slate-50/50 p-2.5 text-sm font-bold text-slate-900 focus:border-[#BB1919] focus:bg-white focus:outline-none"
-              />
-
-              {/* Headline Word Arrangement Styles (8) + Spacing + Primary & Expanded Fonts (12) */}
-              <div className="mt-3 space-y-2.5 border-t border-slate-100 pt-2.5">
-                {/* 8 Visual Word & Layout Arrangement Styles */}
-                <div>
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
-                      {tr('Mpangilio wa Maneno Kwenye Headline (8):', 'Headline Word & Visual Styles (8):')}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setHeadlineFirstLineAccent((v) => !v)}
-                        className={`rounded border px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                          headlineFirstLineAccent
-                            ? 'border-[#082147] bg-[#082147] text-amber-300'
-                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                        }`}
-                      >
-                        {tr('Mstari 1 Rangi', '1st Line Accent')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setHeadlineTextShadow((v) => !v)}
-                        className={`rounded border px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                          headlineTextShadow
-                            ? 'border-[#0E2640] bg-[#0E2640] text-white'
-                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                        }`}
-                      >
-                        {tr('Kivuli (Shadow)', 'Text Shadow')}
-                      </button>
+            {/* CONTEXT-AWARE CONTENT EDITOR ACCORDION (Letters vs Editorial Quote vs News Posters) */}
+            {isDocumentLetterTemplate(posterTemplate) ? (
+              <StudioAccordion
+                title={tr('Maudhui ya Barua, Sahihi & QR', 'Letter Content, Signature & QR')}
+                subtitle={
+                  docConfig.subject.trim()
+                    ? docConfig.subject.trim().slice(0, 48)
+                    : tr('Gusa kuhariri kichwa, aya na sahihi ya barua', 'Tap to edit letterhead, body & signature')
+                }
+                icon={<FileText className="h-4 w-4 text-[#0A3678]" aria-hidden="true" />}
+                tone="white"
+                defaultOpen={false}
+              >
+                <div className="space-y-3">
+                  {/* Letterhead Lines */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        {posterTemplate === 'letter_official'
+                          ? tr('Jina la Taasisi / Jamhuri (Mstari 1)', 'Header Line 1 (Institution / State)')
+                          : tr('Jina la Taasisi / Familia', 'Organization / Family Title')}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={90}
+                        value={docConfig.headerLine1}
+                        onChange={(e) => setDocConfig((p) => ({ ...p, headerLine1: e.target.value }))}
+                        className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-900 focus:border-[#0A3678] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        {posterTemplate === 'letter_official'
+                          ? tr('Kurugenzi / Idara (Mstari 2)', 'Header Line 2 (Directorate / Dept)')
+                          : tr('Anwani / S.L.P', 'Address / Subtitle')}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={90}
+                        value={docConfig.headerLine2}
+                        onChange={(e) => setDocConfig((p) => ({ ...p, headerLine2: e.target.value }))}
+                        className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-800 focus:border-[#0A3678] focus:outline-none"
+                      />
                     </div>
                   </div>
 
-                  <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                    {HEADLINE_STYLE_OPTIONS.map((hs) => {
-                      const active = headlineStyle === hs.id;
-                      return (
+                  {/* Meta Left / Right */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        {posterTemplate === 'letter_official'
+                          ? tr('Mji & Tarehe (Kushoto)', 'City & Date (Left)')
+                          : tr('Kumb. Na. / Rejea (Kushoto)', 'Ref No. (Left)')}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={70}
+                        value={docConfig.metaLeft}
+                        onChange={(e) => setDocConfig((p) => ({ ...p, metaLeft: e.target.value }))}
+                        className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-900 focus:border-[#0A3678] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        {posterTemplate === 'letter_official'
+                          ? tr('Barua Pepe / Anwani (Kulia)', 'Contact Email (Right)')
+                          : tr('Tarehe ya Barua (Kulia)', 'Letter Date (Right)')}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={70}
+                        value={docConfig.metaRight}
+                        onChange={(e) => setDocConfig((p) => ({ ...p, metaRight: e.target.value }))}
+                        className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-900 focus:border-[#0A3678] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Subject (YAH / Statement Title) + Formatting Controls */}
+                  <div className="border-t border-slate-100 pt-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-[11px] font-bold text-slate-800 uppercase">
+                        {tr('Kichwa cha Barua (YAH / Taarifa)', 'Letter Subject / Heading')}
+                      </label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={docConfig.subjectUnderline}
+                            onChange={(e) =>
+                              setDocConfig((p) => ({ ...p, subjectUnderline: e.target.checked }))
+                            }
+                            className="h-3 w-3 accent-[#0A3678]"
+                          />
+                          <span>{tr('Pigia Mstari', 'Underline')}</span>
+                        </label>
                         <button
-                          key={hs.id}
                           type="button"
-                          onClick={() => setHeadlineStyle(hs.id)}
-                          title={tr(hs.descSw, hs.descEn)}
-                          className={`rounded-lg border px-2 py-1.5 text-left transition-all ${
-                            active
-                              ? 'border-[#082147] bg-[#082147] text-white shadow-2xs ring-1 ring-[#082147]'
-                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                          onClick={handleToggleQuickFakeStamp}
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${
+                            factStamp.enabled
+                              ? 'border-red-700 bg-red-600 text-white'
+                              : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
                           }`}
                         >
-                          <div className="truncate text-[10px] font-extrabold">
-                            {tr(hs.labelSw, hs.labelEn)}
-                          </div>
-                          <div
-                            className={`truncate text-[9px] ${
-                              active ? 'text-amber-200/90' : 'text-slate-500'
+                          <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                          <span>{factStamp.enabled ? `${factStamp.text || 'FAKE'} ✓` : 'FAKE'}</span>
+                        </button>
+                      </div>
+                    </div>
+                    <textarea
+                      maxLength={180}
+                      value={docConfig.subject}
+                      onChange={(e) => setDocConfig((p) => ({ ...p, subject: e.target.value }))}
+                      placeholder={tr('Mfano: YAH: TAARIFA KWA UMMA...', 'Subject heading...')}
+                      className="mt-1.5 h-[56px] w-full resize-none overflow-y-auto rounded-lg border border-slate-300 bg-slate-50/50 p-2 text-xs font-extrabold text-slate-900 focus:border-[#0A3678] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Body Text + Font & Alignment Controls */}
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-[11px] font-bold text-slate-800 uppercase">
+                        {tr('Aya za Barua (Body Paragraphs)', 'Letter Body Paragraphs')}
+                      </label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5">
+                          {(
+                            [
+                              { id: 'left', icon: <AlignLeft className="h-3.5 w-3.5" aria-hidden="true" /> },
+                              { id: 'center', icon: <AlignCenter className="h-3.5 w-3.5" aria-hidden="true" /> },
+                              { id: 'right', icon: <AlignRight className="h-3.5 w-3.5" aria-hidden="true" /> },
+                              { id: 'justify', icon: <AlignJustify className="h-3.5 w-3.5" aria-hidden="true" /> },
+                            ] as { id: HeadlineAlign; icon: React.ReactNode }[]
+                          ).map((al) => (
+                            <button
+                              key={al.id}
+                              type="button"
+                              onClick={() => setHeadlineAlign(al.id)}
+                              className={`rounded p-1 ${
+                                headlineAlign === al.id
+                                  ? 'bg-[#0E2640] text-white'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              {al.icon}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[10px] font-bold">
+                          {(
+                            [
+                              { id: 'small', label: 'S' },
+                              { id: 'normal', label: 'M' },
+                              { id: 'large', label: 'L' },
+                              { id: 'xlarge', label: 'XL' },
+                            ] as { id: HeadlineSize; label: string }[]
+                          ).map((sz) => (
+                            <button
+                              key={sz.id}
+                              type="button"
+                              onClick={() => setHeadlineSize(sz.id)}
+                              className={`rounded px-1.5 py-0.5 ${
+                                headlineSize === sz.id ? 'bg-[#0E2640] text-white' : 'text-slate-600'
+                              }`}
+                            >
+                              {sz.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    <textarea
+                      maxLength={2200}
+                      value={docConfig.bodyText}
+                      onChange={(e) => setDocConfig((p) => ({ ...p, bodyText: e.target.value }))}
+                      placeholder={tr(
+                        'Andika aya za barua hapa. Acha mstari wazi katikati kuanzisha aya mpya...',
+                        'Write letter paragraphs here. Leave a blank line between paragraphs...'
+                      )}
+                      className="mt-1.5 h-[165px] w-full resize-y overflow-y-auto rounded-lg border border-slate-300 bg-slate-50/50 p-2.5 text-xs leading-relaxed text-slate-900 focus:border-[#0A3678] focus:bg-white focus:outline-none"
+                    />
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] text-slate-500">
+                        {tr('Acha mstari mtupu kutenganisha aya.', 'Blank line creates new paragraph.')}
+                      </span>
+                      <select
+                        value={fontStyle}
+                        onChange={(e) => setFontStyle(e.target.value as FontStyleId)}
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-[#082147]"
+                      >
+                        {FONT_STYLE_OPTIONS.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {tr(f.labelSw, f.labelEn)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Closing Phrase & Signature */}
+                  <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+                    <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-800 uppercase">
+                      <PenTool className="h-3.5 w-3.5 text-[#0A3678]" aria-hidden="true" />
+                      <span>{tr('Hitimisho, Sahihi & Mtia Saini', 'Closing, Signature & Signatory')}</span>
+                    </div>
+
+                    {posterTemplate === 'letter_family' && (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          {tr('Maneno ya Kufunga Barua (Closing Phrase)', 'Closing Phrase')}
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={70}
+                          value={docConfig.closingPhrase}
+                          onChange={(e) => setDocConfig((p) => ({ ...p, closingPhrase: e.target.value }))}
+                          className="mt-1 min-h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900"
+                        />
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          {tr('Maandishi ya Sahihi (Cursive Ink)', 'Cursive Signature Text')}
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={40}
+                          value={docConfig.signatureText}
+                          onChange={(e) => setDocConfig((p) => ({ ...p, signatureText: e.target.value }))}
+                          className="mt-1 min-h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs italic font-semibold text-[#1D4ED8]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          {tr('Pakia Picha ya Sahihi (PNG/JPG)', 'Upload Signature Image')}
+                        </label>
+                        <div className="mt-1 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => signatureFileInputRef.current?.click()}
+                            className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-[#082147] hover:bg-slate-100"
+                          >
+                            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>
+                              {signatureObjectUrl
+                                ? tr('Badili Sahihi', 'Replace Img')
+                                : tr('Pakia Sahihi', 'Upload PNG')}
+                            </span>
+                          </button>
+                          {signatureObjectUrl && (
+                            <button
+                              type="button"
+                              onClick={handleClearCustomSignature}
+                              title={tr('Ondoa picha ya sahihi', 'Remove signature image')}
+                              className="inline-flex min-h-[34px] items-center justify-center rounded-lg border border-red-200 bg-red-50 px-2 text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        {tr('Rangi ya Wino wa Sahihi:', 'Signature Ink Color:')}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {['#1D4ED8', '#0A3678', '#111827', '#8B0000', '#065F46'].map((ink) => (
+                          <button
+                            key={ink}
+                            type="button"
+                            onClick={() => setDocConfig((p) => ({ ...p, signatureColor: ink }))}
+                            className={`h-5 w-5 rounded-full border ${
+                              docConfig.signatureColor.toUpperCase() === ink
+                                ? 'ring-2 ring-[#082147] ring-offset-1'
+                                : 'border-slate-300'
+                            }`}
+                            style={{ backgroundColor: ink }}
+                            aria-label={ink}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          value={docConfig.signatureColor}
+                          onChange={(e) => setDocConfig((p) => ({ ...p, signatureColor: e.target.value }))}
+                          className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          {tr('Jina la Mtia Saini', 'Signatory Name')}
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={60}
+                          value={docConfig.signerName}
+                          onChange={(e) => setDocConfig((p) => ({ ...p, signerName: e.target.value }))}
+                          className="mt-1 min-h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          {tr('Cheo cha Mtia Saini', 'Signatory Title')}
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={docConfig.signerTitle}
+                          onChange={(e) => setDocConfig((p) => ({ ...p, signerTitle: e.target.value }))}
+                          className="mt-1 min-h-[34px] w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* QR Code Verification */}
+                  <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-slate-800 uppercase">
+                        <QrCode className="h-3.5 w-3.5 text-[#0A3678]" aria-hidden="true" />
+                        <span>{tr('Msimbo wa QR (Uthibitisho)', 'Verification QR Code')}</span>
+                      </div>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-bold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={docConfig.showQr}
+                          onChange={(e) => setDocConfig((p) => ({ ...p, showQr: e.target.checked }))}
+                          className="h-4 w-4 rounded accent-[#0A3678]"
+                        />
+                        <span>{tr('Onyesha QR', 'Show QR')}</span>
+                      </label>
+                    </div>
+                    {docConfig.showQr && (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <div className="sm:col-span-2">
+                          <label className="block text-[10px] font-semibold text-slate-600">
+                            {tr('Linki au Namba ya QR', 'QR URL / Verification Payload')}
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={180}
+                            value={docConfig.qrValue}
+                            onChange={(e) => setDocConfig((p) => ({ ...p, qrValue: e.target.value }))}
+                            placeholder="https://maloshaforums.web.app"
+                            className="mt-1 min-h-[34px] w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-[11px] text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-600">
+                            {tr('Lebo Chini ya QR', 'QR Label')}
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={28}
+                            value={docConfig.qrLabel}
+                            onChange={(e) => setDocConfig((p) => ({ ...p, qrLabel: e.target.value }))}
+                            placeholder="SCAN TO VERIFY"
+                            className="mt-1 min-h-[34px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-bold uppercase text-slate-900"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </StudioAccordion>
+            ) : posterTemplate === 'quote_editorial' ? (
+              <StudioAccordion
+                title={tr('Nukuu ya Kisasa, Msemaji & Umbo', 'Editorial Quote, Speaker & Frame')}
+                subtitle={
+                  headline.trim()
+                    ? headline.trim().slice(0, 48)
+                    : tr('Gusa kuhariri nukuu, msemaji na fremu ya picha', 'Tap to edit quote & speaker')
+                }
+                icon={<MessageSquareQuote className="h-4 w-4 text-[#0A254E]" aria-hidden="true" />}
+                tone="white"
+                defaultOpen={false}
+              >
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold tracking-wide text-slate-800 uppercase">
+                      {tr('Nukuu Kuu (Quote)', 'Main Quote Text')}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5">
+                        {(
+                          [
+                            { id: 'left', icon: <AlignLeft className="h-3.5 w-3.5" aria-hidden="true" /> },
+                            { id: 'center', icon: <AlignCenter className="h-3.5 w-3.5" aria-hidden="true" /> },
+                            { id: 'right', icon: <AlignRight className="h-3.5 w-3.5" aria-hidden="true" /> },
+                            { id: 'justify', icon: <AlignJustify className="h-3.5 w-3.5" aria-hidden="true" /> },
+                          ] as { id: HeadlineAlign; icon: React.ReactNode }[]
+                        ).map((al) => (
+                          <button
+                            key={al.id}
+                            type="button"
+                            onClick={() => setHeadlineAlign(al.id)}
+                            className={`rounded p-1 ${
+                              headlineAlign === al.id
+                                ? 'bg-[#0E2640] text-white'
+                                : 'text-slate-600 hover:text-slate-900'
                             }`}
                           >
-                            {tr(hs.descSw, hs.descEn)}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Line Spacing & Letter Tracking + Font Selector (12 Fonts, Primary Kept First) */}
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5">
-                    <span className="text-[10px] font-bold text-slate-600">
-                      {tr('Mistari:', 'Lines:')}
-                    </span>
-                    {(
-                      [
-                        { id: 'tight', labelSw: 'Bana', labelEn: 'Tight' },
-                        { id: 'normal', labelSw: 'Wastani', labelEn: 'Normal' },
-                        { id: 'relaxed', labelSw: 'Pana', labelEn: 'Loose' },
-                      ] as { id: HeadlineLineSpacing; labelSw: string; labelEn: string }[]
-                    ).map((ls) => (
+                            {al.icon}
+                          </button>
+                        ))}
+                      </div>
                       <button
-                        key={ls.id}
                         type="button"
-                        onClick={() => setHeadlineLineSpacing(ls.id)}
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                          headlineLineSpacing === ls.id
-                            ? 'bg-[#0E2640] text-white'
-                            : 'bg-white text-slate-600 hover:bg-slate-100'
+                        onClick={handleToggleQuickFakeStamp}
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${
+                          factStamp.enabled
+                            ? 'border-red-700 bg-red-600 text-white'
+                            : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
                         }`}
                       >
-                        {tr(ls.labelSw, ls.labelEn)}
+                        <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                        <span>{factStamp.enabled ? `${factStamp.text || 'FAKE'} ✓` : 'FAKE'}</span>
                       </button>
-                    ))}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5">
-                    <span className="text-[10px] font-bold text-slate-600">
-                      {tr('Herufi:', 'Track:')}
-                    </span>
-                    {(
-                      [
-                        { id: 'tight', labelSw: 'Karibu', labelEn: 'Tight' },
-                        { id: 'normal', labelSw: 'Kawaida', labelEn: 'Normal' },
-                        { id: 'wide', labelSw: 'Pana', labelEn: 'Wide' },
-                      ] as { id: HeadlineTracking; labelSw: string; labelEn: string }[]
-                    ).map((trOpt) => (
                       <button
-                        key={trOpt.id}
                         type="button"
-                        onClick={() => setHeadlineLetterSpacing(trOpt.id)}
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                          headlineLetterSpacing === trOpt.id
-                            ? 'bg-[#0E2640] text-white'
-                            : 'bg-white text-slate-600 hover:bg-slate-100'
+                        onClick={() => setHeadlineItalic((v) => !v)}
+                        className={`rounded-md border p-1 ${
+                          headlineItalic
+                            ? 'border-[#082147] bg-[#082147] text-amber-300'
+                            : 'border-slate-200 bg-slate-50 text-slate-600'
                         }`}
                       >
-                        {tr(trOpt.labelSw, trOpt.labelEn)}
+                        <Italic className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Font Picker (Mwandiko — Primary Kept First + 11 More Fonts) */}
-                <div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label
-                      htmlFor="headline-font-select"
-                      className="text-[10px] font-extrabold tracking-wide text-slate-600 uppercase"
-                    >
-                      {tr('Mwandiko wa Headline (12 · Asili = Primary):', 'Headline Font (12 · Default = Primary):')}
-                    </label>
-                    <select
-                      id="headline-font-select"
-                      value={fontStyle}
-                      onChange={(e) => setFontStyle(e.target.value as FontStyleId)}
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-[#082147] focus:border-[#082147] focus:outline-none"
-                    >
-                      {FONT_STYLE_OPTIONS.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {tr(f.labelSw, f.labelEn)}
-                          {f.tagSw && f.id !== 'sans' ? ` · ${tr(f.tagSw, f.tagEn || f.tagSw)}` : ''}
-                        </option>
-                      ))}
-                    </select>
+                      <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[10px] font-bold">
+                        {(
+                          [
+                            { id: 'small', label: 'S' },
+                            { id: 'normal', label: 'M' },
+                            { id: 'large', label: 'L' },
+                            { id: 'xlarge', label: 'XL' },
+                          ] as { id: HeadlineSize; label: string }[]
+                        ).map((sz) => (
+                          <button
+                            key={sz.id}
+                            type="button"
+                            onClick={() => setHeadlineSize(sz.id)}
+                            className={`rounded px-1.5 py-0.5 ${
+                              headlineSize === sz.id ? 'bg-[#0E2640] text-white' : 'text-slate-600'
+                            }`}
+                          >
+                            {sz.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-1">
-                    {FONT_STYLE_OPTIONS.map((f) => {
-                      const active = fontStyle === f.id;
-                      return (
+                  <textarea
+                    maxLength={280}
+                    value={headline}
+                    onChange={(e) => setHeadline(e.target.value)}
+                    placeholder={tr('Andika nukuu hapa...', 'Enter editorial quote here...')}
+                    className="h-[92px] w-full resize-none overflow-y-auto rounded-lg border border-slate-300 bg-slate-50/50 p-2.5 text-sm font-medium text-slate-900 focus:border-[#0A254E] focus:bg-white focus:outline-none"
+                  />
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        {tr('Jina la Msemaji (Chini Kulia)', 'Speaker Name')}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={bylineText}
+                        onChange={(e) => setBylineText(e.target.value)}
+                        placeholder={tr('Mfano: Dkt. Amani K. Juma', 'Speaker Name')}
+                        className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        {tr('Cheo / Wasifu wa Msemaji', 'Speaker Title / Role')}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={subheadline}
+                        onChange={(e) => setSubheadline(e.target.value)}
+                        placeholder={tr('Mfano: Mhadhiri & Mchambuzi', 'Speaker Role')}
+                        className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 px-3 text-xs text-slate-800"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        {tr('Chapa ya Juu (Masthead)', 'Top Left Masthead')}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={40}
+                        value={docConfig.headerLine1}
+                        onChange={(e) => setDocConfig((p) => ({ ...p, headerLine1: e.target.value }))}
+                        placeholder="MALOSHA PRESS"
+                        className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 px-3 text-xs font-extrabold uppercase text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        {tr('Mwandiko wa Nukuu', 'Quote Font')}
+                      </label>
+                      <select
+                        value={fontStyle}
+                        onChange={(e) => setFontStyle(e.target.value as FontStyleId)}
+                        className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-[#082147]"
+                      >
+                        {FONT_STYLE_OPTIONS.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {tr(f.labelSw, f.labelEn)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-700">
+                        {tr('Umbo la Picha ya Msemaji:', 'Portrait Frame Shape:')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('media')}
+                        className="text-[11px] font-bold text-[#0A254E] underline hover:text-[#1D4E89]"
+                      >
+                        {tr('Pakia / Sogeza Picha →', 'Upload / Adjust Photo →')}
+                      </button>
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      {(
+                        [
+                          { id: 'arch_br', labelSw: 'Tao la Kisomi', labelEn: 'Arch Curve' },
+                          { id: 'rounded_all', labelSw: 'Kona Laini', labelEn: 'Soft Frame' },
+                          { id: 'circle', labelSw: 'Duara', labelEn: 'Portrait Oval' },
+                          { id: 'square', labelSw: 'Mraba Mkali', labelEn: 'Sharp Rect' },
+                        ] as { id: QuoteFrameShape; labelSw: string; labelEn: string }[]
+                      ).map((sh) => (
                         <button
-                          key={f.id}
+                          key={sh.id}
                           type="button"
-                          onClick={() => setFontStyle(f.id)}
-                          style={{ fontFamily: f.fontFamily }}
-                          className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-all ${
-                            active
-                              ? 'border-[#082147] bg-[#082147] text-amber-300 shadow-2xs'
+                          onClick={() => setDocConfig((p) => ({ ...p, quoteShape: sh.id }))}
+                          className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold transition-colors ${
+                            docConfig.quoteShape === sh.id
+                              ? 'border-[#0A254E] bg-[#0A254E] text-white'
                               : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                           }`}
                         >
-                          <span>{f.id === 'sans' ? tr('Primary (Asili)', 'Primary') : tr(f.labelSw, f.labelEn)}</span>
+                          {tr(sh.labelSw, sh.labelEn)}
                         </button>
-                      );
-                    })}
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </StudioAccordion>
+            ) : (
+              /* HEADLINE EDITOR FOR POSTER 1 & POSTER 2 */
+              <StudioAccordion
+                title={tr('Kichwa Kikuu (Headline) & Mwandiko', 'Headline & Typography')}
+                subtitle={headline.trim() ? headline.trim().slice(0, 48) : tr('Gusa kufungua na kuhariri headline', 'Tap to edit headline')}
+                icon={<Type className="h-4 w-4 text-[#BB1919]" aria-hidden="true" />}
+                tone="white"
+                defaultOpen={false}
+              >
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="poster-headline"
+                      className="text-xs font-bold tracking-wide text-slate-800 uppercase"
+                    >
+                      {tr('Sehemu ya Headline', 'Headline Box')}
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                    {/* 4 Alignments: Left / Center / Right / Justify */}
+                    <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setHeadlineAlign('left')}
+                        title={tr('Pangilia Kushoto', 'Align Left')}
+                        className={`rounded p-1 ${
+                          headlineAlign === 'left' ? 'bg-[#0E2640] text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <AlignLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHeadlineAlign('center')}
+                        title={tr('Pangilia Katikati', 'Align Center')}
+                        className={`rounded p-1 ${
+                          headlineAlign === 'center' ? 'bg-[#0E2640] text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <AlignCenter className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHeadlineAlign('right')}
+                        title={tr('Pangilia Kulia', 'Align Right')}
+                        className={`rounded p-1 ${
+                          headlineAlign === 'right' ? 'bg-[#0E2640] text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <AlignRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHeadlineAlign('justify')}
+                        title={tr('Sawazisha Pande Zote (Justify)', 'Justify Headline')}
+                        className={`rounded p-1 ${
+                          headlineAlign === 'justify' ? 'bg-[#0E2640] text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <AlignJustify className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    {/* Quick FAKE / Fact-Check Stamp Shortcut */}
+                    <button
+                      type="button"
+                      onClick={handleToggleQuickFakeStamp}
+                      title={tr('Washa au zima muhuri wa FAKE', 'Toggle FAKE Refutation Stamp')}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-extrabold transition-colors ${
+                        factStamp.enabled
+                          ? 'border-red-700 bg-red-600 text-white shadow-2xs'
+                          : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                      }`}
+                    >
+                      <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                      <span>{factStamp.enabled ? `${factStamp.text || 'FAKE'} ✓` : 'FAKE'}</span>
+                    </button>
+
+                    {/* Uppercase Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => setHeadlineUppercase((v) => !v)}
+                      title={tr('Herufi Kubwa Zote', 'ALL CAPS Headline')}
+                      className={`rounded-md border px-2 py-1 text-[10px] font-extrabold ${
+                        headlineUppercase
+                          ? 'border-[#082147] bg-[#082147] text-amber-300'
+                          : 'border-slate-200 bg-slate-50 text-slate-600'
+                      }`}
+                    >
+                      AA
+                    </button>
+
+                    {/* Italic Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => setHeadlineItalic((v) => !v)}
+                      title={tr('Mwandiko wa Mlazo (Italic)', 'Italic Headline')}
+                      className={`rounded-md border p-1 ${
+                        headlineItalic
+                          ? 'border-[#082147] bg-[#082147] text-amber-300'
+                          : 'border-slate-200 bg-slate-50 text-slate-600'
+                      }`}
+                    >
+                      <Italic className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+
+                    {/* Solid vs Transparent Headline Mode Selector */}
+                    <div
+                      role="group"
+                      aria-label={tr('Muonekano wa Headline', 'Headline Background Mode')}
+                      className="inline-flex rounded-lg border border-slate-300 bg-slate-100 p-0.5 text-[11px] font-bold"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setHeadlineBgMode('solid')}
+                        className={`rounded-md px-2 py-0.5 transition-colors ${
+                          headlineBgMode === 'solid'
+                            ? 'bg-[#0E2640] text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {tr('Solid', 'Solid')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHeadlineBgMode('transparent')}
+                        className={`rounded-md px-2 py-0.5 transition-colors ${
+                          headlineBgMode === 'transparent'
+                            ? 'bg-[#1D4E89] text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {tr('Transparent', 'Transparent')}
+                      </button>
+                    </div>
+
+                    {/* Headline Size */}
+                    <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[10px] font-bold">
+                      {(
+                        [
+                          { id: 'small', label: tr('Ndogo', 'S') },
+                          { id: 'normal', label: tr('Wastani', 'M') },
+                          { id: 'large', label: tr('Kubwa', 'L') },
+                          { id: 'xlarge', label: tr('XL', 'XL') },
+                        ] as { id: HeadlineSize; label: string }[]
+                      ).map((sz) => (
+                        <button
+                          key={sz.id}
+                          type="button"
+                          onClick={() => setHeadlineSize(sz.id)}
+                          className={`rounded px-1.5 py-0.5 ${
+                            headlineSize === sz.id ? 'bg-[#0E2640] text-white' : 'text-slate-600'
+                          }`}
+                        >
+                          {sz.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
-                {/* Bottom Headline Visibility & Top Headline Card Customizer */}
-                <div className="space-y-2.5 border-t border-slate-100 pt-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
-                      {tr('Nafasi ya Headline (Chini vs Card ya Juu):', 'Headline Placement (Bottom vs Top Card):')}
-                    </span>
-                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[10px] font-bold">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHideBottomHeadline(false);
-                          setTopHeadlineCard((prev) => ({ ...prev, enabled: false }));
-                        }}
-                        className={`rounded-md px-2 py-0.5 transition-colors whitespace-nowrap ${
-                          !hideBottomHeadline && !topHeadlineCard.enabled
-                            ? 'bg-[#0E2640] text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {tr('Headline Chini', 'Bottom Card')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHideBottomHeadline(true);
-                          setTopHeadlineCard((prev) => ({ ...prev, enabled: true }));
-                        }}
-                        className={`rounded-md px-2 py-0.5 transition-colors whitespace-nowrap ${
-                          hideBottomHeadline && topHeadlineCard.enabled
-                            ? 'bg-[#082147] text-amber-300'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {tr('Ficha Chini → Card Juu', 'Hide Bottom → Top Card')}
-                      </button>
+                <textarea
+                  id="poster-headline"
+                  maxLength={190}
+                  value={headline}
+                  onChange={(e) => setHeadline(e.target.value)}
+                  placeholder={tr('Andika kichwa kikuu hapa...', 'Enter main headline here...')}
+                  className="mt-2 h-[84px] w-full resize-none overflow-y-auto rounded-lg border border-slate-300 bg-slate-50/50 p-2.5 text-sm font-bold text-slate-900 focus:border-[#BB1919] focus:bg-white focus:outline-none"
+                />
+
+                {/* Headline Word Arrangement Styles (8) + Spacing + Primary & Expanded Fonts (12) */}
+                <div className="mt-3 space-y-2.5 border-t border-slate-100 pt-2.5">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
+                        {tr('Mpangilio wa Maneno Kwenye Headline (8):', 'Headline Word & Visual Styles (8):')}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setHeadlineFirstLineAccent((v) => !v)}
+                          className={`rounded border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                            headlineFirstLineAccent
+                              ? 'border-[#082147] bg-[#082147] text-amber-300'
+                              : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {tr('Mstari 1 Rangi', '1st Line Accent')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHeadlineTextShadow((v) => !v)}
+                          className={`rounded border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                            headlineTextShadow
+                              ? 'border-[#0E2640] bg-[#0E2640] text-white'
+                              : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {tr('Kivuli (Shadow)', 'Text Shadow')}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      {HEADLINE_STYLE_OPTIONS.map((hs) => {
+                        const active = headlineStyle === hs.id;
+                        return (
+                          <button
+                            key={hs.id}
+                            type="button"
+                            onClick={() => setHeadlineStyle(hs.id)}
+                            title={tr(hs.descSw, hs.descEn)}
+                            className={`rounded-lg border px-2 py-1.5 text-left transition-all ${
+                              active
+                                ? 'border-[#082147] bg-[#082147] text-white shadow-2xs ring-1 ring-[#082147]'
+                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <div className="truncate text-[10px] font-extrabold">
+                              {tr(hs.labelSw, hs.labelEn)}
+                            </div>
+                            <div
+                              className={`truncate text-[9px] ${
+                                active ? 'text-amber-200/90' : 'text-slate-500'
+                              }`}
+                            >
+                              {tr(hs.descSw, hs.descEn)}
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3">
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-bold text-slate-700">
-                      <input
-                        type="checkbox"
-                        checked={hideBottomHeadline}
-                        onChange={(e) => setHideBottomHeadline(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded accent-[#082147]"
-                      />
-                      <span>{tr('Poteza Headline ya Chini (Eneo la Video)', 'Hide Bottom Headline')}</span>
-                    </label>
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-bold text-slate-700">
-                      <input
-                        type="checkbox"
-                        checked={topHeadlineCard.enabled}
-                        onChange={(e) =>
-                          setTopHeadlineCard((prev) => ({ ...prev, enabled: e.target.checked }))
-                        }
-                        className="h-3.5 w-3.5 rounded accent-[#BB1919]"
-                      />
-                      <span>{tr('Onyesha Card ya Headline Juu', 'Show Top Headline Card')}</span>
-                    </label>
+                  {/* Line Spacing & Letter Tracking + Font Selector (12 Fonts, Primary Kept First) */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5">
+                      <span className="text-[10px] font-bold text-slate-600">
+                        {tr('Mistari:', 'Lines:')}
+                      </span>
+                      {(
+                        [
+                          { id: 'tight', labelSw: 'Bana', labelEn: 'Tight' },
+                          { id: 'normal', labelSw: 'Wastani', labelEn: 'Normal' },
+                          { id: 'relaxed', labelSw: 'Pana', labelEn: 'Loose' },
+                        ] as { id: HeadlineLineSpacing; labelSw: string; labelEn: string }[]
+                      ).map((ls) => (
+                        <button
+                          key={ls.id}
+                          type="button"
+                          onClick={() => setHeadlineLineSpacing(ls.id)}
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            headlineLineSpacing === ls.id
+                              ? 'bg-[#0E2640] text-white'
+                              : 'bg-white text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {tr(ls.labelSw, ls.labelEn)}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5">
+                      <span className="text-[10px] font-bold text-slate-600">
+                        {tr('Herufi:', 'Track:')}
+                      </span>
+                      {(
+                        [
+                          { id: 'tight', labelSw: 'Karibu', labelEn: 'Tight' },
+                          { id: 'normal', labelSw: 'Kawaida', labelEn: 'Normal' },
+                          { id: 'wide', labelSw: 'Pana', labelEn: 'Wide' },
+                        ] as { id: HeadlineTracking; labelSw: string; labelEn: string }[]
+                      ).map((trOpt) => (
+                        <button
+                          key={trOpt.id}
+                          type="button"
+                          onClick={() => setHeadlineLetterSpacing(trOpt.id)}
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            headlineLetterSpacing === trOpt.id
+                              ? 'bg-[#0E2640] text-white'
+                              : 'bg-white text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {tr(trOpt.labelSw, trOpt.labelEn)}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
-                  {topHeadlineCard.enabled && (
-                    <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/80 p-3">
-                      <div>
-                        <span className="text-[10px] font-bold text-slate-600 uppercase">
-                          {tr('Muonekano wa Card ya Juu (6):', 'Top Card Style (6):')}
-                        </span>
-                        <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                          {TOP_HEADLINE_CARD_STYLES.map((st) => {
-                            const active = topHeadlineCard.style === st.id;
-                            return (
-                              <button
-                                key={st.id}
-                                type="button"
-                                onClick={() =>
-                                  setTopHeadlineCard((prev) => ({ ...prev, style: st.id }))
-                                }
-                                className={`rounded-md border px-2 py-1 text-[10px] font-bold transition-colors ${
-                                  active
-                                    ? 'border-[#082147] bg-[#082147] text-amber-300'
-                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                                }`}
-                              >
-                                {tr(st.labelSw, st.labelEn)}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div>
-                        <span className="text-[10px] font-bold text-slate-600 uppercase">
-                          {tr('Rangi za Haraka za Card:', 'Quick Card Color Themes:')}
-                        </span>
-                        <div className="mt-1.5 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-                          {TOP_HEADLINE_CARD_THEMES.map((thm) => {
-                            const active =
-                              topHeadlineCard.bgColor.toUpperCase() === thm.bgColor.toUpperCase() &&
-                              topHeadlineCard.accentColor.toUpperCase() === thm.accentColor.toUpperCase();
-                            return (
-                              <button
-                                key={thm.id}
-                                type="button"
-                                onClick={() =>
-                                  setTopHeadlineCard((prev) => ({
-                                    ...prev,
-                                    bgColor: thm.bgColor,
-                                    textColor: thm.textColor,
-                                    accentColor: thm.accentColor,
-                                    borderColor: thm.borderColor,
-                                  }))
-                                }
-                                className={`flex items-center gap-1.5 rounded-md border px-1.5 py-1 text-[10px] font-bold transition-all ${
-                                  active
-                                    ? 'border-[#082147] bg-white text-slate-900 ring-1 ring-[#082147]'
-                                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                                }`}
-                              >
-                                <span
-                                  className="h-3 w-3 shrink-0 rounded-full border border-black/15"
-                                  style={{
-                                    background: `linear-gradient(135deg, ${thm.bgColor} 55%, ${thm.accentColor} 45%)`,
-                                  }}
-                                  aria-hidden="true"
-                                />
-                                <span className="truncate">{thm.labelSw}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        <label className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
-                          <span>{tr('Mandhari', 'Bg')}</span>
-                          <input
-                            type="color"
-                            value={topHeadlineCard.bgColor}
-                            onChange={(e) =>
-                              setTopHeadlineCard((prev) => ({ ...prev, bgColor: e.target.value }))
-                            }
-                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
-                          />
-                        </label>
-                        <label className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
-                          <span>{tr('Maandishi', 'Text')}</span>
-                          <input
-                            type="color"
-                            value={topHeadlineCard.textColor}
-                            onChange={(e) =>
-                              setTopHeadlineCard((prev) => ({ ...prev, textColor: e.target.value }))
-                            }
-                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
-                          />
-                        </label>
-                        <label className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
-                          <span>{tr('Alama', 'Accent')}</span>
-                          <input
-                            type="color"
-                            value={topHeadlineCard.accentColor}
-                            onChange={(e) =>
-                              setTopHeadlineCard((prev) => ({ ...prev, accentColor: e.target.value }))
-                            }
-                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
-                          />
-                        </label>
-                        <label className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
-                          <span>{tr('Ukingo', 'Border')}</span>
-                          <input
-                            type="color"
-                            value={topHeadlineCard.borderColor}
-                            onChange={(e) =>
-                              setTopHeadlineCard((prev) => ({ ...prev, borderColor: e.target.value }))
-                            }
-                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
-                          />
-                        </label>
-                      </div>
-
-                      <SafeRangeSlider
-                        label={tr('Uwazi wa Card ya Juu (Opacity)', 'Top Card Opacity')}
-                        valueText={`${topHeadlineCard.opacityPct}%`}
-                        value={topHeadlineCard.opacityPct}
-                        min={45}
-                        max={100}
-                        step={2}
-                        locked={isEditingLocked}
-                        onRequestUnlock={unlockForEditing}
-                        accentClass="accent-[#082147]"
-                        onChange={(v) =>
-                          setTopHeadlineCard((prev) => ({
-                            ...prev,
-                            opacityPct: v,
-                          }))
-                        }
-                      />
+                  {/* Font Picker */}
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="headline-font-select"
+                        className="text-[10px] font-extrabold tracking-wide text-slate-600 uppercase"
+                      >
+                        {tr('Mwandiko wa Headline (12 · Asili = Primary):', 'Headline Font (12 · Default = Primary):')}
+                      </label>
+                      <select
+                        id="headline-font-select"
+                        value={fontStyle}
+                        onChange={(e) => setFontStyle(e.target.value as FontStyleId)}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-[#082147] focus:border-[#082147] focus:outline-none"
+                      >
+                        {FONT_STYLE_OPTIONS.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {tr(f.labelSw, f.labelEn)}
+                            {f.tagSw && f.id !== 'sans' ? ` · ${tr(f.tagSw, f.tagEn || f.tagSw)}` : ''}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                  )}
+
+                    <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-1">
+                      {FONT_STYLE_OPTIONS.map((f) => {
+                        const active = fontStyle === f.id;
+                        return (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setFontStyle(f.id)}
+                            style={{ fontFamily: f.fontFamily }}
+                            className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-all ${
+                              active
+                                ? 'border-[#082147] bg-[#082147] text-amber-300 shadow-2xs'
+                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <span>{f.id === 'sans' ? tr('Primary (Asili)', 'Primary') : tr(f.labelSw, f.labelEn)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Bottom Headline Visibility & Top Headline Card Customizer */}
+                  <div className="space-y-2.5 border-t border-slate-100 pt-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
+                        {tr('Nafasi ya Headline (Chini vs Card ya Juu):', 'Headline Placement (Bottom vs Top Card):')}
+                      </span>
+                      <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[10px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHideBottomHeadline(false);
+                            setTopHeadlineCard((prev) => ({ ...prev, enabled: false }));
+                          }}
+                          className={`rounded-md px-2 py-0.5 transition-colors whitespace-nowrap ${
+                            !hideBottomHeadline && !topHeadlineCard.enabled
+                              ? 'bg-[#0E2640] text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {tr('Headline Chini', 'Bottom Card')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHideBottomHeadline(true);
+                            setTopHeadlineCard((prev) => ({ ...prev, enabled: true }));
+                          }}
+                          className={`rounded-md px-2 py-0.5 transition-colors whitespace-nowrap ${
+                            hideBottomHeadline && topHeadlineCard.enabled
+                              ? 'bg-[#082147] text-amber-300'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {tr('Ficha Chini → Card Juu', 'Hide Bottom → Top Card')}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-bold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={hideBottomHeadline}
+                          onChange={(e) => setHideBottomHeadline(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded accent-[#082147]"
+                        />
+                        <span>{tr('Poteza Headline ya Chini (Eneo la Video)', 'Hide Bottom Headline')}</span>
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-bold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={topHeadlineCard.enabled}
+                          onChange={(e) =>
+                            setTopHeadlineCard((prev) => ({ ...prev, enabled: e.target.checked }))
+                          }
+                          className="h-3.5 w-3.5 rounded accent-[#BB1919]"
+                        />
+                        <span>{tr('Onyesha Card ya Headline Juu', 'Show Top Headline Card')}</span>
+                      </label>
+                    </div>
+
+                    {topHeadlineCard.enabled && (
+                      <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/80 p-3">
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-600 uppercase">
+                            {tr('Muonekano wa Card ya Juu (6):', 'Top Card Style (6):')}
+                          </span>
+                          <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                            {TOP_HEADLINE_CARD_STYLES.map((st) => {
+                              const active = topHeadlineCard.style === st.id;
+                              return (
+                                <button
+                                  key={st.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setTopHeadlineCard((prev) => ({ ...prev, style: st.id }))
+                                  }
+                                  className={`rounded-md border px-2 py-1 text-[10px] font-bold transition-colors ${
+                                    active
+                                      ? 'border-[#082147] bg-[#082147] text-amber-300'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {tr(st.labelSw, st.labelEn)}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-600 uppercase">
+                            {tr('Rangi za Haraka za Card:', 'Quick Card Color Themes:')}
+                          </span>
+                          <div className="mt-1.5 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                            {TOP_HEADLINE_CARD_THEMES.map((thm) => {
+                              const active =
+                                topHeadlineCard.bgColor.toUpperCase() === thm.bgColor.toUpperCase() &&
+                                topHeadlineCard.accentColor.toUpperCase() === thm.accentColor.toUpperCase();
+                              return (
+                                <button
+                                  key={thm.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setTopHeadlineCard((prev) => ({
+                                      ...prev,
+                                      bgColor: thm.bgColor,
+                                      textColor: thm.textColor,
+                                      accentColor: thm.accentColor,
+                                      borderColor: thm.borderColor,
+                                    }))
+                                  }
+                                  className={`flex items-center gap-1.5 rounded-md border px-1.5 py-1 text-[10px] font-bold transition-all ${
+                                    active
+                                      ? 'border-[#082147] bg-white text-slate-900 ring-1 ring-[#082147]'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                                  }`}
+                                >
+                                  <span
+                                    className="h-3 w-3 shrink-0 rounded-full border border-black/15"
+                                    style={{
+                                      background: `linear-gradient(135deg, ${thm.bgColor} 55%, ${thm.accentColor} 45%)`,
+                                    }}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="truncate">{thm.labelSw}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          <label className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
+                            <span>{tr('Mandhari', 'Bg')}</span>
+                            <input
+                              type="color"
+                              value={topHeadlineCard.bgColor}
+                              onChange={(e) =>
+                                setTopHeadlineCard((prev) => ({ ...prev, bgColor: e.target.value }))
+                              }
+                              className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                            />
+                          </label>
+                          <label className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
+                            <span>{tr('Maandishi', 'Text')}</span>
+                            <input
+                              type="color"
+                              value={topHeadlineCard.textColor}
+                              onChange={(e) =>
+                                setTopHeadlineCard((prev) => ({ ...prev, textColor: e.target.value }))
+                              }
+                              className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                            />
+                          </label>
+                          <label className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
+                            <span>{tr('Alama', 'Accent')}</span>
+                            <input
+                              type="color"
+                              value={topHeadlineCard.accentColor}
+                              onChange={(e) =>
+                                setTopHeadlineCard((prev) => ({ ...prev, accentColor: e.target.value }))
+                              }
+                              className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                            />
+                          </label>
+                          <label className="flex cursor-pointer items-center justify-between gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
+                            <span>{tr('Ukingo', 'Border')}</span>
+                            <input
+                              type="color"
+                              value={topHeadlineCard.borderColor}
+                              onChange={(e) =>
+                                setTopHeadlineCard((prev) => ({ ...prev, borderColor: e.target.value }))
+                              }
+                              className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                            />
+                          </label>
+                        </div>
+
+                        <SafeRangeSlider
+                          label={tr('Uwazi wa Card ya Juu (Opacity)', 'Top Card Opacity')}
+                          valueText={`${topHeadlineCard.opacityPct}%`}
+                          value={topHeadlineCard.opacityPct}
+                          min={45}
+                          max={100}
+                          step={2}
+                          locked={isEditingLocked}
+                          onRequestUnlock={unlockForEditing}
+                          accentClass="accent-[#082147]"
+                          onChange={(v) =>
+                            setTopHeadlineCard((prev) => ({
+                              ...prev,
+                              opacityPct: v,
+                            }))
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-            </StudioAccordion>
+              </StudioAccordion>
+            )}
 
             {/* TAB 1: DESIGN, LAYOUT, SIZE, TYPOGRAPHY, BORDER & CUSTOM COLORS */}
             {activeTab === 'design' && (
@@ -7547,270 +8146,706 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                   </div>
                 </StudioAccordion>
 
-                {/* Structural Sub-Layouts (Poster 1) OR Poster 2 Quick Card Info */}
-                {posterTemplate === 'poster_1' ? (
+                {/* Context-aware Layout & Theme Controls */}
+                {posterTemplate === 'quote_editorial' ? (
                   <StudioAccordion
-                    title={tr('Miundo 7 ya Poster 1', 'Poster 1 Structural Layouts (7)')}
-                    subtitle={layoutId}
-                    icon={<SlidersHorizontal className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />}
+                    title={tr('Mandhari ya Nukuu, Rangi & Watermark', 'Quote Themes, Colors & Watermark')}
+                    subtitle={docConfig.paperBg}
+                    icon={<Palette className="h-4 w-4 text-[#0A254E]" aria-hidden="true" />}
                     defaultOpen={false}
                   >
-                    <div className="space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold text-slate-600">
-                          {tr('Mandhari ya Headline:', 'Headline Backdrop:')}
+                    <div className="space-y-3.5">
+                      <div>
+                        <span className="text-[11px] font-bold text-slate-700">
+                          {tr('Mandhari ya Kisomi (Themes):', 'Editorial Color Themes:')}
                         </span>
-                        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
-                          <button
-                            type="button"
-                            onClick={() => setHeadlineBgMode('solid')}
-                            className={`rounded-md px-2.5 py-1 transition-colors ${
-                              headlineBgMode === 'solid'
-                                ? 'bg-[#0E2640] text-white'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            {tr('Headline: Solid', 'Headline: Solid')}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setHeadlineBgMode('transparent')}
-                            className={`rounded-md px-2.5 py-1 transition-colors ${
-                              headlineBgMode === 'transparent'
-                                ? 'bg-[#1D4E89] text-white'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            {tr('Transparent', 'Transparent')}
-                          </button>
+                        <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                          {QUOTE_EDITORIAL_THEMES.map((thm) => {
+                            const active =
+                              docConfig.paperBg.toUpperCase() === thm.paperBg.toUpperCase() &&
+                              docConfig.accentColor.toUpperCase() === thm.accentColor.toUpperCase();
+                            return (
+                              <button
+                                key={thm.id}
+                                type="button"
+                                onClick={() =>
+                                  setDocConfig((p) => ({
+                                    ...p,
+                                    paperBg: thm.paperBg,
+                                    accentColor: thm.accentColor,
+                                    inkColor: thm.inkColor,
+                                    mutedColor: thm.mutedColor,
+                                  }))
+                                }
+                                className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] font-bold transition-all ${
+                                  active
+                                    ? 'border-[#0A254E] bg-slate-50 text-slate-900 ring-1 ring-[#0A254E]'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                                }`}
+                              >
+                                <span
+                                  className="h-4 w-4 shrink-0 rounded-full border border-black/15"
+                                  style={{
+                                    background: `linear-gradient(135deg, ${thm.paperBg} 55%, ${thm.accentColor} 45%)`,
+                                  }}
+                                />
+                                <span className="truncate">{thm.labelSw}</span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                        {LAYOUT_OPTIONS.map((lay) => {
-                          const active = layoutId === lay.id;
-                          return (
-                            <button
-                              key={lay.id}
-                              type="button"
-                              onClick={() => {
-                                setLayoutId(lay.id);
-                                if (lay.id === 'portrait_transparent') {
-                                  setHeadlineBgMode('transparent');
+
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <label className="flex cursor-pointer items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700">
+                          <span>{tr('Karatasi', 'Paper')}</span>
+                          <input
+                            type="color"
+                            value={docConfig.paperBg}
+                            onChange={(e) => setDocConfig((p) => ({ ...p, paperBg: e.target.value }))}
+                            className="h-5 w-7 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                        <label className="flex cursor-pointer items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700">
+                          <span>{tr('Alama/Bar', 'Accent')}</span>
+                          <input
+                            type="color"
+                            value={docConfig.accentColor}
+                            onChange={(e) => setDocConfig((p) => ({ ...p, accentColor: e.target.value }))}
+                            className="h-5 w-7 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                        <label className="flex cursor-pointer items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700">
+                          <span>{tr('Maandishi', 'Ink')}</span>
+                          <input
+                            type="color"
+                            value={docConfig.inkColor}
+                            onChange={(e) => setDocConfig((p) => ({ ...p, inkColor: e.target.value }))}
+                            className="h-5 w-7 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                        <label className="flex cursor-pointer items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700">
+                          <span>{tr('Cheo/Maelezo', 'Muted')}</span>
+                          <input
+                            type="color"
+                            value={docConfig.mutedColor}
+                            onChange={(e) => setDocConfig((p) => ({ ...p, mutedColor: e.target.value }))}
+                            className="h-5 w-7 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                      </div>
+
+                      {/* Watermark Controls for Editorial Quote */}
+                      <div className="space-y-2.5 border-t border-slate-100 pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-slate-700">
+                            {tr('Watermark ya Usalama:', 'Background Watermark:')}
+                          </span>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-bold text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={showWatermarkMark}
+                              onChange={(e) => setShowWatermarkMark(e.target.checked)}
+                              className="h-4 w-4 rounded accent-[#0A254E]"
+                            />
+                            <span>{tr('Washa Watermark', 'Show Watermark')}</span>
+                          </label>
+                        </div>
+                        {showWatermarkMark && (
+                          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                            <div className="flex flex-wrap gap-1.5">
+                              {(
+                                [
+                                  { id: 'diagonal_repeat', labelSw: 'Mlazo Ukutani', labelEn: 'Diagonal Text' },
+                                  { id: 'corner_subtle', labelSw: 'Chini Laini', labelEn: 'Subtle Footer' },
+                                  { id: 'center_emblem', labelSw: 'Nembo Kati', labelEn: 'Center Seal' },
+                                  { id: 'none', labelSw: 'Hakuna', labelEn: 'None' },
+                                ] as { id: WatermarkPatternMode; labelSw: string; labelEn: string }[]
+                              ).map((wm) => (
+                                <button
+                                  key={wm.id}
+                                  type="button"
+                                  onClick={() => setDocConfig((p) => ({ ...p, watermarkMode: wm.id }))}
+                                  className={`rounded-md border px-2 py-1 text-[10px] font-bold ${
+                                    docConfig.watermarkMode === wm.id
+                                      ? 'border-[#0A254E] bg-[#0A254E] text-white'
+                                      : 'border-slate-200 bg-white text-slate-700'
+                                  }`}
+                                >
+                                  {tr(wm.labelSw, wm.labelEn)}
+                                </button>
+                              ))}
+                            </div>
+                            <input
+                              type="text"
+                              maxLength={60}
+                              value={docConfig.watermarkText}
+                              onChange={(e) => setDocConfig((p) => ({ ...p, watermarkText: e.target.value }))}
+                              placeholder={tr('Andika neno la watermark...', 'Watermark text...')}
+                              className="min-h-[34px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900"
+                            />
+                            <SafeRangeSlider
+                              label={tr('Mwonekano wa Watermark', 'Watermark Opacity')}
+                              valueText={`${docConfig.watermarkOpacityPct}%`}
+                              value={docConfig.watermarkOpacityPct}
+                              min={3}
+                              max={35}
+                              step={1}
+                              locked={isEditingLocked}
+                              onRequestUnlock={unlockForEditing}
+                              accentClass="accent-[#0A254E]"
+                              onChange={(v) =>
+                                setDocConfig((p) => ({ ...p, watermarkOpacityPct: v }))
+                              }
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </StudioAccordion>
+                ) : isDocumentLetterTemplate(posterTemplate) ? (
+                  <StudioAccordion
+                    title={tr('Mandhari ya Barua, Nembo & Watermark', 'Letterhead Themes, Emblem & Watermark')}
+                    subtitle={docConfig.emblemStyle}
+                    icon={<Stamp className="h-4 w-4 text-[#0A3678]" aria-hidden="true" />}
+                    defaultOpen={false}
+                  >
+                    <div className="space-y-3.5">
+                      {/* Ink & Paper Themes */}
+                      <div>
+                        <span className="text-[11px] font-bold text-slate-700">
+                          {tr('Mandhari ya Karatasi & Wino:', 'Paper & Ink Themes:')}
+                        </span>
+                        <div className="mt-1.5 grid grid-cols-2 gap-2">
+                          {LETTER_INK_THEMES.map((lt) => {
+                            const active =
+                              docConfig.paperBg.toUpperCase() === lt.paperBg.toUpperCase() &&
+                              docConfig.accentColor.toUpperCase() === lt.accentColor.toUpperCase();
+                            return (
+                              <button
+                                key={lt.id}
+                                type="button"
+                                onClick={() =>
+                                  setDocConfig((p) => ({
+                                    ...p,
+                                    paperBg: lt.paperBg,
+                                    accentColor: lt.accentColor,
+                                    inkColor: lt.inkColor,
+                                    signatureColor: lt.signatureColor,
+                                  }))
                                 }
-                              }}
-                              className={`rounded-lg border p-2.5 text-left transition-all ${
-                                active
-                                  ? 'border-[#0E2640] bg-sky-50 text-[#0E2640] ring-1 ring-[#0E2640]'
-                                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                                className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] font-bold transition-all ${
+                                  active
+                                    ? 'border-[#0A3678] bg-slate-50 text-slate-900 ring-1 ring-[#0A3678]'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                                }`}
+                              >
+                                <span
+                                  className="h-4 w-4 shrink-0 rounded-full border border-slate-300"
+                                  style={{
+                                    background: `linear-gradient(135deg, ${lt.paperBg} 50%, ${lt.accentColor} 50%)`,
+                                  }}
+                                />
+                                <span className="truncate">{lt.labelSw}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Custom Colors */}
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <label className="flex cursor-pointer items-center justify-between gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-semibold text-slate-700">
+                          <span>{tr('Karatasi', 'Paper')}</span>
+                          <input
+                            type="color"
+                            value={docConfig.paperBg}
+                            onChange={(e) => setDocConfig((p) => ({ ...p, paperBg: e.target.value }))}
+                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                        <label className="flex cursor-pointer items-center justify-between gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-semibold text-slate-700">
+                          <span>{tr('Mistari', 'Accent')}</span>
+                          <input
+                            type="color"
+                            value={docConfig.accentColor}
+                            onChange={(e) => setDocConfig((p) => ({ ...p, accentColor: e.target.value }))}
+                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                        <label className="flex cursor-pointer items-center justify-between gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-semibold text-slate-700">
+                          <span>{tr('Maandishi', 'Ink')}</span>
+                          <input
+                            type="color"
+                            value={docConfig.inkColor}
+                            onChange={(e) => setDocConfig((p) => ({ ...p, inkColor: e.target.value }))}
+                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                        <label className="flex cursor-pointer items-center justify-between gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-semibold text-slate-700">
+                          <span>{tr('Sahihi', 'Sig Ink')}</span>
+                          <input
+                            type="color"
+                            value={docConfig.signatureColor}
+                            onChange={(e) => setDocConfig((p) => ({ ...p, signatureColor: e.target.value }))}
+                            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </label>
+                      </div>
+
+                      {/* Emblem Style + Custom Logo Upload */}
+                      <div className="space-y-2 border-t border-slate-100 pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-slate-700">
+                            {tr('Nembo ya Juu (Crest / Emblem):', 'Header Emblem / Seal:')}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => emblemFileInputRef.current?.click()}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#0A3678] bg-[#0A3678] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#082147]"
+                            >
+                              <Upload className="h-3 w-3" aria-hidden="true" />
+                              <span>
+                                {emblemObjectUrl
+                                  ? tr('Badili Nembo', 'Replace Logo')
+                                  : tr('Pakia Nembo Yako', 'Upload Logo')}
+                              </span>
+                            </button>
+                            {emblemObjectUrl && (
+                              <button
+                                type="button"
+                                onClick={handleClearCustomEmblem}
+                                className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[10px] font-bold text-red-700 hover:bg-red-100"
+                              >
+                                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                <span>{tr('Ondoa', 'Clear')}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                          {(
+                            [
+                              { id: 'malosha_crest', labelSw: 'Nembo ya Taasisi', labelEn: 'Crest Seal' },
+                              { id: 'state_arms', labelSw: 'Ngao ya Taifa', labelEn: 'State Arms' },
+                              { id: 'academic_seal', labelSw: 'Muhuri wa Duara', labelEn: 'Academic Seal' },
+                              { id: 'none', labelSw: 'Bila Nembo', labelEn: 'No Emblem' },
+                            ] as { id: LetterEmblemStyle; labelSw: string; labelEn: string }[]
+                          ).map((em) => (
+                            <button
+                              key={em.id}
+                              type="button"
+                              onClick={() => setDocConfig((p) => ({ ...p, emblemStyle: em.id }))}
+                              className={`rounded-lg border px-2 py-1.5 text-[10px] font-bold transition-colors ${
+                                docConfig.emblemStyle === em.id
+                                  ? 'border-[#0A3678] bg-[#0A3678] text-white'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                               }`}
                             >
-                              <div className="text-xs font-bold">{tr(lay.nameSw, lay.nameEn)}</div>
-                              <div className="mt-0.5 text-[10px] leading-tight text-slate-500">
-                                {tr(lay.descSw, lay.descEn)}
-                              </div>
+                              {tr(em.labelSw, em.labelEn)}
                             </button>
-                          );
-                        })}
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Tricolor Rule Bar Settings (Official Statement & Optional on Family) */}
+                      <div className="space-y-2 border-t border-slate-100 pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-slate-700">
+                            {tr('Mstari wa Rangi Nyingi (Divider):', 'Multi-Color Rule Bar:')}
+                          </span>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-bold text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={docConfig.tricolorBar}
+                              onChange={(e) =>
+                                setDocConfig((p) => ({ ...p, tricolorBar: e.target.checked }))
+                              }
+                              className="h-4 w-4 rounded accent-[#0A3678]"
+                            />
+                            <span>{tr('Tumia Mstari wa Rangi 4', 'Enable Tricolor Bar')}</span>
+                          </label>
+                        </div>
+                        {docConfig.tricolorBar && (
+                          <div className="grid grid-cols-4 gap-2">
+                            {([0, 1, 2, 3] as const).map((idx) => (
+                              <label
+                                key={idx}
+                                className="flex cursor-pointer items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-bold text-slate-600"
+                              >
+                                <span>#{idx + 1}</span>
+                                <input
+                                  type="color"
+                                  value={docConfig.tricolorColors[idx]}
+                                  onChange={(e) => {
+                                    const next: [string, string, string, string] = [
+                                      ...docConfig.tricolorColors,
+                                    ] as [string, string, string, string];
+                                    next[idx] = e.target.value;
+                                    setDocConfig((p) => ({ ...p, tricolorColors: next }));
+                                  }}
+                                  className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Letterhead Watermark Controls */}
+                      <div className="space-y-2.5 border-t border-slate-100 pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-slate-700">
+                            {tr('Watermark Ndani ya Barua:', 'Letterhead Watermark:')}
+                          </span>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-bold text-slate-700">
+                            <input
+                              type="checkbox"
+                              checked={showWatermarkMark}
+                              onChange={(e) => setShowWatermarkMark(e.target.checked)}
+                              className="h-4 w-4 rounded accent-[#0A3678]"
+                            />
+                            <span>{tr('Washa Watermark', 'Show Watermark')}</span>
+                          </label>
+                        </div>
+                        {showWatermarkMark && (
+                          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                              {(
+                                [
+                                  { id: 'center_emblem', labelSw: 'Nembo Kati', labelEn: 'Center Seal' },
+                                  { id: 'diagonal_repeat', labelSw: 'Maandishi Mlazo', labelEn: 'Diagonal Text' },
+                                  { id: 'corner_subtle', labelSw: 'Chini Laini', labelEn: 'Subtle Mark' },
+                                  { id: 'none', labelSw: 'Zima', labelEn: 'None' },
+                                ] as { id: WatermarkPatternMode; labelSw: string; labelEn: string }[]
+                              ).map((wm) => (
+                                <button
+                                  key={wm.id}
+                                  type="button"
+                                  onClick={() => setDocConfig((p) => ({ ...p, watermarkMode: wm.id }))}
+                                  className={`rounded-md border px-2 py-1 text-[10px] font-bold ${
+                                    docConfig.watermarkMode === wm.id
+                                      ? 'border-[#0A3678] bg-[#0A3678] text-white'
+                                      : 'border-slate-200 bg-white text-slate-700'
+                                  }`}
+                                >
+                                  {tr(wm.labelSw, wm.labelEn)}
+                                </button>
+                              ))}
+                            </div>
+                            <input
+                              type="text"
+                              maxLength={60}
+                              value={docConfig.watermarkText}
+                              onChange={(e) => setDocConfig((p) => ({ ...p, watermarkText: e.target.value }))}
+                              placeholder={tr('Andika neno la watermark (mfano: NAKALA HALISI)', 'Watermark text...')}
+                              className="min-h-[34px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900"
+                            />
+                            <SafeRangeSlider
+                              label={tr('Uwazi (Opacity)', 'Watermark Opacity')}
+                              valueText={`${docConfig.watermarkOpacityPct}%`}
+                              value={docConfig.watermarkOpacityPct}
+                              min={3}
+                              max={35}
+                              step={1}
+                              locked={isEditingLocked}
+                              onRequestUnlock={unlockForEditing}
+                              accentClass="accent-[#0A3678]"
+                              onChange={(v) =>
+                                setDocConfig((p) => ({ ...p, watermarkOpacityPct: v }))
+                              }
+                            />
+                            {docConfig.watermarkMode === 'diagonal_repeat' && (
+                              <SafeRangeSlider
+                                label={tr('Mwinamo (Angle)', 'Watermark Angle')}
+                                valueText={`${docConfig.watermarkAngleDeg}°`}
+                                value={docConfig.watermarkAngleDeg}
+                                min={-45}
+                                max={45}
+                                step={1}
+                                locked={isEditingLocked}
+                                onRequestUnlock={unlockForEditing}
+                                accentClass="accent-[#0A3678]"
+                                onChange={(v) =>
+                                  setDocConfig((p) => ({ ...p, watermarkAngleDeg: v }))
+                                }
+                              />
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </StudioAccordion>
                 ) : (
-                  <StudioAccordion
-                    title={tr('Poster 2: Malosha Press Card', 'Poster 2: Malosha Press Card')}
-                    subtitle={tr('Mipangilio ya kadi ya Press', 'Press Card settings')}
-                    tone="navy"
-                    defaultOpen={false}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-[11px] text-slate-600">
-                        {tr(
-                          'Imewashwa kikamilifu — badili rangi, fonti, utepe wa HABARI, tarehe, mahali, kadi ya X, picha au video.',
-                          'Fully editable — customize colors, typography, ribbon, date, location, X card, photo or video.'
-                        )}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => applyPoster2SignatureLook(true)}
-                        className="rounded-lg bg-[#082147] px-3 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-[#0B2B5C]"
+                  <>
+                    {/* Structural Sub-Layouts (Poster 1) OR Poster 2 Quick Card Info */}
+                    {posterTemplate === 'poster_1' ? (
+                      <StudioAccordion
+                        title={tr('Miundo 7 ya Poster 1', 'Poster 1 Structural Layouts (7)')}
+                        subtitle={layoutId}
+                        icon={<SlidersHorizontal className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />}
+                        defaultOpen={false}
                       >
-                        {tr('Weka Rangi Halisi', 'Apply Classic Navy')}
-                      </button>
-                    </div>
-                  </StudioAccordion>
-                )}
-
-                {/* Color Presets + Custom Color Pickers + 12 Fonts + Outer Frame Border */}
-                <StudioAccordion
-                  title={tr('Rangi, Fonti (12) & Fremu ya Nje', 'Colors, Typography (12) & Outer Frame')}
-                  subtitle={`${fontStyle} · ${paletteId}`}
-                  icon={<Palette className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />}
-                  defaultOpen={false}
-                >
-                  <div className="space-y-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-xs font-bold tracking-wide text-slate-800 uppercase">
-                        {tr('Fonti (12)', 'Typography (12)')}
-                      </h3>
-                      <select
-                        aria-label={tr('Chagua Fonti ya Mwandiko', 'Choose Typography Font')}
-                        value={fontStyle}
-                        onChange={(e) => setFontStyle(e.target.value as FontStyleId)}
-                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-[#0E2640]"
-                      >
-                        {FONT_STYLE_OPTIONS.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {tr(f.labelSw, f.labelEn)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                      {FONT_STYLE_OPTIONS.map((f) => {
-                        const active = fontStyle === f.id;
-                        return (
-                          <button
-                            key={f.id}
-                            type="button"
-                            onClick={() => setFontStyle(f.id)}
-                            style={{ fontFamily: f.fontFamily }}
-                            className={`flex items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-bold transition-all ${
-                              active
-                                ? 'border-[#0E2640] bg-[#0E2640] text-amber-300 ring-1 ring-[#0E2640]'
-                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                            }`}
-                          >
-                            <span className="truncate">{tr(f.labelSw, f.labelEn)}</span>
-                            {f.tagSw && (
-                              <span
-                                className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-sans ${
-                                  active ? 'bg-white/15 text-white' : 'bg-slate-200/80 text-slate-600'
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-slate-600">
+                              {tr('Mandhari ya Headline:', 'Headline Backdrop:')}
+                            </span>
+                            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                              <button
+                                type="button"
+                                onClick={() => setHeadlineBgMode('solid')}
+                                className={`rounded-md px-2.5 py-1 transition-colors ${
+                                  headlineBgMode === 'solid'
+                                    ? 'bg-[#0E2640] text-white'
+                                    : 'text-slate-600 hover:text-slate-900'
                                 }`}
                               >
-                                {tr(f.tagSw, f.tagEn || f.tagSw)}
+                                {tr('Headline: Solid', 'Headline: Solid')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setHeadlineBgMode('transparent')}
+                                className={`rounded-md px-2.5 py-1 transition-colors ${
+                                  headlineBgMode === 'transparent'
+                                    ? 'bg-[#1D4E89] text-white'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {tr('Transparent', 'Transparent')}
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                            {LAYOUT_OPTIONS.map((lay) => {
+                              const active = layoutId === lay.id;
+                              return (
+                                <button
+                                  key={lay.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setLayoutId(lay.id);
+                                    if (lay.id === 'portrait_transparent') {
+                                      setHeadlineBgMode('transparent');
+                                    }
+                                  }}
+                                  className={`rounded-lg border p-2.5 text-left transition-all ${
+                                    active
+                                      ? 'border-[#0E2640] bg-sky-50 text-[#0E2640] ring-1 ring-[#0E2640]'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                                  }`}
+                                >
+                                  <div className="text-xs font-bold">{tr(lay.nameSw, lay.nameEn)}</div>
+                                  <div className="mt-0.5 text-[10px] leading-tight text-slate-500">
+                                    {tr(lay.descSw, lay.descEn)}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </StudioAccordion>
+                    ) : (
+                      <StudioAccordion
+                        title={tr('Poster 2: Malosha Press Card', 'Poster 2: Malosha Press Card')}
+                        subtitle={tr('Mipangilio ya kadi ya Press', 'Press Card settings')}
+                        tone="navy"
+                        defaultOpen={false}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[11px] text-slate-600">
+                            {tr(
+                              'Imewashwa kikamilifu — badili rangi, fonti, utepe wa HABARI, tarehe, mahali, kadi ya X, picha au video.',
+                              'Fully editable — customize colors, typography, ribbon, date, location, X card, photo or video.'
+                            )}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => applyPoster2SignatureLook(true)}
+                            className="rounded-lg bg-[#082147] px-3 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-[#0B2B5C]"
+                          >
+                            {tr('Weka Rangi Halisi', 'Apply Classic Navy')}
+                          </button>
+                        </div>
+                      </StudioAccordion>
+                    )}
+
+                    {/* Color Presets + Custom Color Pickers + 12 Fonts + Outer Frame */}
+                    <StudioAccordion
+                      title={tr('Rangi, Fonti (12) & Fremu ya Nje', 'Colors, Typography (12) & Outer Frame')}
+                      subtitle={`${fontStyle} · ${paletteId}`}
+                      icon={<Palette className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />}
+                      defaultOpen={false}
+                    >
+                      <div className="space-y-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-xs font-bold tracking-wide text-slate-800 uppercase">
+                            {tr('Fonti (12)', 'Typography (12)')}
+                          </h3>
+                          <select
+                            aria-label={tr('Chagua Fonti ya Mwandiko', 'Choose Typography Font')}
+                            value={fontStyle}
+                            onChange={(e) => setFontStyle(e.target.value as FontStyleId)}
+                            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-[#0E2640]"
+                          >
+                            {FONT_STYLE_OPTIONS.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {tr(f.labelSw, f.labelEn)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                          {FONT_STYLE_OPTIONS.map((f) => {
+                            const active = fontStyle === f.id;
+                            return (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() => setFontStyle(f.id)}
+                                style={{ fontFamily: f.fontFamily }}
+                                className={`flex items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-bold transition-all ${
+                                  active
+                                    ? 'border-[#0E2640] bg-[#0E2640] text-amber-300 ring-1 ring-[#0E2640]'
+                                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                <span className="truncate">{tr(f.labelSw, f.labelEn)}</span>
+                                {f.tagSw && (
+                                  <span
+                                    className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-sans ${
+                                      active ? 'bg-white/15 text-white' : 'bg-slate-200/80 text-slate-600'
+                                    }`}
+                                  >
+                                    {tr(f.tagSw, f.tagEn || f.tagSw)}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          {PALETTE_PRESETS.map((p) => {
+                            const active = paletteId === p.id;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => applyPalettePreset(p)}
+                                className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] font-semibold transition-all ${
+                                  active
+                                    ? 'border-[#BB1919] bg-slate-50 text-slate-900 ring-1 ring-[#BB1919]'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                                }`}
+                              >
+                                <span
+                                  className="h-4 w-4 shrink-0 rounded-full border border-black/15"
+                                  style={{
+                                    background: `linear-gradient(135deg, ${p.topBarBg} 50%, ${p.accentColor} 50%)`,
+                                  }}
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate">{tr(p.nameSw, p.nameEn)}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Full Custom Color Pickers */}
+                        <div className="border-t border-slate-100 pt-3">
+                          <div className="mb-2 text-[11px] font-bold text-slate-600">
+                            {tr('Buni Rangi Zako Mwenyewe (Custom Colors):', 'Customize Any Color:')}
+                          </div>
+                          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                            {(
+                              [
+                                { key: 'topBarBg', labelSw: 'Baa ya Juu', labelEn: 'Top Bar' },
+                                { key: 'ribbonBg', labelSw: 'Utepe (Ribbon)', labelEn: 'Ribbon' },
+                                { key: 'accentColor', labelSw: 'Alama / Dhahabu', labelEn: 'Accent' },
+                                { key: 'cardSurfaceBg', labelSw: 'Kadi / Mandhari', labelEn: 'Card Bg' },
+                                { key: 'headlineColor', labelSw: 'Kichwa Kikuu', labelEn: 'Headline' },
+                                { key: 'footerBg', labelSw: 'Chini (Footer)', labelEn: 'Footer Bg' },
+                              ] as { key: keyof PosterPalette; labelSw: string; labelEn: string }[]
+                            ).map((cItem) => (
+                              <label
+                                key={cItem.key}
+                                className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-700"
+                              >
+                                <span className="truncate">{tr(cItem.labelSw, cItem.labelEn)}</span>
+                                <input
+                                  type="color"
+                                  value={colors[cItem.key]}
+                                  onChange={(e) => updateCustomColor(cItem.key, e.target.value)}
+                                  className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent p-0"
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Outer Editorial Poster Border */}
+                        <div className="space-y-2 border-t border-slate-100 pt-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
+                              <input
+                                type="checkbox"
+                                checked={showOuterBorder}
+                                onChange={(e) => setShowOuterBorder(e.target.checked)}
+                                className="h-4 w-4 rounded accent-[#082147]"
+                              />
+                              <span>{tr('Fremu ya Nje ya Poster (Outer Frame)', 'Outer Poster Frame Border')}</span>
+                            </label>
+                            {showOuterBorder && (
+                              <span className="font-mono text-[11px] font-bold text-slate-600 tabular-nums">
+                                {outerBorderWidth}px
                               </span>
                             )}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      {PALETTE_PRESETS.map((p) => {
-                        const active = paletteId === p.id;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => applyPalettePreset(p)}
-                            className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] font-semibold transition-all ${
-                              active
-                                ? 'border-[#BB1919] bg-slate-50 text-slate-900 ring-1 ring-[#BB1919]'
-                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                            }`}
-                          >
-                            <span
-                              className="h-4 w-4 shrink-0 rounded-full border border-black/15"
-                              style={{
-                                background: `linear-gradient(135deg, ${p.topBarBg} 50%, ${p.accentColor} 50%)`,
-                              }}
-                              aria-hidden="true"
-                            />
-                            <span className="truncate">{tr(p.nameSw, p.nameEn)}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Full Custom Color Pickers */}
-                    <div className="border-t border-slate-100 pt-3">
-                      <div className="mb-2 text-[11px] font-bold text-slate-600">
-                        {tr('Buni Rangi Zako Mwenyewe (Custom Colors):', 'Customize Any Color:')}
-                      </div>
-                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                        {(
-                          [
-                            { key: 'topBarBg', labelSw: 'Baa ya Juu', labelEn: 'Top Bar' },
-                            { key: 'ribbonBg', labelSw: 'Utepe (Ribbon)', labelEn: 'Ribbon' },
-                            { key: 'accentColor', labelSw: 'Alama / Dhahabu', labelEn: 'Accent' },
-                            { key: 'cardSurfaceBg', labelSw: 'Kadi / Mandhari', labelEn: 'Card Bg' },
-                            { key: 'headlineColor', labelSw: 'Kichwa Kikuu', labelEn: 'Headline' },
-                            { key: 'footerBg', labelSw: 'Chini (Footer)', labelEn: 'Footer Bg' },
-                          ] as { key: keyof PosterPalette; labelSw: string; labelEn: string }[]
-                        ).map((cItem) => (
-                          <label
-                            key={cItem.key}
-                            className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-700"
-                          >
-                            <span className="truncate">{tr(cItem.labelSw, cItem.labelEn)}</span>
-                            <input
-                              type="color"
-                              value={colors[cItem.key]}
-                              onChange={(e) => updateCustomColor(cItem.key, e.target.value)}
-                              className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent p-0"
-                            />
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Outer Editorial Poster Border */}
-                    <div className="space-y-2 border-t border-slate-100 pt-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
-                          <input
-                            type="checkbox"
-                            checked={showOuterBorder}
-                            onChange={(e) => setShowOuterBorder(e.target.checked)}
-                            className="h-4 w-4 rounded accent-[#082147]"
-                          />
-                          <span>{tr('Fremu ya Nje ya Poster (Outer Frame)', 'Outer Poster Frame Border')}</span>
-                        </label>
-                        {showOuterBorder && (
-                          <span className="font-mono text-[11px] font-bold text-slate-600 tabular-nums">
-                            {outerBorderWidth}px
-                          </span>
-                        )}
-                      </div>
-                      {showOuterBorder && (
-                        <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {OUTER_FRAME_COLORS.map((fc) => (
-                              <button
-                                key={fc}
-                                type="button"
-                                onClick={() => setOuterBorderColor(fc)}
-                                className={`h-5 w-5 rounded-full border ${
-                                  outerBorderColor === fc ? 'ring-2 ring-[#082147] ring-offset-1' : 'border-slate-300'
-                                }`}
-                                style={{ backgroundColor: fc }}
-                                aria-label={fc}
-                              />
-                            ))}
-                            <input
-                              type="color"
-                              value={outerBorderColor}
-                              onChange={(e) => setOuterBorderColor(e.target.value)}
-                              className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
-                            />
                           </div>
-                          <SafeRangeSlider
-                            label={tr('Unene wa Fremu', 'Frame Width')}
-                            valueText={`${outerBorderWidth}px`}
-                            value={outerBorderWidth}
-                            min={2}
-                            max={20}
-                            step={1}
-                            locked={isEditingLocked}
-                            onRequestUnlock={unlockForEditing}
-                            accentClass="accent-[#082147]"
-                            onChange={(v) => setOuterBorderWidth(v)}
-                          />
+                          {showOuterBorder && (
+                            <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {OUTER_FRAME_COLORS.map((fc) => (
+                                  <button
+                                    key={fc}
+                                    type="button"
+                                    onClick={() => setOuterBorderColor(fc)}
+                                    className={`h-5 w-5 rounded-full border ${
+                                      outerBorderColor === fc ? 'ring-2 ring-[#082147] ring-offset-1' : 'border-slate-300'
+                                    }`}
+                                    style={{ backgroundColor: fc }}
+                                    aria-label={fc}
+                                  />
+                                ))}
+                                <input
+                                  type="color"
+                                  value={outerBorderColor}
+                                  onChange={(e) => setOuterBorderColor(e.target.value)}
+                                  className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                                />
+                              </div>
+                              <SafeRangeSlider
+                                label={tr('Unene wa Fremu', 'Frame Width')}
+                                valueText={`${outerBorderWidth}px`}
+                                value={outerBorderWidth}
+                                min={2}
+                                max={20}
+                                step={1}
+                                locked={isEditingLocked}
+                                onRequestUnlock={unlockForEditing}
+                                accentClass="accent-[#082147]"
+                                onChange={(v) => setOuterBorderWidth(v)}
+                              />
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  </div>
-                </StudioAccordion>
+                      </div>
+                    </StudioAccordion>
+                  </>
+                )}
 
                 {/* Quick Newsroom Scenarios & Saved Custom Presets */}
                 <StudioAccordion
@@ -9420,7 +10455,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                 {/* Corner Seals & Watermark */}
                 <StudioAccordion
                   title={tr('Muhuri wa Kona & Watermark', 'Corner Stamp & Watermark')}
-                  subtitle={stampSeal}
+                  subtitle={isDocumentOrQuoteTemplate(posterTemplate) ? docConfig.watermarkMode : stampSeal}
                   icon={<BadgeCheck className="h-4 w-4 text-[#1D9BF0]" aria-hidden="true" />}
                   defaultOpen={false}
                 >
@@ -9440,37 +10475,87 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                       </label>
                     </div>
 
-                    <div>
-                      <span className="block text-[11px] font-semibold text-slate-600">
-                        {tr('Muhuri wa Kona (Corner Stamp):', 'Corner Stamp:')}
-                      </span>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {(
-                          [
-                            { id: 'none', labelSw: 'Hakuna', labelEn: 'None' },
-                            { id: 'verified', labelSw: 'Taarifa ya Kweli ✓', labelEn: 'Verified ✓' },
-                            { id: 'exclusive', labelSw: 'Exclusive Desk', labelEn: 'Exclusive' },
-                            { id: 'breaking', labelSw: 'Habari Kuu', labelEn: 'Breaking' },
-                          ] as { id: StampSealId; labelSw: string; labelEn: string }[]
-                        ).map((seal) => {
-                          const active = stampSeal === seal.id;
-                          return (
+                    {isDocumentOrQuoteTemplate(posterTemplate) && showWatermarkMark && (
+                      <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                          {(
+                            [
+                              { id: 'center_emblem', labelSw: 'Nembo Kati', labelEn: 'Center Seal' },
+                              { id: 'diagonal_repeat', labelSw: 'Maandishi Mlazo', labelEn: 'Diagonal Text' },
+                              { id: 'corner_subtle', labelSw: 'Chini Laini', labelEn: 'Subtle Mark' },
+                              { id: 'none', labelSw: 'Zima', labelEn: 'None' },
+                            ] as { id: WatermarkPatternMode; labelSw: string; labelEn: string }[]
+                          ).map((wm) => (
                             <button
-                              key={seal.id}
+                              key={wm.id}
                               type="button"
-                              onClick={() => setStampSeal(seal.id)}
-                              className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                                active
-                                  ? 'border-[#BB1919] bg-[#BB1919] text-white'
-                                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                              onClick={() => setDocConfig((p) => ({ ...p, watermarkMode: wm.id }))}
+                              className={`rounded-md border px-2 py-1 text-[10px] font-bold ${
+                                docConfig.watermarkMode === wm.id
+                                  ? 'border-[#0A3678] bg-[#0A3678] text-white'
+                                  : 'border-slate-200 bg-white text-slate-700'
                               }`}
                             >
-                              {tr(seal.labelSw, seal.labelEn)}
+                              {tr(wm.labelSw, wm.labelEn)}
                             </button>
-                          );
-                        })}
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          maxLength={60}
+                          value={docConfig.watermarkText}
+                          onChange={(e) => setDocConfig((p) => ({ ...p, watermarkText: e.target.value }))}
+                          placeholder={tr('Andika maandishi ya watermark...', 'Watermark text...')}
+                          className="min-h-[34px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900"
+                        />
+                        <SafeRangeSlider
+                          label={tr('Uwazi (Opacity)', 'Watermark Opacity')}
+                          valueText={`${docConfig.watermarkOpacityPct}%`}
+                          value={docConfig.watermarkOpacityPct}
+                          min={3}
+                          max={35}
+                          step={1}
+                          locked={isEditingLocked}
+                          onRequestUnlock={unlockForEditing}
+                          accentClass="accent-[#0A3678]"
+                          onChange={(v) => setDocConfig((p) => ({ ...p, watermarkOpacityPct: v }))}
+                        />
                       </div>
-                    </div>
+                    )}
+
+                    {!isDocumentOrQuoteTemplate(posterTemplate) && (
+                      <div>
+                        <span className="block text-[11px] font-semibold text-slate-600">
+                          {tr('Muhuri wa Kona (Corner Stamp):', 'Corner Stamp:')}
+                        </span>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { id: 'none', labelSw: 'Hakuna', labelEn: 'None' },
+                              { id: 'verified', labelSw: 'Taarifa ya Kweli ✓', labelEn: 'Verified ✓' },
+                              { id: 'exclusive', labelSw: 'Exclusive Desk', labelEn: 'Exclusive' },
+                              { id: 'breaking', labelSw: 'Habari Kuu', labelEn: 'Breaking' },
+                            ] as { id: StampSealId; labelSw: string; labelEn: string }[]
+                          ).map((seal) => {
+                            const active = stampSeal === seal.id;
+                            return (
+                              <button
+                                key={seal.id}
+                                type="button"
+                                onClick={() => setStampSeal(seal.id)}
+                                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                                  active
+                                    ? 'border-[#BB1919] bg-[#BB1919] text-white'
+                                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                {tr(seal.labelSw, seal.labelEn)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </StudioAccordion>
 
@@ -9564,32 +10649,54 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                       </div>
                     </div>
 
-                    {/* Malosha Results System Promo Bar */}
-                    <div className="border-t border-slate-100 pt-3">
-                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
-                        <input
-                          type="checkbox"
-                          checked={showResultsBanner}
-                          onChange={(e) => setShowResultsBanner(e.target.checked)}
-                          className="h-4 w-4 rounded accent-[#D97706]"
-                        />
-                        <span>
+                    {/* Official Letter Footer Social Handles Text */}
+                    {posterTemplate === 'letter_official' && (
+                      <div className="border-t border-slate-100 pt-3">
+                        <label className="block text-[11px] font-bold text-slate-700">
                           {tr(
-                            'Onyesha Tangazo la "Powered by Malosha Results System"',
-                            'Show "Powered by Malosha Results System" Banner'
+                            'Anwani za Mitandao Chini ya Barua (Mistari 2)',
+                            'Footer Social Handles (2 Lines)'
                           )}
-                        </span>
-                      </label>
-                      {showResultsBanner && (
-                        <input
-                          type="text"
-                          maxLength={78}
-                          value={resultsPromoText}
-                          onChange={(e) => setResultsPromoText(e.target.value)}
-                          className="mt-2 min-h-[36px] w-full rounded-lg border border-amber-300 bg-amber-50/40 px-3 text-xs font-semibold text-slate-900 focus:border-[#D97706] focus:outline-none"
+                        </label>
+                        <textarea
+                          maxLength={180}
+                          value={docConfig.socialHandlesText}
+                          onChange={(e) =>
+                            setDocConfig((p) => ({ ...p, socialHandlesText: e.target.value }))
+                          }
+                          className="mt-1 h-[54px] w-full resize-none rounded-lg border border-slate-300 p-2 text-xs italic text-slate-800 focus:border-[#0A3678] focus:outline-none"
                         />
-                      )}
-                    </div>
+                      </div>
+                    )}
+
+                    {/* Malosha Results System Promo Bar */}
+                    {!isDocumentOrQuoteTemplate(posterTemplate) && (
+                      <div className="border-t border-slate-100 pt-3">
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
+                          <input
+                            type="checkbox"
+                            checked={showResultsBanner}
+                            onChange={(e) => setShowResultsBanner(e.target.checked)}
+                            className="h-4 w-4 rounded accent-[#D97706]"
+                          />
+                          <span>
+                            {tr(
+                              'Onyesha Tangazo la "Powered by Malosha Results System"',
+                              'Show "Powered by Malosha Results System" Banner'
+                            )}
+                          </span>
+                        </label>
+                        {showResultsBanner && (
+                          <input
+                            type="text"
+                            maxLength={78}
+                            value={resultsPromoText}
+                            onChange={(e) => setResultsPromoText(e.target.value)}
+                            className="mt-2 min-h-[36px] w-full rounded-lg border border-amber-300 bg-amber-50/40 px-3 text-xs font-semibold text-slate-900 focus:border-[#D97706] focus:outline-none"
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
                 </StudioAccordion>
               </div>
@@ -9870,7 +10977,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           </div>
 
           {/* BLOCK 3: Download, Share & Auto-Fill Makala (Col 1 Row 2 on Desktop, Below Controls on Mobile) */}
-          <div className="space-y-3 lg:col-span-6 lg:col-start-1 lg:row-start-2">
+          <div className="min-w-0 space-y-3 lg:col-span-5 lg:col-start-1 lg:row-start-2">
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {mediaMode === 'video' && videoObjectUrl ? (
                 <button

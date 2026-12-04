@@ -1343,6 +1343,7 @@ export interface VideoComment {
 export interface SiteNavSettings {
   hideVideoTabForUsers: boolean;
   hideMpollTabForUsers?: boolean;
+  hideGoogleSignInForUsers?: boolean;
   updatedBy: string;
   updatedAt: Timestamp | null;
 }

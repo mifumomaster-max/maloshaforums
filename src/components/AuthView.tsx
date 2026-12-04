@@ -35,6 +35,7 @@ import { ImageResizeModal } from './ImageResizeModal';
 
 interface AuthViewProps {
   promptReason?: AuthPromptReason | null;
+  hideGoogleSignIn?: boolean;
   onBack: () => void;
   onSuccess: (user: User, isNewUser: boolean, phoneNumber?: string) => void | Promise<void>;
 }
@@ -103,6 +104,7 @@ async function storeBrowserPasswordCredential(
 
 export const AuthView: React.FC<AuthViewProps> = ({
   promptReason = null,
+  hideGoogleSignIn = false,
   onBack,
   onSuccess,
 }) => {
@@ -368,10 +370,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
           setErrorMsg(tr('Barua pepe si sahihi.', 'Invalid email address.'));
         } else if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
           setErrorMsg(
-            tr(
-              'Usajili wa Email bado haujawashwa kwenye Firebase Console. Tumia "Continue with Google" hapa chini.',
-              'Email registration is not enabled in Firebase Console. Please use "Continue with Google" below.'
-            )
+            hideGoogleSignIn
+              ? tr(
+                  'Usajili wa Email bado haujawashwa kwenye mfumo. Tafadhali wasiliana na msimamizi.',
+                  'Email registration is currently unavailable. Please contact the administrator.'
+                )
+              : tr(
+                  'Usajili wa Email bado haujawashwa kwenye Firebase Console. Tumia "Continue with Google" hapa chini.',
+                  'Email registration is not enabled in Firebase Console. Please use "Continue with Google" below.'
+                )
           );
         } else if (code === 'auth/network-request-failed') {
           setErrorMsg(
@@ -427,10 +434,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
         );
       } else if (code === 'auth/operation-not-allowed') {
         setErrorMsg(
-          tr(
-            'Kuingia kwa Email hakujawashwa bado. Tumia "Continue with Google" hapa chini.',
-            'Email sign-in is not enabled yet. Please use "Continue with Google" below.'
-          )
+          hideGoogleSignIn
+            ? tr(
+                'Kuingia kwa Email hakujawashwa bado kwenye mfumo. Tafadhali wasiliana na msimamizi.',
+                'Email sign-in is not enabled yet. Please contact the administrator.'
+              )
+            : tr(
+                'Kuingia kwa Email hakujawashwa bado. Tumia "Continue with Google" hapa chini.',
+                'Email sign-in is not enabled yet. Please use "Continue with Google" below.'
+              )
         );
       } else if (code === 'auth/network-request-failed') {
         setErrorMsg(
@@ -1037,27 +1049,31 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 </form>
 
                 {/* Divider */}
-                <div className="relative flex items-center">
-                  <div className="flex-1 border-t border-sky-200/80" />
-                  <span className="px-2.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                    {tr('au', 'or')}
-                  </span>
-                  <div className="flex-1 border-t border-sky-200/80" />
-                </div>
+                {!hideGoogleSignIn && (
+                  <div className="relative flex items-center">
+                    <div className="flex-1 border-t border-sky-200/80" />
+                    <span className="px-2.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                      {tr('au', 'or')}
+                    </span>
+                    <div className="flex-1 border-t border-sky-200/80" />
+                  </div>
+                )}
 
                 {/* Google Sign-In & Bottom Go Back Button */}
                 <div className="flex flex-col items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={formBusy || googleBusy}
-                    onClick={() => {
-                      void handleGoogleSignIn();
-                    }}
-                    className="flex h-[44px] w-[248px] sm:w-[270px] items-center justify-center gap-2.5 rounded-xl border border-sky-200 bg-white px-4 text-xs sm:text-sm font-bold text-slate-900 shadow-2xs transition-colors hover:bg-sky-50 active:scale-[0.98] disabled:opacity-60 whitespace-nowrap"
-                  >
-                    <GoogleGIcon />
-                    <span>{googleBusy ? 'Connecting...' : 'Continue with Google'}</span>
-                  </button>
+                  {!hideGoogleSignIn && (
+                    <button
+                      type="button"
+                      disabled={formBusy || googleBusy}
+                      onClick={() => {
+                        void handleGoogleSignIn();
+                      }}
+                      className="flex h-[44px] w-[248px] sm:w-[270px] items-center justify-center gap-2.5 rounded-xl border border-sky-200 bg-white px-4 text-xs sm:text-sm font-bold text-slate-900 shadow-2xs transition-colors hover:bg-sky-50 active:scale-[0.98] disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <GoogleGIcon />
+                      <span>{googleBusy ? 'Connecting...' : 'Continue with Google'}</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

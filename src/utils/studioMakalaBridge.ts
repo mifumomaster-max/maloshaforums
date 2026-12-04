@@ -1,16 +1,40 @@
+import { auth } from '../firebase';
 import { uploadImageToCloudinary } from '../services/cloudinaryService';
 
 const BRIDGE_DB_NAME = 'malosha_studio_makala_bridge_v1';
 const BRIDGE_DB_VERSION = 1;
 const BRIDGE_STORE = 'studio_items';
-const BRIDGE_INDEX_KEY = 'malosha_studio_makala_index_v1';
-const PENDING_IMPORT_KEY = 'malosha_pending_studio_makala_import_v1';
+const BRIDGE_INDEX_KEY_PREFIX = 'malosha_studio_makala_index_v2';
+const PENDING_IMPORT_KEY_PREFIX = 'malosha_pending_studio_makala_import_v2';
 export const STUDIO_MAKALA_EVENT = 'malosha-studio-makala-updated';
 
 export type StudioMakalaSource = 'poster' | 'cartoon';
 
+export function resolveStudioAccountScope(explicitUid?: string | null): string {
+  const raw =
+    typeof explicitUid === 'string' && explicitUid.trim()
+      ? explicitUid.trim()
+      : auth.currentUser?.uid?.trim() || 'guest';
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128) || 'guest';
+}
+
+function getScopedIndexKey(scope: string): string {
+  return `${BRIDGE_INDEX_KEY_PREFIX}__${scope}`;
+}
+
+function getScopedPendingImportKey(scope: string): string {
+  return `${PENDING_IMPORT_KEY_PREFIX}__${scope}`;
+}
+
+export function makeScopedStudioMakalaId(baseId: string, explicitUid?: string | null): string {
+  const scope = resolveStudioAccountScope(explicitUid);
+  const cleanBase = baseId.replace(new RegExp(`^${scope}__`), '');
+  return `${scope}__${cleanBase}`;
+}
+
 export interface StudioMakalaItem {
   id: string;
+  ownerUid?: string;
   source: StudioMakalaSource;
   title: string;
   subheadline: string;
@@ -25,6 +49,7 @@ export interface StudioMakalaItem {
 
 interface StudioMakalaMeta {
   id: string;
+  ownerUid?: string;
   source: StudioMakalaSource;
   title: string;
   subheadline: string;
@@ -60,22 +85,24 @@ function dispatchBridgeUpdated() {
   }
 }
 
-function readLocalIndex(): StudioMakalaMeta[] {
+function readLocalIndex(scope: string): StudioMakalaMeta[] {
   try {
     if (typeof localStorage === 'undefined') return [];
-    const raw = localStorage.getItem(BRIDGE_INDEX_KEY);
+    const raw = localStorage.getItem(getScopedIndexKey(scope));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((m) => m && m.ownerUid === scope)
+      : [];
   } catch {
     return [];
   }
 }
 
-function writeLocalIndex(items: StudioMakalaMeta[]) {
+function writeLocalIndex(scope: string, items: StudioMakalaMeta[]) {
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(BRIDGE_INDEX_KEY, JSON.stringify(items.slice(0, 10)));
+      localStorage.setItem(getScopedIndexKey(scope), JSON.stringify(items.slice(0, 10)));
     }
   } catch {
     // Ignore storage quota errors
@@ -125,6 +152,13 @@ export async function saveStudioMakalaSnapshot(
   item: StudioMakalaItem,
   options?: { saveHistory?: boolean }
 ): Promise<void> {
+  const scope = resolveStudioAccountScope(item.ownerUid);
+  const scopedRecord: StudioMakalaItem = {
+    ...item,
+    id: makeScopedStudioMakalaId(item.id, scope),
+    ownerUid: scope,
+  };
+
   const saveRecord = async (record: StudioMakalaItem) => {
     try {
       const db = await openBridgeDb();
@@ -142,6 +176,7 @@ export async function saveStudioMakalaSnapshot(
 
   const toMeta = (record: StudioMakalaItem): StudioMakalaMeta => ({
     id: record.id,
+    ownerUid: scope,
     source: record.source,
     title: record.title,
     subheadline: record.subheadline,
@@ -153,31 +188,37 @@ export async function saveStudioMakalaSnapshot(
     updatedAt: record.updatedAt,
   });
 
-  await saveRecord(item);
+  await saveRecord(scopedRecord);
 
-  let nextMetaList = [toMeta(item), ...readLocalIndex().filter((m) => m.id !== item.id)];
+  let nextMetaList = [
+    toMeta(scopedRecord),
+    ...readLocalIndex(scope).filter((m) => m.id !== scopedRecord.id),
+  ];
 
   if (options?.saveHistory) {
     const historyRecord: StudioMakalaItem = {
-      ...item,
-      id: `history_${item.source}_${item.updatedAt}`,
+      ...scopedRecord,
+      id: `${scope}__history_${scopedRecord.source}_${scopedRecord.updatedAt}`,
+      ownerUid: scope,
     };
     await saveRecord(historyRecord);
+    const historyPrefix = `${scope}__history_`;
     const historyItems = nextMetaList
-      .filter((m) => m.id.startsWith('history_'))
+      .filter((m) => m.id.startsWith(historyPrefix))
       .slice(0, 5);
-    const liveItems = nextMetaList.filter((m) => !m.id.startsWith('history_'));
+    const liveItems = nextMetaList.filter((m) => !m.id.startsWith(historyPrefix));
     nextMetaList = [toMeta(historyRecord), ...liveItems, ...historyItems].filter(
       (m, idx, arr) => arr.findIndex((x) => x.id === m.id) === idx
     );
   }
 
   nextMetaList.sort((a, b) => b.updatedAt - a.updatedAt);
-  writeLocalIndex(nextMetaList);
+  writeLocalIndex(scope, nextMetaList);
   dispatchBridgeUpdated();
 }
 
-export async function listStudioMakalaItems(): Promise<StudioMakalaItem[]> {
+export async function listStudioMakalaItems(explicitUid?: string | null): Promise<StudioMakalaItem[]> {
+  const scope = resolveStudioAccountScope(explicitUid);
   try {
     const db = await openBridgeDb();
     const allItems = await new Promise<StudioMakalaItem[]>((resolve, reject) => {
@@ -188,9 +229,14 @@ export async function listStudioMakalaItems(): Promise<StudioMakalaItem[]> {
     });
     db.close();
 
-    if (allItems.length > 0) {
-      return allItems
-        .filter((item) => item && (item.title.trim() || item.bodyDraft.trim() || item.imageBlob || item.uploadedImageUrl))
+    const scopedItems = allItems.filter(
+      (item) =>
+        item &&
+        item.ownerUid === scope &&
+        (item.title.trim() || item.bodyDraft.trim() || item.imageBlob || item.uploadedImageUrl)
+    );
+    if (scopedItems.length > 0) {
+      return scopedItems
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, 8);
     }
@@ -198,26 +244,32 @@ export async function listStudioMakalaItems(): Promise<StudioMakalaItem[]> {
     // Fallback to local index
   }
 
-  return readLocalIndex()
+  return readLocalIndex(scope)
     .map((meta) => ({ ...meta, imageBlob: null }))
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 8);
 }
 
-export async function updateStudioMakalaUploadedUrl(id: string, uploadedImageUrl: string): Promise<void> {
+export async function updateStudioMakalaUploadedUrl(
+  id: string,
+  uploadedImageUrl: string,
+  explicitUid?: string | null
+): Promise<void> {
   if (!id || !uploadedImageUrl) return;
+  const scope = resolveStudioAccountScope(explicitUid);
+  const scopedId = makeScopedStudioMakalaId(id, scope);
   try {
     const db = await openBridgeDb();
     const existing = await new Promise<StudioMakalaItem | null>((resolve) => {
       const tx = db.transaction(BRIDGE_STORE, 'readonly');
-      const req = tx.objectStore(BRIDGE_STORE).get(id);
+      const req = tx.objectStore(BRIDGE_STORE).get(scopedId);
       req.onsuccess = () => resolve((req.result as StudioMakalaItem) ?? null);
       req.onerror = () => resolve(null);
     });
-    if (existing) {
+    if (existing && existing.ownerUid === scope) {
       await new Promise<void>((resolve) => {
         const tx = db.transaction(BRIDGE_STORE, 'readwrite');
-        tx.objectStore(BRIDGE_STORE).put({ ...existing, uploadedImageUrl }, id);
+        tx.objectStore(BRIDGE_STORE).put({ ...existing, uploadedImageUrl }, scopedId);
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       });
@@ -227,10 +279,10 @@ export async function updateStudioMakalaUploadedUrl(id: string, uploadedImageUrl
     // Ignore DB cache errors
   }
 
-  const nextMeta = readLocalIndex().map((m) =>
-    m.id === id ? { ...m, uploadedImageUrl } : m
+  const nextMeta = readLocalIndex(scope).map((m) =>
+    m.id === scopedId ? { ...m, uploadedImageUrl } : m
   );
-  writeLocalIndex(nextMeta);
+  writeLocalIndex(scope, nextMeta);
 }
 
 export async function ensureStudioItemUploadedUrl(item: StudioMakalaItem): Promise<string> {
@@ -249,24 +301,27 @@ export async function ensureStudioItemUploadedUrl(item: StudioMakalaItem): Promi
     type: item.imageBlob.type || 'image/png',
   });
   const url = await uploadImageToCloudinary(file);
-  await updateStudioMakalaUploadedUrl(item.id, url);
+  await updateStudioMakalaUploadedUrl(item.id, url, item.ownerUid);
   return url;
 }
 
-export function setPendingStudioMakalaImportId(id: string): void {
+export function setPendingStudioMakalaImportId(id: string, explicitUid?: string | null): void {
+  const scope = resolveStudioAccountScope(explicitUid);
+  const scopedId = makeScopedStudioMakalaId(id, scope);
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(PENDING_IMPORT_KEY, id);
+      localStorage.setItem(getScopedPendingImportKey(scope), scopedId);
     }
   } catch {
     // Ignore
   }
 }
 
-export function hasPendingStudioMakalaImport(): boolean {
+export function hasPendingStudioMakalaImport(explicitUid?: string | null): boolean {
+  const scope = resolveStudioAccountScope(explicitUid);
   try {
     if (typeof localStorage !== 'undefined') {
-      return Boolean(localStorage.getItem(PENDING_IMPORT_KEY));
+      return Boolean(localStorage.getItem(getScopedPendingImportKey(scope)));
     }
   } catch {
     // Ignore
@@ -274,12 +329,14 @@ export function hasPendingStudioMakalaImport(): boolean {
   return false;
 }
 
-export function consumePendingStudioMakalaImportId(): string | null {
+export function consumePendingStudioMakalaImportId(explicitUid?: string | null): string | null {
+  const scope = resolveStudioAccountScope(explicitUid);
+  const key = getScopedPendingImportKey(scope);
   try {
     if (typeof localStorage !== 'undefined') {
-      const id = localStorage.getItem(PENDING_IMPORT_KEY);
+      const id = localStorage.getItem(key);
       if (id) {
-        localStorage.removeItem(PENDING_IMPORT_KEY);
+        localStorage.removeItem(key);
         return id;
       }
     }

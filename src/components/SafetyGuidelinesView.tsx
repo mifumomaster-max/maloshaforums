@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   EmailAuthProvider,
   linkWithCredential,
@@ -101,17 +101,28 @@ import {
   setChatSoundMuted,
 } from '../utils/chatSound';
 import { Avatar, OnlineStatusPill } from './Avatar';
-import { BreakingNewsPosterStudio } from './BreakingNewsPosterStudio';
-import { EditorialCartoonStudio } from './EditorialCartoonStudio';
-import { HeaderThemeStudio } from './HeaderThemeStudio';
 import { ImageResizeModal } from './ImageResizeModal';
 import { MemberIdCard } from './MemberIdCard';
 import { MemberIdVerifier } from './MemberIdVerifier';
-import { ModerationView } from './ModerationView';
 import { OwnerEditableIdCard } from './OwnerEditableIdCard';
 import { OwnerPrivatePhotoVault } from './OwnerPrivatePhotoVault';
-import { TrainingCertificateStudio } from './TrainingCertificateStudio';
 import { VerificationBadge } from './VerificationBadge';
+
+const BreakingNewsPosterStudio = lazy(() =>
+  import('./BreakingNewsPosterStudio').then((m) => ({ default: m.BreakingNewsPosterStudio }))
+);
+const EditorialCartoonStudio = lazy(() =>
+  import('./EditorialCartoonStudio').then((m) => ({ default: m.EditorialCartoonStudio }))
+);
+const HeaderThemeStudio = lazy(() =>
+  import('./HeaderThemeStudio').then((m) => ({ default: m.HeaderThemeStudio }))
+);
+const ModerationView = lazy(() =>
+  import('./ModerationView').then((m) => ({ default: m.ModerationView }))
+);
+const TrainingCertificateStudio = lazy(() =>
+  import('./TrainingCertificateStudio').then((m) => ({ default: m.TrainingCertificateStudio }))
+);
 
 interface SafetyGuidelinesViewProps {
   userUid: string | null;
@@ -149,6 +160,8 @@ interface SafetyGuidelinesViewProps {
   onToggleHideVideoTab?: () => void | Promise<void>;
   hideMpollTabForUsers?: boolean;
   onToggleHideMpollTab?: () => void | Promise<void>;
+  hideGoogleSignInForUsers?: boolean;
+  onToggleHideGoogleSignIn?: () => void | Promise<void>;
   retentionSettings?: ContentRetentionSettings;
   retentionProgress?: {
     runningKijiweni: boolean;
@@ -228,6 +241,8 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   onToggleHideVideoTab,
   hideMpollTabForUsers = false,
   onToggleHideMpollTab,
+  hideGoogleSignInForUsers = false,
+  onToggleHideGoogleSignIn,
   retentionSettings,
   retentionProgress,
   onUpdateRetentionSettings,
@@ -303,6 +318,28 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
     useState<PlatformLockEmailResult | null>(null);
   const [copiedUnlockUrl, setCopiedUnlockUrl] = useState(false);
 
+  const isStudioTab = Boolean(profileTab !== 'profile');
+
+  const ownMetrics = useMemo(() => {
+    if (!userUid || !userProfile) return null;
+    return computeAuthorMetrics(
+      topics,
+      userUid,
+      userProfile.followersCount || 0,
+      videos,
+      friendsCount,
+      {
+        repliesGivenCount: userProfile.repliesCount || 0,
+        accountCreatedAt: userProfile.createdAt,
+        verificationBadge: userProfile.verificationBadge,
+        accountStatus: userProfile.accountStatus,
+        emailVerified: userEmailVerified,
+        hasProfilePhoto: Boolean(userProfile.photoURL),
+        bioLength: (userProfile.bio || '').trim().length,
+      }
+    );
+  }, [topics, videos, userUid, userProfile, friendsCount, userEmailVerified]);
+
   const selectProfileTab = (next: 'profile' | 'poster' | 'cartoon' | 'header') => {
     setProfileTab(next);
     setPrivacyDetailsOpen(false);
@@ -329,15 +366,15 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   }, [userUid]);
 
   useEffect(() => {
-    if (!isAdmin || !onPublishPosterTopic) {
+    if (!isAdmin && profileTab === 'header') {
       setProfileTab('profile');
     } else if (typeof window !== 'undefined' && openAdminMembersSignal === 0) {
       const saved = window.localStorage.getItem('malosha_owner_profile_tab');
-      if (saved === 'poster' || saved === 'cartoon' || saved === 'header' || saved === 'profile') {
+      if (saved === 'poster' || saved === 'cartoon' || (saved === 'header' && isAdmin) || saved === 'profile') {
         setProfileTab(saved);
       }
     }
-  }, [isAdmin, onPublishPosterTopic, openAdminMembersSignal]);
+  }, [isAdmin, openAdminMembersSignal, profileTab]);
 
   useEffect(() => {
     if (openAdminMembersSignal > 0 && isAdmin) {
@@ -757,7 +794,13 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+    <div
+      className={`mx-auto ${
+        isStudioTab
+          ? 'max-w-[1440px] space-y-3 px-0 py-0 sm:space-y-6 sm:px-6 sm:py-6 lg:px-8'
+          : 'max-w-4xl space-y-6 px-3 py-5 sm:px-6 sm:py-8'
+      }`}
+    >
       <input
         ref={photoInputRef}
         type="file"
@@ -773,7 +816,11 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
         onConfirm={(resizedFile) => void handleConfirmPhotoCrop(resizedFile)}
       />
 
-      <div className="border-b border-slate-200 pb-5">
+      <div
+        className={`border-b border-slate-200 ${
+          isStudioTab ? 'px-3 pt-3 pb-3 sm:px-0 sm:pt-0 sm:pb-5' : 'pb-5'
+        }`}
+      >
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
             <h1 className="font-display text-2xl font-bold text-slate-900 sm:text-3xl [text-wrap:balance]">
@@ -831,8 +878,14 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500 tabular-nums">
                   <OnlineStatusPill uid={userUid} />
                   <span>
-                    {tr('Mada', 'Posts')} {userProfile.topicsCount} · {tr('Majibu', 'Replies')}{' '}
-                    {userProfile.repliesCount}
+                    {tr('Jumla ya Post', 'Total Posts')}{' '}
+                    <strong className="font-semibold text-slate-800">
+                      {(ownMetrics ? ownMetrics.postsCount + ownMetrics.videosCount : 0).toLocaleString()}
+                    </strong>{' '}
+                    · {tr('Jumla ya Likes', 'Total Likes')}{' '}
+                    <strong className="font-semibold text-slate-800">
+                      {(ownMetrics ? ownMetrics.totalLikesReceived : 0).toLocaleString()}
+                    </strong>
                     {isAdmin && (
                       <span className="font-semibold text-[#1D4E89]">
                         {' '}
@@ -846,64 +899,66 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
           )}
         </div>
 
-        {/* Dedicated Horizontal 4-Tab Bar (Icon-only on mobile, icon + label on larger screens) */}
-        {userUid && isAdmin && onPublishPosterTopic && (
-          <div
-            role="tablist"
-            aria-label={tr('Sehemu za Wasifu wa Mmiliki', 'Owner Profile Sections')}
-            className="mt-5 grid grid-cols-4 gap-1.5 rounded-xl border border-slate-200 bg-slate-100/90 p-1.5 sm:gap-2"
+        {/* Dedicated Horizontal Studio & Profile Tab Bar (Open to All Users for Poster & Cartoon Studios; Header Studio Owner-Only) */}
+        <div
+          role="tablist"
+          aria-label={tr('Sehemu za Wasifu na Studio', 'Profile & Studio Sections')}
+          className={`mt-5 grid gap-1.5 rounded-xl border border-slate-200 bg-slate-100/90 p-1.5 sm:gap-2 ${
+            userUid && isAdmin && onPublishHeaderTheme ? 'grid-cols-4' : 'grid-cols-3'
+          }`}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={profileTab === 'profile'}
+            aria-label={tr('Wasifu & Akaunti', 'Profile & Account')}
+            title={tr('Wasifu & Akaunti', 'Profile & Account')}
+            onClick={() => selectProfileTab('profile')}
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-bold transition-all sm:px-3 sm:text-sm ${
+              profileTab === 'profile'
+                ? 'bg-[#0E2640] text-white shadow-sm'
+                : 'text-slate-700 hover:bg-white/75 hover:text-slate-900'
+            }`}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={profileTab === 'profile'}
-              aria-label={tr('Wasifu & Akaunti', 'Profile & Account')}
-              title={tr('Wasifu & Akaunti', 'Profile & Account')}
-              onClick={() => selectProfileTab('profile')}
-              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-bold transition-all sm:px-3 sm:text-sm ${
-                profileTab === 'profile'
-                  ? 'bg-[#0E2640] text-white shadow-sm'
-                  : 'text-slate-700 hover:bg-white/75 hover:text-slate-900'
-              }`}
-            >
-              <UserCheck className="h-5 w-5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
-              <span className="hidden truncate sm:inline">{tr('Wasifu & Akaunti', 'Profile & Account')}</span>
-            </button>
+            <UserCheck className="h-5 w-5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
+            <span className="hidden truncate sm:inline">{tr('Wasifu & Akaunti', 'Profile & Account')}</span>
+          </button>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={profileTab === 'poster'}
-              aria-label={tr('Studio ya Poster', 'Poster Studio')}
-              title={tr('Studio ya Poster', 'Poster Studio')}
-              onClick={() => selectProfileTab('poster')}
-              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-bold transition-all sm:px-3 sm:text-sm ${
-                profileTab === 'poster'
-                  ? 'bg-gradient-to-r from-[#B91C1C] to-[#991B1B] text-white shadow-sm'
-                  : 'text-slate-700 hover:bg-white/75 hover:text-slate-900'
-              }`}
-            >
-              <LayoutTemplate className="h-5 w-5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
-              <span className="hidden truncate sm:inline">{tr('Studio ya Poster', 'Poster Studio')}</span>
-            </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={profileTab === 'poster'}
+            aria-label={tr('Studio ya Poster', 'Poster Studio')}
+            title={tr('Studio ya Poster', 'Poster Studio')}
+            onClick={() => selectProfileTab('poster')}
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-bold transition-all sm:px-3 sm:text-sm ${
+              profileTab === 'poster'
+                ? 'bg-gradient-to-r from-[#B91C1C] to-[#991B1B] text-white shadow-sm'
+                : 'text-slate-700 hover:bg-white/75 hover:text-slate-900'
+            }`}
+          >
+            <LayoutTemplate className="h-5 w-5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
+            <span className="hidden truncate sm:inline">{tr('Studio ya Poster', 'Poster Studio')}</span>
+          </button>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={profileTab === 'cartoon'}
-              aria-label={tr('Studio ya Katuni', 'Cartoon Studio')}
-              title={tr('Studio ya Katuni', 'Cartoon Studio')}
-              onClick={() => selectProfileTab('cartoon')}
-              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-bold transition-all sm:px-3 sm:text-sm ${
-                profileTab === 'cartoon'
-                  ? 'bg-gradient-to-r from-[#B45309] to-[#D97706] text-white shadow-sm'
-                  : 'text-slate-700 hover:bg-white/75 hover:text-slate-900'
-              }`}
-            >
-              <PenTool className="h-5 w-5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
-              <span className="hidden truncate sm:inline">{tr('Studio ya Katuni', 'Cartoon Studio')}</span>
-            </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={profileTab === 'cartoon'}
+            aria-label={tr('Studio ya Katuni', 'Cartoon Studio')}
+            title={tr('Studio ya Katuni', 'Cartoon Studio')}
+            onClick={() => selectProfileTab('cartoon')}
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-bold transition-all sm:px-3 sm:text-sm ${
+              profileTab === 'cartoon'
+                ? 'bg-gradient-to-r from-[#B45309] to-[#D97706] text-white shadow-sm'
+                : 'text-slate-700 hover:bg-white/75 hover:text-slate-900'
+            }`}
+          >
+            <PenTool className="h-5 w-5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
+            <span className="hidden truncate sm:inline">{tr('Studio ya Katuni', 'Cartoon Studio')}</span>
+          </button>
 
+          {userUid && isAdmin && onPublishHeaderTheme && (
             <button
               type="button"
               role="tab"
@@ -920,37 +975,89 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
               <Wand2 className="h-5 w-5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
               <span className="hidden truncate sm:inline">{tr('Studio ya Header', 'Header Studio')}</span>
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      {userUid && isAdmin && onPublishPosterTopic && profileTab === 'poster' ? (
-        <BreakingNewsPosterStudio
-          onPublishToPlatform={onPublishPosterTopic}
-          onOpenPublishedTopic={onOpenTopic}
-          onNavigateBoard={(board) => {
-            if (onSelectBoard) onSelectBoard(board);
-          }}
-          onToast={onToast}
-        />
-      ) : userUid && isAdmin && onPublishPosterTopic && profileTab === 'cartoon' ? (
-        <EditorialCartoonStudio
-          onPublishToPlatform={onPublishPosterTopic}
-          onOpenPublishedTopic={onOpenTopic}
-          onNavigateBoard={(board) => {
-            if (onSelectBoard) onSelectBoard(board);
-          }}
-          onToast={onToast}
-          defaultSignature={userProfile?.displayName || 'Mifumo Master'}
-        />
+      {profileTab === 'poster' ? (
+        <Suspense
+          fallback={
+            <div className="flex min-h-[260px] items-center justify-center bg-white text-xs font-semibold text-slate-500">
+              {tr('Inafungua Studio ya Poster...', 'Opening Poster Studio...')}
+            </div>
+          }
+        >
+          <BreakingNewsPosterStudio
+            key={`poster-studio-${userUid || 'guest'}`}
+            userUid={userUid}
+            onPublishToPlatform={async (data) => {
+              if (!userUid) {
+                onSignIn();
+                throw new Error(tr('Ingia kwanza ili kuchapisha kwenye jukwaa (unaweza kupakua picha moja kwa moja).', 'Sign in first to publish (you can still download PNG freely).'));
+              }
+              if (isSuspended && !isAdmin) {
+                throw new Error(tr('Akaunti yako imefungwa — huwezi kuchapisha kwa sasa.', 'Your account is suspended from publishing.'));
+              }
+              if (!onPublishPosterTopic) {
+                throw new Error(tr('Huduma ya kuchapisha haipo kwa sasa.', 'Publishing is unavailable right now.'));
+              }
+              return await onPublishPosterTopic(data);
+            }}
+            onOpenPublishedTopic={onOpenTopic}
+            onNavigateBoard={(board) => {
+              if (onSelectBoard) onSelectBoard(board);
+            }}
+            onToast={onToast}
+          />
+        </Suspense>
+      ) : profileTab === 'cartoon' ? (
+        <Suspense
+          fallback={
+            <div className="flex min-h-[260px] items-center justify-center bg-white text-xs font-semibold text-slate-500">
+              {tr('Inafungua Studio ya Katuni...', 'Opening Cartoon Studio...')}
+            </div>
+          }
+        >
+          <EditorialCartoonStudio
+            key={`cartoon-studio-${userUid || 'guest'}`}
+            userUid={userUid}
+            onPublishToPlatform={async (data) => {
+              if (!userUid) {
+                onSignIn();
+                throw new Error(tr('Ingia kwanza ili kuchapisha kwenye jukwaa (unaweza kupakua katuni moja kwa moja).', 'Sign in first to publish (you can still download PNG freely).'));
+              }
+              if (isSuspended && !isAdmin) {
+                throw new Error(tr('Akaunti yako imefungwa — huwezi kuchapisha kwa sasa.', 'Your account is suspended from publishing.'));
+              }
+              if (!onPublishPosterTopic) {
+                throw new Error(tr('Huduma ya kuchapisha haipo kwa sasa.', 'Publishing is unavailable right now.'));
+              }
+              return await onPublishPosterTopic(data);
+            }}
+            onOpenPublishedTopic={onOpenTopic}
+            onNavigateBoard={(board) => {
+              if (onSelectBoard) onSelectBoard(board);
+            }}
+            onToast={onToast}
+            defaultSignature={userProfile?.displayName || tr('Mwanachama', 'Member')}
+          />
+        </Suspense>
       ) : userUid && isAdmin && profileTab === 'header' && onPublishHeaderTheme && onResetHeaderTheme ? (
-        <HeaderThemeStudio
-          currentTheme={headerTheme || DEFAULT_HEADER_THEME_SETTINGS}
-          userDisplayName={userProfile?.displayName || 'Mifumo Master'}
-          onPublishTheme={onPublishHeaderTheme}
-          onResetTheme={onResetHeaderTheme}
-          onToast={onToast}
-        />
+        <Suspense
+          fallback={
+            <div className="flex min-h-[260px] items-center justify-center bg-white text-xs font-semibold text-slate-500">
+              {tr('Inafungua Studio ya Header...', 'Opening Header Studio...')}
+            </div>
+          }
+        >
+          <HeaderThemeStudio
+            currentTheme={headerTheme || DEFAULT_HEADER_THEME_SETTINGS}
+            userDisplayName={userProfile?.displayName || 'Mifumo Master'}
+            onPublishTheme={onPublishHeaderTheme}
+            onResetTheme={onResetHeaderTheme}
+            onToast={onToast}
+          />
+        </Suspense>
       ) : (
         <div className="space-y-3">
           {/* Urgent Account Banners (Always Visible When Applicable) */}
@@ -1552,23 +1659,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
           )}
 
           {/* Accordion 3: Creator Metrics, Hard Monetization Rules & Monthly Payouts */}
-          {userUid && userProfile && (() => {
-            const ownMetrics = computeAuthorMetrics(
-              topics,
-              userUid,
-              userProfile.followersCount || 0,
-              videos,
-              friendsCount,
-              {
-                repliesGivenCount: userProfile.repliesCount || 0,
-                accountCreatedAt: userProfile.createdAt,
-                verificationBadge: userProfile.verificationBadge,
-                accountStatus: userProfile.accountStatus,
-                emailVerified: userEmailVerified,
-                hasProfilePhoto: Boolean(userProfile.photoURL),
-                bioLength: (userProfile.bio || '').trim().length,
-              }
-            );
+          {userUid && userProfile && ownMetrics && (() => {
             const criteria = [
               {
                 label: tr('Wafuasi (Followers)', 'Followers'),
@@ -3245,11 +3336,19 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
 
               {openAccordions.admin_training_certificates && (
                 <div className="border-t border-slate-100 p-4 sm:p-5">
-                  <TrainingCertificateStudio
-                    ownerUid={userUid}
-                    ownerDisplayName={userProfile?.displayName}
-                    onToast={onToast}
-                  />
+                  <Suspense
+                    fallback={
+                      <div className="py-6 text-center text-xs font-semibold text-slate-500">
+                        {tr('Inapakia studio ya vyeti...', 'Loading certificate studio...')}
+                      </div>
+                    }
+                  >
+                    <TrainingCertificateStudio
+                      ownerUid={userUid}
+                      ownerDisplayName={userProfile?.displayName}
+                      onToast={onToast}
+                    />
+                  </Suspense>
                 </div>
               )}
             </section>
@@ -3331,25 +3430,35 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
 
               {openAccordions.admin_moderation && (
                 <div className="border-t border-slate-100 p-4 sm:p-5">
-                  <ModerationView
-                    embedded
-                    reports={myReports}
-                    currentUserUid={userUid}
-                    onUpdateStatus={onUpdateReportStatus}
-                    onOpenTopic={onOpenTopic}
-                    onOpenVideo={onOpenVideo}
-                    onToast={onToast}
-                    hideVideoTabForUsers={hideVideoTabForUsers}
-                    onToggleHideVideoTab={onToggleHideVideoTab}
-                    hideMpollTabForUsers={hideMpollTabForUsers}
-                    onToggleHideMpollTab={onToggleHideMpollTab}
-                    retentionSettings={retentionSettings}
-                    retentionProgress={retentionProgress}
-                    onUpdateRetentionSettings={onUpdateRetentionSettings}
-                    onRunRetentionNow={onRunRetentionNow}
-                    signupLastSeenMs={signupLastSeenMs}
-                    openPayoutsSignal={openPayoutsSignal}
-                  />
+                  <Suspense
+                    fallback={
+                      <div className="py-8 text-center text-xs font-semibold text-slate-500">
+                        {tr('Inapakia usimamizi...', 'Loading moderation...')}
+                      </div>
+                    }
+                  >
+                    <ModerationView
+                      embedded
+                      reports={myReports}
+                      currentUserUid={userUid}
+                      onUpdateStatus={onUpdateReportStatus}
+                      onOpenTopic={onOpenTopic}
+                      onOpenVideo={onOpenVideo}
+                      onToast={onToast}
+                      hideVideoTabForUsers={hideVideoTabForUsers}
+                      onToggleHideVideoTab={onToggleHideVideoTab}
+                      hideMpollTabForUsers={hideMpollTabForUsers}
+                      onToggleHideMpollTab={onToggleHideMpollTab}
+                      hideGoogleSignInForUsers={hideGoogleSignInForUsers}
+                      onToggleHideGoogleSignIn={onToggleHideGoogleSignIn}
+                      retentionSettings={retentionSettings}
+                      retentionProgress={retentionProgress}
+                      onUpdateRetentionSettings={onUpdateRetentionSettings}
+                      onRunRetentionNow={onRunRetentionNow}
+                      signupLastSeenMs={signupLastSeenMs}
+                      openPayoutsSignal={openPayoutsSignal}
+                    />
+                  </Suspense>
                 </div>
               )}
             </section>

@@ -35,9 +35,24 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
     void navigator.serviceWorker
       .getRegistrations()
       .then((registrations) => {
+        let hasPushSw = false;
         registrations.forEach((registration) => {
-          void registration.unregister();
+          const scriptUrl =
+            registration.active?.scriptURL ||
+            registration.waiting?.scriptURL ||
+            registration.installing?.scriptURL ||
+            '';
+          if (scriptUrl.includes('sw-notifications.js')) {
+            hasPushSw = true;
+          } else {
+            void registration.unregister();
+          }
         });
+        if (!hasPushSw) {
+          void navigator.serviceWorker
+            .register('/sw-notifications.js', { scope: '/' })
+            .catch(() => {});
+        }
       })
       .catch(() => {});
   }

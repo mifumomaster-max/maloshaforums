@@ -476,10 +476,10 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
   );
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-3 sm:space-y-4">
       {/* Studio Top Command Bar */}
-      <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <div className="rounded-none border-x-0 border-y border-slate-200 bg-white sm:rounded-2xl sm:border sm:shadow-sm">
+        <div className="flex flex-col gap-3 border-b border-slate-200 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3.5">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0E2640] to-[#1D4E89] text-amber-300 shadow-xs">
               <Wand2 className="h-5 w-5" aria-hidden="true" />
@@ -633,7 +633,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
         )}
 
         {/* Interactive Live Canvas Stage */}
-        <div className="p-4 sm:p-5">
+        <div className="p-2.5 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
               <Eye className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />

@@ -8,7 +8,7 @@ import { getInitials } from '../utils/formatters';
 interface AvatarProps {
   name: string;
   photoURL?: string;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   uid?: string | null;
   showOnlineIndicator?: boolean;
   isOnline?: boolean;
@@ -77,18 +77,29 @@ export const Avatar: React.FC<AvatarProps> = ({
   const sizeClass =
     size === 'sm'
       ? 'h-7 w-7 text-[11px]'
-      : size === 'lg'
-        ? 'h-11 w-11 text-sm'
-        : 'h-9 w-9 text-xs';
+      : size === '2xl'
+        ? 'h-28 w-28 sm:h-32 sm:w-32 text-3xl'
+        : size === 'xl'
+          ? 'h-20 w-20 text-xl'
+          : size === 'lg'
+            ? 'h-11 w-11 text-sm'
+            : 'h-9 w-9 text-xs';
 
   const dotSizeClass =
     size === 'sm'
       ? 'h-2 w-2 right-0 bottom-0'
-      : size === 'lg'
-        ? 'h-3 w-3 right-0 bottom-0'
-        : 'h-2.5 w-2.5 right-0 bottom-0';
+      : size === '2xl'
+        ? 'h-4 w-4 right-1.5 bottom-1.5 ring-[3px] ring-white'
+        : size === 'xl'
+          ? 'h-3.5 w-3.5 right-0.5 bottom-0.5'
+          : size === 'lg'
+            ? 'h-3 w-3 right-0 bottom-0'
+            : 'h-2.5 w-2.5 right-0 bottom-0';
 
-  const optimizedUrl = optimizeCloudinaryUrl(resolvedPhotoURL, 128);
+  const optimizedUrl = optimizeCloudinaryUrl(
+    resolvedPhotoURL,
+    size === '2xl' || size === 'xl' ? 320 : 128
+  );
 
   const imgOrInitials =
     optimizedUrl && !failed ? (

@@ -105,7 +105,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
           nearObserver.disconnect();
         }
       },
-      { rootMargin: '1400px 0px' }
+      { rootMargin: '80px 0px' }
     );
     nearObserver.observe(el);
 
@@ -348,7 +348,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                 <img
                   src={optimizeCloudinaryUrl(images[0], 900, { quality: 'ultra' })}
                   alt={altBase}
-                  loading="eager"
+                  loading={priorityLoad || eagerLoad ? 'eager' : 'lazy'}
                   fetchPriority={priorityLoad ? 'high' : 'auto'}
                   decoding="async"
                   referrerPolicy="no-referrer"
@@ -527,7 +527,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                         quality: 'ultra',
                       })}
                       alt={`${altBase} #${safeSlideIndex + 1}`}
-                      loading="eager"
+                      loading={priorityLoad || eagerLoad ? 'eager' : 'lazy'}
                       fetchPriority={priorityLoad ? 'high' : 'auto'}
                       decoding="async"
                       referrerPolicy="no-referrer"
@@ -645,18 +645,18 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                         : 'border-slate-200 opacity-75 hover:opacity-100'
                     }`}
                   >
-                    {!failed ? (
+                    {!failed && Math.abs(idx - safeSlideIndex) <= 3 ? (
                       <img
-                        src={optimizeCloudinaryUrl(url, 128, { quality: 'eco' })}
+                        src={optimizeCloudinaryUrl(url, 96, { quality: 'eco' })}
                         alt={`#${idx + 1}`}
-                        loading="eager"
+                        loading="lazy"
                         decoding="async"
                         referrerPolicy="no-referrer"
                         onError={() => setFailedUrls((prev) => new Set(prev).add(idx))}
                         className="h-full w-full object-cover"
                       />
                     ) : (
-                      <span className="flex h-full w-full items-center justify-center bg-slate-200 text-[10px] text-slate-500">
+                      <span className="flex h-full w-full items-center justify-center bg-slate-200 text-[10px] font-bold text-slate-600">
                         #{idx + 1}
                       </span>
                     )}

@@ -43,6 +43,11 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { uploadImageToCloudinary } from '../services/cloudinaryService';
+import {
+  clearUserStudioDraftCloud,
+  loadUserStudioDraftCloud,
+  saveUserStudioDraftCloud,
+} from '../services/forumService';
 import { PrimaryBoard, TopicCategory } from '../types';
 import {
   CARTOON_CATALOG,
@@ -67,12 +72,14 @@ import {
 } from '../utils/studioDraftStorage';
 import {
   buildStudioMakalaBody,
+  resolveStudioAccountScope,
   saveStudioMakalaSnapshot,
   setPendingStudioMakalaImportId,
 } from '../utils/studioMakalaBridge';
 import { SafeRangeSlider, ScrollGuardBanner, StudioAccordion } from './StudioUiPrimitives';
 
 interface EditorialCartoonStudioProps {
+  userUid?: string | null;
   onPublishToPlatform: (input: {
     title: string;
     body: string;
@@ -179,8 +186,7 @@ interface ItemHitbox {
   rotateY: number;
 }
 
-const CARTOON_DRAFT_KEY_V2 = 'cartoon_studio_draft_v2';
-const CARTOON_DRAFT_KEY_V1 = 'cartoon_studio_draft_v1';
+const CARTOON_DRAFT_KEY_V3_PREFIX = 'cartoon_studio_draft_v3';
 const LIBRARY_PAGE_SIZE = 24;
 
 const ASPECT_DIMENSIONS: Record<
@@ -857,6 +863,7 @@ function performFloodFill(
 }
 
 export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
+  userUid = null,
   onPublishToPlatform,
   onOpenPublishedTopic,
   onNavigateBoard,
@@ -864,6 +871,8 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
   defaultSignature = 'Mifumo Master',
 }) => {
   const { tr } = useLanguage();
+  const accountScope = resolveStudioAccountScope(userUid);
+  const cartoonDraftKey = `${CARTOON_DRAFT_KEY_V3_PREFIX}__${accountScope}`;
 
   const displayCanvasRef = useRef<HTMLCanvasElement>(null);
   const pencilCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1250,6 +1259,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
       canvasToPngBlob(colorCanvasRef.current),
       canvasToPngBlob(inkCanvasRef.current),
     ]);
+    const savedAt = Date.now();
     const payload: CartoonStudioDraftPayload = {
       aspect,
       activeLayer,
@@ -1275,11 +1285,38 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
       postTitle,
       postCaption,
       postTagsRaw,
-      savedAt: Date.now(),
+      savedAt,
     };
-    await saveStudioDraft(CARTOON_DRAFT_KEY_V2, payload);
-    setDraftSavedAt(payload.savedAt);
+    await saveStudioDraft(cartoonDraftKey, payload);
+    if (userUid) {
+      const cloudState: Record<string, unknown> = {
+        aspect,
+        activeLayer,
+        layerVisibility,
+        pencilOpacity,
+        hidePencilOnExport,
+        sceneBelowInk,
+        activeChart,
+        paperTint,
+        refPhotoOpacity,
+        showRefPhoto,
+        sceneItems,
+        bubbles,
+        showCornerBadge,
+        cornerBadgeText,
+        showSignature,
+        signatureText,
+        publishBoard,
+        postTitle,
+        postCaption,
+        postTagsRaw,
+      };
+      void saveUserStudioDraftCloud(userUid, 'cartoon', cloudState, savedAt).catch(() => {});
+    }
+    setDraftSavedAt(savedAt);
   }, [
+    userUid,
+    cartoonDraftKey,
     aspect,
     activeLayer,
     layerVisibility,
@@ -1308,16 +1345,30 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
     latestSaveDraftRef.current = saveDraftNow;
   }, [saveDraftNow]);
 
-  // Hydrate Saved Draft on Mount (v2 first, fallback migrate v1)
+  // Hydrate strictly per-account Draft on Mount (uid-scoped local + owner-only private cloud)
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        let draft = await loadStudioDraft<CartoonStudioDraftPayload>(CARTOON_DRAFT_KEY_V2);
-        if (!draft) {
-          draft = await loadStudioDraft<CartoonStudioDraftPayload>(CARTOON_DRAFT_KEY_V1);
-        }
+        const [localDraft, cloudResult] = await Promise.all([
+          loadStudioDraft<CartoonStudioDraftPayload>(cartoonDraftKey),
+          userUid
+            ? loadUserStudioDraftCloud<Partial<CartoonStudioDraftPayload>>(userUid, 'cartoon').catch(
+                () => null
+              )
+            : Promise.resolve(null),
+        ]);
         if (cancelled) return;
+
+        let draft: Partial<CartoonStudioDraftPayload> | null = localDraft;
+        if (cloudResult && cloudResult.savedAtMs > (localDraft?.savedAt || 0)) {
+          draft = {
+            ...(localDraft || {}),
+            ...cloudResult.payload,
+            savedAt: cloudResult.savedAtMs,
+          };
+        }
+
         if (draft) {
           setAspect(draft.aspect || '4:3');
           setActiveLayer(draft.activeLayer || 'ink');
@@ -1361,9 +1412,9 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
           };
 
           await Promise.all([
-            drawBlobOntoCanvas(draft.pencilBlob, initCanvas(pencilCanvasRef)),
-            drawBlobOntoCanvas(draft.colorBlob, initCanvas(colorCanvasRef)),
-            drawBlobOntoCanvas(draft.inkBlob, initCanvas(inkCanvasRef)),
+            drawBlobOntoCanvas(draft.pencilBlob || null, initCanvas(pencilCanvasRef)),
+            drawBlobOntoCanvas(draft.colorBlob || null, initCanvas(colorCanvasRef)),
+            drawBlobOntoCanvas(draft.inkBlob || null, initCanvas(inkCanvasRef)),
           ]);
 
           if (draft.refPhotoBlob) {
@@ -1391,7 +1442,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pushHistorySnapshot]);
+  }, [cartoonDraftKey, userUid, pushHistorySnapshot]);
 
   // Debounced Auto-Save
   useEffect(() => {
@@ -1864,8 +1915,10 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
   };
 
   const handleNewBlankCartoon = async () => {
-    await clearStudioDraft(CARTOON_DRAFT_KEY_V2);
-    await clearStudioDraft(CARTOON_DRAFT_KEY_V1);
+    await clearStudioDraft(cartoonDraftKey);
+    if (userUid) {
+      void clearUserStudioDraftCloud(userUid, 'cartoon').catch(() => {});
+    }
     (['pencil', 'color', 'ink'] as LayerId[]).forEach((id) => {
       const c = getLayerCanvas(id);
       c.getContext('2d')?.clearRect(0, 0, c.width, c.height);
@@ -2101,6 +2154,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
         await saveStudioMakalaSnapshot(
           {
             id: 'latest_cartoon',
+            ownerUid: accountScope,
             source: 'cartoon',
             title: cleanTitle,
             subheadline: postCaption.trim() || autoCartoonTexts.autoCaption,
@@ -2116,7 +2170,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
         // Ignore bridge background sync errors
       }
     },
-    [exportCleanPngBlob, postTitle, postCaption, hasCustomCaption, autoCartoonTexts, postTagsRaw]
+    [accountScope, exportCleanPngBlob, postTitle, postCaption, hasCustomCaption, autoCartoonTexts, postTagsRaw]
   );
 
   useEffect(() => {
@@ -2203,7 +2257,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
     try {
       const blob = await exportCleanPngBlob();
       await syncCartoonToMakalaBridge({ saveHistory: true, existingBlob: blob });
-      setPendingStudioMakalaImportId('latest_cartoon');
+      setPendingStudioMakalaImportId('latest_cartoon', accountScope);
       onToast(
         tr(
           'Inafungua Makala — katuni na maelezo yatajijaza kiotomatiki!',
@@ -2304,7 +2358,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 sm:space-y-4">
       <input
         ref={refPhotoInputRef}
         type="file"
@@ -2317,7 +2371,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
       />
 
       {/* Top Studio Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-gradient-to-r from-[#0E2640] via-[#133356] to-[#1D4E89] p-4 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-none border-x-0 border-y border-amber-200 bg-gradient-to-r from-[#0E2640] via-[#133356] to-[#1D4E89] p-3 text-white sm:rounded-xl sm:border sm:p-4">
         <div className="flex items-start gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-slate-950 shadow-sm">
             <PenTool className="h-5 w-5" aria-hidden="true" />
@@ -2412,11 +2466,11 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
       )}
 
       {/* Main Split Workspace */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-12">
         {/* Left 8 cols: Canvas + Tools + Selected Object Inspector + 570+ Library */}
         <div className="space-y-3 lg:col-span-8">
           {/* Row 1: Undo/Redo, Zoom, Layer blend & New Blank */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-y border-slate-200 bg-white p-2.5 sm:rounded-xl sm:border">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"

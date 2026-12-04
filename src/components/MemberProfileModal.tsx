@@ -381,141 +381,153 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
       aria-modal="true"
       aria-label={tr(`Wasifu wa ${effectiveName}`, `${effectiveName}'s Profile`)}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-stretch justify-center bg-slate-950/60 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border border-[#D5DCE4] bg-[#F4F6F9] shadow-2xl sm:rounded-2xl"
+        className="flex h-[100dvh] max-h-[100dvh] w-full flex-col overflow-hidden bg-[#F4F6F9] shadow-2xl sm:h-auto sm:max-h-[92vh] sm:max-w-2xl sm:rounded-2xl sm:border sm:border-[#D5DCE4]"
       >
-        {/* Top X-Style Banner Header */}
-        <div className="relative h-24 shrink-0 bg-gradient-to-r from-[#0F1419] via-[#163A5F] to-[#1D4E89] px-4 pt-3.5 text-white sm:h-28 sm:px-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-black/30 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-slate-100 backdrop-blur-xs">
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-sky-300" aria-hidden="true" />
-              <span>{tr('Wasifu wa Mwanachama', 'Profile')}</span>
-            </span>
+        {/* Single Scroll Container so cover header + centered avatar overlap never clip */}
+        <div className="flex-1 overflow-y-auto overscroll-contain">
+          {/* Sticky Top Bar */}
+          <div className="sticky top-0 z-30 flex h-12 items-center justify-between border-b border-white/10 bg-[#0F1419]/95 px-4 text-white backdrop-blur-md sm:px-5">
+            <div className="flex min-w-0 items-center gap-2">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
+              <span className="truncate text-sm font-bold tracking-tight text-white">
+                {tr('Wasifu wa Mwanachama', 'Member Profile')}
+              </span>
+            </div>
             <button
               type="button"
               onClick={onClose}
               aria-label={tr('Funga wasifu', 'Close profile')}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/35 text-white transition-colors hover:bg-black/55"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-200 transition-colors hover:bg-white/15 hover:text-white"
             >
-              <X className="h-4 w-4" />
+              <X className="h-5 w-5" />
             </button>
           </div>
-        </div>
 
-        {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-4 pb-6 sm:px-5">
-          {/* Overlapping Avatar (Left) + X Pill Action Buttons (Right) */}
-          <div className="-mt-10 flex items-end justify-between gap-3">
-            <div className="shrink-0 rounded-full bg-[#F4F6F9] p-1 shadow-sm">
-              <Avatar
-                name={effectiveName}
-                photoURL={effectivePhoto}
-                uid={memberUid}
-                showOnlineIndicator
-                size="lg"
-              />
-            </div>
-
-            {!isSelf && (
-              <div className="flex shrink-0 items-center gap-2 pb-1">
-                {onStartPrivateChat && (
-                  <button
-                    type="button"
-                    disabled={startingChat}
-                    onClick={() => void handleStartDm()}
-                    aria-label={tr('Ujumbe Binafsi', 'Private Chat')}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#CFD9DE] bg-white px-3.5 text-xs font-bold text-[#0F1419] transition-colors hover:bg-[#E7ECEF] disabled:opacity-60"
-                  >
-                    {startingChat ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <MessageSquarePlus className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
-                    )}
-                    <span>{tr('Ujumbe', 'Message')}</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={followBusy}
-                  onClick={() => void handleToggleFollow()}
-                  className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-bold transition-colors disabled:opacity-60 ${
-                    following
-                      ? 'border border-[#CFD9DE] bg-white text-[#0F1419] hover:border-red-300 hover:bg-red-50 hover:text-red-700'
-                      : 'bg-[#0F1419] text-white hover:bg-[#272C30]'
-                  }`}
-                >
-                  {followBusy ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  ) : following ? (
-                    <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>
-                    {following ? tr('Unafuatilia', 'Following') : tr('Fuata', 'Follow')}
-                  </span>
-                </button>
-              </div>
-            )}
+          {/* Facebook-Style Cover Banner Header */}
+          <div className="relative h-32 w-full overflow-hidden bg-gradient-to-br from-[#0F1419] via-[#163A5F] to-[#1D4E89] sm:h-40">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(125,211,252,0.22),transparent_55%),radial-gradient(circle_at_bottom_left,rgba(15,23,42,0.5),transparent_60%)]"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/25 to-transparent"
+            />
           </div>
 
-          {/* Strict Single-Line Horizontal Display Name + Verification Badge */}
-          <div className="mt-2.5">
-            <div className="flex min-w-0 flex-nowrap items-center gap-1.5">
-              <h2 className="min-w-0 truncate whitespace-nowrap font-sans text-lg font-extrabold tracking-tight text-[#0F1419] sm:text-xl">
-                {effectiveName}
-              </h2>
-              {profile && profile.verificationBadge !== 'none' && (
-                <span className="inline-flex shrink-0 items-center">
-                  <VerificationBadge
-                    badge={profile.verificationBadge}
-                    size="md"
-                  />
-                </span>
-              )}
-            </div>
-
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#536471]">
-              <span className="font-mono text-[12px] text-[#536471]">
-                @{formatMemberCode(memberUid).toLowerCase()}
-              </span>
-              {profile?.verificationBadge && profile.verificationBadge !== 'none' && (
-                <span className="font-medium text-[#1D4E89]">
-                  · {getBadgeLabel(profile.verificationBadge, true)}
-                </span>
-              )}
-              <OnlineStatusPill uid={memberUid} />
-            </div>
-
-            {loading ? (
-              <div className="mt-3 flex items-center gap-2 text-xs text-[#536471]">
-                <Loader2 className="h-4 w-4 animate-spin text-[#1D4E89]" aria-hidden="true" />
-                <span>{tr('Inapakia taarifa za akaunti...', 'Loading profile details...')}</span>
+          {/* Profile Body */}
+          <div className="px-4 pb-6 sm:px-6">
+            {/* Centered Large Circular Avatar + Name + Handle + Bio + Actions */}
+            <div className="relative z-10 -mt-14 flex flex-col items-center text-center sm:-mt-16">
+              <div className="rounded-full bg-[#F4F6F9] p-1.5 shadow-lg ring-1 ring-black/5">
+                <Avatar
+                  name={effectiveName}
+                  photoURL={effectivePhoto}
+                  uid={memberUid}
+                  showOnlineIndicator
+                  size="2xl"
+                />
               </div>
-            ) : (
-              <>
-                {isTargetSuspended && (
-                  <div className="mt-3 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">
-                    <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>{tr('Akaunti hii imefungwa na msimamizi.', 'This account is suspended.')}</span>
-                  </div>
-                )}
 
-                {canViewDetails && profile?.bio && (
-                  <p className="mt-2.5 text-[13.5px] leading-relaxed text-[#0F1419]">
-                    {profile.bio}
-                  </p>
+              <div className="mt-3 flex max-w-full min-w-0 flex-nowrap items-center justify-center gap-1.5">
+                <h2 className="min-w-0 truncate whitespace-nowrap font-sans text-xl font-extrabold tracking-tight text-[#0F1419] sm:text-2xl">
+                  {effectiveName}
+                </h2>
+                {profile && profile.verificationBadge !== 'none' && (
+                  <span className="inline-flex shrink-0 items-center">
+                    <VerificationBadge
+                      badge={profile.verificationBadge}
+                      size="md"
+                    />
+                  </span>
                 )}
-              </>
-            )}
+              </div>
+
+              <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-[#536471]">
+                <span className="font-mono text-[12px] text-[#536471]">
+                  @{formatMemberCode(memberUid).toLowerCase()}
+                </span>
+                {profile?.verificationBadge && profile.verificationBadge !== 'none' && (
+                  <span className="font-medium text-[#1D4E89]">
+                    · {getBadgeLabel(profile.verificationBadge, true)}
+                  </span>
+                )}
+                <OnlineStatusPill uid={memberUid} />
+              </div>
+
+              {loading ? (
+                <div className="mt-3 flex items-center justify-center gap-2 text-xs text-[#536471]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#1D4E89]" aria-hidden="true" />
+                  <span>{tr('Inapakia taarifa za akaunti...', 'Loading profile details...')}</span>
+                </div>
+              ) : (
+                <>
+                  {isTargetSuspended && (
+                    <div className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">
+                      <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{tr('Akaunti hii imefungwa na msimamizi.', 'This account is suspended.')}</span>
+                    </div>
+                  )}
+
+                  {canViewDetails && profile?.bio && (
+                    <p className="mx-auto mt-2.5 max-w-lg text-[13.5px] leading-relaxed text-[#0F1419]">
+                      {profile.bio}
+                    </p>
+                  )}
+                </>
+              )}
+
+              {!isSelf && (
+                <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={followBusy}
+                    onClick={() => void handleToggleFollow()}
+                    className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold transition-colors disabled:opacity-60 ${
+                      following
+                        ? 'border border-[#CFD9DE] bg-white text-[#0F1419] hover:border-red-300 hover:bg-red-50 hover:text-red-700'
+                        : 'bg-[#1D4E89] text-white hover:bg-[#163A5F]'
+                    }`}
+                  >
+                    {followBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : following ? (
+                      <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>
+                      {following ? tr('Unafuatilia', 'Following') : tr('Fuata', 'Follow')}
+                    </span>
+                  </button>
+
+                  {onStartPrivateChat && (
+                    <button
+                      type="button"
+                      disabled={startingChat}
+                      onClick={() => void handleStartDm()}
+                      aria-label={tr('Ujumbe Binafsi', 'Private Chat')}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#CFD9DE] bg-white px-5 py-2 text-xs font-bold text-[#0F1419] transition-colors hover:bg-[#E7ECEF] disabled:opacity-60"
+                    >
+                      {startingChat ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <MessageSquarePlus className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                      )}
+                      <span>{tr('Ujumbe', 'Message')}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* Account Owner Quick Toggle to Hide/Publish Profile Details */}
             {isSelf && profile && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5">
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-1.5 text-xs font-bold text-[#0F1419]">
                     {isDetailsPublic ? (
@@ -545,7 +557,7 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
                   type="button"
                   disabled={togglingVisibility}
                   onClick={() => void handleToggleProfileDetailsVisibility()}
-                  className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold transition-colors disabled:opacity-60 ${
+                  className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-60 ${
                     isDetailsPublic
                       ? 'border border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
                       : 'bg-[#1D4E89] text-white hover:bg-[#163A5F]'
@@ -567,9 +579,9 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
               </div>
             )}
 
-            {/* X-Style Inline Counts Bar — Visible only if owner made details public, self, or Admin */}
+            {/* Centered Inline Counts Bar — Visible only if owner made details public, self, or Admin */}
             {canViewDetails && !loading && (
-              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[#D5DCE4] pb-3 text-[13px] text-[#536471]">
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 border-y border-[#D5DCE4] py-2.5 text-[13px] text-[#536471]">
                 <span>
                   <strong className="font-bold text-[#0F1419] tabular-nums">
                     {metrics.followersCount.toLocaleString()}
@@ -582,15 +594,15 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
                   className="hover:text-[#1D4E89] hover:underline"
                 >
                   <strong className="font-bold text-[#0F1419] tabular-nums">
-                    {allMemberPosts.length.toLocaleString()}
+                    {(metrics.postsCount + metrics.videosCount).toLocaleString()}
                   </strong>{' '}
-                  {isSelf ? tr('Post Zangu', 'My Posts') : tr('Machapisho', 'Posts')}
+                  {tr('Jumla ya Post', 'Total Posts')}
                 </button>
                 <span>
                   <strong className="font-bold text-[#0F1419] tabular-nums">
                     {metrics.totalLikesReceived.toLocaleString()}
                   </strong>{' '}
-                  {tr('Likes', 'Likes')}
+                  {tr('Jumla ya Likes', 'Total Likes')}
                 </span>
               </div>
             )}
@@ -601,7 +613,7 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveModalTab('overview')}
-                  className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
                     activeModalTab === 'overview'
                       ? 'bg-[#0E2640] text-white shadow-xs'
                       : 'text-[#536471] hover:bg-slate-100 hover:text-[#0F1419]'
@@ -614,7 +626,7 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveModalTab('posts')}
-                  className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
                     activeModalTab === 'posts'
                       ? 'bg-[#1D4E89] text-white shadow-xs'
                       : 'text-[#536471] hover:bg-slate-100 hover:text-[#0F1419]'
@@ -629,7 +641,6 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
                 </button>
               </div>
             )}
-          </div>
 
           {/* Privacy Lock Card When Other User Keeps Profile Details Private */}
           {!loading && !canViewDetails && (
@@ -1027,6 +1038,7 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
               </div>
             </div>
           )}
+          </div>
         </div>
       </div>
     </div>

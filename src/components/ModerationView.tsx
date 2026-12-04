@@ -79,6 +79,8 @@ interface ModerationViewProps {
   onToggleHideVideoTab?: () => void | Promise<void>;
   hideMpollTabForUsers?: boolean;
   onToggleHideMpollTab?: () => void | Promise<void>;
+  hideGoogleSignInForUsers?: boolean;
+  onToggleHideGoogleSignIn?: () => void | Promise<void>;
   retentionSettings?: ContentRetentionSettings;
   retentionProgress?: {
     runningKijiweni: boolean;
@@ -131,6 +133,8 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
   onToggleHideVideoTab,
   hideMpollTabForUsers = false,
   onToggleHideMpollTab,
+  hideGoogleSignInForUsers = false,
+  onToggleHideGoogleSignIn,
   retentionSettings = DEFAULT_CONTENT_RETENTION_SETTINGS,
   retentionProgress,
   onUpdateRetentionSettings,
@@ -1069,6 +1073,73 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
         </div>
       )}
 
+      {/* Owner Quick Visibility Switch: Hide/Show Google Sign-In Button on Auth Screen */}
+      {onToggleHideGoogleSignIn && (
+        <div
+          className={`mt-4 flex flex-col justify-between gap-3 rounded-xl border p-4 sm:flex-row sm:items-center ${
+            hideGoogleSignInForUsers
+              ? 'border-indigo-300 bg-indigo-50/75'
+              : 'border-slate-200 bg-white'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            <span
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                hideGoogleSignInForUsers
+                  ? 'bg-indigo-200/80 text-indigo-900'
+                  : 'bg-sky-50 text-[#1D4E89]'
+              }`}
+            >
+              {hideGoogleSignInForUsers ? (
+                <EyeOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Eye className="h-4 w-4" aria-hidden="true" />
+              )}
+            </span>
+            <div>
+              <p className="text-xs font-bold text-slate-900 sm:text-sm">
+                {tr(
+                  'Icon ya Kuingia kwa Google (Continue with Google)',
+                  'Google Sign-In Button Visibility'
+                )}
+              </p>
+              <p className="text-[11px] text-slate-600">
+                {hideGoogleSignInForUsers
+                  ? tr(
+                      'Kitufe cha kuingia kwa Google kimefichwa — watumiaji wanaingia na kujisajili kwa Email na Password pekee.',
+                      'Google Sign-In is hidden — users sign in and register using Email and Password only.'
+                    )
+                  : tr(
+                      'Kitufe cha kuingia kwa Google kinaonekana wazi pamoja na kuingia kwa Email na Password.',
+                      'Google Sign-In button is visible alongside Email and Password.'
+                    )}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onToggleHideGoogleSignIn()}
+            className={`inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors ${
+              hideGoogleSignInForUsers
+                ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                : 'bg-rose-700 text-white hover:bg-rose-800'
+            }`}
+          >
+            {hideGoogleSignInForUsers ? (
+              <>
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{tr('Onyesha Kuingia kwa Google', 'Show Google Sign-In')}</span>
+              </>
+            ) : (
+              <>
+                <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{tr('Ficha Kuingia kwa Google', 'Hide Google Sign-In')}</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
       {/* Owner Automated Content Retention & Sequential Database Cleanup Plan (Kijiweni & Video) */}
       {onUpdateRetentionSettings && (
         <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -1817,6 +1888,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                 const badgeMeta = VERIFICATION_BADGE_META[member.verificationBadge];
                 const isSuspended = member.accountStatus === 'suspended';
                 const priv = privateDetails[member.uid];
+                const metrics = memberMetricsMap.get(member.uid);
                 const showLockPrompt = lockPromptUid === member.uid;
 
                 return (
@@ -1870,8 +1942,10 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                             <span className={`font-medium ${badgeMeta.textClass}`}>
                               {getBadgeLabel(member.verificationBadge)}
                             </span>{' '}
-                            · {tr('Mada', 'Posts')} {member.topicsCount} ·{' '}
-                            {tr('Majibu', 'Replies')} {member.repliesCount}
+                            · {tr('Jumla ya Post', 'Total Posts')}{' '}
+                            {((metrics?.postsCount || 0) + (metrics?.videosCount || 0)).toLocaleString()} ·{' '}
+                            {tr('Jumla ya Likes', 'Total Likes')}{' '}
+                            {(metrics?.totalLikesReceived || 0).toLocaleString()}
                           </p>
 
                           {/* Full Owner-Only User Info */}

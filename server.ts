@@ -6,8 +6,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ViteDevServer } from 'vite';
 import nodemailer from 'nodemailer';
+import * as webpush from 'web-push';
 
 const OWNER_ADMIN_EMAIL = 'mifumomaster@gmail.com';
+const PUSH_STORE_DIR_NAME = '.malosha-push';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -537,16 +539,185 @@ async function startServer() {
     res.status(200).json({ ok: true });
   });
 
-  app.post('/api/platform-lock-email', async (req, res) => {
-    try {
-      const authHeader = String(req.headers.authorization || '');
-      const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
-      const idToken = match ? match[1].trim() : '';
-      if (!idToken || !firebaseCfg?.apiKey) {
-        res.status(401).json({ ok: false, error: 'Unauthorized' });
-        return;
-      }
+  // --- Server-Side Web Push Engine (background WhatsApp-style notifications + numeric icon badges) ---
+  const pushStoreDir = path.join(__dirname, PUSH_STORE_DIR_NAME);
+  const vapidFilePath = path.join(pushStoreDir, 'vapid-keys.json');
+  const subscriptionsFilePath = path.join(pushStoreDir, 'subscriptions.json');
 
+  interface StoredWebPushSubscription {
+    endpoint: string;
+    expirationTime?: number | null;
+    keys: { p256dh: string; auth: string };
+    platform: string;
+    isStandalone: boolean;
+    enabled: boolean;
+    updatedAt: number;
+  }
+
+  interface UserPushRecord {
+    unreadCount: number;
+    subscriptions: StoredWebPushSubscription[];
+    updatedAt: number;
+  }
+
+  interface PushStoreData {
+    users: Record<string, UserPushRecord>;
+    recentEvents: Record<string, number>;
+  }
+
+  function ensurePushStoreDir(): void {
+    try {
+      if (!fs.existsSync(pushStoreDir)) {
+        fs.mkdirSync(pushStoreDir, { recursive: true, mode: 0o700 });
+      }
+    } catch {
+      // Ignore mkdir errors if filesystem is read-only
+    }
+  }
+
+  function initWebPushVapid(): { publicKey: string; privateKey: string; subject: string } | null {
+    const envPublic = String(process.env.WEB_PUSH_VAPID_PUBLIC_KEY || '').trim();
+    const envPrivate = String(process.env.WEB_PUSH_VAPID_PRIVATE_KEY || '').trim();
+    const rawSubject = String(process.env.WEB_PUSH_SUBJECT || `mailto:${OWNER_ADMIN_EMAIL}`).trim();
+    const subject =
+      rawSubject.startsWith('mailto:') || rawSubject.startsWith('https://')
+        ? rawSubject
+        : `mailto:${OWNER_ADMIN_EMAIL}`;
+
+    if (envPublic && envPrivate) {
+      try {
+        webpush.setVapidDetails(subject, envPublic, envPrivate);
+        return { publicKey: envPublic, privateKey: envPrivate, subject };
+      } catch (err) {
+        console.warn('Invalid env VAPID keys, falling back to generated VAPID keys:', err);
+      }
+    }
+
+    try {
+      ensurePushStoreDir();
+      if (fs.existsSync(vapidFilePath)) {
+        const parsed = JSON.parse(fs.readFileSync(vapidFilePath, 'utf8')) as {
+          publicKey?: string;
+          privateKey?: string;
+        };
+        if (parsed.publicKey && parsed.privateKey) {
+          webpush.setVapidDetails(subject, parsed.publicKey, parsed.privateKey);
+          return { publicKey: parsed.publicKey, privateKey: parsed.privateKey, subject };
+        }
+      }
+      const generated = webpush.generateVAPIDKeys();
+      webpush.setVapidDetails(subject, generated.publicKey, generated.privateKey);
+      fs.writeFileSync(
+        vapidFilePath,
+        JSON.stringify({ publicKey: generated.publicKey, privateKey: generated.privateKey }),
+        { encoding: 'utf8', mode: 0o600 }
+      );
+      return { publicKey: generated.publicKey, privateKey: generated.privateKey, subject };
+    } catch (err) {
+      console.warn('Web Push VAPID initialization skipped:', err);
+      return null;
+    }
+  }
+
+  const vapidConfig = initWebPushVapid();
+
+  function loadPushStore(): PushStoreData {
+    try {
+      if (fs.existsSync(subscriptionsFilePath)) {
+        const parsed = JSON.parse(fs.readFileSync(subscriptionsFilePath, 'utf8')) as Partial<PushStoreData>;
+        return {
+          users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+          recentEvents:
+            parsed.recentEvents && typeof parsed.recentEvents === 'object' ? parsed.recentEvents : {},
+        };
+      }
+    } catch {
+      // Fallback to empty store
+    }
+    return { users: {}, recentEvents: {} };
+  }
+
+  const pushStore: PushStoreData = loadPushStore();
+  let pushSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function scheduleSavePushStore(): void {
+    if (pushSaveTimer) return;
+    pushSaveTimer = setTimeout(() => {
+      pushSaveTimer = null;
+      try {
+        ensurePushStoreDir();
+        const now = Date.now();
+        const prunedEvents: Record<string, number> = {};
+        const entries = Object.entries(pushStore.recentEvents)
+          .filter(([, ts]) => now - ts < 6 * 60 * 60 * 1000)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 600);
+        for (const [k, v] of entries) prunedEvents[k] = v;
+        pushStore.recentEvents = prunedEvents;
+        fs.writeFileSync(subscriptionsFilePath, JSON.stringify(pushStore), {
+          encoding: 'utf8',
+          mode: 0o600,
+        });
+      } catch {
+        // Non-fatal in read-only runtimes; in-memory map still works
+      }
+    }, 300);
+  }
+
+  function isSafePushEndpointUrl(rawEndpoint: string): boolean {
+    try {
+      const parsed = new URL(rawEndpoint);
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        !host ||
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host.endsWith('.local') ||
+        /^10\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^169\.254\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+      ) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function sanitizeRelativeAppUrl(rawUrl: unknown): string {
+    if (typeof rawUrl !== 'string') return '/';
+    const trimmed = rawUrl.trim();
+    if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/';
+    return trimmed.slice(0, 280);
+  }
+
+  function sanitizeSafeImageUrl(rawUrl: unknown): string | undefined {
+    if (typeof rawUrl !== 'string') return undefined;
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return undefined;
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed.slice(0, 320);
+    if (trimmed.startsWith('https://')) return trimmed.slice(0, 500);
+    return undefined;
+  }
+
+  interface VerifiedFirebaseUser {
+    localId: string;
+    email?: string;
+    emailVerified?: boolean;
+  }
+
+  async function verifyFirebaseIdToken(req: Request): Promise<VerifiedFirebaseUser | null> {
+    const authHeader = String(req.headers.authorization || '');
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+    const idToken = match ? match[1].trim() : '';
+    if (!idToken || !firebaseCfg?.apiKey) return null;
+
+    try {
       const lookupRes = await fetch(
         `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
           firebaseCfg.apiKey
@@ -558,18 +729,343 @@ async function startServer() {
           signal: AbortSignal.timeout(8000),
         }
       );
+      if (!lookupRes.ok) return null;
+      const lookupData = (await lookupRes.json()) as {
+        users?: VerifiedFirebaseUser[];
+      };
+      const authUser = Array.isArray(lookupData.users) ? lookupData.users[0] : undefined;
+      if (!authUser?.localId) return null;
+      return authUser;
+    } catch {
+      return null;
+    }
+  }
 
-      if (!lookupRes.ok) {
-        res.status(401).json({ ok: false, error: 'Invalid authentication token' });
+  const pushDispatchRateByUid = new Map<string, number[]>();
+
+  app.get('/api/push/vapid-public-key', (_req, res) => {
+    if (!vapidConfig) {
+      res.status(200).json({ available: false, publicKey: null });
+      return;
+    }
+    res.status(200).json({ available: true, publicKey: vapidConfig.publicKey });
+  });
+
+  app.post('/api/push/subscribe', async (req, res) => {
+    if (!vapidConfig) {
+      res.status(503).json({ ok: false, error: 'Web Push unavailable' });
+      return;
+    }
+    const authUser = await verifyFirebaseIdToken(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const sub =
+      body.subscription && typeof body.subscription === 'object'
+        ? (body.subscription as Record<string, unknown>)
+        : {};
+    const endpoint = typeof sub.endpoint === 'string' ? sub.endpoint.trim() : '';
+    const keys =
+      sub.keys && typeof sub.keys === 'object'
+        ? (sub.keys as Record<string, unknown>)
+        : {};
+    const p256dh = typeof keys.p256dh === 'string' ? keys.p256dh.trim() : '';
+    const authKey = typeof keys.auth === 'string' ? keys.auth.trim() : '';
+
+    if (!endpoint || !isSafePushEndpointUrl(endpoint) || !p256dh || !authKey) {
+      res.status(400).json({ ok: false, error: 'Invalid push subscription' });
+      return;
+    }
+
+    const platform =
+      typeof body.platform === 'string' ? body.platform.trim().slice(0, 32) : 'web';
+    const isStandalone = Boolean(body.isStandalone);
+    const enabled = body.enabled !== false;
+    const now = Date.now();
+
+    const uid = authUser.localId;
+    // Remove this exact browser endpoint from any previous UID on the same device
+    for (const [existingUid, rec] of Object.entries(pushStore.users)) {
+      if (existingUid !== uid && Array.isArray(rec.subscriptions)) {
+        rec.subscriptions = rec.subscriptions.filter((s) => s.endpoint !== endpoint);
+      }
+    }
+
+    const userRec: UserPushRecord = pushStore.users[uid] || {
+      unreadCount: 0,
+      subscriptions: [],
+      updatedAt: now,
+    };
+    const nextSub: StoredWebPushSubscription = {
+      endpoint,
+      expirationTime: typeof sub.expirationTime === 'number' ? sub.expirationTime : null,
+      keys: { p256dh, auth: authKey },
+      platform,
+      isStandalone,
+      enabled,
+      updatedAt: now,
+    };
+    userRec.subscriptions = [
+      nextSub,
+      ...userRec.subscriptions.filter((s) => s.endpoint !== endpoint),
+    ].slice(0, 10);
+    userRec.updatedAt = now;
+    pushStore.users[uid] = userRec;
+    scheduleSavePushStore();
+
+    res.status(200).json({ ok: true, unreadCount: userRec.unreadCount });
+  });
+
+  app.post('/api/push/unsubscribe', async (req, res) => {
+    const authUser = await verifyFirebaseIdToken(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const endpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
+    const userRec = pushStore.users[authUser.localId];
+    if (userRec) {
+      if (endpoint) {
+        userRec.subscriptions = userRec.subscriptions.filter((s) => s.endpoint !== endpoint);
+      } else {
+        userRec.subscriptions = [];
+      }
+      userRec.updatedAt = Date.now();
+      scheduleSavePushStore();
+    }
+    res.status(200).json({ ok: true });
+  });
+
+  app.post('/api/push/badge-sync', async (req, res) => {
+    const authUser = await verifyFirebaseIdToken(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const rawCount = Number(body.unreadCount ?? 0);
+    const count = Number.isFinite(rawCount) ? Math.max(0, Math.min(999, Math.round(rawCount))) : 0;
+    const uid = authUser.localId;
+    const userRec = pushStore.users[uid] || {
+      unreadCount: 0,
+      subscriptions: [],
+      updatedAt: Date.now(),
+    };
+    userRec.unreadCount = count;
+    userRec.updatedAt = Date.now();
+    pushStore.users[uid] = userRec;
+    scheduleSavePushStore();
+    res.status(200).json({ ok: true, unreadCount: count });
+  });
+
+  app.post('/api/push/dispatch', async (req, res) => {
+    if (!vapidConfig) {
+      res.status(200).json({ ok: true, sent: 0, reason: 'vapid-unavailable' });
+      return;
+    }
+    const authUser = await verifyFirebaseIdToken(req);
+    if (!authUser) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+
+    const senderUid = authUser.localId;
+    const now = Date.now();
+    const recentTimestamps = (pushDispatchRateByUid.get(senderUid) || []).filter(
+      (ts) => now - ts < 60_000
+    );
+    if (recentTimestamps.length >= 45) {
+      res.status(429).json({ ok: false, error: 'Rate limit exceeded' });
+      return;
+    }
+    recentTimestamps.push(now);
+    pushDispatchRateByUid.set(senderUid, recentTimestamps);
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const eventId =
+      typeof body.eventId === 'string' && /^[a-zA-Z0-9_:.-]{3,128}$/.test(body.eventId.trim())
+        ? body.eventId.trim()
+        : '';
+    if (!eventId) {
+      res.status(400).json({ ok: false, error: 'Invalid eventId' });
+      return;
+    }
+    if (pushStore.recentEvents[eventId]) {
+      res.status(200).json({ ok: true, sent: 0, deduplicated: true });
+      return;
+    }
+    pushStore.recentEvents[eventId] = now;
+
+    const scope = body.scope === 'broadcast' ? 'broadcast' : 'users';
+    const targetUids: string[] = [];
+
+    if (scope === 'broadcast') {
+      for (const [uid, rec] of Object.entries(pushStore.users)) {
+        if (uid !== senderUid && rec.subscriptions.some((s) => s.enabled)) {
+          targetUids.push(uid);
+        }
+      }
+    } else if (Array.isArray(body.recipientIds)) {
+      const seen = new Set<string>();
+      for (const rawId of body.recipientIds) {
+        if (
+          typeof rawId === 'string' &&
+          /^[a-zA-Z0-9_-]{1,128}$/.test(rawId) &&
+          rawId !== senderUid &&
+          !seen.has(rawId)
+        ) {
+          seen.add(rawId);
+          targetUids.push(rawId);
+          if (targetUids.length >= 50) break;
+        }
+      }
+    }
+
+    const title =
+      typeof body.title === 'string' && body.title.trim()
+        ? body.title.trim().slice(0, 120)
+        : 'Malosha Forums';
+    const messageBody =
+      typeof body.body === 'string' && body.body.trim()
+        ? body.body.trim().slice(0, 220)
+        : 'Una taarifa mpya kwenye Malosha Forums.';
+    const targetUrl = sanitizeRelativeAppUrl(body.url);
+    const tag =
+      typeof body.tag === 'string' && body.tag.trim()
+        ? body.tag.trim().replace(/[^a-zA-Z0-9_:-]/g, '').slice(0, 64)
+        : 'malosha-push';
+    const topicId =
+      typeof body.topicId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(body.topicId.trim())
+        ? body.topicId.trim()
+        : undefined;
+    const pollId =
+      typeof body.pollId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(body.pollId.trim())
+        ? body.pollId.trim()
+        : undefined;
+    const chatId =
+      typeof body.chatId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(body.chatId.trim())
+        ? body.chatId.trim()
+        : undefined;
+    const videoId =
+      typeof body.videoId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(body.videoId.trim())
+        ? body.videoId.trim()
+        : undefined;
+    const tab =
+      typeof body.tab === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(body.tab.trim())
+        ? body.tab.trim()
+        : undefined;
+    const view =
+      typeof body.view === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(body.view.trim())
+        ? body.view.trim()
+        : undefined;
+    const image = sanitizeSafeImageUrl(body.image);
+
+    let sentCount = 0;
+    const deliverTasks: Promise<void>[] = [];
+
+    for (const targetUid of targetUids) {
+      const rec = pushStore.users[targetUid];
+      if (!rec) continue;
+      rec.unreadCount = Math.max(1, Math.min(999, (rec.unreadCount || 0) + 1));
+      rec.updatedAt = now;
+      const badgeCount = rec.unreadCount;
+
+      const activeSubs = rec.subscriptions.filter((s) => s.enabled);
+      if (activeSubs.length === 0) continue;
+
+      const payloadJson = JSON.stringify({
+        notification: {
+          title,
+          body: messageBody,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag,
+          ...(image ? { image } : {}),
+        },
+        data: {
+          eventId,
+          messageId: eventId,
+          title,
+          body: messageBody,
+          url: targetUrl,
+          tag,
+          badgeCount: String(badgeCount),
+          timestampMs: String(now),
+          ...(topicId ? { topicId } : {}),
+          ...(pollId ? { pollId } : {}),
+          ...(chatId ? { chatId } : {}),
+          ...(videoId ? { videoId } : {}),
+          ...(tab ? { tab } : {}),
+          ...(view ? { view } : {}),
+          ...(image ? { image } : {}),
+        },
+      });
+
+      for (const sub of activeSubs) {
+        deliverTasks.push(
+          webpush
+            .sendNotification(
+              {
+                endpoint: sub.endpoint,
+                expirationTime: sub.expirationTime ?? null,
+                keys: sub.keys,
+              },
+              payloadJson,
+              {
+                TTL: 86400,
+                urgency: 'high',
+                topic: tag.slice(0, 32),
+              }
+            )
+            .then(() => {
+              sentCount += 1;
+            })
+            .catch((err: unknown) => {
+              const statusCode =
+                typeof err === 'object' && err !== null && 'statusCode' in err
+                  ? Number((err as { statusCode?: unknown }).statusCode)
+                  : 0;
+              if (statusCode === 404 || statusCode === 410) {
+                rec.subscriptions = rec.subscriptions.filter((s) => s.endpoint !== sub.endpoint);
+              }
+            })
+        );
+      }
+    }
+
+    if (deliverTasks.length > 0) {
+      await Promise.allSettled(deliverTasks);
+    }
+    scheduleSavePushStore();
+
+    res.status(200).json({ ok: true, sent: sentCount, targets: targetUids.length });
+  });
+
+  app.post('/api/platform-lock-email', async (req, res) => {
+    try {
+      const authUser = await verifyFirebaseIdToken(req);
+      if (!authUser) {
+        res.status(401).json({ ok: false, error: 'Unauthorized' });
         return;
       }
 
-      const lookupData = (await lookupRes.json()) as {
-        users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
-      };
-      const authUser = Array.isArray(lookupData.users) ? lookupData.users[0] : undefined;
       if (
-        !authUser ||
         String(authUser.email || '').toLowerCase() !== OWNER_ADMIN_EMAIL ||
         authUser.emailVerified !== true
       ) {

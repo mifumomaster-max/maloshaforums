@@ -77,6 +77,7 @@ import {
   sanitizeHeaderThemeSettings,
 } from '../utils/headerThemePresets';
 import { sanitizeTextInput } from '../utils/formatters';
+import { dispatchBackgroundPush } from './fcmService';
 
 const syncQueueByUid = new Map<string, Promise<void>>();
 const docWriteInFlight = new Map<string, Promise<void>>();
@@ -862,15 +863,24 @@ export async function createTopic(
     : [];
   const rawCover = input.coverImage ? sanitizeTextInput(input.coverImage, 2000) : '';
   const coverImage = rawCover || cleanImages[0] || '';
-  const isImageOnlyKijiweni =
-    input.category === 'Kijiweni' && (coverImage.length >= 10 || cleanImages.length > 0);
+  const isKijiweni = input.category === 'Kijiweni';
+  const hasKijiweniImages =
+    isKijiweni && (coverImage.length >= 10 || cleanImages.length > 0);
   const tags = input.tags.map((t) => sanitizeTextInput(t, 30)).filter(Boolean).slice(0, 5);
 
-  if (!isImageOnlyKijiweni && title.length < 5) {
-    throw new Error('Kichwa cha mada lazima kiwe na herufi angalau 5.');
-  }
-  if (!isImageOnlyKijiweni && body.length < 10) {
-    throw new Error('Maelezo ya mada lazima yawe na herufi angalau 10.');
+  if (isKijiweni) {
+    if (!title && !body && !hasKijiweniImages) {
+      throw new Error(
+        'Huwezi kuchapisha chapisho tupu Kijiweni. Weka kichwa, maelezo au picha angalau moja.'
+      );
+    }
+  } else {
+    if (title.length < 5) {
+      throw new Error('Kichwa cha mada lazima kiwe na herufi angalau 5.');
+    }
+    if (body.length < 10) {
+      throw new Error('Maelezo ya mada lazima yawe na herufi angalau 10.');
+    }
   }
 
   const topicRef = doc(collection(db, 'topics'));
@@ -917,6 +927,24 @@ export async function createTopic(
     });
 
     await batch.commit();
+
+    if (payload.status !== 'private') {
+      const board = normalizeBoardCategory(input.category);
+      const tab = board === 'Makala' ? 'makala' : board === 'Fursa' ? 'fursa' : 'kijiweni';
+      const senderLabel = sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama';
+      void dispatchBackgroundPush({
+        eventId: `topic:${topicRef.id}`,
+        scope: 'broadcast',
+        title: `${senderLabel} · ${board}`,
+        body: (title || body || (coverImage ? 'Ametuma picha mpya Kijiweni' : '')).slice(0, 180),
+        url: `/?mada=${encodeURIComponent(topicRef.id)}`,
+        tag: `malosha-topic-${topicRef.id}`,
+        topicId: topicRef.id,
+        tab,
+        ...(coverImage ? { image: coverImage } : {}),
+      });
+    }
+
     return topicRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -937,16 +965,25 @@ export async function editTopic(
     : undefined;
   const rawCover = input.coverImage !== undefined ? sanitizeTextInput(input.coverImage, 2000) : undefined;
   const coverImage = rawCover ?? (cleanImages && cleanImages.length > 0 ? cleanImages[0] : '');
-  const isImageOnlyKijiweni =
-    input.category === 'Kijiweni' &&
+  const isKijiweni = input.category === 'Kijiweni';
+  const hasKijiweniImages =
+    isKijiweni &&
     (coverImage.length >= 10 || (Array.isArray(cleanImages) && cleanImages.length > 0));
   const tags = input.tags.map((t) => sanitizeTextInput(t, 30)).filter(Boolean).slice(0, 5);
 
-  if (!isImageOnlyKijiweni && title.length < 5) {
-    throw new Error('Kichwa cha mada lazima kiwe na herufi angalau 5.');
-  }
-  if (!isImageOnlyKijiweni && body.length < 10) {
-    throw new Error('Maelezo ya mada lazima yawe na herufi angalau 10.');
+  if (isKijiweni) {
+    if (!title && !body && !hasKijiweniImages) {
+      throw new Error(
+        'Huwezi kuhifadhi chapisho tupu Kijiweni. Weka kichwa, maelezo au picha angalau moja.'
+      );
+    }
+  } else {
+    if (title.length < 5) {
+      throw new Error('Kichwa cha mada lazima kiwe na herufi angalau 5.');
+    }
+    if (body.length < 10) {
+      throw new Error('Maelezo ya mada lazima yawe na herufi angalau 10.');
+    }
   }
 
   const updatePayload: Record<string, unknown> = {
@@ -1113,6 +1150,35 @@ export async function createReply(
     }
 
     await batch.commit();
+
+    if (notifyContext) {
+      const recipients: string[] = [];
+      const validUid = (id?: string): id is string =>
+        Boolean(id && /^[a-zA-Z0-9_\-]{1,128}$/.test(id) && id !== user.uid);
+      if (validUid(notifyContext.targetReplyAuthorId)) recipients.push(notifyContext.targetReplyAuthorId);
+      if (validUid(notifyContext.rootReplyAuthorId) && !recipients.includes(notifyContext.rootReplyAuthorId)) {
+        recipients.push(notifyContext.rootReplyAuthorId);
+      }
+      if (validUid(notifyContext.topicAuthorId) && !recipients.includes(notifyContext.topicAuthorId)) {
+        recipients.push(notifyContext.topicAuthorId);
+      }
+      if (recipients.length > 0) {
+        const board = normalizeBoardCategory(notifyContext.topicCategory);
+        const tab = board === 'Makala' ? 'makala' : board === 'Fursa' ? 'fursa' : 'kijiweni';
+        void dispatchBackgroundPush({
+          eventId: `reply:${replyRef.id}`,
+          scope: 'users',
+          recipientIds: recipients,
+          title: `${safeAuthorName} · ${notifyContext.topicTitle ? notifyContext.topicTitle.slice(0, 50) : board}`,
+          body: body.slice(0, 180),
+          url: `/?mada=${encodeURIComponent(topicId)}`,
+          tag: `malosha-reply-${replyRef.id}`,
+          topicId,
+          tab,
+        });
+      }
+    }
+
     return replyRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1590,6 +1656,30 @@ export async function sendChatMessage(
         updatedAt: serverTimestamp(),
       })
     );
+
+    const senderLabel =
+      sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama';
+    const preview =
+      text ||
+      (attachmentType === 'audio'
+        ? '🎤 Ujumbe wa sauti'
+        : attachmentType === 'image'
+          ? '📷 Alituma picha mpya'
+          : `📄 ${attachmentName || 'Alituma nyaraka'}`);
+    void dispatchBackgroundPush({
+      eventId: `gchat:${msgRef.id}`,
+      scope: 'broadcast',
+      title: `${senderLabel} · Mchat Group`,
+      body: preview.slice(0, 180),
+      url: '/?tab=mchart&view=messages',
+      tag: 'malosha-chat-msg',
+      tab: 'mchart',
+      view: 'messages',
+      ...(attachmentType === 'image' && attachmentUrl.startsWith('https://')
+        ? { image: attachmentUrl }
+        : {}),
+    });
+
     return msgRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -2573,6 +2663,19 @@ export async function createMchartNote(
           )
         );
       }
+    }
+
+    if (visibility !== 'private' && !input.isArchived) {
+      void dispatchBackgroundPush({
+        eventId: `note:${noteRef.id}`,
+        scope: 'broadcast',
+        title: 'Slide Mpya · Mchat',
+        body: formatted.title.slice(0, 180),
+        url: '/?tab=mchart&view=notes',
+        tag: 'malosha-mchart-note',
+        tab: 'mchart',
+        view: 'notes',
+      });
     }
 
     return noteRef.id;
@@ -3616,6 +3719,26 @@ export async function sendDirectMessage(
       });
       await batch.commit();
     });
+
+    const recipientUid = senderIsA ? thread.participantB : thread.participantA;
+    if (recipientUid && recipientUid !== user.uid) {
+      void dispatchBackgroundPush({
+        eventId: `dm:${chatId}:${msgRef.id}`,
+        scope: 'users',
+        recipientIds: [recipientUid],
+        title: `${safeName} · Mchat`,
+        body: previewText.slice(0, 180),
+        url: `/?tab=mchart&chat=${encodeURIComponent(chatId)}`,
+        tag: `malosha-dm-${chatId}`,
+        chatId,
+        tab: 'mchart',
+        view: 'direct',
+        ...(attachmentType === 'image' && !isViewOnce && attachmentUrl.startsWith('https://')
+          ? { image: attachmentUrl }
+          : {}),
+      });
+    }
+
     return msgRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -4084,6 +4207,19 @@ export async function createVideoPost(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    void dispatchBackgroundPush({
+      eventId: `video:${videoRef.id}`,
+      scope: 'broadcast',
+      title: 'Video Mpya · Malosha Reels',
+      body: (caption || `${safeAuthorName} amepakia video mpya`).slice(0, 180),
+      url: `/?tab=video&v=${encodeURIComponent(videoRef.id)}`,
+      tag: `malosha-video-${videoRef.id}`,
+      videoId: videoRef.id,
+      tab: 'video',
+      ...(thumbnailUrl ? { image: thumbnailUrl } : {}),
+    });
+
     return videoRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -4412,40 +4548,65 @@ export async function deleteVideoComment(videoId: string, commentId: string): Pr
 }
 
 export function subscribeSiteNavSettings(
-  onUpdate: (settings: { hideVideoTabForUsers: boolean; hideMpollTabForUsers: boolean }) => void
+  onUpdate: (settings: {
+    hideVideoTabForUsers: boolean;
+    hideMpollTabForUsers: boolean;
+    hideGoogleSignInForUsers: boolean;
+  }) => void
 ): () => void {
   const settingsRef = doc(db, 'site_settings', 'navigation');
   return onSnapshot(
     settingsRef,
     (snap) => {
       if (!snap.exists()) {
-        onUpdate({ hideVideoTabForUsers: false, hideMpollTabForUsers: false });
+        onUpdate({
+          hideVideoTabForUsers: false,
+          hideMpollTabForUsers: false,
+          hideGoogleSignInForUsers: false,
+        });
         return;
       }
       const data = snap.data();
       onUpdate({
         hideVideoTabForUsers: Boolean(data?.hideVideoTabForUsers),
         hideMpollTabForUsers: Boolean(data?.hideMpollTabForUsers),
+        hideGoogleSignInForUsers: Boolean(data?.hideGoogleSignInForUsers),
       });
     },
     () => {
-      onUpdate({ hideVideoTabForUsers: false, hideMpollTabForUsers: false });
+      onUpdate({
+        hideVideoTabForUsers: false,
+        hideMpollTabForUsers: false,
+        hideGoogleSignInForUsers: false,
+      });
     }
   );
 }
 
 export async function updateSiteNavSettings(
   ownerUid: string,
-  settings: { hideVideoTabForUsers: boolean; hideMpollTabForUsers: boolean }
+  settings: {
+    hideVideoTabForUsers?: boolean;
+    hideMpollTabForUsers?: boolean;
+    hideGoogleSignInForUsers?: boolean;
+  }
 ): Promise<void> {
   const path = 'site_settings/navigation';
   try {
-    await setDoc(doc(db, 'site_settings', 'navigation'), {
-      hideVideoTabForUsers: Boolean(settings.hideVideoTabForUsers),
-      hideMpollTabForUsers: Boolean(settings.hideMpollTabForUsers),
+    const payload: Record<string, unknown> = {
       updatedBy: ownerUid,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (settings.hideVideoTabForUsers !== undefined) {
+      payload.hideVideoTabForUsers = Boolean(settings.hideVideoTabForUsers);
+    }
+    if (settings.hideMpollTabForUsers !== undefined) {
+      payload.hideMpollTabForUsers = Boolean(settings.hideMpollTabForUsers);
+    }
+    if (settings.hideGoogleSignInForUsers !== undefined) {
+      payload.hideGoogleSignInForUsers = Boolean(settings.hideGoogleSignInForUsers);
+    }
+    await setDoc(doc(db, 'site_settings', 'navigation'), payload, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -4453,12 +4614,10 @@ export async function updateSiteNavSettings(
 
 export async function updateHideVideoTabForUsers(
   ownerUid: string,
-  hideVideoTabForUsers: boolean,
-  hideMpollTabForUsers = false
+  hideVideoTabForUsers: boolean
 ): Promise<void> {
   await updateSiteNavSettings(ownerUid, {
     hideVideoTabForUsers,
-    hideMpollTabForUsers,
   });
 }
 
@@ -5680,6 +5839,133 @@ export async function runVideoRetentionCleanup(
   }
   return { deletedCount, totalMatched };
 }
+
+export type StudioCloudDraftType = 'poster' | 'cartoon' | 'poster_presets';
+
+function sanitizeStudioCloudValue(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === undefined) return undefined;
+  if (value === null || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : 0;
+  }
+  if (typeof value === 'string') {
+    if (value.startsWith('blob:') || value.startsWith('data:')) {
+      return '';
+    }
+    return value.length > 16000 ? value.slice(0, 16000) : value;
+  }
+  if (typeof Blob !== 'undefined' && value instanceof Blob) return undefined;
+  if (typeof File !== 'undefined' && value instanceof File) return undefined;
+  if (typeof value === 'function') return undefined;
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    for (let i = 0; i < value.length && i < 200; i += 1) {
+      const cleaned = sanitizeStudioCloudValue(value[i], depth + 1);
+      if (cleaned !== undefined) out.push(cleaned);
+    }
+    return out;
+  }
+  if (typeof value === 'object') {
+    const src = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(src)) {
+      if (
+        key === 'img' ||
+        key === 'avatarImg' ||
+        key === 'objectUrl' ||
+        key === 'avatarUrl' ||
+        key.endsWith('Blob')
+      ) {
+        continue;
+      }
+      const cleaned = sanitizeStudioCloudValue(val, depth + 1);
+      if (cleaned !== undefined) {
+        out[key] = cleaned;
+      }
+    }
+    return out;
+  }
+  return undefined;
+}
+
+export async function loadUserStudioDraftCloud<T extends Record<string, unknown>>(
+  uid: string,
+  draftId: StudioCloudDraftType
+): Promise<{ payload: T; savedAtMs: number } | null> {
+  const cleanUid = (uid || '').trim();
+  if (!cleanUid || auth.currentUser?.uid !== cleanUid) return null;
+  const path = `users/${cleanUid}/studio_drafts/${draftId}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', cleanUid, 'studio_drafts', draftId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    if (data.ownerId !== cleanUid || data.draftType !== draftId) return null;
+    const payload = data.payload;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+    const savedAtMs =
+      typeof data.savedAtMs === 'number' && Number.isFinite(data.savedAtMs)
+        ? Math.max(0, Math.round(data.savedAtMs))
+        : 0;
+    return {
+      payload: payload as T,
+      savedAtMs,
+    };
+  } catch (error) {
+    if (isTransientFirestoreError(error)) return null;
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveUserStudioDraftCloud(
+  uid: string,
+  draftId: StudioCloudDraftType,
+  rawPayload: Record<string, unknown>,
+  savedAtMs: number
+): Promise<void> {
+  const cleanUid = (uid || '').trim();
+  if (!cleanUid || auth.currentUser?.uid !== cleanUid) return;
+  const sanitized = sanitizeStudioCloudValue(rawPayload);
+  if (!sanitized || typeof sanitized !== 'object' || Array.isArray(sanitized)) return;
+  const payloadMap = sanitized as Record<string, unknown>;
+  const safeSavedAtMs = Math.max(0, Math.round(Number.isFinite(savedAtMs) ? savedAtMs : Date.now()));
+  const path = `users/${cleanUid}/studio_drafts/${draftId}`;
+
+  await enqueueCoalescedWrite(
+    `studio_draft:${cleanUid}:${draftId}`,
+    async () => {
+      if (auth.currentUser?.uid !== cleanUid) return;
+      try {
+        await setDoc(doc(db, 'users', cleanUid, 'studio_drafts', draftId), {
+          ownerId: cleanUid,
+          draftType: draftId,
+          payload: payloadMap,
+          savedAtMs: safeSavedAtMs,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        if (isTransientFirestoreError(error)) return;
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+    },
+    1000
+  );
+}
+
+export async function clearUserStudioDraftCloud(
+  uid: string,
+  draftId: StudioCloudDraftType
+): Promise<void> {
+  const cleanUid = (uid || '').trim();
+  if (!cleanUid || auth.currentUser?.uid !== cleanUid) return;
+  const path = `users/${cleanUid}/studio_drafts/${draftId}`;
+  try {
+    await deleteDoc(doc(db, 'users', cleanUid, 'studio_drafts', draftId));
+  } catch (error) {
+    if (isTransientFirestoreError(error)) return;
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 
 
 

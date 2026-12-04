@@ -34,6 +34,8 @@ import {
   Topic,
   UserNotification,
   UserProfile,
+  VideoPost,
+  computeAuthorMetrics,
   getMakalaSection,
   normalizeBoardCategory,
   resolveMakalaCover,
@@ -77,6 +79,7 @@ interface HeaderProps {
   onSelectTab: (tab: NavTab) => void;
   onOpenTopic: (topicId: string) => void;
   topics: Topic[];
+  videos?: VideoPost[];
   userUid: string | null;
   userProfile: UserProfile | null;
   userDisplayName: string;
@@ -151,6 +154,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectTab,
   onOpenTopic,
   topics,
+  videos = [],
   userUid,
   userProfile,
   userDisplayName,
@@ -280,11 +284,21 @@ export const Header: React.FC<HeaderProps> = ({
     }).format(d);
   }, [nowMs, lang]);
 
-  const [readTimestamps, setReadTimestamps] = useState<Record<string, number>>(() => {
+  const todayStartMs = useMemo(() => {
+    const d = new Date(nowMs);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }, [nowMs]);
+
+  const scopedBellKey = (base: string, uid: string | null) => `${base}:${uid || 'guest'}`;
+
+  const loadBellReadTimestamps = (uid: string | null): Record<string, number> => {
     if (typeof window === 'undefined') return {};
     const map: Record<string, number> = {};
     try {
-      const rawV2 = window.localStorage.getItem(NOTIF_READ_TIMESTAMPS_KEY);
+      const rawV2 =
+        window.localStorage.getItem(scopedBellKey(NOTIF_READ_TIMESTAMPS_KEY, uid)) ||
+        window.localStorage.getItem(NOTIF_READ_TIMESTAMPS_KEY);
       if (rawV2) {
         const parsed = JSON.parse(rawV2) as Record<string, unknown>;
         if (parsed && typeof parsed === 'object') {
@@ -305,7 +319,10 @@ export const Header: React.FC<HeaderProps> = ({
               map[id] = fallbackTs;
             }
           });
-          window.localStorage.setItem(NOTIF_READ_TIMESTAMPS_KEY, JSON.stringify(map));
+          window.localStorage.setItem(
+            scopedBellKey(NOTIF_READ_TIMESTAMPS_KEY, uid),
+            JSON.stringify(map)
+          );
           window.localStorage.removeItem(NOTIF_READ_IDS_KEY);
         }
       }
@@ -313,18 +330,34 @@ export const Header: React.FC<HeaderProps> = ({
       return map;
     }
     return map;
-  });
+  };
 
-  const [clearedAtMs, setClearedAtMs] = useState<number>(() => {
-    if (typeof window === 'undefined') return 0;
+  const loadBellClearedAtMs = (uid: string | null, dayStartMs: number): number => {
+    if (typeof window === 'undefined') return dayStartMs;
     try {
-      const raw = window.localStorage.getItem(NOTIF_CLEARED_AT_KEY);
+      const raw =
+        window.localStorage.getItem(scopedBellKey(NOTIF_CLEARED_AT_KEY, uid)) ??
+        window.localStorage.getItem(NOTIF_CLEARED_AT_KEY);
       const n = Number(raw || 0);
-      return Number.isFinite(n) ? n : 0;
+      return Number.isFinite(n) && n > 0 ? Math.max(dayStartMs, n) : dayStartMs;
     } catch {
-      return 0;
+      return dayStartMs;
     }
-  });
+  };
+
+  const [readTimestamps, setReadTimestamps] = useState<Record<string, number>>(() =>
+    loadBellReadTimestamps(userUid)
+  );
+
+  const [clearedAtMs, setClearedAtMs] = useState<number>(() =>
+    loadBellClearedAtMs(userUid, todayStartMs)
+  );
+
+  useEffect(() => {
+    setReadTimestamps(loadBellReadTimestamps(userUid));
+    setClearedAtMs(loadBellClearedAtMs(userUid, todayStartMs));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userUid]);
 
   // Prune deleted/removed topic IDs from readTimestamps cache to keep storage clean
   useEffect(() => {
@@ -339,13 +372,16 @@ export const Header: React.FC<HeaderProps> = ({
         if (topicIdsSet.has(k)) next[k] = prev[k];
       });
       try {
-        window.localStorage.setItem(NOTIF_READ_TIMESTAMPS_KEY, JSON.stringify(next));
+        window.localStorage.setItem(
+          scopedBellKey(NOTIF_READ_TIMESTAMPS_KEY, userUid),
+          JSON.stringify(next)
+        );
       } catch {
         // Ignore storage errors
       }
       return next;
     });
-  }, [topics]);
+  }, [topics, userUid]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -362,14 +398,15 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   const getTopicReadAtMs = (topic: Topic): number | null => {
-    if (userUid && topic.authorId === userUid) return topic.createdAt ? topic.createdAt.toMillis() : nowMs;
+    const createdMs = topic.createdAt ? topic.createdAt.toMillis() : nowMs;
+    if (createdMs < todayStartMs) return todayStartMs;
+    if (userUid && topic.authorId === userUid) return createdMs;
     if (readTopicIds?.has(topic.id)) return nowMs;
     const explicit = readTimestamps[topic.id];
     if (typeof explicit === 'number' && explicit > 0) return explicit;
-    const createdMs = topic.createdAt ? topic.createdAt.toMillis() : nowMs;
     const board = normalizeBoardCategory(topic.category);
     const boardSeenMs = boardLastSeen?.[board] || 0;
-    const effectiveCleared = Math.max(clearedAtMs, boardSeenMs);
+    const effectiveCleared = Math.max(clearedAtMs, boardSeenMs, todayStartMs);
     if (effectiveCleared > 0 && createdMs <= effectiveCleared) return effectiveCleared;
     return null;
   };
@@ -377,6 +414,8 @@ export const Header: React.FC<HeaderProps> = ({
   const isUnread = (topic: Topic) => getTopicReadAtMs(topic) === null;
 
   const isExpiredReadTopic = (topic: Topic) => {
+    const createdMs = topic.createdAt ? topic.createdAt.toMillis() : nowMs;
+    if (createdMs < todayStartMs) return true;
     const readAt = getTopicReadAtMs(topic);
     return readAt !== null && nowMs - readAt >= NOTIF_READ_TTL_MS;
   };
@@ -399,7 +438,7 @@ export const Header: React.FC<HeaderProps> = ({
       })
       .slice(0, 24);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topics, readTimestamps, clearedAtMs, nowMs, isRestrictedSuspended, readTopicIds, boardLastSeen, userUid]);
+  }, [topics, readTimestamps, clearedAtMs, nowMs, todayStartMs, isRestrictedSuspended, readTopicIds, boardLastSeen, userUid]);
 
   const allNotifications = useMemo(() => {
     return topics
@@ -417,26 +456,30 @@ export const Header: React.FC<HeaderProps> = ({
       })
       .slice(0, 24);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topics, readTimestamps, clearedAtMs, nowMs, isRestrictedSuspended, readTopicIds, boardLastSeen, userUid]);
+  }, [topics, readTimestamps, clearedAtMs, nowMs, todayStartMs, isRestrictedSuspended, readTopicIds, boardLastSeen, userUid]);
 
   const recentOpenPolls = useMemo(() => {
     if (isRestrictedSuspended) return [];
     return polls
-      .filter((p) => p.status === 'open')
+      .filter((p) => {
+        if (p.status !== 'open') return false;
+        const ms = p.createdAt ? p.createdAt.toMillis() : 0;
+        return ms >= todayStartMs;
+      })
       .sort((a, b) => {
         const am = a.createdAt ? a.createdAt.toMillis() : 0;
         const bm = b.createdAt ? b.createdAt.toMillis() : 0;
         return bm - am;
       })
       .slice(0, 10);
-  }, [polls, isRestrictedSuspended]);
+  }, [polls, isRestrictedSuspended, todayStartMs]);
 
   const isPollUnreadInBell = (poll: Poll): boolean => {
     if (userUid && poll.createdBy === userUid) return false;
     if (readPollIds?.has(poll.id)) return false;
     const ms = poll.createdAt ? poll.createdAt.toMillis() : 0;
-    const effectiveCutoff = Math.max(clearedAtMs, votesLastSeenMs);
-    return ms > effectiveCutoff;
+    const effectiveCutoff = Math.max(clearedAtMs, votesLastSeenMs, todayStartMs);
+    return ms >= todayStartMs && ms > effectiveCutoff;
   };
 
   const visibleUserNotifications = useMemo(() => {
@@ -450,22 +493,20 @@ export const Header: React.FC<HeaderProps> = ({
           return false;
         }
       }
+      const createdMs = n.createdAt ? n.createdAt.toMillis() : nowMs;
+      if (createdMs < todayStartMs) return false;
       if (!n.isRead) return true;
-      const readMs = n.readAt
-        ? n.readAt.toMillis()
-        : n.createdAt
-          ? n.createdAt.toMillis()
-          : 0;
+      const readMs = n.readAt ? n.readAt.toMillis() : createdMs;
       return readMs === 0 || nowMs - readMs < NOTIF_READ_TTL_MS;
     });
-  }, [userNotifications, nowMs, isRestrictedSuspended]);
+  }, [userNotifications, nowMs, todayStartMs, isRestrictedSuspended]);
 
   const unreadNewsCount = useMemo(() => {
     const unreadTopics = allNotifications.filter((t) => isUnread(t)).length;
     const unreadPolls = recentOpenPolls.filter((p) => isPollUnreadInBell(p)).length;
     return unreadTopics + unreadPolls;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allNotifications, recentOpenPolls, readTimestamps, clearedAtMs, readTopicIds, readPollIds, boardLastSeen, votesLastSeenMs, userUid]);
+  }, [allNotifications, recentOpenPolls, readTimestamps, clearedAtMs, todayStartMs, readTopicIds, readPollIds, boardLastSeen, votesLastSeenMs, userUid]);
 
   const unreadMchartBellCount = isRestrictedSuspended
     ? 0
@@ -488,7 +529,10 @@ export const Header: React.FC<HeaderProps> = ({
       if (prev[topicId]) return prev;
       const next = { ...prev, [topicId]: now };
       try {
-        window.localStorage.setItem(NOTIF_READ_TIMESTAMPS_KEY, JSON.stringify(next));
+        window.localStorage.setItem(
+          scopedBellKey(NOTIF_READ_TIMESTAMPS_KEY, userUid),
+          JSON.stringify(next)
+        );
       } catch {
         // Ignore storage failure
       }
@@ -506,8 +550,11 @@ export const Header: React.FC<HeaderProps> = ({
     });
     setReadTimestamps(nextMap);
     try {
-      window.localStorage.setItem(NOTIF_CLEARED_AT_KEY, String(now));
-      window.localStorage.setItem(NOTIF_READ_TIMESTAMPS_KEY, JSON.stringify(nextMap));
+      window.localStorage.setItem(scopedBellKey(NOTIF_CLEARED_AT_KEY, userUid), String(now));
+      window.localStorage.setItem(
+        scopedBellKey(NOTIF_READ_TIMESTAMPS_KEY, userUid),
+        JSON.stringify(nextMap)
+      );
     } catch {
       // Ignore storage failure
     }
@@ -552,7 +599,7 @@ export const Header: React.FC<HeaderProps> = ({
     setNotifPermission(result);
     if (result === 'granted') {
       setPhoneAlertsOn(true);
-      void updateAppBadgeCount(0);
+      void updateAppBadgeCount(totalBellUnreadCount);
       void registerFcmDeviceToken(userUid);
       onToast?.(
         tr(
@@ -578,6 +625,19 @@ export const Header: React.FC<HeaderProps> = ({
       );
     }
   };
+
+  const accountMetrics = useMemo(() => {
+    if (!userUid) {
+      return { postsCount: 0, videosCount: 0, totalLikesReceived: 0 };
+    }
+    return computeAuthorMetrics(
+      topics,
+      userUid,
+      userProfile?.followersCount || 0,
+      videos,
+      0
+    );
+  }, [topics, videos, userUid, userProfile?.followersCount]);
 
   const activeMemberName = (userProfile?.displayName || userDisplayName || '').trim();
   const welcomePersonLabel = userUid
@@ -2014,8 +2074,14 @@ export const Header: React.FC<HeaderProps> = ({
                         </div>
                       )}
                       <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                        {tr('Mada', 'Posts')} {userProfile?.topicsCount ?? 0} ·{' '}
-                        {tr('Majibu', 'Replies')} {userProfile?.repliesCount ?? 0}
+                        {tr('Jumla ya Post', 'Total Posts')}{' '}
+                        <strong className="font-semibold text-slate-800">
+                          {(accountMetrics.postsCount + accountMetrics.videosCount).toLocaleString()}
+                        </strong>{' '}
+                        · {tr('Jumla ya Likes', 'Total Likes')}{' '}
+                        <strong className="font-semibold text-slate-800">
+                          {accountMetrics.totalLikesReceived.toLocaleString()}
+                        </strong>
                       </p>
                     </div>
 

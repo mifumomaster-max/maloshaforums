@@ -15,6 +15,7 @@ import {
 import {
   FIREBASE_VAPID_PUBLIC_KEY,
   OperationType,
+  auth,
   db,
   getFirebaseMessaging,
   handleFirestoreError,
@@ -60,6 +61,23 @@ export interface ParsedPushClickData {
   view?: string;
 }
 
+export interface PushDispatchEvent {
+  eventId: string;
+  scope: 'users' | 'broadcast';
+  recipientIds?: string[];
+  title: string;
+  body: string;
+  url: string;
+  tag: string;
+  topicId?: string;
+  pollId?: string;
+  chatId?: string;
+  videoId?: string;
+  tab?: string;
+  view?: string;
+  image?: string;
+}
+
 export function detectFcmPlatform(): FcmPlatformType {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
     return 'web_desktop';
@@ -100,6 +118,62 @@ function saveCachedFcmToken(token: string | null, uid?: string | null): void {
     }
   } catch {
     // Ignore storage errors
+  }
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+let cachedServerVapid: { checkedAt: number; available: boolean; publicKey: string | null } | null =
+  null;
+
+async function fetchServerVapidPublicKey(): Promise<{ available: boolean; publicKey: string | null }> {
+  if (typeof window === 'undefined') return { available: false, publicKey: null };
+  const now = Date.now();
+  if (
+    cachedServerVapid &&
+    (cachedServerVapid.available || now - cachedServerVapid.checkedAt < 60_000)
+  ) {
+    return { available: cachedServerVapid.available, publicKey: cachedServerVapid.publicKey };
+  }
+
+  try {
+    const res = await fetch('/api/push/vapid-public-key', {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(3500),
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('application/json')) {
+      cachedServerVapid = { checkedAt: now, available: false, publicKey: null };
+      return { available: false, publicKey: null };
+    }
+    const data = (await res.json()) as { available?: boolean; publicKey?: string | null };
+    const available = Boolean(data.available && data.publicKey);
+    const publicKey = available && data.publicKey ? String(data.publicKey).trim() : null;
+    cachedServerVapid = { checkedAt: now, available, publicKey };
+    return { available, publicKey };
+  } catch {
+    cachedServerVapid = { checkedAt: now, available: false, publicKey: null };
+    return { available: false, publicKey: null };
   }
 }
 
@@ -160,6 +234,56 @@ export async function getPushServiceWorkerRegistration(
   }
 }
 
+async function subscribeViaServerWebPush(
+  swRegistration: ServiceWorkerRegistration,
+  publicKey: string,
+  enabled: boolean
+): Promise<string | null> {
+  if (!('pushManager' in swRegistration)) return null;
+  try {
+    const desiredKeyBytes = urlBase64ToUint8Array(publicKey);
+    let sub = await swRegistration.pushManager.getSubscription();
+    if (sub && sub.options?.applicationServerKey) {
+      const currentBytes = new Uint8Array(sub.options.applicationServerKey);
+      if (!uint8ArraysEqual(currentBytes, desiredKeyBytes)) {
+        await sub.unsubscribe().catch(() => {});
+        sub = null;
+      }
+    }
+    if (!sub) {
+      sub = await swRegistration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: desiredKeyBytes,
+      });
+    }
+    if (!sub) return null;
+
+    const currentUser = auth.currentUser;
+    if (currentUser) {
+      const idToken = await currentUser.getIdToken();
+      await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          subscription: sub.toJSON(),
+          platform: detectFcmPlatform(),
+          isStandalone: isStandalonePWA(),
+          enabled,
+        }),
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => {});
+    }
+
+    return sub.endpoint;
+  } catch (err) {
+    console.warn('Web Push subscription warning:', err);
+    return null;
+  }
+}
+
 let inFlightTokenSync: Promise<string | null> | null = null;
 
 export async function registerFcmDeviceToken(
@@ -179,11 +303,26 @@ export async function registerFcmDeviceToken(
     }
     if (perm !== 'granted') return null;
 
-    const messaging = await getFirebaseMessaging();
-    if (!messaging) return null;
-
     const swRegistration = await getPushServiceWorkerRegistration();
     if (!swRegistration) return null;
+
+    // Prefer our Express server W3C Web Push backend so closed-app push notifications + numeric badges work reliably
+    const serverVapid = await fetchServerVapidPublicKey();
+    if (serverVapid.available && serverVapid.publicKey) {
+      const endpoint = await subscribeViaServerWebPush(
+        swRegistration,
+        serverVapid.publicKey,
+        isPhoneAlertsEnabled()
+      );
+      if (endpoint) {
+        saveCachedFcmToken(endpoint, uid);
+        return endpoint;
+      }
+    }
+
+    // Fallback to Firebase Cloud Messaging token registration on static hosting
+    const messaging = await getFirebaseMessaging();
+    if (!messaging) return null;
 
     let token = '';
     try {
@@ -265,6 +404,15 @@ export async function syncFcmTokenEnabledState(
   enabled: boolean
 ): Promise<void> {
   if (!uid) return;
+  const serverVapid = await fetchServerVapidPublicKey();
+  if (serverVapid.available && serverVapid.publicKey) {
+    const swRegistration = await getPushServiceWorkerRegistration(1200);
+    if (swRegistration) {
+      await subscribeViaServerWebPush(swRegistration, serverVapid.publicKey, enabled);
+    }
+    return;
+  }
+
   const token = getCachedFcmToken();
   if (!token) {
     if (enabled && getNotificationPermission() === 'granted') {
@@ -289,7 +437,25 @@ export async function unregisterFcmDeviceToken(uid?: string | null): Promise<voi
         })()
       : null);
 
-  if (token && targetUid) {
+  try {
+    const currentUser = auth.currentUser;
+    if (currentUser) {
+      const idToken = await currentUser.getIdToken();
+      await fetch('/api/push/unsubscribe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ endpoint: token || '' }),
+        signal: AbortSignal.timeout(3500),
+      }).catch(() => {});
+    }
+  } catch {
+    // Ignore unsubscribe network failure
+  }
+
+  if (token && targetUid && !token.startsWith('https://')) {
     try {
       const tokenDocId = await computeTokenDocId(token);
       const docRef = doc(db, 'users', targetUid, 'fcm_tokens', tokenDocId);
@@ -300,8 +466,18 @@ export async function unregisterFcmDeviceToken(uid?: string | null): Promise<voi
   }
 
   try {
+    const swRegistration = await getPushServiceWorkerRegistration(800);
+    const sub = await swRegistration?.pushManager?.getSubscription();
+    if (sub) {
+      await sub.unsubscribe().catch(() => {});
+    }
+  } catch {
+    // Ignore pushManager unsubscribe errors
+  }
+
+  try {
     const messaging = await getFirebaseMessaging();
-    if (messaging && token) {
+    if (messaging && token && !token.startsWith('https://')) {
       await deleteToken(messaging);
     }
   } catch {
@@ -309,6 +485,67 @@ export async function unregisterFcmDeviceToken(uid?: string | null): Promise<voi
   }
 
   saveCachedFcmToken(null, null);
+}
+
+let lastBadgeSyncCount = -1;
+let badgeSyncTimer: number | null = null;
+
+export function syncPushBadgeToServer(unreadCount: number): void {
+  if (typeof window === 'undefined') return;
+  const currentUser = auth.currentUser;
+  if (!currentUser) return;
+  const clamped = Number.isFinite(unreadCount)
+    ? Math.max(0, Math.min(999, Math.round(unreadCount)))
+    : 0;
+  if (clamped === lastBadgeSyncCount) return;
+
+  if (badgeSyncTimer !== null) {
+    window.clearTimeout(badgeSyncTimer);
+  }
+  badgeSyncTimer = window.setTimeout(() => {
+    badgeSyncTimer = null;
+    const activeUser = auth.currentUser;
+    if (!activeUser) return;
+    void fetchServerVapidPublicKey()
+      .then(async ({ available }) => {
+        if (!available) return;
+        const idToken = await activeUser.getIdToken();
+        lastBadgeSyncCount = clamped;
+        await fetch('/api/push/badge-sync', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ unreadCount: clamped }),
+          keepalive: true,
+        });
+      })
+      .catch(() => {});
+  }, 350);
+}
+
+export async function dispatchBackgroundPush(event: PushDispatchEvent): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const currentUser = auth.currentUser;
+  if (!currentUser || !event.eventId) return;
+
+  try {
+    const { available } = await fetchServerVapidPublicKey();
+    if (!available) return;
+    const idToken = await currentUser.getIdToken();
+    await fetch('/api/push/dispatch', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(event),
+      keepalive: true,
+    });
+  } catch {
+    // Non-blocking best-effort background push
+  }
 }
 
 function normalizePushPayload(raw: unknown): ParsedPushPayload | null {
@@ -378,7 +615,7 @@ function normalizePushPayload(raw: unknown): ParsedPushPayload | null {
     tab,
     view,
     badgeCount: Number.isFinite(badgeCountNum) ? badgeCountNum : undefined,
-    messageId: payload.messageId || data.messageId || undefined,
+    messageId: payload.messageId || data.messageId || data.eventId || undefined,
   };
 }
 
@@ -410,15 +647,18 @@ export function subscribeForegroundPushMessages(
     onPush(parsed);
   };
 
-  void getFirebaseMessaging().then((messaging) => {
-    if (disposed || !messaging) return;
-    try {
-      unsubFcm = onMessage(messaging, (payload) => {
-        emitDeduped(payload);
-      });
-    } catch {
-      // Ignore unsupported foreground listener setup
-    }
+  void fetchServerVapidPublicKey().then(({ available }) => {
+    if (disposed || available) return;
+    void getFirebaseMessaging().then((messaging) => {
+      if (disposed || !messaging) return;
+      try {
+        unsubFcm = onMessage(messaging, (payload) => {
+          emitDeduped(payload);
+        });
+      } catch {
+        // Ignore unsupported foreground listener setup
+      }
+    });
   });
 
   const handleSwMessage = (event: MessageEvent) => {

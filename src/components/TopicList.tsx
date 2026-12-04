@@ -38,8 +38,8 @@ import { AuthorVerificationBadge } from './VerificationBadge';
 import { hasPendingStudioMakalaImport } from '../utils/studioMakalaBridge';
 import { sortTopicsList } from '../utils/topicSort';
 
-const INITIAL_VISIBLE_POSTS = 8;
-const SCROLL_STEP_POSTS = 8;
+const INITIAL_VISIBLE_POSTS = 3;
+const SCROLL_STEP_POSTS = 2;
 const KIJIWENI_GATE_BATCH = 100;
 const KIJIWENI_LAST_TOP_ID_KEY = 'malosha_kijiweni_last_top_id_v1';
 
@@ -136,6 +136,7 @@ interface TopicListProps {
   loadingMoreCloudTopics?: boolean;
   onLoadMoreCloudTopics?: () => void;
   kijiweniEntryToken?: number;
+  initialVisibleCount?: number;
 }
 
 function getBoardIconSection(board: PrimaryBoard): NavIconSection {
@@ -196,6 +197,7 @@ export const TopicList: React.FC<TopicListProps> = ({
   loadingMoreCloudTopics = false,
   onLoadMoreCloudTopics,
   kijiweniEntryToken = 0,
+  initialVisibleCount,
 }) => {
   const getBoardUnread = (board: PrimaryBoard): number => {
     if (!unreadCounts) return 0;
@@ -217,8 +219,11 @@ export const TopicList: React.FC<TopicListProps> = ({
   const lastHandledExpandRef = useRef<number>(inlineExpandRequest);
   const previousTopIdRef = useRef<string>(readStoredKijiweniTopId());
   const [mixSeed, setMixSeed] = useState<number>(() => createRandomFeedSeed());
-  const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE_POSTS);
+  const [visibleCount, setVisibleCount] = useState<number>(() =>
+    Math.max(INITIAL_VISIBLE_POSTS, initialVisibleCount || INITIAL_VISIBLE_POSTS)
+  );
   const [scrollCap, setScrollCap] = useState<number>(KIJIWENI_GATE_BATCH);
+  const didMountVisibleResetRef = useRef(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -398,6 +403,10 @@ export const TopicList: React.FC<TopicListProps> = ({
   ]);
 
   useEffect(() => {
+    if (!didMountVisibleResetRef.current) {
+      didMountVisibleResetRef.current = true;
+      return;
+    }
     setVisibleCount(INITIAL_VISIBLE_POSTS);
     setScrollCap(KIJIWENI_GATE_BATCH);
   }, [
@@ -456,7 +465,7 @@ export const TopicList: React.FC<TopicListProps> = ({
           onLoadMoreCloudTopics?.();
         }
       },
-      { rootMargin: '500px 0px' }
+      { rootMargin: '180px 0px' }
     );
 
     observer.observe(target);
@@ -979,7 +988,7 @@ export const TopicList: React.FC<TopicListProps> = ({
           )}
 
           {/* Feed Body */}
-          {loading ? (
+          {loading && topics.length === 0 ? (
             <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white sm:rounded-lg">
               {[1, 2, 3, 4].map((idx) => (
                 <div key={idx} className="flex gap-3.5 p-4 animate-pulse">
@@ -1129,7 +1138,7 @@ export const TopicList: React.FC<TopicListProps> = ({
           ) : effectiveCategory === 'Kijiweni' ? (
             /* ── KIJIWENI: Cloud-First Lazy Feed (100 posts progressive scroll before Load More) ─ */
             <div className="space-y-4">
-              {paginatedTopics.map((post) => (
+              {paginatedTopics.map((post, idx) => (
                 <KijiweniPostCard
                   key={post.id}
                   post={post}
@@ -1138,6 +1147,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                   userPhoto={userPhoto}
                   isAdmin={isAdmin}
                   isSuspended={isSuspended}
+                  priorityLoad={idx === 0}
                   hasVoted={votedTopicIds.has(post.id)}
                   onToggleVote={onToggleVote}
                   onShareTopic={onShareTopic}
@@ -1315,9 +1325,11 @@ export const TopicList: React.FC<TopicListProps> = ({
                               tr('Chapisho la picha Kijiweni', 'Kijiweni photo post')}
                           </button>
 
-                          <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600 md:hidden">
-                            {plainExcerpt}
-                          </p>
+                          {topic.title.trim() && plainExcerpt ? (
+                            <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600 md:hidden">
+                              {plainExcerpt}
+                            </p>
+                          ) : null}
 
                           {/* Desktop Unboxed Inline Metadata */}
                           <div className="mt-1 hidden flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 md:flex">

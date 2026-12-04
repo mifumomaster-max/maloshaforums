@@ -972,6 +972,19 @@
         "token", "userId", "platform", "isStandalone", "permission",
         "userAgent", "language", "enabled", "createdAt", "updatedAt", "lastSeenAt"
       ]
+    },
+    "UserStudioDraft": {
+      "title": "UserStudioDraft",
+      "description": "Strictly owner-only private cloud backup for Poster Studio, Cartoon Studio, and saved Poster Presets (zero admin access).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "draftType": { "type": "string", "enum": ["poster", "cartoon", "poster_presets"] },
+        "payload": { "type": "object", "description": "JSON-free native map holding the user's own private studio settings, templates, letters, vector cartoon scenes, or saved presets." },
+        "savedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "draftType", "payload", "savedAtMs", "updatedAt"]
     }
   },
   "firestore": {
@@ -998,6 +1011,10 @@
     "/users/{userId}/fcm_tokens/{tokenId}": {
       "schema": { "$ref": "#/entities/UserFcmToken" },
       "description": "Per-device FCM Web Push registration tokens owned by the user."
+    },
+    "/users/{userId}/studio_drafts/{draftId}": {
+      "schema": { "$ref": "#/entities/UserStudioDraft" },
+      "description": "Strictly owner-only private Poster Studio, Cartoon Studio, and preset cloud drafts."
     },
     "/topics/{topicId}": {
       "schema": { "$ref": "#/entities/Topic" },
