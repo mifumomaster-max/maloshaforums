@@ -17,6 +17,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { AuthPromptReason, Topic, formatMemberCode, getDisplayTopicTags, isPosterCardTopic } from '../types';
+import { incrementTopicViewCount } from '../services/forumService';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserPresence } from '../context/UserPresenceContext';
 import { buildKijiweniExcerpt } from '../utils/editorialFormatter';
@@ -84,7 +85,42 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   const [expandedText, setExpandedText] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const cardArticleRef = useRef<HTMLElement>(null);
+  const [optimisticViewAdded, setOptimisticViewAdded] = useState(false);
   const typingUsers = getTopicCommentTypingUsers(post.id);
+
+  // Record Kijiweni post view once per device after visible for ~900ms (count only, no names)
+  useEffect(() => {
+    const el = cardArticleRef.current;
+    if (!el || !userUid) return;
+    let dwellTimer: number | null = null;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry?.isIntersecting && entry.intersectionRatio >= 0.45) {
+          if (dwellTimer === null) {
+            dwellTimer = window.setTimeout(() => {
+              dwellTimer = null;
+              void incrementTopicViewCount(post.id).then((counted) => {
+                if (counted) setOptimisticViewAdded(true);
+              });
+            }, 900);
+          }
+        } else if (dwellTimer !== null) {
+          window.clearTimeout(dwellTimer);
+          dwellTimer = null;
+        }
+      },
+      { threshold: [0.45] }
+    );
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (dwellTimer !== null) window.clearTimeout(dwellTimer);
+    };
+  }, [post.id, userUid]);
+
+  const displayViews = Math.max(0, Number(post.viewsCount || 0) + (optimisticViewAdded ? 1 : 0));
 
   // Close three dots menu on click outside
   useEffect(() => {
@@ -128,6 +164,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
 
   return (
     <article
+      ref={cardArticleRef}
       className={`overflow-hidden rounded-xl border sm:rounded-lg ${
         isPrivate
           ? 'border-amber-300 bg-[#F4F2EC]'
@@ -186,8 +223,16 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                       <OnlineStatusPill uid={post.authorId} />
                     </span>
                   </div>
-                  <div className="mt-0.5 text-[11.5px] font-medium text-slate-500">
-                    {formatTime(post.createdAt)}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11.5px] font-medium text-slate-500">
+                    <span>{formatTime(post.createdAt)}</span>
+                    <span
+                      title={tr('Idadi ya watazamaji', 'Post views')}
+                      aria-label={tr(`Watazamaji ${displayViews}`, `${displayViews} views`)}
+                      className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-slate-500 tabular-nums"
+                    >
+                      · <Eye className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                      <span>{displayViews}</span>
+                    </span>
                   </div>
                 </div>
 

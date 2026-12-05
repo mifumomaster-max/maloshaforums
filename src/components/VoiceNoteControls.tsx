@@ -1,5 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Mic, Pause, Play, Send, Trash2 } from 'lucide-react';
+import {
+  isFirestoreChatFileUrl,
+  readFirestoreChatFileBytes,
+} from '../services/chatFileStorage';
 import { uploadAudioToCloudinary } from '../services/cloudinaryService';
 import { useLanguage } from '../context/LanguageContext';
 
@@ -25,6 +29,10 @@ export const VoiceNoteBubble: React.FC<VoiceNoteBubbleProps> = ({
 }) => {
   const { tr } = useLanguage();
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [resolvedSrc, setResolvedSrc] = useState<string>(() =>
+    isFirestoreChatFileUrl(url) ? '' : url
+  );
+  const [loadingBlob, setLoadingBlob] = useState<boolean>(() => isFirestoreChatFileUrl(url));
   const [playing, setPlaying] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
   const [totalSec, setTotalSec] = useState(durationSec);
@@ -34,6 +42,42 @@ export const VoiceNoteBubble: React.FC<VoiceNoteBubbleProps> = ({
   }, [durationSec]);
 
   useEffect(() => {
+    let active = true;
+    let objectUrl = '';
+
+    if (!isFirestoreChatFileUrl(url)) {
+      setResolvedSrc(url);
+      setLoadingBlob(false);
+      return;
+    }
+
+    setLoadingBlob(true);
+    setResolvedSrc('');
+    void readFirestoreChatFileBytes(url)
+      .then((stored) => {
+        if (!active) return;
+        const buf = stored.bytes.buffer.slice(
+          stored.bytes.byteOffset,
+          stored.bytes.byteOffset + stored.bytes.byteLength
+        ) as ArrayBuffer;
+        const blob = new Blob([buf], { type: stored.mimeType || 'audio/webm' });
+        objectUrl = URL.createObjectURL(blob);
+        setResolvedSrc(objectUrl);
+      })
+      .catch(() => {
+        if (active) setResolvedSrc('');
+      })
+      .finally(() => {
+        if (active) setLoadingBlob(false);
+      });
+
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [url]);
+
+  useEffect(() => {
     return () => {
       audioRef.current?.pause();
     };
@@ -41,7 +85,7 @@ export const VoiceNoteBubble: React.FC<VoiceNoteBubbleProps> = ({
 
   const togglePlay = () => {
     const el = audioRef.current;
-    if (!el) return;
+    if (!el || !resolvedSrc) return;
     if (playing) {
       el.pause();
     } else {
@@ -59,38 +103,51 @@ export const VoiceNoteBubble: React.FC<VoiceNoteBubbleProps> = ({
         isOwn ? 'bg-[#CBEFC5]/75' : 'bg-slate-100/90'
       }`}
     >
-      <audio
-        ref={audioRef}
-        src={url}
-        preload="metadata"
-        onLoadedMetadata={() => {
-          const d = audioRef.current?.duration;
-          if (d && Number.isFinite(d) && d > 0) {
-            setTotalSec(Math.round(d));
-          }
-        }}
-        onTimeUpdate={() => {
-          if (audioRef.current) {
-            setCurrentSec(audioRef.current.currentTime);
-          }
-        }}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => {
-          setPlaying(false);
-          setCurrentSec(0);
-        }}
-      />
+      {resolvedSrc && (
+        <audio
+          ref={audioRef}
+          src={resolvedSrc}
+          preload="metadata"
+          onLoadedMetadata={() => {
+            const d = audioRef.current?.duration;
+            if (d && Number.isFinite(d) && d > 0) {
+              setTotalSec(Math.round(d));
+            }
+          }}
+          onTimeUpdate={() => {
+            if (audioRef.current) {
+              setCurrentSec(audioRef.current.currentTime);
+            }
+          }}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => {
+            setPlaying(false);
+            setCurrentSec(0);
+          }}
+        />
+      )}
 
       <button
         type="button"
         onClick={togglePlay}
-        aria-label={playing ? tr('Simamisha sauti', 'Pause voice note') : tr('Sikiliza sauti', 'Play voice note')}
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow-xs transition-transform active:scale-95 ${
+        disabled={loadingBlob || !resolvedSrc}
+        aria-label={
+          playing
+            ? tr('Simamisha sauti', 'Pause voice note')
+            : tr('Sikiliza sauti', 'Play voice note')
+        }
+        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow-xs transition-transform active:scale-95 disabled:opacity-60 ${
           isOwn ? 'bg-[#075E54] text-white' : 'bg-[#00A884] text-white'
         }`}
       >
-        {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 translate-x-[1px]" />}
+        {loadingBlob ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : playing ? (
+          <Pause className="h-4 w-4" />
+        ) : (
+          <Play className="h-4 w-4 translate-x-[1px]" />
+        )}
       </button>
 
       <div className="min-w-0 flex-1">
@@ -125,7 +182,11 @@ export const VoiceNoteBubble: React.FC<VoiceNoteBubbleProps> = ({
           })}
         </div>
         <div className="mt-0.5 flex items-center justify-between text-[10px] font-semibold text-slate-600 tabular-nums">
-          <span>{playing || currentSec > 0 ? formatAudioSeconds(currentSec) : formatAudioSeconds(totalSec)}</span>
+          <span>
+            {playing || currentSec > 0
+              ? formatAudioSeconds(currentSec)
+              : formatAudioSeconds(totalSec)}
+          </span>
           <span>{tr('Sauti', 'Voice')}</span>
         </div>
       </div>
@@ -144,6 +205,29 @@ interface VoiceRecorderControllerProps {
   }) => void;
   onError: (message: string) => void;
   onRecordingStateChange?: (recording: boolean) => void;
+}
+
+function pickSupportedAudioMime(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return '';
+  }
+  const isApple =
+    typeof navigator !== 'undefined' &&
+    /iPad|iPhone|iPod|Macintosh/i.test(navigator.userAgent) &&
+    !/Chrome|CriOS|Edg|Android/i.test(navigator.userAgent);
+  const candidates = isApple
+    ? ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg']
+    : ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg', 'audio/mp4'];
+  for (const candidate of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(candidate)) {
+        return candidate;
+      }
+    } catch {
+      // Ignore probe error
+    }
+  }
+  return '';
 }
 
 export const VoiceRecorderBar: React.FC<VoiceRecorderControllerProps> = ({
@@ -191,7 +275,11 @@ export const VoiceRecorderBar: React.FC<VoiceRecorderControllerProps> = ({
 
   const startRecording = async () => {
     if (disabled || recording || uploadingAudio) return;
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
       onError(
         tr(
           'Kivinjari hiki hakiungi mkono kurekodi sauti moja kwa moja.',
@@ -206,15 +294,10 @@ export const VoiceRecorderBar: React.FC<VoiceRecorderControllerProps> = ({
       chunksRef.current = [];
       cancelledRef.current = false;
 
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
-          : MediaRecorder.isTypeSupported('audio/mp4')
-            ? 'audio/mp4'
-            : '';
-
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      const mimeType = pickSupportedAudioMime();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
       recorderRef.current = recorder;
       startedAtRef.current = Date.now();
       setElapsedSec(0);
@@ -228,6 +311,7 @@ export const VoiceRecorderBar: React.FC<VoiceRecorderControllerProps> = ({
       };
 
       recorder.onstop = async () => {
+        await new Promise((resolve) => window.setTimeout(resolve, 60));
         stopTimerAndStream();
         setRecording(false);
         onRecordingStateChange?.(false);
@@ -238,18 +322,25 @@ export const VoiceRecorderBar: React.FC<VoiceRecorderControllerProps> = ({
         }
 
         const durationSec = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
-        const finalMime = recorder.mimeType || mimeType || 'audio/webm';
-        const ext = finalMime.includes('mp4') ? 'm4a' : finalMime.includes('ogg') ? 'ogg' : 'webm';
-        const blob = new Blob(chunksRef.current, { type: finalMime });
+        const rawMime = recorder.mimeType || mimeType || 'audio/webm';
+        const cleanMime = rawMime.split(';')[0].trim() || 'audio/webm';
+        const ext = cleanMime.includes('mp4')
+          ? 'm4a'
+          : cleanMime.includes('ogg')
+            ? 'ogg'
+            : cleanMime.includes('mpeg')
+              ? 'mp3'
+              : 'webm';
+        const blob = new Blob(chunksRef.current, { type: rawMime });
         chunksRef.current = [];
 
-        if (blob.size < 200) {
-          onError(tr('Sauti ni fupi mno. Shikilia na zungumza kidogo.', 'Voice note too short.'));
+        if (blob.size < 80) {
+          onError(tr('Sauti ni fupi mno. Gusa mic na zungumza kidogo.', 'Voice note too short.'));
           return;
         }
 
         const fileName = `voice_${Date.now()}.${ext}`;
-        const file = new File([blob], fileName, { type: finalMime });
+        const file = new File([blob], fileName, { type: cleanMime });
         setUploadingAudio(true);
         try {
           const uploaded = await uploadAudioToCloudinary(file);
@@ -258,13 +349,13 @@ export const VoiceRecorderBar: React.FC<VoiceRecorderControllerProps> = ({
             durationSec: uploaded.durationSec > 0 ? Math.round(uploaded.durationSec) : durationSec,
             fileName,
             fileSize: blob.size,
-            mimeType: finalMime,
+            mimeType: cleanMime,
           });
         } catch (err) {
           onError(
             err instanceof Error
               ? err.message
-              : tr('Imeshindwa kutuma ujumbe wa sauti.', 'Failed to upload voice note.')
+              : tr('Imeshindwa kutuma ujumbe wa sauti.', 'Failed to send voice note.')
           );
         } finally {
           setUploadingAudio(false);
@@ -275,7 +366,12 @@ export const VoiceRecorderBar: React.FC<VoiceRecorderControllerProps> = ({
       timerRef.current = window.setInterval(() => {
         const secs = Math.floor((Date.now() - startedAtRef.current) / 1000);
         setElapsedSec(secs);
-        if (secs >= 180) {
+        if (secs >= 180 && recorder.state !== 'inactive') {
+          try {
+            recorder.requestData?.();
+          } catch {
+            // Ignore requestData errors
+          }
           recorder.stop();
         }
       }, 250);
@@ -313,6 +409,11 @@ export const VoiceRecorderBar: React.FC<VoiceRecorderControllerProps> = ({
     cancelledRef.current = false;
     try {
       if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        try {
+          recorderRef.current.requestData?.();
+        } catch {
+          // Ignore requestData errors
+        }
         recorderRef.current.stop();
       }
     } catch {

@@ -107,6 +107,11 @@ import {
   scrollCommentInputAboveKeyboard,
   useMobileKeyboardState,
 } from '../utils/mobileKeyboard';
+import {
+  clearStudioDraft,
+  loadStudioDraft,
+  saveStudioDraft,
+} from '../utils/studioDraftStorage';
 
 interface VideosFeedViewProps {
   videos: VideoPost[];
@@ -151,6 +156,21 @@ const DESKTOP_FRAME_MODE_KEY = 'malosha_video_desktop_frame_v1';
 const DATA_SAVER_VIDEO_KEY = 'malosha_video_data_saver_v1';
 const NOT_INTERESTED_VIDEOS_KEY = 'malosha_not_interested_videos_v1';
 const BG_AUDIO_VIDEO_KEY = 'malosha_video_bg_audio_v1';
+const VIDEOS_STUDIO_DRAFT_PREFIX = 'videos_studio_draft_v1__';
+
+interface VideosStudioDraftPayload {
+  uploadMediaType: 'video' | 'photo';
+  videoFile: { blob: Blob; name: string } | null;
+  photos: { id: string; blob: Blob; name: string }[];
+  audioFile: { blob: Blob; name: string } | null;
+  reusedAudioUrl: string;
+  captionInput: string;
+  soundInput: string;
+  tagsInput: string;
+  detectedDuration: number;
+  studioSettings: CreatorDefaultSettings;
+  savedAt: number;
+}
 
 function seededShuffle<T>(items: T[], seed: number): T[] {
   const arr = [...items];
@@ -391,6 +411,8 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
 
   const [photoSlideByVideoId, setPhotoSlideByVideoId] = useState<Record<string, number>>({});
   const [progressById, setProgressById] = useState<Record<string, { current: number; duration: number }>>({});
+  const [scrubTimeById, setScrubTimeById] = useState<Record<string, number>>({});
+  const seekingVideoIdRef = useRef<string | null>(null);
   const [expandedCaptions, setExpandedCaptions] = useState<Record<string, boolean>>({});
   const [heartBurst, setHeartBurst] = useState<{ id: string; key: number; x: number; y: number } | null>(null);
 
@@ -481,6 +503,170 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [uploadStageLabel, setUploadStageLabel] = useState('');
+  const [studioDraftSavedAt, setStudioDraftSavedAt] = useState<number | null>(null);
+
+  const videosStudioDraftKey = `${VIDEOS_STUDIO_DRAFT_PREFIX}${user?.uid || 'guest'}`;
+  const videosDraftHydratedRef = useRef(false);
+
+  const buildVideosStudioDraft = useCallback(
+    (): VideosStudioDraftPayload => ({
+      uploadMediaType,
+      videoFile: selectedVideoFile
+        ? { blob: selectedVideoFile, name: selectedVideoFile.name || 'video.mp4' }
+        : null,
+      photos: selectedPhotos.map((p) => ({
+        id: p.id,
+        blob: p.file,
+        name: p.file.name || 'photo.jpg',
+      })),
+      audioFile: selectedAudioFile
+        ? { blob: selectedAudioFile, name: selectedAudioFile.name || 'audio.mp3' }
+        : null,
+      reusedAudioUrl,
+      captionInput,
+      soundInput,
+      tagsInput,
+      detectedDuration,
+      studioSettings,
+      savedAt: Date.now(),
+    }),
+    [
+      uploadMediaType,
+      selectedVideoFile,
+      selectedPhotos,
+      selectedAudioFile,
+      reusedAudioUrl,
+      captionInput,
+      soundInput,
+      tagsInput,
+      detectedDuration,
+      studioSettings,
+    ]
+  );
+
+  const latestVideosDraftBuilderRef = useRef(buildVideosStudioDraft);
+  useEffect(() => {
+    latestVideosDraftBuilderRef.current = buildVideosStudioDraft;
+  }, [buildVideosStudioDraft]);
+
+  const videosDraftKeyRef = useRef(videosStudioDraftKey);
+  useEffect(() => {
+    videosDraftKeyRef.current = videosStudioDraftKey;
+  }, [videosStudioDraftKey]);
+
+  const persistVideosStudioDraftNow = useCallback(
+    async (explicit?: VideosStudioDraftPayload) => {
+      if (!videosDraftHydratedRef.current) return;
+      const payload = explicit || latestVideosDraftBuilderRef.current();
+      await saveStudioDraft(videosDraftKeyRef.current, payload);
+      setStudioDraftSavedAt(payload.savedAt);
+    },
+    []
+  );
+
+  // Hydrate persistent Reels Upload Studio draft (photo, video, music, caption, settings) per account
+  useEffect(() => {
+    let cancelled = false;
+    videosDraftHydratedRef.current = false;
+    void (async () => {
+      try {
+        const draft = await loadStudioDraft<VideosStudioDraftPayload>(videosStudioDraftKey);
+        if (cancelled || !draft) return;
+
+        if (draft.uploadMediaType === 'photo' || draft.uploadMediaType === 'video') {
+          setUploadMediaType(draft.uploadMediaType);
+        }
+        if (draft.videoFile?.blob && draft.videoFile.blob.size > 0) {
+          const restoredFile = new File(
+            [draft.videoFile.blob],
+            draft.videoFile.name || 'video.mp4',
+            { type: draft.videoFile.blob.type || 'video/mp4' }
+          );
+          setSelectedVideoFile(restoredFile);
+          setVideoPreviewUrl(URL.createObjectURL(restoredFile));
+          setVideoPreviewError(false);
+        }
+        if (Array.isArray(draft.photos) && draft.photos.length > 0) {
+          const restoredPhotos = draft.photos
+            .filter((p) => p?.blob && p.blob.size > 0)
+            .map((p) => {
+              const f = new File([p.blob], p.name || 'photo.jpg', {
+                type: p.blob.type || 'image/jpeg',
+              });
+              return {
+                id: p.id,
+                file: f,
+                previewUrl: URL.createObjectURL(f),
+              };
+            });
+          if (restoredPhotos.length > 0) {
+            setSelectedPhotos(restoredPhotos);
+            setStudioPhotoPreviewIdx(0);
+          }
+        }
+        if (draft.audioFile?.blob && draft.audioFile.blob.size > 0) {
+          const restoredAudio = new File(
+            [draft.audioFile.blob],
+            draft.audioFile.name || 'audio.mp3',
+            { type: draft.audioFile.blob.type || 'audio/mpeg' }
+          );
+          setSelectedAudioFile(restoredAudio);
+          setAudioPreviewUrl(URL.createObjectURL(restoredAudio));
+          setReusedAudioUrl('');
+        } else if (draft.reusedAudioUrl) {
+          setReusedAudioUrl(draft.reusedAudioUrl);
+          setAudioPreviewUrl(draft.reusedAudioUrl);
+        }
+        if (typeof draft.captionInput === 'string') setCaptionInput(draft.captionInput);
+        if (typeof draft.soundInput === 'string') setSoundInput(draft.soundInput);
+        if (typeof draft.tagsInput === 'string') setTagsInput(draft.tagsInput);
+        if (typeof draft.detectedDuration === 'number' && draft.detectedDuration > 0) {
+          setDetectedDuration(draft.detectedDuration);
+        }
+        if (draft.studioSettings) {
+          setStudioSettings((prev) => ({ ...prev, ...draft.studioSettings }));
+        }
+        if (draft.savedAt) {
+          setStudioDraftSavedAt(draft.savedAt);
+        }
+      } finally {
+        if (!cancelled) {
+          videosDraftHydratedRef.current = true;
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [videosStudioDraftKey]);
+
+  // Debounced auto-save whenever studio fields or uploaded files change
+  useEffect(() => {
+    if (!videosDraftHydratedRef.current) return;
+    const timer = window.setTimeout(() => {
+      void persistVideosStudioDraftNow(buildVideosStudioDraft());
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [buildVideosStudioDraft, persistVideosStudioDraftNow]);
+
+  // Flush Reels Studio draft on phone lock / tab switch / close
+  useEffect(() => {
+    const flushNow = () => {
+      if (!videosDraftHydratedRef.current) return;
+      void saveStudioDraft(videosDraftKeyRef.current, latestVideosDraftBuilderRef.current());
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', flushNow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', flushNow);
+      flushNow();
+    };
+  }, []);
 
   // Available reusable community tracks extracted from existing posts with audioUrl
   const reusableCommunityTracks = useMemo(() => {
@@ -497,7 +683,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
     return Array.from(map.values()).slice(0, 12);
   }, [videos]);
 
-  // Open uploader when global floating + button pressed while on Video tab
+  // Open uploader when global floating + button pressed while on Video tab (preserving saved studio draft!)
   const prevSignalRef = useRef(uploadModalSignal);
   useEffect(() => {
     if (uploadModalSignal > prevSignalRef.current) {
@@ -517,22 +703,6 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
         );
         return;
       }
-      if (previewAudioRef.current) {
-        previewAudioRef.current.pause();
-        previewAudioRef.current.removeAttribute('src');
-        previewAudioRef.current.load();
-      }
-      if (audioFileInputRef.current) audioFileInputRef.current.value = '';
-      setSelectedVideoFile(null);
-      setVideoPreviewUrl('');
-      setVideoPreviewError(false);
-      setSelectedPhotos([]);
-      setStudioPhotoPreviewIdx(0);
-      setSelectedAudioFile(null);
-      setReusedAudioUrl('');
-      setAudioPreviewUrl('');
-      setAudioPreviewPlaying(false);
-      setSoundInput('');
       setUploadOpen(true);
     }
   }, [uploadModalSignal, user, isSuspended, isAdmin, onSignIn, onToast, tr]);
@@ -1123,13 +1293,27 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
     });
   }, [activeVideoId]);
 
-  // Progress watchdog: if an active video is frozen at 0:00 (e.g., uncached 200 accept-ranges:none transcode or HEVC hvc1 codec), fall back automatically to fast 206 stream or H.264
+  // Prewarm upcoming 2 videos (first 512KB byte range) so swipes start immediately with zero stall
+  useEffect(() => {
+    if (visibleVideos.length === 0) return;
+    [activeIndex + 1, activeIndex + 2].forEach((nextIdx) => {
+      const candidate = visibleVideos[nextIdx];
+      if (!candidate || candidate.mediaType === 'photo' || !candidate.videoUrl) return;
+      const forceH264 = Boolean(hevcForceH264Ids[candidate.id]);
+      const url = optimizeCloudinaryVideoPlaybackUrl(candidate.videoUrl, {
+        dataSaver: dataSaverMode,
+        forceH264,
+      });
+      prewarmCloudinaryVideoUrl(url);
+    });
+  }, [activeIndex, visibleVideos, dataSaverMode, hevcForceH264Ids]);
+
+  // Progress watchdog: ONLY fall back to H.264 if video genuinely failed to decode frames from 0:00 (never restart an already-playing video!)
   useEffect(() => {
     if (!activePost || activePost.mediaType === 'photo' || pausedByTap || uploadOpen || settingsOpen) {
       return;
     }
     const vidId = activePost.id;
-    const rawUrl = activePost.videoUrl || '';
     const elStart = videoRefs.current[vidId];
     const startTime = elStart?.currentTime || 0;
 
@@ -1137,7 +1321,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
       const el = videoRefs.current[vidId];
       if (!el || pausedByTapRef.current) return;
 
-      const progressed = el.currentTime - startTime > 0.08 || (el.readyState >= 3 && !el.paused);
+      const progressed = el.currentTime - startTime > 0.08 || el.currentTime > 0.15 || (el.readyState >= 3 && !el.paused);
       const hasZeroVideoDimensions = el.duration > 0 && el.videoWidth === 0 && el.videoHeight === 0;
 
       if (progressed && !hasZeroVideoDimensions) {
@@ -1150,23 +1334,15 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
         return;
       }
 
-      if (dataSaverMode && !transcodeToggledVideoIds[vidId] && !needsBrowserVideoTranscode(rawUrl)) {
-        const ecoUrl = optimizeCloudinaryVideoPlaybackUrl(rawUrl, { dataSaver: true });
-        prewarmCloudinaryVideoUrl(ecoUrl);
-        setTranscodeToggledVideoIds((prev) => ({ ...prev, [vidId]: true }));
-        return;
-      }
-
-      if (!hevcForceH264Ids[vidId]) {
+      if (el.currentTime <= 0.1 && el.readyState < 2 && !hevcForceH264Ids[vidId]) {
         setHevcForceH264Ids((prev) => ({ ...prev, [vidId]: true }));
         return;
       }
 
-      // Already exhausted fallbacks — try explicit play or show subtle tap-to-play overlay
       if (el.paused) {
         void tryPlayMediaElement(el, vidId);
       }
-    }, 2200);
+    }, 2600);
 
     return () => window.clearTimeout(timer);
   }, [
@@ -1174,8 +1350,6 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
     pausedByTap,
     uploadOpen,
     settingsOpen,
-    dataSaverMode,
-    transcodeToggledVideoIds,
     hevcForceH264Ids,
     tryPlayMediaElement,
   ]);
@@ -2147,40 +2321,52 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
     setUploadOpen(true);
   };
 
-  const resetStudioUploadState = () => {
-    if (previewAudioRef.current) {
-      previewAudioRef.current.pause();
-      previewAudioRef.current.removeAttribute('src');
-      previewAudioRef.current.load();
-    }
-    if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
-    selectedPhotos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
-    if (audioPreviewUrl && audioPreviewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(audioPreviewUrl);
-    }
-    if (videoFileInputRef.current) videoFileInputRef.current.value = '';
-    if (photoFilesInputRef.current) photoFilesInputRef.current.value = '';
-    if (audioFileInputRef.current) audioFileInputRef.current.value = '';
-    setSelectedVideoFile(null);
-    setVideoPreviewUrl('');
-    setVideoPreviewError(false);
-    setSelectedPhotos([]);
-    setStudioPhotoPreviewIdx(0);
-    setSelectedAudioFile(null);
-    setReusedAudioUrl('');
-    setAudioPreviewUrl('');
-    setAudioPreviewPlaying(false);
-    setDetectedDuration(0);
-    setCaptionInput('');
-    setSoundInput('');
-    setTagsInput('');
-    setUploadPct(0);
-    setUploadStageLabel('');
-  };
+  const resetStudioUploadState = useCallback(
+    (alsoClearPersistedDraft = false) => {
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current.removeAttribute('src');
+        previewAudioRef.current.load();
+      }
+      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+      selectedPhotos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+      if (audioPreviewUrl && audioPreviewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(audioPreviewUrl);
+      }
+      if (videoFileInputRef.current) videoFileInputRef.current.value = '';
+      if (photoFilesInputRef.current) photoFilesInputRef.current.value = '';
+      if (audioFileInputRef.current) audioFileInputRef.current.value = '';
+      setSelectedVideoFile(null);
+      setVideoPreviewUrl('');
+      setVideoPreviewError(false);
+      setSelectedPhotos([]);
+      setStudioPhotoPreviewIdx(0);
+      setSelectedAudioFile(null);
+      setReusedAudioUrl('');
+      setAudioPreviewUrl('');
+      setAudioPreviewPlaying(false);
+      setDetectedDuration(0);
+      setCaptionInput('');
+      setSoundInput('');
+      setTagsInput('');
+      setUploadPct(0);
+      setUploadStageLabel('');
+      if (alsoClearPersistedDraft) {
+        setStudioDraftSavedAt(null);
+        void clearStudioDraft(videosStudioDraftKey);
+      }
+    },
+    [audioPreviewUrl, selectedPhotos, videoPreviewUrl, videosStudioDraftKey]
+  );
 
+  // Closing Upload Studio keeps all prepared media/text saved across restarts & weeks!
   const closeUploadModal = () => {
     if (uploading) return;
-    resetStudioUploadState();
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      setAudioPreviewPlaying(false);
+    }
+    void persistVideosStudioDraftNow(buildVideosStudioDraft());
     setUploadOpen(false);
   };
 
@@ -2303,7 +2489,8 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
         });
       }
 
-      closeUploadModal();
+      resetStudioUploadState(true);
+      setUploadOpen(false);
       setJustPublishedId(newId);
       setFeedMode('mix');
       setActiveIndex(0);
@@ -2389,7 +2576,6 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                   onToast(tr('Akaunti yako imefungwa.', 'Your account is closed.'), 'error');
                   return;
                 }
-                resetStudioUploadState();
                 setUploadOpen(true);
               }}
               title={tr('Pakia video au picha', 'Upload video or photo')}
@@ -2633,7 +2819,6 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                   onSignIn();
                   return;
                 }
-                resetStudioUploadState();
                 setUploadOpen(true);
               }}
               className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-gradient-to-r from-[#FE2C55] to-[#E11D48] px-6 py-2.5 text-sm font-extrabold text-white shadow-lg transition-transform hover:scale-105"
@@ -2734,7 +2919,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                   className="relative h-full w-full cursor-pointer touch-pan-y"
                 >
                   {!isActive ? (
-                    /* Inactive Slide Placeholder: Zero video/audio network requests until swiped into view */
+                    /* Inactive Slide Placeholder (preloads metadata silently only for the very next video slide) */
                     <div className="relative h-full w-full bg-black">
                       {inactivePosterSrc ? (
                         <img
@@ -2749,6 +2934,32 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                         <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-slate-900 via-slate-950 to-black">
                           <VideoIcon className="h-12 w-12 text-white/20" aria-hidden="true" />
                         </div>
+                      )}
+                      {!isPhotoMode && idx === activeIndex + 1 && video.videoUrl && (
+                        <video
+                          key={`pre-${video.id}`}
+                          src={optimizeCloudinaryVideoPlaybackUrl(video.videoUrl, {
+                            dataSaver: dataSaverMode,
+                            forceH264: Boolean(hevcForceH264Ids[video.id]),
+                          })}
+                          preload="metadata"
+                          muted
+                          playsInline
+                          aria-hidden="true"
+                          onLoadedMetadata={(e) => {
+                            const dur = e.currentTarget.duration;
+                            if (Number.isFinite(dur) && dur > 0) {
+                              setProgressById((prev) => ({
+                                ...prev,
+                                [video.id]: {
+                                  current: prev[video.id]?.current || 0,
+                                  duration: dur,
+                                },
+                              }));
+                            }
+                          }}
+                          className="pointer-events-none absolute h-px w-px opacity-0"
+                        />
                       )}
                       {!isPhotoMode && (
                         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20">
@@ -2856,7 +3067,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                           : fallbackStreamUrl;
                         return (
                           <video
-                            key={`${video.id}-${forceH264 ? 'h264' : useOptimizedStream ? (dataSaverMode ? 'eco' : 'opt') : 'raw'}`}
+                            key={video.id}
                             ref={getVideoRefCallback(video.id)}
                             src={playableVideoUrl}
                             poster={video.thumbnailUrl || undefined}
@@ -2876,7 +3087,32 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                                 setHevcForceH264Ids((prev) => ({ ...prev, [video.id]: true }));
                                 return;
                               }
+                              const realDuration =
+                                Number.isFinite(el.duration) && el.duration > 0
+                                  ? el.duration
+                                  : video.durationSec || 0;
+                              if (realDuration > 0) {
+                                setProgressById((prev) => ({
+                                  ...prev,
+                                  [video.id]: {
+                                    current: el.currentTime || 0,
+                                    duration: realDuration,
+                                  },
+                                }));
+                              }
                               setBufferingVideoId((curr) => (curr === video.id ? null : curr));
+                            }}
+                            onDurationChange={(e) => {
+                              const el = e.currentTarget;
+                              if (Number.isFinite(el.duration) && el.duration > 0) {
+                                setProgressById((prev) => ({
+                                  ...prev,
+                                  [video.id]: {
+                                    current: prev[video.id]?.current ?? (el.currentTime || 0),
+                                    duration: el.duration,
+                                  },
+                                }));
+                              }
                             }}
                             onLoadedData={(e) => {
                               setBufferingVideoId((curr) => (curr === video.id ? null : curr));
@@ -2942,15 +3178,27 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                               if ((!el.paused && el.readyState >= 2) || el.currentTime > 0.05) {
                                 setBufferingVideoId((curr) => (curr === video.id ? null : curr));
                               }
-                              setProgressById((prev) => ({
-                                ...prev,
-                                [video.id]: {
-                                  current: el.currentTime || 0,
-                                  duration: Number.isFinite(el.duration)
+                              if (seekingVideoIdRef.current === video.id) {
+                                return;
+                              }
+                              setProgressById((prev) => {
+                                const prevEntry = prev[video.id];
+                                const validDur =
+                                  Number.isFinite(el.duration) && el.duration > 0
                                     ? el.duration
-                                    : video.durationSec || 0,
-                                },
-                              }));
+                                    : prevEntry?.duration || video.durationSec || 0;
+                                const nextCur = Math.min(
+                                  validDur > 0 ? validDur : Number.MAX_SAFE_INTEGER,
+                                  Math.max(0, el.currentTime || 0)
+                                );
+                                return {
+                                  ...prev,
+                                  [video.id]: {
+                                    current: nextCur,
+                                    duration: validDur,
+                                  },
+                                };
+                              });
                             }}
                             className={`h-full w-full ${
                               fitMode === 'cover' ? 'object-cover' : 'object-contain'
@@ -3470,51 +3718,106 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                 )}
 
                 {/* Sleek Bottom Progress Scrubber + Compact Pause/Play */}
-                {isActive && !isPhotoMode && !clearScreenMode && (
-                  <div className="absolute inset-x-0 bottom-0 z-30 flex items-center gap-2 px-2 pb-1 pt-2">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleTogglePlayPause(video);
-                      }}
-                      title={pausedByTap ? tr('Cheza', 'Play') : tr('Simamisha', 'Pause')}
-                      aria-label={pausedByTap ? tr('Cheza video', 'Play video') : tr('Simamisha video', 'Pause video')}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center text-white/90 drop-shadow transition-transform hover:text-white active:scale-90"
+                {isActive && !isPhotoMode && !clearScreenMode && (() => {
+                  const displayCurrent =
+                    seekingVideoIdRef.current === video.id && scrubTimeById[video.id] !== undefined
+                      ? scrubTimeById[video.id]
+                      : prog.current;
+                  const safeDuration = Math.max(0, prog.duration || 0);
+                  const clampedPct =
+                    safeDuration > 0
+                      ? Math.min(100, Math.max(0, (displayCurrent / safeDuration) * 100))
+                      : progressPct;
+                  return (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute inset-x-0 bottom-0 z-30 flex items-center gap-2 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-2.5 pb-1.5 pt-4"
                     >
-                      {pausedByTap ? (
-                        <Play className="h-3.5 w-3.5 fill-white" aria-hidden="true" />
-                      ) : (
-                        <Pause className="h-3.5 w-3.5 fill-white" aria-hidden="true" />
-                      )}
-                    </button>
-                    <div className="relative h-[3px] flex-1 overflow-hidden rounded-full bg-white/25">
-                      <div
-                        className="h-full rounded-full bg-white transition-[width] duration-100"
-                        style={{ width: `${progressPct}%` }}
-                      />
-                      <input
-                        type="range"
-                        min={0}
-                        max={Math.max(1, prog.duration)}
-                        step={0.1}
-                        value={prog.current}
-                        aria-label={tr('Endeleza video', 'Seek video')}
-                        onChange={(e) => {
-                          const targetTime = Number(e.target.value);
-                          const el = videoRefs.current[video.id];
-                          if (el) el.currentTime = targetTime;
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleTogglePlayPause(video);
                         }}
-                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                      />
+                        title={pausedByTap ? tr('Cheza', 'Play') : tr('Simamisha', 'Pause')}
+                        aria-label={pausedByTap ? tr('Cheza video', 'Play video') : tr('Simamisha video', 'Pause video')}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center text-white/95 drop-shadow transition-transform hover:text-white active:scale-90"
+                      >
+                        {pausedByTap ? (
+                          <Play className="h-3.5 w-3.5 fill-white" aria-hidden="true" />
+                        ) : (
+                          <Pause className="h-3.5 w-3.5 fill-white" aria-hidden="true" />
+                        )}
+                      </button>
+                      <div className="relative h-4 flex-1 flex items-center">
+                        <div className="relative h-[3.5px] w-full overflow-hidden rounded-full bg-white/30">
+                          <div
+                            className="h-full rounded-full bg-white"
+                            style={{ width: `${clampedPct}%` }}
+                          />
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.max(0.1, safeDuration || 1)}
+                          step={0.1}
+                          value={safeDuration > 0 ? Math.min(safeDuration, Math.max(0, displayCurrent)) : 0}
+                          aria-label={tr('Endeleza video', 'Seek video')}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            seekingVideoIdRef.current = video.id;
+                          }}
+                          onTouchStart={(e) => {
+                            e.stopPropagation();
+                            seekingVideoIdRef.current = video.id;
+                          }}
+                          onChange={(e) => {
+                            const targetTime = Number(e.target.value);
+                            setScrubTimeById((prev) => ({ ...prev, [video.id]: targetTime }));
+                            setProgressById((prev) => ({
+                              ...prev,
+                              [video.id]: {
+                                current: targetTime,
+                                duration: prev[video.id]?.duration || safeDuration,
+                              },
+                            }));
+                            const el = videoRefs.current[video.id];
+                            if (el && Number.isFinite(targetTime)) {
+                              try {
+                                el.currentTime = targetTime;
+                              } catch {
+                                // Ignore seek before metadata ready
+                              }
+                            }
+                          }}
+                          onPointerUp={(e) => {
+                            e.stopPropagation();
+                            if (seekingVideoIdRef.current === video.id) {
+                              seekingVideoIdRef.current = null;
+                            }
+                          }}
+                          onTouchEnd={(e) => {
+                            e.stopPropagation();
+                            if (seekingVideoIdRef.current === video.id) {
+                              seekingVideoIdRef.current = null;
+                            }
+                          }}
+                          onPointerCancel={() => {
+                            if (seekingVideoIdRef.current === video.id) {
+                              seekingVideoIdRef.current = null;
+                            }
+                          }}
+                          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                        />
+                      </div>
+                      {safeDuration > 0 && (
+                        <span className="shrink-0 pr-0.5 text-[10px] font-bold text-white/95 tabular-nums drop-shadow">
+                          {formatDurationMMSS(displayCurrent)} / {formatDurationMMSS(safeDuration)}
+                        </span>
+                      )}
                     </div>
-                    {prog.duration > 0 && (
-                      <span className="pr-1 text-[9.5px] font-semibold text-white/80 tabular-nums drop-shadow">
-                        {formatDurationMMSS(prog.current)} / {formatDurationMMSS(prog.duration)}
-                      </span>
-                    )}
-                  </div>
-                )}
+                  );
+                })()}
                 </div>
               </div>
             );
@@ -4456,19 +4759,42 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                     {tr('Malosha Reels Studio', 'Malosha Reels Studio')}
                   </h2>
                   <p className="text-[11px] text-slate-500">
-                    {tr('Video, Picha + Muziki · Malosha Forums Studio', 'Video or Photo + Music · Malosha Studio')}
+                    {studioDraftSavedAt
+                      ? tr('Imehifadhiwa kiotomatiki (utaikuta muda wowote)', 'Auto-saved (kept even offline)')
+                      : tr('Video, Picha + Muziki · Malosha Forums Studio', 'Video or Photo + Music · Malosha Studio')}
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={closeUploadModal}
-                aria-label={tr('Funga', 'Close')}
-                className="flex h-10 w-10 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 disabled:opacity-40"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                {(selectedVideoFile ||
+                  selectedPhotos.length > 0 ||
+                  selectedAudioFile ||
+                  reusedAudioUrl ||
+                  captionInput.trim() ||
+                  soundInput.trim() ||
+                  tagsInput.trim()) && (
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => {
+                      resetStudioUploadState(true);
+                      onToast(tr('Studio imesafishwa — anza upya!', 'Studio cleared — start fresh!'));
+                    }}
+                    className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
+                  >
+                    {tr('Safisha', 'Clear')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={closeUploadModal}
+                  aria-label={tr('Funga', 'Close')}
+                  className="flex h-10 w-10 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 disabled:opacity-40"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
             <form onSubmit={(e) => void handlePublishPost(e)} className="space-y-4 p-5">

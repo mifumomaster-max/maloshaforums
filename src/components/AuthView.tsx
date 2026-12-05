@@ -144,8 +144,61 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
   const googlePopupLockRef = useRef(false);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const focusScrollTimersRef = useRef<number[]>([]);
+  const [viewportState, setViewportState] = useState<{
+    height: number | null;
+    keyboardInset: number;
+  }>({ height: null, keyboardInset: 0 });
 
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncViewport = () => {
+      const vv = window.visualViewport;
+      const visibleH = vv ? Math.round(vv.height) : window.innerHeight;
+      const offsetTop = vv ? Math.round(vv.offsetTop) : 0;
+      const inset = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - offsetTop)) : 0;
+      setViewportState({
+        height: visibleH > 0 ? visibleH : null,
+        keyboardInset: inset,
+      });
+    };
+
+    syncViewport();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+      focusScrollTimersRef.current.forEach((id) => window.clearTimeout(id));
+      focusScrollTimersRef.current = [];
+    };
+  }, []);
+
+  const handleFormFocusCapture = (e: React.FocusEvent<HTMLFormElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (!target || !['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+
+    focusScrollTimersRef.current.forEach((id) => window.clearTimeout(id));
+    focusScrollTimersRef.current = [];
+
+    const scrollTargetIntoView = () => {
+      try {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      } catch {
+        // Ignore on older browsers
+      }
+    };
+
+    const t1 = window.setTimeout(scrollTargetIntoView, 90);
+    const t2 = window.setTimeout(scrollTargetIntoView, 280);
+    focusScrollTimersRef.current.push(t1, t2);
+  };
 
   // Clean letter-by-letter reveal for "Malosha Forums" (loops gracefully after resting)
   useEffect(() => {
@@ -517,9 +570,22 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
   const isTypingTitle = visibleChars < BRAND_TITLE_FULL.length;
 
+  const keyboardOpen = viewportState.keyboardInset > 90;
+
   return (
-    <div className="h-[100dvh] w-full overflow-y-auto overscroll-y-contain bg-gradient-to-br from-[#061527] via-[#0C2544] to-[#133863] px-3 py-4 sm:px-6 sm:py-6 flex flex-col items-center">
-      <section className="relative my-auto w-full max-w-[388px] sm:max-w-[432px] overflow-hidden rounded-3xl border border-sky-200/75 bg-gradient-to-b from-[#EAF3FF] via-[#F2F8FF] to-[#E8F7F2] shadow-[0_22px_55px_rgba(3,12,28,0.52)] flex flex-col">
+    <div
+      ref={scrollContainerRef}
+      style={{
+        height: viewportState.height ? `${viewportState.height}px` : '100dvh',
+        scrollPaddingTop: '24px',
+        scrollPaddingBottom: keyboardOpen ? '120px' : '32px',
+      }}
+      className="w-full overflow-y-auto overscroll-y-contain bg-gradient-to-br from-[#061527] via-[#0C2544] to-[#133863] px-0 py-0 sm:px-6 sm:py-6 flex flex-col items-center"
+    >
+      <section
+        style={keyboardOpen ? { paddingBottom: '56px' } : undefined}
+        className="relative min-h-full w-full max-w-none overflow-hidden rounded-none border-0 sm:my-auto sm:min-h-0 sm:max-w-[460px] sm:rounded-3xl sm:border sm:border-sky-200/75 bg-gradient-to-b from-[#EAF3FF] via-[#F2F8FF] to-[#E8F7F2] shadow-[0_22px_55px_rgba(3,12,28,0.52)] flex flex-col justify-between"
+      >
         {pendingCropPhoto ? (
           <div className="min-h-[520px] max-h-[86dvh] flex flex-col">
             <ImageResizeModal
@@ -642,11 +708,11 @@ export const AuthView: React.FC<AuthViewProps> = ({
             </div>
 
             {/* Brand Header: Large Circular Fade-Animated Logo + Letter-by-Letter "Malosha Forums" */}
-            <div className="relative z-10 shrink-0 overflow-hidden bg-gradient-to-br from-[#091D33] via-[#0E2A4A] to-[#174678] px-4 pt-4 pb-3.5 text-center text-white">
-              <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#10B981] via-[#F59E0B] to-[#38BDF8]" />
+            <div className="relative z-10 shrink-0 overflow-hidden bg-gradient-to-br from-[#091D33] via-[#0E2A4A] to-[#174678] px-5 pt-5 pb-4 sm:px-6 text-center text-white">
+              <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-[#10B981] via-[#F59E0B] to-[#38BDF8]" />
 
               <div className="mx-auto flex flex-col items-center">
-                <div className="animate-malosha-logo-fade h-[76px] w-[76px] sm:h-[88px] sm:w-[88px] rounded-full bg-gradient-to-br from-amber-300 via-sky-300 to-emerald-400 p-[3px] shadow-[0_0_26px_rgba(56,189,248,0.38)] ring-2 ring-white/25">
+                <div className="animate-malosha-logo-fade h-[84px] w-[84px] sm:h-[90px] sm:w-[90px] rounded-full bg-gradient-to-br from-amber-300 via-sky-300 to-emerald-400 p-[3px] shadow-[0_0_26px_rgba(56,189,248,0.38)] ring-2 ring-white/25">
                   <img
                     src="/icon.svg"
                     alt="Malosha Forums"
@@ -656,7 +722,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
                 <h1
                   aria-label="Malosha Forums"
-                  className="mt-2.5 grid place-items-center font-display text-[22px] sm:text-[26px] font-extrabold tracking-tight leading-tight"
+                  className="mt-3 grid place-items-center font-display text-[25px] sm:text-[27px] font-extrabold tracking-tight leading-tight"
                 >
                   <span aria-hidden="true" className="invisible col-start-1 row-start-1 whitespace-nowrap">
                     Malosha Forums
@@ -683,7 +749,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   </span>
                 </h1>
 
-                <p className="mt-1 max-w-[300px] text-[11px] font-medium text-sky-100/90 leading-snug line-clamp-1">
+                <p className="mt-1.5 max-w-[340px] text-xs font-medium text-sky-100/90 leading-snug line-clamp-2">
                   {promptHintText ||
                     tr(
                       'Mijadala, Makala, Fursa, Video, Mchat & Mpoll.',
@@ -693,15 +759,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
               </div>
             </div>
 
-            {/* Compact Card Body (Zero Blank Space on Login or Register) */}
-            <div className="relative z-10 px-4 py-3.5 sm:px-6 sm:py-4">
-              <div className="mx-auto w-full max-w-[306px] sm:max-w-[328px] space-y-3">
+            {/* Full-Width Mobile Body (Easy to Tap & Keyboard-Safe) */}
+            <div className="relative z-10 flex flex-1 flex-col justify-center px-5 py-6 sm:px-7 sm:py-6">
+              <div className="mx-auto w-full max-w-none sm:max-w-[368px] space-y-4">
                 {/* Keep Strictly Two Tabs: Sign In (1st) & Register (2nd) */}
                 {mode === 'forgot' ? (
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-200 bg-white/90 px-3 py-2 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-200 bg-white/90 px-3.5 py-2.5 shadow-2xs">
                     <div className="flex min-w-0 items-center gap-2">
                       <KeyRound className="h-4 w-4 shrink-0 text-[#0284C7]" aria-hidden="true" />
-                      <span className="truncate text-xs font-extrabold text-[#0E2640]">
+                      <span className="truncate text-xs sm:text-sm font-extrabold text-[#0E2640]">
                         {tr('Badilisha Nenosiri', 'Reset Password')}
                       </span>
                     </div>
@@ -712,7 +778,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         setErrorMsg('');
                         setInfoMsg('');
                       }}
-                      className="shrink-0 whitespace-nowrap text-xs font-bold text-[#0284C7] hover:underline"
+                      className="shrink-0 whitespace-nowrap text-xs sm:text-sm font-bold text-[#0284C7] hover:underline"
                     >
                       {tr('Rudi Kuingia', 'Back to Sign In')}
                     </button>
@@ -721,7 +787,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   <div
                     role="tablist"
                     aria-label={tr('Chagua njia ya akaunti', 'Choose account mode')}
-                    className="grid grid-cols-2 gap-1 rounded-xl border border-sky-200/90 bg-white/75 p-1 shadow-2xs"
+                    className="grid grid-cols-2 gap-1.5 rounded-2xl border border-sky-200/90 bg-white/80 p-1.5 shadow-2xs"
                   >
                     <button
                       type="button"
@@ -732,7 +798,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         setErrorMsg('');
                         setInfoMsg('');
                       }}
-                      className={`min-h-[40px] rounded-lg px-2.5 py-1.5 text-xs sm:text-sm font-extrabold transition-all whitespace-nowrap ${
+                      className={`min-h-[46px] rounded-xl px-3 py-2 text-sm font-extrabold transition-all whitespace-nowrap ${
                         mode === 'login'
                           ? 'bg-gradient-to-r from-[#0E2640] to-[#1D4E89] text-white shadow-sm'
                           : 'text-slate-700 hover:text-[#0E2640]'
@@ -749,7 +815,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         setErrorMsg('');
                         setInfoMsg('');
                       }}
-                      className={`min-h-[40px] rounded-lg px-2.5 py-1.5 text-xs sm:text-sm font-extrabold transition-all whitespace-nowrap ${
+                      className={`min-h-[46px] rounded-xl px-3 py-2 text-sm font-extrabold transition-all whitespace-nowrap ${
                         mode === 'register'
                           ? 'bg-gradient-to-r from-[#0284C7] to-[#0D9488] text-white shadow-sm'
                           : 'text-slate-700 hover:text-[#0E2640]'
@@ -764,9 +830,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 {errorMsg && (
                   <div
                     role="alert"
-                    className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/95 px-3 py-2 text-[11.5px] leading-snug text-rose-900"
+                    className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/95 px-3.5 py-2.5 text-xs leading-snug text-rose-900"
                   >
-                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" aria-hidden="true" />
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
                     <p className="break-words">{errorMsg}</p>
                   </div>
                 )}
@@ -774,25 +840,26 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 {infoMsg && (
                   <div
                     role="status"
-                    className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/95 px-3 py-2 text-[11.5px] leading-snug text-emerald-900"
+                    className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/95 px-3.5 py-2.5 text-xs leading-snug text-emerald-900"
                   >
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
                     <p>{infoMsg}</p>
                   </div>
                 )}
 
-                {/* Main Auth Form with Compact, Colorful Inputs */}
+                {/* Main Auth Form with Large Touch Inputs & Keyboard Auto-Scroll */}
                 <form
                   onSubmit={handleSubmitForm}
+                  onFocusCapture={handleFormFocusCapture}
                   autoComplete="on"
                   method="post"
                   action="#"
-                  className="space-y-2.5"
+                  className="space-y-3.5"
                 >
                   {mode === 'register' && (
                     <>
                       {/* Registration Profile Picture + Resize + Name/Phone Row */}
-                      <div className="flex items-center gap-3 rounded-2xl border border-sky-200/80 bg-white/85 p-2.5 shadow-2xs">
+                      <div className="flex items-center gap-3.5 rounded-2xl border border-sky-200/80 bg-white/90 p-3 shadow-2xs">
                         <input
                           ref={photoInputRef}
                           type="file"
@@ -806,7 +873,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                             type="button"
                             onClick={() => photoInputRef.current?.click()}
                             aria-label={tr('Weka picha ya wasifu', 'Upload profile picture')}
-                            className="group relative flex h-[66px] w-[66px] items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-[#0284C7] bg-gradient-to-br from-sky-100 to-emerald-100 text-[#0E2640] shadow-xs transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                            className="group relative flex h-[68px] w-[68px] items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-[#0284C7] bg-gradient-to-br from-sky-100 to-emerald-100 text-[#0E2640] shadow-xs transition-transform hover:scale-[1.03] active:scale-[0.98]"
                           >
                             {profilePhotoPreviewUrl ? (
                               <img
@@ -817,7 +884,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                             ) : (
                               <div className="flex flex-col items-center justify-center text-center">
                                 <Camera className="h-5 w-5 text-[#0284C7]" aria-hidden="true" />
-                                <span className="mt-0.5 text-[9px] font-extrabold text-[#0E2640]">
+                                <span className="mt-0.5 text-[10px] font-extrabold text-[#0E2640]">
                                   {tr('Picha', 'Photo')}
                                 </span>
                               </div>
@@ -840,17 +907,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
                           )}
                         </div>
 
-                        <div className="min-w-0 flex-1 space-y-1.5">
-                          <p className="text-[11px] font-extrabold text-[#0E2640] leading-tight">
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <p className="text-xs font-extrabold text-[#0E2640] leading-tight">
                             {tr('Picha ya Wasifu (Hiari)', 'Profile Photo (Optional)')}
                           </p>
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => photoInputRef.current?.click()}
-                              className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-[#0284C7]/12 px-2.5 py-1 text-[11px] font-bold text-[#0369A1] hover:bg-[#0284C7]/20 whitespace-nowrap"
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#0284C7]/12 px-3 py-1.5 text-xs font-bold text-[#0369A1] hover:bg-[#0284C7]/20 whitespace-nowrap"
                             >
-                              <Camera className="h-3 w-3" aria-hidden="true" />
+                              <Camera className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>
                                 {profilePhotoFile
                                   ? tr('Badilisha', 'Change')
@@ -861,9 +928,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setPendingCropPhoto(rawSelectedPhoto || profilePhotoFile)}
-                                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-500/25 whitespace-nowrap"
+                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-500/25 whitespace-nowrap"
                               >
-                                <Crop className="h-3 w-3" aria-hidden="true" />
+                                <Crop className="h-3.5 w-3.5" aria-hidden="true" />
                                 <span>{tr('Resize', 'Resize')}</span>
                               </button>
                             )}
@@ -871,18 +938,18 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Name & Phone Compact Inputs */}
-                      <div className="grid grid-cols-2 gap-2">
+                      {/* Name & Phone Inputs (Full-Width Stack on Mobile) */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label
                             htmlFor="auth-page-fullname"
-                            className="block text-[11px] font-bold text-indigo-950"
+                            className="block text-xs font-bold text-indigo-950"
                           >
                             {tr('Jina Kamili', 'Full Name')}
                           </label>
-                          <div className="relative mt-0.5">
+                          <div className="relative mt-1">
                             <UserIcon
-                              className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-indigo-600"
+                              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-indigo-600"
                               aria-hidden="true"
                             />
                             <input
@@ -896,7 +963,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                               value={fullName}
                               onChange={(e) => setFullName(e.target.value)}
                               placeholder={tr('Asha Juma', 'Full name')}
-                              className="h-[40px] w-full rounded-xl border border-indigo-300 bg-[#F5F3FF] pr-2 pl-8 text-[15px] sm:text-sm font-medium text-[#0A1F36] placeholder:text-[11.5px] placeholder:text-indigo-400 shadow-2xs focus:border-indigo-600 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-colors"
+                              className="min-h-[48px] w-full rounded-xl border border-indigo-300 bg-[#F5F3FF] pr-3 pl-9.5 text-[16px] sm:text-sm font-medium text-[#0A1F36] placeholder:text-sm placeholder:text-indigo-400 shadow-2xs focus:border-indigo-600 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-colors"
                             />
                           </div>
                         </div>
@@ -904,13 +971,13 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         <div>
                           <label
                             htmlFor="auth-page-phone"
-                            className="block text-[11px] font-bold text-emerald-950"
+                            className="block text-xs font-bold text-emerald-950"
                           >
                             {tr('Simu (Hiari)', 'Phone (Opt.)')}
                           </label>
-                          <div className="relative mt-0.5">
+                          <div className="relative mt-1">
                             <Phone
-                              className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-emerald-600"
+                              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-emerald-600"
                               aria-hidden="true"
                             />
                             <input
@@ -922,7 +989,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                               value={phoneNumber}
                               onChange={(e) => setPhoneNumber(e.target.value)}
                               placeholder="0712..."
-                              className="h-[40px] w-full rounded-xl border border-emerald-300 bg-[#ECFDF5] pr-2 pl-8 text-[15px] sm:text-sm font-medium text-[#0A1F36] placeholder:text-[11.5px] placeholder:text-emerald-600/60 shadow-2xs focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none transition-colors"
+                              className="min-h-[48px] w-full rounded-xl border border-emerald-300 bg-[#ECFDF5] pr-3 pl-9.5 text-[16px] sm:text-sm font-medium text-[#0A1F36] placeholder:text-sm placeholder:text-emerald-600/60 shadow-2xs focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none transition-colors"
                             />
                           </div>
                         </div>
@@ -930,17 +997,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     </>
                   )}
 
-                  {/* Compact Colorful Email Input */}
+                  {/* Full-Width Email Input */}
                   <div>
                     <label
                       htmlFor="auth-page-email"
-                      className="block text-[11px] font-bold text-[#0E2640]"
+                      className="block text-xs font-bold text-[#0E2640]"
                     >
                       {tr('Barua Pepe (Email)', 'Email Address')}
                     </label>
-                    <div className="relative mt-0.5">
+                    <div className="relative mt-1">
                       <Mail
-                        className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#0284C7]"
+                        className="pointer-events-none absolute top-1/2 left-3.5 h-4.5 w-4.5 -translate-y-1/2 text-[#0284C7]"
                         aria-hidden="true"
                       />
                       <input
@@ -956,18 +1023,18 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="jina@mfano.com"
-                        className="h-[42px] w-full rounded-xl border border-sky-300 bg-[#FFFFFF] pr-3 pl-9 text-[15px] sm:text-sm font-medium text-[#0A1F36] placeholder:text-[12px] placeholder:text-sky-600/55 shadow-2xs focus:border-[#0284C7] focus:ring-2 focus:ring-sky-500/25 focus:outline-none transition-colors"
+                        className="min-h-[50px] w-full rounded-xl border border-sky-300 bg-[#FFFFFF] pr-3.5 pl-10.5 text-[16px] sm:text-sm font-medium text-[#0A1F36] placeholder:text-sm placeholder:text-sky-600/55 shadow-2xs focus:border-[#0284C7] focus:ring-2 focus:ring-sky-500/25 focus:outline-none transition-colors"
                       />
                     </div>
                   </div>
 
-                  {/* Compact Colorful Password Input */}
+                  {/* Full-Width Password Input */}
                   {mode !== 'forgot' && (
                     <div>
                       <div className="flex items-center justify-between gap-2">
                         <label
                           htmlFor="auth-page-password"
-                          className="block text-[11px] font-bold text-[#0E2640]"
+                          className="block text-xs font-bold text-[#0E2640]"
                         >
                           {tr('Nenosiri (Password)', 'Password')}
                         </label>
@@ -979,14 +1046,14 @@ export const AuthView: React.FC<AuthViewProps> = ({
                             setErrorMsg('');
                             setInfoMsg('');
                           }}
-                          className="text-[11px] font-bold text-[#0284C7] hover:underline whitespace-nowrap"
+                          className="text-xs font-bold text-[#0284C7] hover:underline whitespace-nowrap"
                         >
                           {tr('Umesahau nenosiri?', 'Forgot password?')}
                         </button>
                       </div>
-                      <div className="relative mt-0.5">
+                      <div className="relative mt-1">
                         <Lock
-                          className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#B45309]"
+                          className="pointer-events-none absolute top-1/2 left-3.5 h-4.5 w-4.5 -translate-y-1/2 text-[#B45309]"
                           aria-hidden="true"
                         />
                         <input
@@ -999,7 +1066,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder={tr('Angalau herufi 6', 'At least 6 characters')}
-                          className="h-[42px] w-full rounded-xl border border-amber-300/90 bg-[#FFFDF5] pr-10 pl-9 text-[15px] sm:text-sm font-medium text-[#0A1F36] placeholder:text-[12px] placeholder:text-amber-700/50 shadow-2xs focus:border-[#D97706] focus:bg-white focus:ring-2 focus:ring-amber-400/25 focus:outline-none transition-colors"
+                          className="min-h-[50px] w-full rounded-xl border border-amber-300/90 bg-[#FFFDF5] pr-12 pl-10.5 text-[16px] sm:text-sm font-medium text-[#0A1F36] placeholder:text-sm placeholder:text-amber-700/50 shadow-2xs focus:border-[#D97706] focus:bg-white focus:ring-2 focus:ring-amber-400/25 focus:outline-none transition-colors"
                         />
                         <button
                           type="button"
@@ -1009,24 +1076,24 @@ export const AuthView: React.FC<AuthViewProps> = ({
                               ? tr('Ficha nenosiri', 'Hide password')
                               : tr('Onyesha nenosiri', 'Show password')
                           }
-                          className="absolute top-1/2 right-1 flex h-[36px] w-[36px] -translate-y-1/2 items-center justify-center rounded-lg text-[#0E2640] hover:bg-amber-100/75 transition-colors"
+                          className="absolute top-1/2 right-1.5 flex h-[40px] w-[40px] -translate-y-1/2 items-center justify-center rounded-lg text-[#0E2640] hover:bg-amber-100/75 transition-colors"
                         >
                           {showPassword ? (
-                            <EyeOff className="h-4 w-4" aria-hidden="true" />
+                            <EyeOff className="h-4.5 w-4.5" aria-hidden="true" />
                           ) : (
-                            <Eye className="h-4 w-4" aria-hidden="true" />
+                            <Eye className="h-4.5 w-4.5" aria-hidden="true" />
                           )}
                         </button>
                       </div>
                     </div>
                   )}
 
-                  {/* Primary Submit Button */}
-                  <div className="flex justify-center pt-1">
+                  {/* Full-Width Primary Submit Button */}
+                  <div className="pt-1">
                     <button
                       type="submit"
                       disabled={formBusy || googleBusy}
-                      className={`flex h-[44px] w-[248px] sm:w-[270px] items-center justify-center rounded-xl px-5 text-xs sm:text-sm font-extrabold text-white shadow-sm transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-60 whitespace-nowrap ${
+                      className={`flex min-h-[50px] w-full items-center justify-center rounded-xl px-5 text-sm font-extrabold text-white shadow-sm transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-60 whitespace-nowrap ${
                         mode === 'register'
                           ? 'bg-gradient-to-r from-[#0284C7] to-[#0D9488]'
                           : 'bg-gradient-to-r from-[#0E2640] to-[#1D4E89]'
@@ -1052,7 +1119,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 {!hideGoogleSignIn && (
                   <div className="relative flex items-center">
                     <div className="flex-1 border-t border-sky-200/80" />
-                    <span className="px-2.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                    <span className="px-3 text-xs font-bold uppercase tracking-wider text-slate-500">
                       {tr('au', 'or')}
                     </span>
                     <div className="flex-1 border-t border-sky-200/80" />
@@ -1060,7 +1127,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 )}
 
                 {/* Google Sign-In & Bottom Go Back Button */}
-                <div className="flex flex-col items-center gap-2">
+                <div className="flex flex-col items-stretch gap-2.5">
                   {!hideGoogleSignIn && (
                     <button
                       type="button"
@@ -1068,7 +1135,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                       onClick={() => {
                         void handleGoogleSignIn();
                       }}
-                      className="flex h-[44px] w-[248px] sm:w-[270px] items-center justify-center gap-2.5 rounded-xl border border-sky-200 bg-white px-4 text-xs sm:text-sm font-bold text-slate-900 shadow-2xs transition-colors hover:bg-sky-50 active:scale-[0.98] disabled:opacity-60 whitespace-nowrap"
+                      className="flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-xl border border-sky-200 bg-white px-4 text-sm font-bold text-slate-900 shadow-2xs transition-colors hover:bg-sky-50 active:scale-[0.98] disabled:opacity-60 whitespace-nowrap"
                     >
                       <GoogleGIcon />
                       <span>{googleBusy ? 'Connecting...' : 'Continue with Google'}</span>
@@ -1079,7 +1146,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     type="button"
                     onClick={onBack}
                     aria-label={tr('Rudi Nyuma Kwenye Jukwaa', 'Go Back to Forum')}
-                    className="flex h-[42px] w-[248px] sm:w-[270px] items-center justify-center gap-2 rounded-xl border border-slate-300/90 bg-white/75 px-4 text-xs sm:text-sm font-bold text-[#0E2640] transition-colors hover:bg-white active:scale-[0.98] whitespace-nowrap"
+                    className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300/90 bg-white/80 px-4 text-sm font-bold text-[#0E2640] transition-colors hover:bg-white active:scale-[0.98] whitespace-nowrap"
                   >
                     <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>{tr('Rudi Nyuma', 'Go Back')}</span>
@@ -1089,8 +1156,8 @@ export const AuthView: React.FC<AuthViewProps> = ({
             </div>
 
             {/* Bottom-most Card Ownership Footer */}
-            <div className="relative z-10 shrink-0 border-t border-sky-200/75 bg-white/65 px-3 py-2.5 text-center backdrop-blur-[2px]">
-              <p className="text-[10.5px] sm:text-xs font-semibold text-slate-600 leading-snug">
+            <div className="relative z-10 shrink-0 border-t border-sky-200/75 bg-white/70 px-4 py-3 text-center backdrop-blur-[2px]">
+              <p className="text-[11px] sm:text-xs font-semibold text-slate-600 leading-snug">
                 Jukwaa hili limetengenezwa na{' '}
                 <span className="font-extrabold text-[#0E2640]">David Malosha Amos</span>,{' '}
                 Mkurugenzi Mkuu wa <span className="font-extrabold text-[#1D4E89]">MBT</span>.

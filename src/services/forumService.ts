@@ -172,6 +172,7 @@ async function upsertMemberDirectoryEntry(
   uid: string,
   data: {
     displayName: string;
+    username?: string;
     photoURL?: string;
     verificationBadge?: VerificationBadgeType;
     isActive?: boolean;
@@ -179,18 +180,27 @@ async function upsertMemberDirectoryEntry(
 ): Promise<void> {
   if (!uid || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) return;
   const cleanName = sanitizeTextInput(data.displayName || 'Mwanachama', 80) || 'Mwanachama';
+  const cleanUsername =
+    typeof data.username === 'string' && /^[a-z0-9_]{3,24}$/.test(data.username.trim().toLowerCase())
+      ? data.username.trim().toLowerCase()
+      : undefined;
   const cleanPhoto = sanitizeTextInput(data.photoURL || '', 500);
   const badge = normalizeVerificationBadge(data.verificationBadge);
   const isActive = data.isActive !== false;
   try {
-    await setDoc(doc(db, 'member_directory', uid), {
-      uid,
-      displayName: cleanName,
-      photoURL: cleanPhoto,
-      verificationBadge: badge,
-      isActive,
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'member_directory', uid),
+      {
+        uid,
+        displayName: cleanName,
+        ...(cleanUsername ? { username: cleanUsername } : {}),
+        photoURL: cleanPhoto,
+        verificationBadge: badge,
+        isActive,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   } catch {
     // Non-fatal mirror sync
   }
@@ -430,7 +440,11 @@ export async function updateUserProfile(
   uid: string,
   displayName: string,
   bio: string
-): Promise<string> {
+): Promise<{
+  displayName: string;
+  nameChangedAtMs?: number;
+  previousNames?: Array<{ name: string; changedAtMs: number }>;
+}> {
   const path = `users/${uid}`;
   const cleanName = sanitizeTextInput(displayName, 80);
   const cleanBio = sanitizeTextInput(bio, 300);
@@ -440,11 +454,72 @@ export async function updateUserProfile(
   }
 
   try {
-    await updateDoc(doc(db, 'users', uid), {
-      displayName: cleanName,
+    const userRef = doc(db, 'users', uid);
+    const snap = await getDoc(userRef);
+    const existingData = snap.exists() ? snap.data() : {};
+    const existingName =
+      typeof existingData.displayName === 'string' ? existingData.displayName.trim() : '';
+    const existingPrevNames: Array<{ name: string; changedAtMs: number }> = Array.isArray(
+      existingData.previousNames
+    )
+      ? existingData.previousNames
+          .filter(
+            (item: unknown): item is { name: string; changedAtMs: number } =>
+              Boolean(item && typeof item === 'object' && 'name' in item)
+          )
+          .slice(0, 19)
+      : [];
+
+    const nameDidChange = Boolean(existingName && cleanName !== existingName);
+    const payload: Record<string, unknown> = {
       bio: cleanBio,
       updatedAt: serverTimestamp(),
-    });
+    };
+
+    let nextNameChangedAtMs: number | undefined;
+    let nextPreviousNames = existingPrevNames;
+
+    if (nameDidChange) {
+      const existingChangedAt: Timestamp | null =
+        existingData.nameChangedAt && typeof existingData.nameChangedAt.toMillis === 'function'
+          ? (existingData.nameChangedAt as Timestamp)
+          : null;
+      const existingChangedMs = existingChangedAt
+        ? existingChangedAt.toMillis()
+        : Number(existingData.nameChangedAtMs || 0);
+      const cooldownMs = 60 * 24 * 60 * 60 * 1000;
+      if (existingChangedMs > 0) {
+        const remainingMs = existingChangedMs + cooldownMs - Date.now();
+        if (remainingMs > 0) {
+          const daysLeft = Math.max(1, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)));
+          const unlockDate = new Date(existingChangedMs + cooldownMs).toLocaleDateString('sw-TZ', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          });
+          throw new Error(
+            `Ulishabadilisha jina hivi karibuni. Unaweza kubadilisha jina tena baada ya siku ${daysLeft} (${unlockDate}).`
+          );
+        }
+      }
+
+      const nowMs = Date.now();
+      nextNameChangedAtMs = nowMs;
+      if (existingName && existingName !== 'Mwanachama') {
+        nextPreviousNames = [
+          { name: existingName, changedAtMs: nowMs },
+          ...existingPrevNames.filter((p) => p.name !== existingName),
+        ].slice(0, 20);
+      }
+      payload.displayName = cleanName;
+      payload.nameChangedAt = serverTimestamp();
+      payload.nameChangedAtMs = nowMs;
+      payload.previousNames = nextPreviousNames;
+    } else {
+      payload.displayName = cleanName;
+    }
+
+    await updateDoc(userRef, payload);
 
     const cardId = formatMemberCode(uid);
     const [idSnap, dirSnap] = await Promise.all([
@@ -453,36 +528,59 @@ export async function updateUserProfile(
     ]);
 
     const mirrorWrites: Promise<unknown>[] = [];
-    if (idSnap && idSnap.exists()) {
+    if (nameDidChange) {
+      if (idSnap && idSnap.exists()) {
+        mirrorWrites.push(
+          updateDoc(doc(db, 'member_ids', cardId), {
+            displayName: cleanName,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {})
+        );
+      }
+      if (dirSnap && dirSnap.exists()) {
+        mirrorWrites.push(
+          updateDoc(doc(db, 'member_directory', uid), {
+            displayName: cleanName,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {})
+        );
+      }
       mirrorWrites.push(
-        updateDoc(doc(db, 'member_ids', cardId), {
-          displayName: cleanName,
-          updatedAt: serverTimestamp(),
-        }).catch(() => {})
+        setDoc(
+          doc(db, 'user_presence', uid),
+          {
+            uid,
+            displayName: cleanName,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ).catch(() => {})
       );
+      const existingUsername =
+        typeof existingData.username === 'string' ? existingData.username.trim().toLowerCase() : '';
+      if (existingUsername) {
+        mirrorWrites.push(
+          updateDoc(doc(db, 'usernames', existingUsername), {
+            displayName: cleanName,
+            photoURL: typeof existingData.photoURL === 'string' ? existingData.photoURL : '',
+            updatedAt: serverTimestamp(),
+          }).catch(() => {})
+        );
+      }
     }
-    if (dirSnap && dirSnap.exists()) {
-      mirrorWrites.push(
-        updateDoc(doc(db, 'member_directory', uid), {
-          displayName: cleanName,
-          updatedAt: serverTimestamp(),
-        }).catch(() => {})
-      );
-    }
-    mirrorWrites.push(
-      setDoc(
-        doc(db, 'user_presence', uid),
-        {
-          uid,
-          displayName: cleanName,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      ).catch(() => {})
-    );
     await Promise.all(mirrorWrites);
-    return cleanName;
+    return {
+      displayName: cleanName,
+      ...(nextNameChangedAtMs ? { nameChangedAtMs: nextNameChangedAtMs } : {}),
+      previousNames: nextPreviousNames,
+    };
   } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes('Ulishabadilisha jina hivi karibuni')
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -900,6 +998,7 @@ export async function createTopic(
     repliesCount: 0,
     upvotesCount: 0,
     sharesCount: 0,
+    viewsCount: 0,
     acceptedReplyId: '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -1438,6 +1537,53 @@ export async function incrementTopicShareCount(topicId: string): Promise<void> {
     });
   } catch {
     // Non-fatal: share action already succeeded locally
+  }
+}
+
+const VIEWED_TOPICS_STORAGE_KEY = 'malosha_viewed_topics_v1';
+const viewedTopicsSessionSet = new Set<string>();
+
+export function hasRecordedTopicView(topicId: string): boolean {
+  if (!topicId) return true;
+  if (viewedTopicsSessionSet.has(topicId)) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.localStorage.getItem(VIEWED_TOPICS_STORAGE_KEY);
+    if (!raw) return false;
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) && arr.includes(topicId);
+  } catch {
+    return false;
+  }
+}
+
+export async function incrementTopicViewCount(topicId: string): Promise<boolean> {
+  if (!topicId) return false;
+  if (!auth.currentUser || auth.currentUser.isAnonymous) return false;
+  if (hasRecordedTopicView(topicId)) return false;
+
+  viewedTopicsSessionSet.add(topicId);
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(VIEWED_TOPICS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      const arr = Array.isArray(parsed)
+        ? parsed.filter((x): x is string => typeof x === 'string' && x !== topicId)
+        : [];
+      arr.unshift(topicId);
+      window.localStorage.setItem(VIEWED_TOPICS_STORAGE_KEY, JSON.stringify(arr.slice(0, 500)));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  try {
+    await updateDoc(doc(db, 'topics', topicId), {
+      viewsCount: increment(1),
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -4025,6 +4171,17 @@ export async function fetchMemberPublicProfile(targetUid: string): Promise<UserP
     return {
       uid: String(d.uid || snap.id),
       displayName: String(d.displayName || 'Mwanachama'),
+      username: typeof d.username === 'string' && d.username ? d.username : undefined,
+      nameChangedAt: d.nameChangedAt || null,
+      nameChangedAtMs: d.nameChangedAt && typeof d.nameChangedAt.toMillis === 'function'
+        ? d.nameChangedAt.toMillis()
+        : Number(d.nameChangedAtMs || 0) || undefined,
+      previousNames: Array.isArray(d.previousNames)
+        ? d.previousNames.filter(
+            (item: unknown): item is { name: string; changedAtMs: number } =>
+              Boolean(item && typeof item === 'object' && 'name' in item)
+          )
+        : undefined,
       photoURL: String(d.photoURL || ''),
       bio: String(d.bio || ''),
       profileDetailsPublic: Boolean(d.profileDetailsPublic),

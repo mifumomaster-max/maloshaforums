@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Search,
   Share2,
+  X,
 } from 'lucide-react';
 import {
   AuthPromptReason,
@@ -26,6 +27,11 @@ import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import { extractEditorialPreview } from '../utils/editorialFormatter';
 import { estimateReadMinutes } from '../utils/formatters';
 import { sortTopicsList } from '../utils/topicSort';
+import {
+  MakalaReadProgressEntry,
+  clearMakalaReadProgress,
+  getLatestMakalaReadProgress,
+} from '../utils/makalaReadProgress';
 import { useLanguage } from '../context/LanguageContext';
 import { AuthorName, Avatar } from './Avatar';
 import { MakalaInlineComposer } from './MakalaInlineComposer';
@@ -178,9 +184,30 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
   const [selectedSection, setSelectedSection] = useState<string>('recent');
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_MAKALA_PAGE_SIZE);
   const [mixSeed, setMixSeed] = useState<number>(1);
+  const [resumeEntry, setResumeEntry] = useState<MakalaReadProgressEntry | null>(() =>
+    getLatestMakalaReadProgress(userUid)
+  );
   const composerAnchorRef = useRef<HTMLDivElement>(null);
   const prevExpandedRef = useRef(inlineExpanded);
   const lastExpandTriggerRef = useRef(expandTrigger);
+
+  useEffect(() => {
+    const refreshResume = () => {
+      setResumeEntry(getLatestMakalaReadProgress(userUid));
+    };
+    refreshResume();
+    window.addEventListener('focus', refreshResume);
+    window.addEventListener('pageshow', refreshResume);
+    return () => {
+      window.removeEventListener('focus', refreshResume);
+      window.removeEventListener('pageshow', refreshResume);
+    };
+  }, [userUid, articles.length]);
+
+  const resumeMatchedArticle = useMemo(() => {
+    if (!resumeEntry) return null;
+    return articles.find((a) => a.id === resumeEntry.topicId) || null;
+  }, [articles, resumeEntry]);
 
   useEffect(() => {
     setVisibleCount(INITIAL_MAKALA_PAGE_SIZE);
@@ -612,6 +639,66 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
           onToast={onToast}
         />
       </div>
+
+      {/* Soma Ulipoishia Quick-Resume Card */}
+      {resumeEntry && (resumeMatchedArticle || articles.length === 0) && (
+        <section
+          aria-label={tr('Endelea kusoma ulipoishia', 'Continue reading where you left off')}
+          className="mt-4 overflow-hidden border border-[#B80000]/30 bg-white shadow-xs"
+        >
+          <div className="flex items-center justify-between border-b border-rose-100 bg-rose-50/75 px-3.5 py-2 sm:px-4">
+            <div className="flex items-center gap-2 text-[11px] font-black tracking-wide text-[#B80000] uppercase">
+              <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {tr('Endelea Kusoma Ulipoishia', 'Continue Where You Left Off')} · {resumeEntry.progressPct}%
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                clearMakalaReadProgress(userUid, resumeEntry.topicId);
+                setResumeEntry(getLatestMakalaReadProgress(userUid));
+              }}
+              aria-label={tr('Ondoa kikumbusho hiki', 'Dismiss continue reading')}
+              className="flex h-7 w-7 items-center justify-center text-slate-500 hover:bg-rose-100 hover:text-[#B80000]"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="flex items-center gap-3 p-3.5 sm:gap-4 sm:px-4">
+            {(resumeMatchedArticle?.coverImage || resumeEntry.coverImage) && (
+              <img
+                src={optimizeCloudinaryUrl(
+                  resolveMakalaCover(resumeMatchedArticle?.coverImage || resumeEntry.coverImage),
+                  240
+                )}
+                alt={resumeMatchedArticle?.title || resumeEntry.title}
+                loading="lazy"
+                className="h-16 w-24 shrink-0 border border-slate-200 object-cover sm:h-18 sm:w-28"
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <h2 className="line-clamp-2 font-display text-sm font-bold leading-snug text-slate-950 sm:text-base">
+                {resumeMatchedArticle?.title || resumeEntry.title}
+              </h2>
+              <div className="mt-2 h-1.5 w-full overflow-hidden bg-slate-200">
+                <div
+                  className="h-full bg-[#B80000]"
+                  style={{ width: `${Math.min(100, Math.max(4, resumeEntry.progressPct))}%` }}
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenTopic(resumeEntry.topicId)}
+              className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 bg-[#B80000] px-3.5 py-2 text-xs font-extrabold text-white transition-colors hover:bg-[#8C0000]"
+            >
+              <span>{tr('Soma', 'Resume')}</span>
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Explicit Active Section & Sort Feedback Strip */}
       {(selectedSection !== 'recent' || sortMode !== 'newest' || searchQuery.trim() !== '') && (

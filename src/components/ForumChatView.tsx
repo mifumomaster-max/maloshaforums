@@ -20,9 +20,11 @@ import {
   Info,
   Loader2,
   Lock,
+  LogOut,
   MessageCircle,
   MoreVertical,
   NotebookPen,
+  Palette,
   Paperclip,
   Reply as ReplyIcon,
   Search,
@@ -31,6 +33,7 @@ import {
   Share2,
   Smile,
   Trash2,
+  UserPlus,
   Users,
   Volume2,
   VolumeX,
@@ -57,14 +60,41 @@ import {
   toggleChatMessageReaction,
 } from '../services/forumService';
 import {
+  checkUserMembershipInCustomGroup,
+  clearAllCustomGroupMessages,
+  deleteGroupChatMessageForMe,
+  editGroupChatMessage,
+  fetchGroupInvitePreview,
+  generateCustomGroupMessageId,
+  joinChatGroupViaInvite,
+  leaveChatGroup,
+  markCustomGroupRead,
+  resolveUsernameToMember,
+  saveUserMchatTheme,
+  sendGroupChatMessage,
+  setCommunityGroupLeaveState,
+  softDeleteGroupChatMessage,
+  subscribeChatGroup,
+  subscribeChatGroupMembers,
+  subscribeChatGroupMessages,
+  subscribeUserGroupMemberships,
+  subscribeUserMchatPrefs,
+  toggleGroupChatReaction,
+} from '../services/chatGroupService';
+import {
   AuthPromptReason,
+  ChatGroup,
+  ChatGroupMember,
   ChatMessage,
   DirectChatThread,
+  GroupInvitePreview,
   MchartGroupReadCursor,
   MchartGroupSettings,
   MchartNote,
   MchartStatus,
   MemberDirectoryCandidate,
+  UserGroupMembershipIndex,
+  UserMchatPrefs,
 } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserPresence } from '../context/UserPresenceContext';
@@ -76,6 +106,16 @@ import {
   MchartGroupInviteModal,
   formatDisappearLabel,
 } from './MchartGroupInfoModal';
+import {
+  MchartCreateGroupModal,
+  MchartCustomGroupInfoModal,
+  MchartLeaveGroupModal,
+} from './MchartCustomGroupModal';
+import {
+  MchartGroupInviteMessageCard,
+  extractGroupInviteCodeFromText,
+} from './MchartGroupInviteCard';
+import { MchatThemePickerModal } from './MchatThemePickerModal';
 import { EditMessageModal, ForwardMessageModal, MessageInfoModal } from './MchartMessageModals';
 import { MchartDiaryView } from './MchartDiaryView';
 import { MchartNotesView } from './MchartNotesView';
@@ -85,6 +125,12 @@ import { AuthorVerificationBadge } from './VerificationBadge';
 import { VoiceNoteBubble, VoiceRecorderBar, formatAudioSeconds } from './VoiceNoteControls';
 import { WhatsAppMessageRow } from './WhatsAppMessageRow';
 import { isChatSoundMuted, setChatSoundMuted } from '../utils/chatSound';
+import {
+  MCHAT_THEMES,
+  MchatThemePreset,
+  getMchatThemeById,
+  readLocalUserMchatTheme,
+} from '../utils/mchatThemes';
 import { User } from 'firebase/auth';
 
 export type MchartSubTab = 'messages' | 'direct' | 'status' | 'notes' | 'diary';
@@ -114,6 +160,7 @@ interface ForumChatViewProps {
   user: User | null;
   userDisplayName: string;
   userPhoto?: string;
+  userUsername?: string;
   isAdmin: boolean;
   isSuspended?: boolean;
   keyboardOpen?: boolean;
@@ -122,7 +169,10 @@ interface ForumChatViewProps {
   groupUnreadCount?: number;
   onBackToForum?: () => void;
   pendingGroupInvite?: boolean;
+  pendingGroupInviteCode?: string | null;
   onDismissGroupInvite?: () => void;
+  activeCustomGroupId?: string | null;
+  onChangeActiveCustomGroupId?: (groupId: string | null) => void;
   onMarkGroupRead?: () => void;
   onSignIn: (reason?: AuthPromptReason) => void;
   onToast: (message: string, kind?: 'success' | 'error') => void;
@@ -233,6 +283,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   user,
   userDisplayName,
   userPhoto = '',
+  userUsername = '',
   isAdmin,
   isSuspended = false,
   keyboardOpen: keyboardOpenProp,
@@ -241,7 +292,10 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   groupUnreadCount = 0,
   onBackToForum,
   pendingGroupInvite = false,
+  pendingGroupInviteCode = null,
   onDismissGroupInvite,
+  activeCustomGroupId: activeCustomGroupIdProp,
+  onChangeActiveCustomGroupId,
   onMarkGroupRead,
   onSignIn,
   onToast,
@@ -252,12 +306,135 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const [optimisticThreads, setOptimisticThreads] = useState<Record<string, DirectChatThread>>({});
   const effectiveSubTab: 'direct' | 'messages' | 'notes' | 'diary' =
     subTab === 'messages' || subTab === 'notes' || subTab === 'diary' ? subTab : 'direct';
+
+  const [localCustomGroupId, setLocalCustomGroupId] = useState<string | null>(null);
+  const effectiveCustomGroupId =
+    activeCustomGroupIdProp !== undefined ? activeCustomGroupIdProp : localCustomGroupId;
+  const setActiveCustomGroupId = useCallback(
+    (gid: string | null) => {
+      if (onChangeActiveCustomGroupId) {
+        onChangeActiveCustomGroupId(gid);
+      } else {
+        setLocalCustomGroupId(gid);
+      }
+    },
+    [onChangeActiveCustomGroupId]
+  );
+
+  // Per-user Mchat wallpaper & community leave prefs
+  const [userMchatPrefs, setUserMchatPrefs] = useState<UserMchatPrefs>(() => ({
+    themeId: readLocalUserMchatTheme(user?.uid),
+    leftCommunityGroup: false,
+    hideCommunityGroup: false,
+  }));
+  const [customGroupMemberships, setCustomGroupMemberships] = useState<UserGroupMembershipIndex[]>([]);
+  const [activeCustomGroup, setActiveCustomGroup] = useState<ChatGroup | null>(null);
+  const [activeCustomGroupMembers, setActiveCustomGroupMembers] = useState<ChatGroupMember[]>([]);
+  const [customGroupMessages, setCustomGroupMessages] = useState<ChatMessage[]>([]);
+  const [loadingCustomGroupMsgs, setLoadingCustomGroupMsgs] = useState(false);
+
+  useEffect(() => {
+    setUserMchatPrefs((prev) => ({
+      ...prev,
+      themeId: readLocalUserMchatTheme(user?.uid),
+    }));
+    if (!user?.uid) {
+      setCustomGroupMemberships([]);
+      return;
+    }
+    const unsubPrefs = subscribeUserMchatPrefs(user.uid, (prefs) => {
+      setUserMchatPrefs(prefs);
+    });
+    const unsubGroups = subscribeUserGroupMemberships(user.uid, (list) => {
+      setCustomGroupMemberships(list);
+    });
+    return () => {
+      unsubPrefs();
+      unsubGroups();
+    };
+  }, [user?.uid]);
+
+  useEffect(() => {
+    if (!user?.uid || !effectiveCustomGroupId) {
+      setActiveCustomGroup(null);
+      setActiveCustomGroupMembers([]);
+      setCustomGroupMessages([]);
+      setLoadingCustomGroupMsgs(false);
+      return;
+    }
+    setLoadingCustomGroupMsgs(true);
+    const unsubGroup = subscribeChatGroup(effectiveCustomGroupId, setActiveCustomGroup);
+    const unsubMembers = subscribeChatGroupMembers(effectiveCustomGroupId, setActiveCustomGroupMembers);
+    const unsubMsgs = subscribeChatGroupMessages(effectiveCustomGroupId, (msgs) => {
+      setCustomGroupMessages(msgs);
+      setLoadingCustomGroupMsgs(false);
+    });
+    return () => {
+      unsubGroup();
+      unsubMembers();
+      unsubMsgs();
+    };
+  }, [user?.uid, effectiveCustomGroupId]);
+
+  const activeTheme: MchatThemePreset = useMemo(
+    () => getMchatThemeById(userMchatPrefs.themeId),
+    [userMchatPrefs.themeId]
+  );
+
+  const customGroupsUnreadCount = useMemo(
+    () =>
+      customGroupMemberships.filter(
+        (m) =>
+          !m.hiddenFromList &&
+          m.status === 'active' &&
+          (m.unreadCount || 0) > 0
+      ).length,
+    [customGroupMemberships]
+  );
+
+  const insideCustomGroupRoom = Boolean(
+    user && effectiveSubTab === 'messages' && effectiveCustomGroupId && activeCustomGroup
+  );
+  const selfCustomMember = useMemo(
+    () =>
+      insideCustomGroupRoom && user
+        ? activeCustomGroupMembers.find((m) => m.userId === user.uid) || null
+        : null,
+    [insideCustomGroupRoom, activeCustomGroupMembers, user]
+  );
+  const isCustomGroupAdmin = Boolean(
+    insideCustomGroupRoom &&
+      user &&
+      activeCustomGroup &&
+      (activeCustomGroup.creatorId === user.uid ||
+        (selfCustomMember?.status === 'active' &&
+          (selfCustomMember.role === 'owner' || selfCustomMember.role === 'admin')))
+  );
+  const isRemovedFromCustomGroup = Boolean(
+    insideCustomGroupRoom && selfCustomMember?.status === 'kicked'
+  );
+  const hasLeftCustomGroup = Boolean(
+    insideCustomGroupRoom && selfCustomMember?.status === 'left'
+  );
+
   const isKickedFromGroup = Boolean(
     user && !isAdmin && groupSettings.kickedUids.includes(user.uid)
   );
-  const canSendToGroup = Boolean(
-    user && (!isSuspended || isAdmin) && !isKickedFromGroup && (!groupSettings.isLocked || isAdmin)
+  const canSendToCommunityGroup = Boolean(
+    user &&
+      (!isSuspended || isAdmin) &&
+      !isKickedFromGroup &&
+      !userMchatPrefs.leftCommunityGroup &&
+      (!groupSettings.isLocked || isAdmin)
   );
+  const canSendToCustomGroup = Boolean(
+    user &&
+      activeCustomGroup &&
+      (!isSuspended || isAdmin) &&
+      selfCustomMember?.status === 'active' &&
+      (activeCustomGroup.permissions.sendMessages === 'all' || isCustomGroupAdmin)
+  );
+  const canSendToGroup = insideCustomGroupRoom ? canSendToCustomGroup : canSendToCommunityGroup;
 
   const mergedMemberCandidates = useMemo(() => {
     const map = new Map<string, MemberDirectoryCandidate>();
@@ -330,6 +507,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
         }
         onChangeSubTab('direct');
         onChangeActiveDirectChatId(thread.chatId);
+        setActiveCustomGroupId(null);
       } catch (err) {
         onToast(
           err instanceof Error
@@ -339,8 +517,37 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
         );
       }
     },
-    [user, isSuspended, userDisplayName, userPhoto, onSignIn, onToast, tr, onChangeSubTab, onChangeActiveDirectChatId]
+    [user, isSuspended, userDisplayName, userPhoto, onSignIn, onToast, tr, onChangeSubTab, onChangeActiveDirectChatId, setActiveCustomGroupId]
   );
+
+  const handleStartChatByUsername = useCallback(
+    async (rawUsername: string) => {
+      if (!user) {
+        onSignIn('chat');
+        return;
+      }
+      try {
+        const resolved = await resolveUsernameToMember(rawUsername);
+        if (!resolved) {
+          onToast(
+            tr(`Mtumiaji @${rawUsername} hajapatikana.`, `User @${rawUsername} not found.`),
+            'error'
+          );
+          return;
+        }
+        await handleStartPrivateChatWith(resolved);
+      } catch (err) {
+        onToast(
+          err instanceof Error
+            ? err.message
+            : tr('Imeshindwa kufungua mazungumzo.', 'Failed to open chat.'),
+          'error'
+        );
+      }
+    },
+    [user, onSignIn, handleStartPrivateChatWith, onToast, tr]
+  );
+
   const [draft, setDraft] = useState('');
   const [uploading, setUploading] = useState(false);
   const [recordingVoice, setRecordingVoice] = useState(false);
@@ -353,6 +560,18 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
+  const [customGroupInfoOpen, setCustomGroupInfoOpen] = useState(false);
+  const [themePickerOpen, setThemePickerOpen] = useState(false);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [leaveGroupTarget, setLeaveGroupTarget] = useState<'community' | ChatGroup | null>(null);
+  const [leavingGroupBusy, setLeavingGroupBusy] = useState(false);
+  const [internalInviteCode, setInternalInviteCode] = useState<string | null>(null);
+  const [customInvitePreview, setCustomInvitePreview] = useState<GroupInvitePreview | null>(null);
+  const [customInviteMemberStatus, setCustomInviteMemberStatus] = useState<
+    'active' | 'left' | 'kicked' | 'pending' | 'none'
+  >('none');
+  const [invitePreviewLoading, setInvitePreviewLoading] = useState(false);
+  const [joiningInviteBusy, setJoiningInviteBusy] = useState(false);
   const [reactionPickerForId, setReactionPickerForId] = useState<string | null>(null);
   const [forwardingMsg, setForwardingMsg] = useState<ChatMessage | null>(null);
   const [editingMsg, setEditingMsg] = useState<ChatMessage | null>(null);
@@ -368,11 +587,13 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const [selectedMsg, setSelectedMsg] = useState<ChatMessage | null>(null);
   const [selectionMenuOpen, setSelectionMenuOpen] = useState(false);
   const [roomMenuOpen, setRoomMenuOpen] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [soundMuted, setSoundMuted] = useState(() => isChatSoundMuted());
   const [showOlderHistory, setShowOlderHistory] = useState(false);
   const [slideReturnState, setSlideReturnState] = useState<{
     subTab: 'direct' | 'messages';
     directChatId: string | null;
+    customGroupId?: string | null;
     scrollTop: number;
   } | null>(null);
   const pendingGroupRestoreScrollRef = useRef<number | null>(null);
@@ -408,6 +629,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const emojiRef = useRef<HTMLDivElement>(null);
   const selectionMenuRef = useRef<HTMLDivElement>(null);
   const roomMenuRef = useRef<HTMLDivElement>(null);
+  const headerMenuRef = useRef<HTMLDivElement>(null);
   const prevNewestIdRef = useRef<string | null>(null);
   const initialScrolledRef = useRef(false);
   const wasNearBottomRef = useRef(true);
@@ -434,9 +656,93 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     };
   }, [setMchartTyping]);
 
-  // Mark Group Chat read cursor in Firestore when visibly inside the Group Room (debounced)
+  const resolvedInviteCode =
+    internalInviteCode || pendingGroupInviteCode || (pendingGroupInvite ? 'malosha' : null);
+
   useEffect(() => {
-    if (effectiveSubTab !== 'messages' || !user || isKickedFromGroup) return;
+    if (!resolvedInviteCode || resolvedInviteCode === 'malosha') {
+      setCustomInvitePreview(null);
+      setCustomInviteMemberStatus('none');
+      setInvitePreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setInvitePreviewLoading(true);
+    void (async () => {
+      try {
+        const preview = await fetchGroupInvitePreview(resolvedInviteCode);
+        if (cancelled) return;
+        setCustomInvitePreview(preview);
+        if (preview && user?.uid) {
+          const st = await checkUserMembershipInCustomGroup(preview.groupId, user.uid);
+          if (!cancelled) setCustomInviteMemberStatus(st);
+        } else if (!cancelled) {
+          setCustomInviteMemberStatus('none');
+        }
+      } catch {
+        if (!cancelled) setCustomInvitePreview(null);
+      } finally {
+        if (!cancelled) setInvitePreviewLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedInviteCode, user?.uid]);
+
+  const communityInvitePreview = useMemo<GroupInvitePreview>(
+    () => ({
+      inviteCode: 'malosha',
+      groupId: 'malosha',
+      groupName: groupSettings.groupName,
+      description: groupSettings.description || '',
+      photoURL: groupSettings.groupPhotoUrl || '',
+      membersCount: mergedMemberCandidates.length,
+      approveNewMembers: false,
+    }),
+    [
+      groupSettings.groupName,
+      groupSettings.description,
+      groupSettings.groupPhotoUrl,
+      mergedMemberCandidates.length,
+    ]
+  );
+
+  const dismissAllInviteModal = useCallback(() => {
+    setInternalInviteCode(null);
+    onDismissGroupInvite?.();
+  }, [onDismissGroupInvite]);
+
+  const activeRoomMessages = useMemo(
+    () => (insideCustomGroupRoom ? customGroupMessages : messages),
+    [insideCustomGroupRoom, customGroupMessages, messages]
+  );
+
+  const activeRoomLoading = insideCustomGroupRoom ? loadingCustomGroupMsgs : loading;
+
+  const activeRoomReadCursors: MchartGroupReadCursor[] = useMemo(() => {
+    if (!insideCustomGroupRoom) return groupReadCursors;
+    return activeCustomGroupMembers
+      .filter((m) => m.lastReadAt)
+      .map((m) => ({
+        uid: m.userId,
+        displayName: m.displayName,
+        photoURL: m.photoURL || '',
+        lastReadAt: m.lastReadAt!,
+      }));
+  }, [insideCustomGroupRoom, groupReadCursors, activeCustomGroupMembers]);
+
+  // Mark Group Chat read cursor in Firestore when visibly inside Community Group OR Custom Group
+  useEffect(() => {
+    if (effectiveSubTab !== 'messages' || !user) return;
+    if (insideCustomGroupRoom && activeCustomGroup && selfCustomMember?.status === 'active') {
+      const timer = window.setTimeout(() => {
+        void markCustomGroupRead(activeCustomGroup.groupId, user.uid);
+      }, 350);
+      return () => window.clearTimeout(timer);
+    }
+
+    if (insideCustomGroupRoom || isKickedFromGroup) return;
     let readTimer: number | null = null;
     const syncGroupRead = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
@@ -473,6 +779,10 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     user,
     userDisplayName,
     userPhoto,
+    insideCustomGroupRoom,
+    activeCustomGroup,
+    selfCustomMember?.status,
+    customGroupMessages,
     isKickedFromGroup,
     messages,
     groupReadCursors,
@@ -480,6 +790,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   ]);
 
   const typingStatusLabel = useMemo(() => {
+    if (insideCustomGroupRoom) return '';
     if (typingUsersInMchart.length === 0) return '';
     if (typingUsersInMchart.length === 1) {
       const ty = typingUsersInMchart[0];
@@ -501,27 +812,39 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       `${typingUsersInMchart[0].displayName} na wengine ${typingUsersInMchart.length - 1} wanaandika...`,
       `${typingUsersInMchart[0].displayName} and ${typingUsersInMchart.length - 1} others are typing...`
     );
-  }, [typingUsersInMchart, tr]);
+  }, [insideCustomGroupRoom, typingUsersInMchart, tr]);
 
   // Drop optimistic messages as soon as Firestore echoes the real doc with same ID
   useEffect(() => {
     if (optimisticMessages.length === 0) return;
-    const serverIds = new Set(messages.map((m) => m.id));
+    const serverIds = new Set(activeRoomMessages.map((m) => m.id));
     if (optimisticMessages.some((om) => serverIds.has(om.id))) {
       setOptimisticMessages((prev) => prev.filter((om) => !serverIds.has(om.id)));
     }
-  }, [messages, optimisticMessages]);
+  }, [activeRoomMessages, optimisticMessages]);
+
+  // Reset per-room UI when switching between Community Group and Custom Group
+  useEffect(() => {
+    setOptimisticMessages([]);
+    setSelectedMsg(null);
+    setReplyTo(null);
+    setSearchOpen(false);
+    setSearchQuery('');
+    setPendingDeleteMsg(null);
+    initialScrolledRef.current = false;
+    prevNewestIdRef.current = null;
+  }, [effectiveCustomGroupId]);
 
   const pendingIdSet = useMemo(
     () => new Set(optimisticMessages.map((om) => om.id)),
     [optimisticMessages]
   );
 
-  // Merge confirmed today's messages + instant optimistic sends, oldest -> newest (excluding delete-for-me)
+  // Merge confirmed messages + instant optimistic sends, oldest -> newest (excluding delete-for-me)
   const chronologicalMessages = useMemo(() => {
-    const serverIds = new Set(messages.map((m) => m.id));
+    const serverIds = new Set(activeRoomMessages.map((m) => m.id));
     const pending = optimisticMessages.filter((om) => !serverIds.has(om.id));
-    const merged: (ChatMessage & { __localMs?: number })[] = [...messages, ...pending].filter(
+    const merged: (ChatMessage & { __localMs?: number })[] = [...activeRoomMessages, ...pending].filter(
       (m) => !(user?.uid && Array.isArray(m.deletedForUids) && m.deletedForUids.includes(user.uid))
     );
 
@@ -538,7 +861,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
         m.senderName.toLowerCase().includes(q) ||
         m.attachmentName.toLowerCase().includes(q)
     );
-  }, [messages, optimisticMessages, searchQuery, user?.uid]);
+  }, [activeRoomMessages, optimisticMessages, searchQuery, user?.uid]);
 
   const todayDateKey = formatDateKey(null);
 
@@ -561,12 +884,15 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   );
 
   const activeParticipantCount = useMemo(() => {
+    if (insideCustomGroupRoom) {
+      return activeCustomGroupMembers.filter((m) => m.status === 'active').length;
+    }
     const ids = new Set<string>();
     chronologicalMessages.forEach((m) => {
       if (m.senderId) ids.add(m.senderId);
     });
     return ids.size;
-  }, [chronologicalMessages]);
+  }, [insideCustomGroupRoom, activeCustomGroupMembers, chronologicalMessages]);
 
   // Auto-grow multiline composer textarea smoothly up to 160px
   useEffect(() => {
@@ -596,6 +922,9 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       }
       if (roomMenuRef.current && !roomMenuRef.current.contains(target)) {
         setRoomMenuOpen(false);
+      }
+      if (headerMenuRef.current && !headerMenuRef.current.contains(target)) {
+        setHeaderMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -664,7 +993,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       return;
     }
 
-    if (loading || visibleGroupMessages.length === 0) return;
+    if (activeRoomLoading || visibleGroupMessages.length === 0) return;
     const newest = visibleGroupMessages[visibleGroupMessages.length - 1];
 
     if (!initialScrolledRef.current) {
@@ -691,7 +1020,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
         setUnseenWhileScrolled((n) => n + 1);
       }
     }
-  }, [loading, visibleGroupMessages, effectiveSubTab, user?.uid]);
+  }, [activeRoomLoading, visibleGroupMessages, effectiveSubTab, user?.uid]);
 
   const openSlideFromCurrentContext = useCallback(
     (explicitDmScrollTop?: number) => {
@@ -699,12 +1028,14 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
         setSlideReturnState({
           subTab: 'messages',
           directChatId: null,
+          customGroupId: effectiveCustomGroupId || null,
           scrollTop: scrollBoxRef.current ? scrollBoxRef.current.scrollTop : 0,
         });
       } else if (effectiveSubTab === 'direct') {
         setSlideReturnState({
           subTab: 'direct',
           directChatId: activeDirectChatId || null,
+          customGroupId: null,
           scrollTop: explicitDmScrollTop ?? 0,
         });
       }
@@ -712,7 +1043,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       setRoomMenuOpen(false);
       onChangeSubTab('notes');
     },
-    [effectiveSubTab, activeDirectChatId, onChangeSubTab]
+    [effectiveSubTab, activeDirectChatId, effectiveCustomGroupId, onChangeSubTab]
   );
 
   const handleReturnFromSlide = useCallback(() => {
@@ -722,6 +1053,9 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     }
     if (slideReturnState.subTab === 'messages') {
       pendingGroupRestoreScrollRef.current = slideReturnState.scrollTop;
+      if (slideReturnState.customGroupId !== undefined) {
+        setActiveCustomGroupId(slideReturnState.customGroupId || null);
+      }
       onChangeSubTab('messages');
     } else {
       setPendingDmRestoreScrollTop(slideReturnState.scrollTop);
@@ -729,7 +1063,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       onChangeActiveDirectChatId(slideReturnState.directChatId);
     }
     setSlideReturnState(null);
-  }, [slideReturnState, onChangeSubTab, onChangeActiveDirectChatId]);
+  }, [slideReturnState, onChangeSubTab, onChangeActiveDirectChatId, setActiveCustomGroupId]);
 
   // Keep latest message pinned right above composer whenever timeline resizes (keyboard / multiline draft)
   useEffect(() => {
@@ -867,19 +1201,41 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       onSignIn('chat');
       return;
     }
-    if (isKickedFromGroup) {
-      onToast(
-        tr('Umeondolewa kwenye kundi hili na msimamizi.', 'You were removed from this group.'),
-        'error'
-      );
-      return;
-    }
-    if (groupSettings.isLocked && !isAdmin) {
-      onToast(
-        tr('Kundi limefungwa. Msimamizi pekee ndiye anaweza kutuma ujumbe.', 'Group is locked to admins only.'),
-        'error'
-      );
-      return;
+    if (insideCustomGroupRoom && activeCustomGroup) {
+      if (isRemovedFromCustomGroup) {
+        onToast(tr('Umeondolewa kwenye kundi hili na admin.', 'You were removed from this group.'), 'error');
+        return;
+      }
+      if (hasLeftCustomGroup) {
+        onToast(tr('Umetoka kwenye kundi hili.', 'You left this group.'), 'error');
+        return;
+      }
+      if (!canSendToCustomGroup) {
+        onToast(
+          tr('Admins pekee ndio wanaoweza kutuma ujumbe kwenye kundi hili.', 'Only group admins can send messages right now.'),
+          'error'
+        );
+        return;
+      }
+    } else {
+      if (isKickedFromGroup) {
+        onToast(
+          tr('Umeondolewa kwenye kundi hili na msimamizi.', 'You were removed from this group.'),
+          'error'
+        );
+        return;
+      }
+      if (userMchatPrefs.leftCommunityGroup) {
+        onToast(tr('Umetoka kwenye kundi hili. Jiunge tena kuendelea.', 'You left this group. Rejoin to post.'), 'error');
+        return;
+      }
+      if (groupSettings.isLocked && !isAdmin) {
+        onToast(
+          tr('Kundi limefungwa. Msimamizi pekee ndiye anaweza kutuma ujumbe.', 'Group is locked to admins only.'),
+          'error'
+        );
+        return;
+      }
     }
     if (isSuspended && !isAdmin) {
       onToast(
@@ -896,7 +1252,6 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     const cleanText = draft.trim();
     if (!cleanText && !pendingAttachment) return;
 
-    // Capture payload & clear composer immediately so UI never stalls/loads
     const attachmentSnapshot = pendingAttachment;
     const replySnapshot = replyTo;
     const replyPreview = replySnapshot
@@ -908,7 +1263,10 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
             : `📄 ${replySnapshot.attachmentName || tr('Nyaraka', 'Document')}`)
       : '';
 
-    const clientId = generateChatMessageId();
+    const targetCustomGroup = insideCustomGroupRoom && activeCustomGroup ? activeCustomGroup : null;
+    const clientId = targetCustomGroup
+      ? generateCustomGroupMessageId(targetCustomGroup.groupId)
+      : generateChatMessageId();
     const nowMs = Date.now();
 
     const optimisticMsg: OptimisticChatMessage = {
@@ -944,18 +1302,33 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     window.requestAnimationFrame(() => scrollToBottom(true));
     inputRef.current?.focus();
 
-    void sendChatMessage(user, userDisplayName, {
-      customId: clientId,
-      text: cleanText,
-      attachmentType: attachmentSnapshot?.attachmentType || 'none',
-      attachmentUrl: attachmentSnapshot?.url || '',
-      attachmentName: attachmentSnapshot?.fileName || '',
-      attachmentSize: attachmentSnapshot?.fileSize || 0,
-      attachmentMime: attachmentSnapshot?.mimeType || '',
-      replyToId: replySnapshot?.id || '',
-      replyToSenderName: replySnapshot?.senderName || '',
-      replyToPreview: replyPreview.slice(0, 160),
-    }).catch((err) => {
+    const sendPromise = targetCustomGroup
+      ? sendGroupChatMessage(targetCustomGroup.groupId, user, userDisplayName, {
+          customId: clientId,
+          text: cleanText,
+          attachmentType: attachmentSnapshot?.attachmentType || 'none',
+          attachmentUrl: attachmentSnapshot?.url || '',
+          attachmentName: attachmentSnapshot?.fileName || '',
+          attachmentSize: attachmentSnapshot?.fileSize || 0,
+          attachmentMime: attachmentSnapshot?.mimeType || '',
+          replyToId: replySnapshot?.id || '',
+          replyToSenderName: replySnapshot?.senderName || '',
+          replyToPreview: replyPreview.slice(0, 160),
+        })
+      : sendChatMessage(user, userDisplayName, {
+          customId: clientId,
+          text: cleanText,
+          attachmentType: attachmentSnapshot?.attachmentType || 'none',
+          attachmentUrl: attachmentSnapshot?.url || '',
+          attachmentName: attachmentSnapshot?.fileName || '',
+          attachmentSize: attachmentSnapshot?.fileSize || 0,
+          attachmentMime: attachmentSnapshot?.mimeType || '',
+          replyToId: replySnapshot?.id || '',
+          replyToSenderName: replySnapshot?.senderName || '',
+          replyToPreview: replyPreview.slice(0, 160),
+        });
+
+    void sendPromise.catch((err) => {
       setOptimisticMessages((prev) => prev.filter((m) => m.id !== clientId));
       if (cleanText && !draft.trim()) setDraft(cleanText);
       onToast(
@@ -975,7 +1348,10 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     mimeType: string;
   }) => {
     if (!user || !canSendToGroup) return;
-    const clientId = generateChatMessageId();
+    const targetCustomGroup = insideCustomGroupRoom && activeCustomGroup ? activeCustomGroup : null;
+    const clientId = targetCustomGroup
+      ? generateCustomGroupMessageId(targetCustomGroup.groupId)
+      : generateChatMessageId();
     const nowMs = Date.now();
     const replySnapshot = replyTo;
     const optimisticMsg: OptimisticChatMessage = {
@@ -1004,10 +1380,10 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     setReplyTo(null);
     window.requestAnimationFrame(() => scrollToBottom(true));
     try {
-      await sendChatMessage(user, userDisplayName, {
+      const payload = {
         customId: clientId,
         text: '',
-        attachmentType: 'audio',
+        attachmentType: 'audio' as const,
         attachmentUrl: voice.url,
         attachmentName: voice.fileName,
         attachmentSize: voice.fileSize,
@@ -1018,7 +1394,12 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
         replyToPreview: replySnapshot
           ? (replySnapshot.text.trim() || replySnapshot.attachmentName || '').slice(0, 160)
           : '',
-      });
+      };
+      if (targetCustomGroup) {
+        await sendGroupChatMessage(targetCustomGroup.groupId, user, userDisplayName, payload);
+      } else {
+        await sendChatMessage(user, userDisplayName, payload);
+      }
     } catch (err) {
       setOptimisticMessages((prev) => prev.filter((m) => m.id !== clientId));
       onToast(
@@ -1129,8 +1510,11 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const insideDmRoom = Boolean(user && effectiveSubTab === 'direct' && activeDirectThread);
   const insideGroupRoom = Boolean(user && effectiveSubTab === 'messages');
   const hasInlineOverlay = Boolean(
-    pendingGroupInvite ||
+    resolvedInviteCode ||
+      themePickerOpen ||
+      createGroupOpen ||
       groupInfoOpen ||
+      customGroupInfoOpen ||
       pendingCropImage ||
       lightboxImage ||
       activePdfDoc ||
@@ -1138,6 +1522,27 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       infoMsg ||
       editingMsg
   );
+
+  const roomTitle =
+    insideCustomGroupRoom && activeCustomGroup ? activeCustomGroup.name : groupSettings.groupName;
+  const roomPhoto =
+    insideCustomGroupRoom && activeCustomGroup
+      ? activeCustomGroup.photoURL
+      : groupSettings.groupPhotoUrl;
+  const roomIsLocked =
+    insideCustomGroupRoom && activeCustomGroup
+      ? activeCustomGroup.permissions.sendMessages === 'admins'
+      : groupSettings.isLocked;
+  const roomDisappearSeconds =
+    insideCustomGroupRoom && activeCustomGroup
+      ? activeCustomGroup.disappearAfterSeconds
+      : groupSettings.disappearAfterSeconds;
+  const totalChatsUnreadCount =
+    unreadDirectCount +
+    (isKickedFromGroup || userMchatPrefs.leftCommunityGroup || userMchatPrefs.hideCommunityGroup
+      ? 0
+      : groupUnreadCount) +
+    customGroupsUnreadCount;
 
   return (
     <div
@@ -1258,6 +1663,25 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
 
                     {selectionMenuOpen && (
                       <div className="absolute top-11 right-0 z-50 max-h-[70vh] w-56 overflow-y-auto rounded-2xl border border-slate-200 bg-white py-1.5 text-slate-900 shadow-xl">
+                        {!selectedMsg.isDeleted && selectedMsg.senderId !== user?.uid && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = selectedMsg;
+                              setSelectedMsg(null);
+                              setSelectionMenuOpen(false);
+                              void handleStartPrivateChatWith({
+                                uid: target.senderId,
+                                displayName: target.senderName,
+                                photoURL: target.senderPhoto,
+                              });
+                            }}
+                            className="flex min-h-[42px] w-full items-center gap-3 px-4 text-left text-xs font-semibold text-[#075E54] hover:bg-emerald-50"
+                          >
+                            <MessageCircle className="h-4 w-4 text-[#00A884]" />
+                            <span>{tr('Chati Binafsi (DM)', 'Message Privately (DM)')}</span>
+                          </button>
+                        )}
                         {!selectedMsg.isDeleted && selectedMsg.senderId === user?.uid && (
                           <button
                             type="button"
@@ -1369,6 +1793,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      setActiveCustomGroupId(null);
                       onChangeSubTab('direct');
                       setSearchOpen(false);
                       setSearchQuery('');
@@ -1381,13 +1806,16 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setGroupInfoOpen(true)}
+                    onClick={() => {
+                      if (insideCustomGroupRoom) setCustomGroupInfoOpen(true);
+                      else setGroupInfoOpen(true);
+                    }}
                     className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1 py-0.5 text-left transition-colors hover:bg-slate-50"
                   >
-                    {groupSettings.groupPhotoUrl ? (
+                    {roomPhoto ? (
                       <img
-                        src={groupSettings.groupPhotoUrl}
-                        alt={groupSettings.groupName}
+                        src={roomPhoto}
+                        alt={roomTitle}
                         referrerPolicy="no-referrer"
                         className="h-10 w-10 shrink-0 rounded-full object-cover ring-1 ring-slate-200"
                       />
@@ -1400,15 +1828,22 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <h1 className="truncate text-[15px] font-bold text-[#111B21]">
-                          {groupSettings.groupName}
+                          {roomTitle}
                         </h1>
-                        {groupSettings.isLocked && (
+                        {roomIsLocked && (
                           <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
                         )}
                       </div>
                       <p className="truncate text-[12px] text-[#667781]">
                         {typingStatusLabel ? (
                           <span className="font-semibold text-[#1DAB61]">{typingStatusLabel}</span>
+                        ) : insideCustomGroupRoom ? (
+                          <span>
+                            {tr(
+                              `Wanachama ${activeParticipantCount} · Gusa kuona mipangilio`,
+                              `${activeParticipantCount} members · Tap for info`
+                            )}
+                          </span>
                         ) : onlineCount > 0 || activeParticipantCount > 0 ? (
                           <span>
                             {onlineCount > 0 ? `${onlineCount} online · ` : ''}
@@ -1469,7 +1904,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                     </button>
 
                     {roomMenuOpen && (
-                      <div className="absolute top-11 right-0 z-50 max-h-[70vh] w-56 overflow-y-auto rounded-2xl border border-slate-200 bg-white py-1.5 text-slate-900 shadow-xl">
+                      <div className="absolute top-11 right-0 z-50 max-h-[70vh] w-60 overflow-y-auto rounded-2xl border border-slate-200 bg-white py-1.5 text-slate-900 shadow-xl">
                         <button
                           type="button"
                           onClick={() => openSlideFromCurrentContext()}
@@ -1482,16 +1917,28 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                           type="button"
                           onClick={() => {
                             setRoomMenuOpen(false);
-                            setGroupInfoOpen(true);
+                            if (insideCustomGroupRoom) setCustomGroupInfoOpen(true);
+                            else setGroupInfoOpen(true);
                           }}
                           className="flex min-h-[42px] w-full items-center gap-3 px-4 text-left text-xs font-semibold hover:bg-slate-50"
                         >
-                          {isAdmin ? (
+                          {isAdmin || isCustomGroupAdmin ? (
                             <Settings className="h-4 w-4 text-[#075E54]" />
                           ) : (
                             <Info className="h-4 w-4 text-[#075E54]" />
                           )}
-                          <span>{tr('Taarifa & Mipangilio ya Kundi', 'Group Info & Settings')}</span>
+                          <span>{tr('Taarifa & Ruhusa za Kundi', 'Group Info & Permissions')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRoomMenuOpen(false);
+                            setThemePickerOpen(true);
+                          }}
+                          className="flex min-h-[42px] w-full items-center gap-3 px-4 text-left text-xs font-semibold hover:bg-slate-50"
+                        >
+                          <Palette className="h-4 w-4 text-[#00A884]" />
+                          <span>{tr('Mandhari ya Chat (Themes)', 'Chat Wallpaper Themes')}</span>
                         </button>
                         <button
                           type="button"
@@ -1519,6 +1966,24 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                               : tr('Zima Sauti ya Ujumbe', 'Mute Notification Sound')}
                           </span>
                         </button>
+                        {((insideCustomGroupRoom && selfCustomMember?.status === 'active') ||
+                          (!insideCustomGroupRoom && !userMchatPrefs.leftCommunityGroup && !isKickedFromGroup)) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRoomMenuOpen(false);
+                              setLeaveGroupTarget(
+                                insideCustomGroupRoom && activeCustomGroup
+                                  ? activeCustomGroup
+                                  : 'community'
+                              );
+                            }}
+                            className="flex min-h-[42px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-rose-600 hover:bg-rose-50"
+                          >
+                            <LogOut className="h-4 w-4 text-rose-600" />
+                            <span>{tr('Toka Kwenye Kundi (Leave)', 'Leave Group')}</span>
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1593,27 +2058,61 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
               </div>
 
               {user && (
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="relative shrink-0" ref={headerMenuRef}>
                   <button
                     type="button"
-                    onClick={() => setGroupInfoOpen(true)}
-                    title={tr('Mipangilio ya Kundi', 'Group Info & Settings')}
-                    aria-label={tr('Mipangilio ya Kundi', 'Group Info & Settings')}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/12 px-2.5 text-xs font-bold text-white transition-colors hover:bg-white/20"
+                    onClick={() => setHeaderMenuOpen((open) => !open)}
+                    title={tr('Chaguo za Mchat', 'Mchat options')}
+                    aria-label={tr('Chaguo za Mchat', 'Mchat options')}
+                    aria-expanded={headerMenuOpen}
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/12 text-white transition-colors hover:bg-white/22"
                   >
-                    <Users className="h-4 w-4 text-[#25D366]" aria-hidden="true" />
-                    <span className="hidden sm:inline">{tr('Kundi', 'Group')}</span>
+                    <MoreVertical className="h-5 w-5" aria-hidden="true" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleShareMchartLink()}
-                    title={tr('Shiriki kiungo cha Mchat', 'Share direct Mchat link')}
-                    aria-label={tr('Shiriki kiungo cha Mchat', 'Share direct Mchat link')}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-3 text-xs font-bold text-white transition-colors hover:bg-white/25"
-                  >
-                    <Share2 className="h-4 w-4 text-[#25D366]" aria-hidden="true" />
-                    <span className="hidden sm:inline">{tr('Shiriki', 'Share')}</span>
-                  </button>
+
+                  {headerMenuOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 top-12 z-50 w-56 overflow-hidden rounded-2xl border border-slate-200 bg-white py-1.5 text-slate-900 shadow-xl"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setHeaderMenuOpen(false);
+                          setCreateGroupOpen(true);
+                        }}
+                        className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-slate-800 hover:bg-emerald-50"
+                      >
+                        <UserPlus className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                        <span>{tr('Unda Kundi Jipya', 'Create New Group')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setHeaderMenuOpen(false);
+                          setThemePickerOpen(true);
+                        }}
+                        className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-slate-800 hover:bg-emerald-50"
+                      >
+                        <Palette className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                        <span>{tr('Mandhari ya Chat (Themes)', 'Chat Themes')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setHeaderMenuOpen(false);
+                          void handleShareMchartLink();
+                        }}
+                        className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-slate-800 hover:bg-emerald-50"
+                      >
+                        <Share2 className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                        <span>{tr('Shiriki Kiungo cha Mchat', 'Share Mchat Link')}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1639,11 +2138,9 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 >
                   <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span className="truncate">{tr('Chats', 'Chats')}</span>
-                  {unreadDirectCount + (isKickedFromGroup ? 0 : groupUnreadCount) > 0 && (
+                  {totalChatsUnreadCount > 0 && (
                     <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#25D366] px-1 text-[10px] font-extrabold text-[#064E46] tabular-nums">
-                      {unreadDirectCount + (isKickedFromGroup ? 0 : groupUnreadCount) > 99
-                        ? '99+'
-                        : unreadDirectCount + (isKickedFromGroup ? 0 : groupUnreadCount)}
+                      {totalChatsUnreadCount > 99 ? '99+' : totalChatsUnreadCount}
                     </span>
                   )}
                 </button>
@@ -1758,7 +2255,18 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 isSuspended={isSuspended}
                 memberCandidates={mergedMemberCandidates}
                 groupSettings={groupSettings}
-                canSendToGroup={canSendToGroup}
+                canSendToGroup={canSendToCommunityGroup}
+                mchatTheme={activeTheme}
+                onOpenThemePicker={() => setThemePickerOpen(true)}
+                isCommunityJoined={Boolean(user && !isKickedFromGroup && !userMchatPrefs.leftCommunityGroup)}
+                communityPreview={communityInvitePreview}
+                onOpenGroupInvite={(code) => setInternalInviteCode(code)}
+                onOpenJoinedGroup={(gid) => {
+                  setActiveCustomGroupId(gid === 'malosha' ? null : gid);
+                  onChangeActiveDirectChatId(null);
+                  onChangeSubTab('messages');
+                }}
+                onMentionClick={(uname) => void handleStartChatByUsername(uname)}
                 onBackToInbox={() => onChangeActiveDirectChatId(null)}
                 onOpenSlide={(scrollTop) => openSlideFromCurrentContext(scrollTop)}
                 unreadSlideCount={unreadNotesCount}
@@ -1771,6 +2279,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 user={user}
                 userDisplayName={userDisplayName}
                 userPhoto={userPhoto}
+                userUsername={userUsername}
                 isSuspended={isSuspended}
                 threads={directChats}
                 memberCandidates={mergedMemberCandidates}
@@ -1782,18 +2291,34 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 groupUnreadCount={groupUnreadCount}
                 groupTypingLabel={typingStatusLabel}
                 isKickedFromGroup={isKickedFromGroup}
-                onOpenGroupChat={() => onChangeSubTab('messages')}
+                leftCommunityGroup={userMchatPrefs.leftCommunityGroup}
+                hideCommunityGroup={userMchatPrefs.hideCommunityGroup}
+                customGroupMemberships={customGroupMemberships}
+                onOpenThemePicker={() => setThemePickerOpen(true)}
+                onOpenCreateGroup={() => setCreateGroupOpen(true)}
+                onOpenCustomGroup={(gid) => {
+                  setActiveCustomGroupId(gid);
+                  onChangeSubTab('messages');
+                }}
+                onOpenGroupChat={() => {
+                  setActiveCustomGroupId(null);
+                  onChangeSubTab('messages');
+                }}
                 onOpenSlide={() => openSlideFromCurrentContext()}
                 unreadSlideCount={unreadNotesCount}
                 onSelectThread={(thread) => onChangeActiveDirectChatId(thread.chatId)}
                 onStartPrivateChatWith={(target) => handleStartPrivateChatWith(target)}
-                onSwitchToGroup={() => onChangeSubTab('messages')}
+                onStartChatByUsername={handleStartChatByUsername}
+                onSwitchToGroup={() => {
+                  setActiveCustomGroupId(null);
+                  onChangeSubTab('messages');
+                }}
                 onSignIn={onSignIn}
                 onToast={onToast}
               />
             )}
           </div>
-        ) : isKickedFromGroup ? (
+        ) : (!insideCustomGroupRoom && isKickedFromGroup) || (insideCustomGroupRoom && isRemovedFromCustomGroup) ? (
           <div className="flex flex-1 flex-col items-center justify-center bg-[#EFEAE2] px-6 py-12 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-full bg-red-100 text-red-700">
               <Ban className="h-7 w-7" aria-hidden="true" />
@@ -1809,7 +2334,10 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
             </p>
             <button
               type="button"
-              onClick={() => onChangeSubTab('direct')}
+              onClick={() => {
+                setActiveCustomGroupId(null);
+                onChangeSubTab('direct');
+              }}
               className="mt-5 rounded-xl bg-[#075E54] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#064E46]"
             >
               {tr('Rudi Kwenye Chats', 'Back to Chats')}
@@ -1817,25 +2345,39 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
           </div>
         ) : (
           <>
-            {/* Scrollable WhatsApp Chat Canvas with subtle "malosha forums" watermark */}
-            <div className="bg-mchart-watermark relative z-0 min-h-0 flex-1 overflow-hidden">
+            {/* Scrollable WhatsApp Chat Canvas themed per user + subtle watermark */}
+            <div
+              className="relative z-0 min-h-0 flex-1 overflow-hidden transition-colors"
+              style={{ background: activeTheme.canvasBackground }}
+            >
+              <div
+                aria-hidden="true"
+                className="bg-mchart-watermark pointer-events-none absolute inset-0"
+                style={{
+                  backgroundColor: 'transparent',
+                  opacity: activeTheme.isDark ? 0.22 : 0.85,
+                }}
+              />
               <div
                 ref={scrollBoxRef}
                 onScroll={handleTimelineScroll}
-                className="h-full touch-pan-y overflow-y-auto overscroll-contain px-2.5 py-2 sm:px-5 sm:py-3"
+                className="relative z-10 h-full touch-pan-y overflow-y-auto overscroll-contain px-2.5 py-2 sm:px-5 sm:py-3"
               >
-            {groupSettings.disappearAfterSeconds > 0 && (
+            {roomDisappearSeconds > 0 && (
               <div className="mb-2.5 flex justify-center">
                 <button
                   type="button"
-                  onClick={() => setGroupInfoOpen(true)}
+                  onClick={() => {
+                    if (insideCustomGroupRoom) setCustomGroupInfoOpen(true);
+                    else setGroupInfoOpen(true);
+                  }}
                   className="inline-flex items-center gap-1 rounded-full bg-white/90 px-3 py-1 text-[11px] font-medium text-[#54656F] shadow-xs"
                 >
                   <Clock className="h-3 w-3 text-[#1DAB61]" aria-hidden="true" />
                   <span>
                     {tr(
-                      `Ujumbe unaofutika: ${formatDisappearLabel(groupSettings.disappearAfterSeconds, tr)}`,
-                      `Disappearing: ${formatDisappearLabel(groupSettings.disappearAfterSeconds, tr)}`
+                      `Ujumbe unaofutika: ${formatDisappearLabel(roomDisappearSeconds, tr)}`,
+                      `Disappearing: ${formatDisappearLabel(roomDisappearSeconds, tr)}`
                     )}
                   </span>
                 </button>
@@ -1860,7 +2402,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
               </div>
             )}
 
-            {loading && visibleGroupMessages.length === 0 ? (
+            {activeRoomLoading && visibleGroupMessages.length === 0 ? (
               <div className="space-y-3 py-6">
                 <div className="h-14 w-3/4 rounded-2xl bg-white/70 animate-pulse" />
                 <div className="ml-auto h-12 w-2/3 rounded-2xl bg-[#D9FDD3]/70 animate-pulse" />
@@ -1872,7 +2414,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 <p className="mt-2.5 text-sm font-bold text-slate-900">
                   {searchQuery.trim()
                     ? tr('Hakuna ujumbe unaolingana na utafutaji.', 'No matching messages.')
-                    : tr('Anzisha Mazungumzo ya Jamii!', 'Start the Community Chat!')}
+                    : tr('Anzisha Mazungumzo ya Kundi!', 'Start the Group Chat!')}
                 </p>
                 <p className="mt-1 text-xs text-slate-600">
                   {tr(
@@ -1893,17 +2435,24 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                     !showDateDivider &&
                     prev?.senderId === msg.senderId &&
                     !prev?.isDeleted;
-                  const canDelete = Boolean(user && !msg.isDeleted && (isOwn || isAdmin));
                   const docBadge =
                     msg.attachmentType === 'document'
                       ? getDocBadgeInfo(msg.attachmentName, msg.attachmentMime)
                       : null;
+                  const embeddedInviteCode =
+                    !msg.isDeleted && msg.text ? extractGroupInviteCodeFromText(msg.text) : null;
 
                   return (
                     <React.Fragment key={msg.id}>
                       {showDateDivider && (
                         <div className="my-3 flex justify-center">
-                          <span className="rounded-lg bg-white/95 px-3 py-1 text-[11px] font-semibold text-[#54656F] shadow-xs">
+                          <span
+                            className="rounded-lg px-3 py-1 text-[11px] font-semibold shadow-xs"
+                            style={{
+                              backgroundColor: activeTheme.dateBadgeBg,
+                              color: activeTheme.dateBadgeText,
+                            }}
+                          >
                             {formatDateDivider(msg.createdAt)}
                           </span>
                         </div>
@@ -1936,30 +2485,55 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                         }}
                         className={isSameSenderAsPrev ? 'mt-0.5' : 'mt-2'}
                       >
-                        {/* Sender Avatar for incoming messages */}
+                        {/* 1-Tap DM on Sender Avatar for incoming messages */}
                         {!isOwn && (
                           <div className="w-8 shrink-0">
                             {!isSameSenderAsPrev ? (
-                              <Avatar
-                                name={msg.senderName}
-                                photoURL={msg.senderPhoto}
-                                uid={msg.senderId}
-                                showOnlineIndicator
-                                size="sm"
-                              />
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleStartPrivateChatWith({
+                                    uid: msg.senderId,
+                                    displayName: msg.senderName,
+                                    photoURL: msg.senderPhoto,
+                                  });
+                                }}
+                                title={tr(
+                                  `Chati binafsi na ${msg.senderName}`,
+                                  `Message ${msg.senderName} privately`
+                                )}
+                                className="rounded-full focus:outline-none focus:ring-2 focus:ring-[#25D366]"
+                              >
+                                <Avatar
+                                  name={msg.senderName}
+                                  photoURL={msg.senderPhoto}
+                                  uid={msg.senderId}
+                                  showOnlineIndicator
+                                  size="sm"
+                                />
+                              </button>
                             ) : null}
                           </div>
                         )}
 
                         <div
+                          style={{
+                            backgroundColor: isOwn
+                              ? activeTheme.ownBubbleBg
+                              : activeTheme.peerBubbleBg,
+                            color: isOwn
+                              ? activeTheme.ownBubbleText
+                              : activeTheme.peerBubbleText,
+                          }}
                           className={`relative max-w-[84%] rounded-2xl px-3 py-1.5 shadow-xs transition-all sm:max-w-[70%] ${
                             isOwn
-                              ? `bg-[#D9FDD3] text-[#111B21] ${
-                                  isSameSenderAsPrev ? '' : 'rounded-tr-xs'
-                                }`
-                              : `bg-white text-[#111B21] ${
-                                  isSameSenderAsPrev ? '' : 'rounded-tl-xs'
-                                }`
+                              ? isSameSenderAsPrev
+                                ? ''
+                                : 'rounded-tr-xs'
+                              : isSameSenderAsPrev
+                                ? ''
+                                : 'rounded-tl-xs'
                           } ${
                             highlightedId === msg.id ? 'ring-2 ring-[#25D366] ring-offset-1' : ''
                           }`}
@@ -2196,10 +2770,35 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                                   );
                                 })()}
 
-                              {/* Message Text */}
+                              {/* Rich WhatsApp Group Invite Link Card if present */}
+                              {embeddedInviteCode && (
+                                <MchartGroupInviteMessageCard
+                                  inviteCode={embeddedInviteCode}
+                                  currentUid={user?.uid || null}
+                                  isCommunityJoined={Boolean(
+                                    user && !isKickedFromGroup && !userMchatPrefs.leftCommunityGroup
+                                  )}
+                                  communityPreview={communityInvitePreview}
+                                  onOpenInvite={(code) => setInternalInviteCode(code)}
+                                  onOpenJoinedGroup={(gid: string) => {
+                                    setActiveCustomGroupId(gid === 'malosha' ? null : gid);
+                                    onChangeSubTab('messages');
+                                  }}
+                                />
+                              )}
+
+                              {/* Message Text with clickable URLs and @username DM links */}
                               {msg.text && (
-                                <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-slate-900">
-                                  <LinkedText text={msg.text} />
+                                <p
+                                  className={`whitespace-pre-wrap break-words text-[14px] leading-relaxed ${
+                                    activeTheme.isDark ? 'text-slate-100' : 'text-slate-900'
+                                  }`}
+                                >
+                                  <LinkedText
+                                    text={msg.text}
+                                    onMentionClick={(uname) => void handleStartChatByUsername(uname)}
+                                    onGroupInviteClick={(code) => setInternalInviteCode(code)}
+                                  />
                                 </p>
                               )}
 
@@ -2216,7 +2815,16 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                                           type="button"
                                           onClick={() => {
                                             if (!user) return;
-                                            void toggleChatMessageReaction(msg.id, emoji, user.uid);
+                                            if (insideCustomGroupRoom && activeCustomGroup) {
+                                              void toggleGroupChatReaction(
+                                                activeCustomGroup.groupId,
+                                                msg.id,
+                                                emoji,
+                                                user.uid
+                                              );
+                                            } else {
+                                              void toggleChatMessageReaction(msg.id, emoji, user.uid);
+                                            }
                                           }}
                                           className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] font-semibold transition-colors ${
                                             reacted
@@ -2241,7 +2849,16 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                                       type="button"
                                       onClick={() => {
                                         setReactionPickerForId(null);
-                                        void toggleChatMessageReaction(msg.id, emoji, user.uid);
+                                        if (insideCustomGroupRoom && activeCustomGroup) {
+                                          void toggleGroupChatReaction(
+                                            activeCustomGroup.groupId,
+                                            msg.id,
+                                            emoji,
+                                            user.uid
+                                          );
+                                        } else {
+                                          void toggleChatMessageReaction(msg.id, emoji, user.uid);
+                                        }
                                       }}
                                       className="rounded-full p-1 text-base transition-transform hover:scale-125"
                                     >
@@ -2253,10 +2870,16 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                             </>
                           )}
 
-                          {/* Bottom Timestamp + Ticks (WhatsApp style; actions are via Long-Press -> Top Bar / 3 Dots) */}
-                          <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#667781] tabular-nums">
+                          {/* Bottom Timestamp + Ticks */}
+                          <div
+                            className="mt-1 flex items-center justify-end gap-1 text-[10px] tabular-nums"
+                            style={{ color: isOwn ? activeTheme.ownMetaText : activeTheme.peerMetaText }}
+                          >
                             {msg.isEdited && !msg.isDeleted && (
-                              <span className="italic text-[#667781]">
+                              <span
+                                className="italic"
+                                style={{ color: isOwn ? activeTheme.ownMetaText : activeTheme.peerMetaText }}
+                              >
                                 {tr('imehaririwa', 'edited')}
                               </span>
                             )}
@@ -2271,7 +2894,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                                   />
                                 );
                               }
-                              const readBySomeone = groupReadCursors.some(
+                              const readBySomeone = activeRoomReadCursors.some(
                                 (r) =>
                                   r.uid !== user?.uid &&
                                   r.lastReadAt &&
@@ -2337,8 +2960,11 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
           )}
         </div>
 
-        {/* WhatsApp Pill Composer Footer */}
-        <footer className="bg-mchart-watermark shrink-0 px-2 py-2 sm:px-4 sm:py-2.5">
+        {/* WhatsApp Pill Composer Footer themed per user */}
+        <footer
+          className="shrink-0 px-2 py-2 transition-colors sm:px-4 sm:py-2.5"
+          style={{ background: activeTheme.footerBackground }}
+        >
           {/* Active Reply Preview */}
           {replyTo && (
             <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border-l-4 border-[#1DAB61] bg-white px-3 py-2 shadow-xs">
@@ -2421,14 +3047,22 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
 
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {!pendingDeleteMsg.isDeleted &&
-                  (pendingDeleteMsg.senderId === user?.uid || isAdmin) && (
+                  (pendingDeleteMsg.senderId === user?.uid ||
+                    (insideCustomGroupRoom ? isCustomGroupAdmin : isAdmin)) && (
                     <button
                       type="button"
                       disabled={deletingMsg}
                       onClick={async () => {
                         setDeletingMsg(true);
                         try {
-                          await softDeleteChatMessage(pendingDeleteMsg.id);
+                          if (insideCustomGroupRoom && activeCustomGroup) {
+                            await softDeleteGroupChatMessage(
+                              activeCustomGroup.groupId,
+                              pendingDeleteMsg.id
+                            );
+                          } else {
+                            await softDeleteChatMessage(pendingDeleteMsg.id);
+                          }
                           setPendingDeleteMsg(null);
                           onToast(tr('Ujumbe umefutwa kwa wote.', 'Deleted for everyone.'));
                         } catch (err) {
@@ -2458,6 +3092,12 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                         if (pendingIdSet.has(pendingDeleteMsg.id)) {
                           setOptimisticMessages((prev) =>
                             prev.filter((m) => m.id !== pendingDeleteMsg.id)
+                          );
+                        } else if (insideCustomGroupRoom && activeCustomGroup) {
+                          await deleteGroupChatMessageForMe(
+                            activeCustomGroup.groupId,
+                            pendingDeleteMsg.id,
+                            user.uid
                           );
                         } else {
                           await deleteChatMessageForMe(pendingDeleteMsg.id, user.uid);
@@ -2517,12 +3157,47 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 )}
               </span>
             </div>
-          ) : groupSettings.isLocked && !isAdmin ? (
+          ) : !insideCustomGroupRoom && userMchatPrefs.leftCommunityGroup ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-white px-3.5 py-2.5 text-xs shadow-xs">
+              <span className="font-semibold text-slate-700">
+                {tr('Umetoka kwenye kundi hili.', 'You left this group.')}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void setCommunityGroupLeaveState(user.uid, {
+                    leftCommunityGroup: false,
+                    hideCommunityGroup: false,
+                  }).then(() =>
+                    onToast(tr('Umejiunga tena na kundi!', 'Rejoined the community group!'))
+                  );
+                }}
+                className="rounded-xl bg-[#00A884] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#008F6F]"
+              >
+                {tr('Jiunge Tena', 'Rejoin Group')}
+              </button>
+            </div>
+          ) : insideCustomGroupRoom && hasLeftCustomGroup ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-white px-3.5 py-2.5 text-xs shadow-xs">
+              <span className="font-semibold text-slate-700">
+                {tr('Umetoka kwenye kundi hili.', 'You left this group.')}
+              </span>
+              {activeCustomGroup && (
+                <button
+                  type="button"
+                  onClick={() => setInternalInviteCode(activeCustomGroup.inviteCode)}
+                  className="rounded-xl bg-[#00A884] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#008F6F]"
+                >
+                  {tr('Jiunge Tena', 'Rejoin')}
+                </button>
+              )}
+            </div>
+          ) : roomIsLocked && !(insideCustomGroupRoom ? isCustomGroupAdmin : isAdmin) ? (
             <div className="flex items-center justify-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
               <Lock className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
               <span>
                 {tr(
-                  'Kundi limefungwa: Msimamizi pekee ndiye anayeweza kutuma ujumbe kwa sasa.',
+                  'Kundi limefungwa: Admins pekee ndio wanaoweza kutuma ujumbe kwa sasa.',
                   'Group locked: Only admins can send messages right now.'
                 )}
               </span>
@@ -2714,26 +3389,184 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
         )}
         </div>
 
-        {/* Inline WhatsApp-Style Group Invite Page */}
-        {pendingGroupInvite && (
+        {/* Inline WhatsApp-Style Group Invite Page (Community OR Custom Group) */}
+        {resolvedInviteCode && (
           <MchartGroupInviteModal
             isOpen
             groupSettings={groupSettings}
             membersCount={mergedMemberCandidates.length}
-            onJoin={() => {
-              onDismissGroupInvite?.();
+            customInvite={
+              resolvedInviteCode === 'malosha'
+                ? null
+                : customInvitePreview || {
+                    inviteCode: resolvedInviteCode,
+                    groupId: '',
+                    groupName: invitePreviewLoading
+                      ? tr('Inapakia kundi...', 'Loading group...')
+                      : tr('Kundi la Mchat', 'Mchat Group'),
+                    description: '',
+                    photoURL: '',
+                    membersCount: 0,
+                    approveNewMembers: false,
+                  }
+            }
+            isAlreadyMember={
+              resolvedInviteCode === 'malosha'
+                ? Boolean(user && !isKickedFromGroup && !userMchatPrefs.leftCommunityGroup)
+                : customInviteMemberStatus === 'active'
+            }
+            isPendingApproval={customInviteMemberStatus === 'pending'}
+            joiningBusy={joiningInviteBusy}
+            onViewGroup={() => {
+              const targetGid =
+                resolvedInviteCode === 'malosha' ? null : customInvitePreview?.groupId || null;
+              dismissAllInviteModal();
               if (!user) {
                 onSignIn('chat');
                 return;
               }
+              setActiveCustomGroupId(targetGid);
               onChangeSubTab('messages');
             }}
-            onClose={() => onDismissGroupInvite?.()}
+            onJoin={() => {
+              if (!user) {
+                onSignIn('chat');
+                return;
+              }
+              if (resolvedInviteCode === 'malosha') {
+                void (async () => {
+                  if (userMchatPrefs.leftCommunityGroup) {
+                    await setCommunityGroupLeaveState(user.uid, {
+                      leftCommunityGroup: false,
+                      hideCommunityGroup: false,
+                    });
+                  }
+                  dismissAllInviteModal();
+                  setActiveCustomGroupId(null);
+                  onChangeSubTab('messages');
+                })();
+                return;
+              }
+              if (!customInvitePreview || joiningInviteBusy) return;
+              setJoiningInviteBusy(true);
+              void joinChatGroupViaInvite(
+                resolvedInviteCode,
+                user,
+                userDisplayName,
+                userPhoto,
+                userUsername
+              )
+                .then((res) => {
+                  if (res.outcome === 'pending_approval') {
+                    setCustomInviteMemberStatus('pending');
+                    onToast(
+                      tr(
+                        'Ombi lako la kujiunga limetumwa kwa Admins wa kundi!',
+                        'Join request sent to group admins!'
+                      )
+                    );
+                  } else {
+                    dismissAllInviteModal();
+                    setActiveCustomGroupId(res.groupId);
+                    onChangeSubTab('messages');
+                    onToast(tr('Karibu kundini!', 'Joined group!'));
+                  }
+                })
+                .catch((err) => {
+                  onToast(
+                    err instanceof Error ? err.message : tr('Imeshindwa kujiunga.', 'Join failed.'),
+                    'error'
+                  );
+                })
+                .finally(() => setJoiningInviteBusy(false));
+            }}
+            onClose={dismissAllInviteModal}
           />
         )}
 
-        {/* Inline Group Info, Admin Controls & Invite Share Page */}
-        {!pendingGroupInvite && groupInfoOpen && (
+        {/* Inline Per-User Chat Themes Settings Page */}
+        {!resolvedInviteCode && themePickerOpen && user && (
+          <MchatThemePickerModal
+            isOpen
+            currentThemeId={activeTheme.id}
+            onSelectTheme={(tid) => {
+              setUserMchatPrefs((prev) => ({ ...prev, themeId: tid }));
+              void saveUserMchatTheme(user.uid, tid);
+              const chosen = MCHAT_THEMES.find((t) => t.id === tid);
+              onToast(
+                tr(
+                  `Mandhari "${chosen?.nameSw || tid}" yamewekwa kwenye akaunti yako tu!`,
+                  `Theme "${chosen?.nameEn || tid}" applied to your account only!`
+                )
+              );
+            }}
+            onClose={() => setThemePickerOpen(false)}
+          />
+        )}
+
+        {/* Inline Create WhatsApp-Style Group Page */}
+        {!resolvedInviteCode && !themePickerOpen && createGroupOpen && user && (
+          <MchartCreateGroupModal
+            isOpen
+            user={user}
+            userDisplayName={userDisplayName}
+            userPhoto={userPhoto}
+            username={userUsername}
+            memberCandidates={mergedMemberCandidates}
+            onCreated={(createdGroup) => {
+              setCreateGroupOpen(false);
+              setActiveCustomGroupId(createdGroup.groupId);
+              onChangeSubTab('messages');
+              onToast(
+                tr(
+                  `Kundi "${createdGroup.name}" limeundwa!`,
+                  `Group "${createdGroup.name}" created!`
+                )
+              );
+            }}
+            onClose={() => setCreateGroupOpen(false)}
+            onToast={onToast}
+          />
+        )}
+
+        {/* Inline Custom Group Info, Admins, Permissions & Join Requests Page */}
+        {!resolvedInviteCode &&
+          !themePickerOpen &&
+          !createGroupOpen &&
+          customGroupInfoOpen &&
+          user &&
+          activeCustomGroup && (
+            <MchartCustomGroupInfoModal
+              isOpen
+              onClose={() => setCustomGroupInfoOpen(false)}
+              user={user}
+              group={activeCustomGroup}
+              memberCandidates={mergedMemberCandidates}
+              messages={customGroupMessages}
+              onStartDirectChat={(member) => {
+                setCustomGroupInfoOpen(false);
+                void handleStartPrivateChatWith(member);
+              }}
+              onLeftGroup={(deletedFromList) => {
+                setCustomGroupInfoOpen(false);
+                if (deletedFromList) {
+                  setActiveCustomGroupId(null);
+                  onChangeSubTab('direct');
+                }
+              }}
+              onShareInviteToChat={async (inviteUrl, grp) => {
+                await sendGroupChatMessage(grp.groupId, user, userDisplayName, {
+                  text: `Jiunge na kundi letu la "${grp.name}": ${inviteUrl}`,
+                });
+                setCustomGroupInfoOpen(false);
+                onToast(tr('Kadi ya mwaliko imetumwa kundini!', 'Invite link shared to chat!'));
+              }}
+              onToast={onToast}
+            />
+          )}
+
+        {/* Inline Community Group Info, Admin Controls & Invite Share Page */}
+        {!resolvedInviteCode && !themePickerOpen && !createGroupOpen && !customGroupInfoOpen && groupInfoOpen && (
           <MchartGroupInfoModal
             isOpen
             onClose={() => setGroupInfoOpen(false)}
@@ -2742,13 +3575,30 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
             groupSettings={groupSettings}
             memberCandidates={mergedMemberCandidates}
             messages={messages}
+            onStartPrivateChatWith={(member) => {
+              setGroupInfoOpen(false);
+              void handleStartPrivateChatWith(member);
+            }}
+            onLeaveGroup={
+              user && !userMchatPrefs.leftCommunityGroup && !isKickedFromGroup
+                ? () => {
+                    setGroupInfoOpen(false);
+                    setLeaveGroupTarget('community');
+                  }
+                : undefined
+            }
             onToast={onToast}
             onClearAllChats={handleExecuteClearAllChats}
           />
         )}
 
         {/* Inline Image Resize / Crop Page */}
-        {!pendingGroupInvite && !groupInfoOpen && pendingCropImage && (
+        {!resolvedInviteCode &&
+          !themePickerOpen &&
+          !createGroupOpen &&
+          !customGroupInfoOpen &&
+          !groupInfoOpen &&
+          pendingCropImage && (
           <ImageResizeModal
             inline
             file={pendingCropImage}
@@ -2762,7 +3612,13 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
         )}
 
         {/* Inline Image Viewer Page */}
-        {!pendingGroupInvite && !groupInfoOpen && !pendingCropImage && lightboxImage && (
+        {!resolvedInviteCode &&
+          !themePickerOpen &&
+          !createGroupOpen &&
+          !customGroupInfoOpen &&
+          !groupInfoOpen &&
+          !pendingCropImage &&
+          lightboxImage && (
           <div className="flex h-full min-h-0 flex-1 flex-col bg-slate-950 text-white">
             <div className="flex shrink-0 items-center justify-between gap-2 bg-[#075E54] px-3 py-2.5 text-white">
               <div className="flex min-w-0 items-center gap-2">
@@ -2798,7 +3654,10 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
         )}
 
         {/* Inline PDF Reader Page */}
-        {!pendingGroupInvite &&
+        {!resolvedInviteCode &&
+          !themePickerOpen &&
+          !createGroupOpen &&
+          !customGroupInfoOpen &&
           !groupInfoOpen &&
           !pendingCropImage &&
           !lightboxImage &&
@@ -2873,7 +3732,10 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
           )}
 
         {/* Inline Forward Message Page */}
-        {!pendingGroupInvite &&
+        {!resolvedInviteCode &&
+          !themePickerOpen &&
+          !createGroupOpen &&
+          !customGroupInfoOpen &&
           !groupInfoOpen &&
           !pendingCropImage &&
           !lightboxImage &&
@@ -2893,16 +3755,34 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
               selfUid={user.uid}
               canSendToGroup={canSendToGroup}
               onForwardToGroup={async () => {
-                await sendChatMessage(user, userDisplayName, {
-                  text: forwardingMsg.text,
-                  attachmentType: forwardingMsg.attachmentType,
-                  attachmentUrl: forwardingMsg.attachmentUrl,
-                  attachmentName: forwardingMsg.attachmentName,
-                  attachmentSize: forwardingMsg.attachmentSize,
-                  attachmentMime: forwardingMsg.attachmentMime,
-                  audioDurationSec: forwardingMsg.audioDurationSec,
-                  forwardedFromName: forwardingMsg.senderName,
-                });
+                if (insideCustomGroupRoom && activeCustomGroup) {
+                  await sendGroupChatMessage(
+                    activeCustomGroup.groupId,
+                    user,
+                    userDisplayName,
+                    {
+                      text: forwardingMsg.text,
+                      attachmentType: forwardingMsg.attachmentType,
+                      attachmentUrl: forwardingMsg.attachmentUrl,
+                      attachmentName: forwardingMsg.attachmentName,
+                      attachmentSize: forwardingMsg.attachmentSize,
+                      attachmentMime: forwardingMsg.attachmentMime,
+                      audioDurationSec: forwardingMsg.audioDurationSec,
+                      forwardedFromName: forwardingMsg.senderName,
+                    }
+                  );
+                } else {
+                  await sendChatMessage(user, userDisplayName, {
+                    text: forwardingMsg.text,
+                    attachmentType: forwardingMsg.attachmentType,
+                    attachmentUrl: forwardingMsg.attachmentUrl,
+                    attachmentName: forwardingMsg.attachmentName,
+                    attachmentSize: forwardingMsg.attachmentSize,
+                    attachmentMime: forwardingMsg.attachmentMime,
+                    audioDurationSec: forwardingMsg.audioDurationSec,
+                    forwardedFromName: forwardingMsg.senderName,
+                  });
+                }
                 onToast(tr('Ujumbe umesambazwa kwenye kundi!', 'Forwarded to group!'));
               }}
               onForwardToMember={async (member) => {
@@ -2930,7 +3810,10 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
           )}
 
         {/* Inline Group Message Read-By Info Page */}
-        {!pendingGroupInvite &&
+        {!resolvedInviteCode &&
+          !themePickerOpen &&
+          !createGroupOpen &&
+          !customGroupInfoOpen &&
           !groupInfoOpen &&
           !pendingCropImage &&
           !lightboxImage &&
@@ -2945,7 +3828,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
               mode="group"
               groupReaders={
                 infoMsg.createdAt
-                  ? groupReadCursors.filter(
+                  ? activeRoomReadCursors.filter(
                       (r) =>
                         r.uid !== user?.uid &&
                         r.lastReadAt &&
@@ -2957,7 +3840,10 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
           )}
 
         {/* Inline Edit Own Group Message Page */}
-        {!pendingGroupInvite &&
+        {!resolvedInviteCode &&
+          !themePickerOpen &&
+          !createGroupOpen &&
+          !customGroupInfoOpen &&
           !groupInfoOpen &&
           !pendingCropImage &&
           !lightboxImage &&
@@ -2970,11 +3856,63 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
               initialText={editingMsg.text || ''}
               onClose={() => setEditingMsg(null)}
               onSave={async (nextText) => {
-                await editChatMessage(editingMsg.id, nextText);
+                if (insideCustomGroupRoom && activeCustomGroup) {
+                  await editGroupChatMessage(activeCustomGroup.groupId, editingMsg.id, nextText);
+                } else {
+                  await editChatMessage(editingMsg.id, nextText);
+                }
                 onToast(tr('Ujumbe umehaririwa!', 'Message updated!'));
               }}
             />
           )}
+
+        {/* Leave Group Choice Modal (Leave Only vs Leave & Delete From List) */}
+        <MchartLeaveGroupModal
+          isOpen={Boolean(leaveGroupTarget)}
+          groupName={
+            leaveGroupTarget === 'community'
+              ? groupSettings.groupName
+              : leaveGroupTarget?.name || ''
+          }
+          busy={leavingGroupBusy}
+          onClose={() => setLeaveGroupTarget(null)}
+          onConfirmLeave={(deleteFromList) => {
+            if (!user || !leaveGroupTarget) return;
+            setLeavingGroupBusy(true);
+            void (async () => {
+              try {
+                if (leaveGroupTarget === 'community') {
+                  await setCommunityGroupLeaveState(user.uid, {
+                    leftCommunityGroup: true,
+                    hideCommunityGroup: deleteFromList,
+                  });
+                } else {
+                  await leaveChatGroup(leaveGroupTarget.groupId, user.uid, { deleteFromList });
+                }
+                setLeaveGroupTarget(null);
+                onToast(
+                  deleteFromList
+                    ? tr(
+                        'Umetoka na kulifuta kundi kwenye orodha yako.',
+                        'Left and removed group from your list.'
+                      )
+                    : tr('Umetoka kwenye kundi.', 'You left the group.')
+                );
+                if (deleteFromList) {
+                  setActiveCustomGroupId(null);
+                  onChangeSubTab('direct');
+                }
+              } catch (err) {
+                onToast(
+                  err instanceof Error ? err.message : tr('Imeshindwa kutoka.', 'Leave failed.'),
+                  'error'
+                );
+              } finally {
+                setLeavingGroupBusy(false);
+              }
+            })();
+          }}
+        />
       </section>
     </div>
   );

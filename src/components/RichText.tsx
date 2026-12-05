@@ -13,10 +13,12 @@ interface RichTextProps {
   fontStyle?: KijiweniFontStyle;
   scholarly?: boolean;
   posterCardFrame?: boolean;
+  onMentionClick?: (username: string) => void;
+  onGroupInviteClick?: (inviteCode: string) => void;
 }
 
 const INLINE_TOKEN_PATTERN =
-  /(\[color=#[0-9a-fA-F]{3,6}\].+?\[\/color\]|\[bg=#[0-9a-fA-F]{3,6}\].+?\[\/bg\]|\[u\].+?\[\/u\]|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|https?:\/\/[^\s<>"']+|www\.[^\s<>"']+\.[^\s<>"']+|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi;
+  /(\[color=#[0-9a-fA-F]{3,6}\].+?\[\/color\]|\[bg=#[0-9a-fA-F]{3,6}\].+?\[\/bg\]|\[u\].+?\[\/u\]|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|https?:\/\/[^\s<>"']+|www\.[^\s<>"']+\.[^\s<>"']+|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}|@[a-zA-Z0-9_]{3,24}\b)/gi;
 
 function splitTrailingPunctuation(raw: string): { core: string; trailing: string } {
   let core = raw;
@@ -56,7 +58,48 @@ export function extractFirstUrl(text?: string): string | null {
   return toSafeHref(core);
 }
 
-export function renderLinkedInline(text: string): React.ReactNode[] {
+function parseInAppLinkTarget(
+  rawHref: string
+): { type: 'group'; code: string } | { type: 'username'; username: string } | null {
+  try {
+    const parsed = new URL(rawHref);
+    const currentHost = typeof window !== 'undefined' ? window.location.host : '';
+    const isSameOrAppHost =
+      !currentHost ||
+      parsed.host === currentHost ||
+      parsed.hostname.endsWith('.web.app') ||
+      parsed.hostname.endsWith('.firebaseapp.com') ||
+      parsed.hostname.endsWith('.run.app');
+    if (!isSameOrAppHost) return null;
+
+    const gParam = parsed.searchParams.get('g')?.trim();
+    if (gParam && /^[a-zA-Z0-9_-]{3,40}$/.test(gParam)) {
+      return { type: 'group', code: gParam };
+    }
+    const gPath = parsed.pathname.match(/^\/g\/([a-zA-Z0-9_-]{3,40})\/?$/i);
+    if (gPath?.[1]) {
+      return { type: 'group', code: gPath[1] };
+    }
+
+    const uParam = parsed.searchParams.get('u')?.trim().replace(/^@+/, '').toLowerCase();
+    if (uParam && /^[a-z0-9_]{3,24}$/.test(uParam)) {
+      return { type: 'username', username: uParam };
+    }
+    const uPath = parsed.pathname.match(/^\/u\/([a-zA-Z0-9_]{3,24})\/?$/i);
+    if (uPath?.[1]) {
+      return { type: 'username', username: uPath[1].toLowerCase() };
+    }
+  } catch {
+    // Ignore malformed URLs
+  }
+  return null;
+}
+
+export function renderLinkedInline(
+  text: string,
+  onMentionClick?: (username: string) => void,
+  onGroupInviteClick?: (inviteCode: string) => void
+): React.ReactNode[] {
   const tokens: React.ReactNode[] = [];
   const pattern = new RegExp(INLINE_TOKEN_PATTERN.source, 'gi');
   let lastIndex = 0;
@@ -77,7 +120,7 @@ export function renderLinkedInline(text: string): React.ReactNode[] {
     if (colorMatch) {
       tokens.push(
         <span key={keyIdx++} style={{ color: colorMatch[1] }} className="font-medium">
-          {renderLinkedInline(colorMatch[2])}
+          {renderLinkedInline(colorMatch[2], onMentionClick, onGroupInviteClick)}
         </span>
       );
     } else if (bgMatch) {
@@ -87,13 +130,13 @@ export function renderLinkedInline(text: string): React.ReactNode[] {
           style={{ backgroundColor: bgMatch[1] }}
           className="rounded px-1 py-0.5 text-slate-900"
         >
-          {renderLinkedInline(bgMatch[2])}
+          {renderLinkedInline(bgMatch[2], onMentionClick, onGroupInviteClick)}
         </mark>
       );
     } else if (uMatch) {
       tokens.push(
         <span key={keyIdx++} className="underline decoration-2 underline-offset-2">
-          {renderLinkedInline(uMatch[1])}
+          {renderLinkedInline(uMatch[1], onMentionClick, onGroupInviteClick)}
         </span>
       );
     } else if (token.startsWith('[') && token.includes('](') && token.endsWith(')')) {
@@ -102,30 +145,65 @@ export function renderLinkedInline(text: string): React.ReactNode[] {
       const rawUrl = token.slice(splitIdx + 2, -1);
       const safeHref = toSafeHref(rawUrl);
       if (safeHref) {
-        tokens.push(
-          <a
-            key={keyIdx++}
-            href={safeHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-[#1D4E89] underline decoration-[#1D4E89]/50 underline-offset-2 break-words hover:text-[#163A5F]"
-          >
-            {label}
-          </a>
-        );
+        const inAppTarget = parseInAppLinkTarget(safeHref);
+        if (inAppTarget?.type === 'group' && onGroupInviteClick) {
+          tokens.push(
+            <button
+              key={keyIdx++}
+              type="button"
+              data-message-menu-trigger="true"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onGroupInviteClick(inAppTarget.code);
+              }}
+              className="inline text-left font-semibold text-[#007B5F] underline decoration-[#007B5F]/50 underline-offset-2 break-words hover:text-[#075E54]"
+            >
+              {label}
+            </button>
+          );
+        } else if (inAppTarget?.type === 'username' && onMentionClick) {
+          tokens.push(
+            <button
+              key={keyIdx++}
+              type="button"
+              data-message-menu-trigger="true"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onMentionClick(inAppTarget.username);
+              }}
+              className="inline text-left font-semibold text-[#007B5F] underline decoration-[#007B5F]/50 underline-offset-2 break-words hover:text-[#075E54]"
+            >
+              {label}
+            </button>
+          );
+        } else {
+          tokens.push(
+            <a
+              key={keyIdx++}
+              href={safeHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-[#1D4E89] underline decoration-[#1D4E89]/50 underline-offset-2 break-words hover:text-[#163A5F]"
+            >
+              {label}
+            </a>
+          );
+        }
       } else {
         tokens.push(token);
       }
     } else if (token.startsWith('**') && token.endsWith('**')) {
       tokens.push(
         <strong key={keyIdx++} className="font-bold text-[#0B0F14]">
-          {renderLinkedInline(token.slice(2, -2))}
+          {renderLinkedInline(token.slice(2, -2), onMentionClick, onGroupInviteClick)}
         </strong>
       );
     } else if (token.startsWith('*') && token.endsWith('*')) {
       tokens.push(
         <em key={keyIdx++} className="italic text-[#0B0F14]">
-          {renderLinkedInline(token.slice(1, -1))}
+          {renderLinkedInline(token.slice(1, -1), onMentionClick, onGroupInviteClick)}
         </em>
       );
     } else if (token.startsWith('`') && token.endsWith('`')) {
@@ -141,20 +219,78 @@ export function renderLinkedInline(text: string): React.ReactNode[] {
       const { core, trailing } = splitTrailingPunctuation(token);
       const safeHref = toSafeHref(core);
       if (safeHref) {
-        tokens.push(
-          <a
-            key={keyIdx++}
-            href={safeHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-[#1D4E89] underline decoration-[#1D4E89]/50 underline-offset-2 break-all hover:text-[#163A5F]"
-          >
-            {core}
-          </a>
-        );
+        const inAppTarget = parseInAppLinkTarget(safeHref);
+        if (inAppTarget?.type === 'group' && onGroupInviteClick) {
+          tokens.push(
+            <button
+              key={keyIdx++}
+              type="button"
+              data-message-menu-trigger="true"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onGroupInviteClick(inAppTarget.code);
+              }}
+              className="inline text-left font-medium text-[#007B5F] underline decoration-[#007B5F]/50 underline-offset-2 break-all hover:text-[#075E54]"
+            >
+              {core}
+            </button>
+          );
+        } else if (inAppTarget?.type === 'username' && onMentionClick) {
+          tokens.push(
+            <button
+              key={keyIdx++}
+              type="button"
+              data-message-menu-trigger="true"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onMentionClick(inAppTarget.username);
+              }}
+              className="inline text-left font-medium text-[#007B5F] underline decoration-[#007B5F]/50 underline-offset-2 break-all hover:text-[#075E54]"
+            >
+              {core}
+            </button>
+          );
+        } else {
+          tokens.push(
+            <a
+              key={keyIdx++}
+              href={safeHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-[#1D4E89] underline decoration-[#1D4E89]/50 underline-offset-2 break-all hover:text-[#163A5F]"
+            >
+              {core}
+            </a>
+          );
+        }
         if (trailing) tokens.push(trailing);
       } else {
         tokens.push(token);
+      }
+    } else if (token.startsWith('@')) {
+      const handle = token.slice(1).toLowerCase();
+      if (onMentionClick) {
+        tokens.push(
+          <button
+            key={keyIdx++}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onMentionClick(handle);
+            }}
+            className="inline font-semibold text-[#008069] underline decoration-[#008069]/40 underline-offset-2 hover:text-[#075E54]"
+          >
+            @{handle}
+          </button>
+        );
+      } else {
+        tokens.push(
+          <span key={keyIdx++} className="font-semibold text-[#008069]">
+            @{handle}
+          </span>
+        );
       }
     } else if (token.includes('@')) {
       const { core, trailing } = splitTrailingPunctuation(token);
@@ -182,10 +318,16 @@ export function renderLinkedInline(text: string): React.ReactNode[] {
   return tokens;
 }
 
-export const LinkedText: React.FC<{ text: string; className?: string }> = ({
-  text,
-  className = '',
-}) => <span className={className}>{renderLinkedInline(text)}</span>;
+export const LinkedText: React.FC<{
+  text: string;
+  className?: string;
+  onMentionClick?: (username: string) => void;
+  onGroupInviteClick?: (inviteCode: string) => void;
+}> = ({ text, className = '', onMentionClick, onGroupInviteClick }) => (
+  <span className={className}>
+    {renderLinkedInline(text, onMentionClick, onGroupInviteClick)}
+  </span>
+);
 
 export const RichText: React.FC<RichTextProps> = ({
   content,
@@ -193,6 +335,7 @@ export const RichText: React.FC<RichTextProps> = ({
   fontStyle,
   scholarly = false,
   posterCardFrame = false,
+  onMentionClick,
 }) => {
   const fontMeta = getKijiweniFontMeta(fontStyle);
   const lines = content.split('\n');

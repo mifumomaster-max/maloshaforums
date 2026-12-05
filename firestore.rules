@@ -198,7 +198,8 @@ service cloud.firestore {
           (
             (!('role' in incoming()) || incoming().role == 'member') &&
             (!('verificationBadge' in incoming()) || incoming().verificationBadge == 'none') &&
-            (!('accountStatus' in incoming()) || incoming().accountStatus == 'active')
+            (!('accountStatus' in incoming()) || incoming().accountStatus == 'active') &&
+            (!('nameChangedAt' in incoming()) || incoming().nameChangedAt == null)
           )
         );
 
@@ -211,7 +212,38 @@ service cloud.firestore {
             isAccountActiveData(existing()) &&
             incoming().role == existing().role &&
             (!('accountStatus' in incoming()) || !('accountStatus' in existing()) || incoming().accountStatus == existing().accountStatus) &&
-            (!('verificationBadge' in incoming()) || !('verificationBadge' in existing()) || incoming().verificationBadge == existing().verificationBadge)
+            (!('verificationBadge' in incoming()) || !('verificationBadge' in existing()) || incoming().verificationBadge == existing().verificationBadge) &&
+            (!('previousNames' in incoming()) || (incoming().previousNames is list && incoming().previousNames.size() <= 20)) &&
+            (!('username' in incoming()) || incoming().username == '' || (incoming().username is string && incoming().username.matches('^[a-z0-9_]{3,24}$'))) &&
+            (
+              (
+                incoming().displayName == existing().displayName &&
+                (
+                  (!('nameChangedAt' in incoming()) && !('nameChangedAt' in existing())) ||
+                  (('nameChangedAt' in existing()) && incoming().nameChangedAt == existing().nameChangedAt)
+                )
+              ) ||
+              (
+                incoming().displayName is string &&
+                incoming().displayName.size() >= 1 &&
+                incoming().displayName.size() <= 80 &&
+                (
+                  (
+                    (!('nameChangedAt' in existing()) || existing().nameChangedAt == null) &&
+                    (
+                      incoming().nameChangedAt == request.time ||
+                      (existing().displayName == 'Mwanachama' && !('nameChangedAt' in incoming()))
+                    )
+                  ) ||
+                  (
+                    'nameChangedAt' in existing() &&
+                    existing().nameChangedAt is timestamp &&
+                    request.time >= existing().nameChangedAt + duration.value(60, 'd') &&
+                    incoming().nameChangedAt == request.time
+                  )
+                )
+              )
+            )
           ) ||
           (
             isNotSuspended() &&
@@ -222,10 +254,28 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(userId);
 
       match /private/{docId} {
-        allow get: if isValidId(userId) && docId == 'info' && (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && (
+          (docId == 'info' && (isOwner(userId) || isAdmin())) ||
+          (docId == 'mchat_prefs' && isOwner(userId))
+        );
         allow list: if false;
-        allow create, update: if isSignedIn() && isValidId(userId) && docId == 'info' && (isOwner(userId) || isAdmin());
-        allow delete: if isValidId(userId) && docId == 'info' && (isOwner(userId) || isAdmin());
+        allow create, update: if isSignedIn() && isValidId(userId) && (
+          (docId == 'info' && (isOwner(userId) || isAdmin())) ||
+          (
+            docId == 'mchat_prefs' &&
+            isOwner(userId) &&
+            incoming().keys().hasAll(['themeId', 'updatedAt']) &&
+            incoming().keys().hasOnly(['themeId', 'hideCommunityGroup', 'leftCommunityGroup', 'updatedAt']) &&
+            incoming().themeId is string && incoming().themeId.size() >= 1 && incoming().themeId.size() <= 48 &&
+            (!('hideCommunityGroup' in incoming()) || incoming().hideCommunityGroup is bool) &&
+            (!('leftCommunityGroup' in incoming()) || incoming().leftCommunityGroup is bool) &&
+            incoming().updatedAt == request.time
+          )
+        );
+        allow delete: if isValidId(userId) && (
+          (docId == 'info' && (isOwner(userId) || isAdmin())) ||
+          (docId == 'mchat_prefs' && isOwner(userId))
+        );
       }
 
       match /notifications/{notificationId} {
@@ -325,6 +375,26 @@ service cloud.firestore {
           && draftId in ['poster', 'cartoon', 'poster_presets']
           && isOwner(userId);
       }
+
+      // Per-user index of joined/created WhatsApp-style groups
+      match /group_memberships/{groupId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+        allow create, update: if isNotSuspended()
+          && isValidId(userId)
+          && isValidId(groupId)
+          && incoming().groupId == groupId
+          && incoming().userId == userId
+          && incoming().role in ['owner', 'admin', 'member']
+          && incoming().status in ['active', 'left', 'kicked']
+          && incoming().hiddenFromList is bool
+          && incoming().updatedAt == request.time
+          && (
+            isOwner(userId) ||
+            isChatGroupAdmin(groupId) ||
+            (isActiveChatGroupMember(groupId) && chatGroupAllowsAddMembers(groupId) && incoming().role == 'member')
+          );
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(groupId) && (isOwner(userId) || isChatGroupAdmin(groupId));
+      }
     }
 
     // 5. Forum Topics (Kijiweni, Fursa, Makala) & Subcollections
@@ -363,7 +433,8 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['upvotesCount', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['upvotesCount']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount', 'updatedAt']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount'])
         );
 
       allow delete: if isSignedIn()
@@ -799,6 +870,290 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(fileId) && isValidId(chunkId) && (isAdmin() || existing().uploaderId == request.auth.uid);
       }
+    }
+
+    // 18. Unique @Username Directory (Shareable DM Links)
+    match /usernames/{username} {
+      allow get: if isValidId(username) && username.matches('^[a-z0-9_]{3,24}$');
+      allow list: if false;
+      allow create: if isNotSuspended()
+        && isValidId(username)
+        && username.matches('^[a-z0-9_]{3,24}$')
+        && incoming().keys().hasAll(['username', 'uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['username', 'uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && incoming().username == username
+        && incoming().uid == request.auth.uid
+        && incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80
+        && incoming().photoURL is string && incoming().photoURL.size() <= 500
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isNotSuspended()
+        && isValidId(username)
+        && isOwner(existing().uid)
+        && incoming().keys().hasAll(['username', 'uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['username', 'uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().username == existing().username
+        && incoming().createdAt == existing().createdAt
+        && incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80
+        && incoming().photoURL is string && incoming().photoURL.size() <= 500
+        && incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() && isValidId(username) && (isOwner(existing().uid) || isAdmin());
+    }
+
+    // 19. User-Created WhatsApp-Style Chat Groups & Permissions
+    function chatGroupExists(groupId) {
+      return exists(/databases/$(database)/documents/chat_groups/$(groupId));
+    }
+
+    function chatGroupDoc(groupId) {
+      return get(/databases/$(database)/documents/chat_groups/$(groupId)).data;
+    }
+
+    function chatGroupMemberExists(groupId, uid) {
+      return exists(/databases/$(database)/documents/chat_groups/$(groupId)/members/$(uid));
+    }
+
+    function chatGroupMemberDoc(groupId, uid) {
+      return get(/databases/$(database)/documents/chat_groups/$(groupId)/members/$(uid)).data;
+    }
+
+    function isActiveChatGroupMember(groupId) {
+      return isSignedIn()
+        && chatGroupMemberExists(groupId, request.auth.uid)
+        && chatGroupMemberDoc(groupId, request.auth.uid).status == 'active';
+    }
+
+    function isChatGroupAdmin(groupId) {
+      return isSignedIn() && (
+        (
+          chatGroupMemberExists(groupId, request.auth.uid) &&
+          chatGroupMemberDoc(groupId, request.auth.uid).status == 'active' &&
+          chatGroupMemberDoc(groupId, request.auth.uid).role in ['owner', 'admin']
+        ) ||
+        (
+          chatGroupExists(groupId) &&
+          chatGroupDoc(groupId).creatorId == request.auth.uid
+        )
+      );
+    }
+
+    function chatGroupAllowsAddMembers(groupId) {
+      return chatGroupExists(groupId)
+        && 'permissions' in chatGroupDoc(groupId)
+        && chatGroupDoc(groupId).permissions.addMembers == 'all';
+    }
+
+    function isValidChatGroupPermissions(p) {
+      return p is map
+        && p.keys().hasAll(['editInfo', 'sendMessages', 'addMembers', 'approveNewMembers'])
+        && p.keys().hasOnly(['editInfo', 'sendMessages', 'addMembers', 'approveNewMembers'])
+        && p.editInfo in ['admins', 'all']
+        && p.sendMessages in ['admins', 'all']
+        && p.addMembers in ['admins', 'all']
+        && p.approveNewMembers is bool;
+    }
+
+    function isValidChatGroupPayload(data, groupId) {
+      return data.keys().hasAll([
+          'groupId', 'name', 'description', 'photoURL', 'inviteCode',
+          'creatorId', 'creatorName', 'disappearAfterSeconds', 'permissions',
+          'membersCount', 'createdAt', 'updatedAt'
+        ])
+        && data.groupId == groupId
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.description is string && data.description.size() <= 600
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 40
+        && data.creatorId is string && data.creatorId.size() >= 1 && data.creatorId.size() <= 128
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
+        && data.disappearAfterSeconds is int && data.disappearAfterSeconds >= 0 && data.disappearAfterSeconds <= 2592000
+        && isValidChatGroupPermissions(data.permissions)
+        && data.membersCount is int && data.membersCount >= 0 && data.membersCount <= 100000;
+    }
+
+    function isValidChatGroupMemberPayload(data, groupId, memberId) {
+      return data.keys().hasAll([
+          'groupId', 'userId', 'displayName', 'photoURL', 'role',
+          'status', 'hiddenFromList', 'joinedAt', 'updatedAt'
+        ])
+        && data.groupId == groupId
+        && data.userId == memberId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && (!('username' in data) || (data.username is string && data.username.size() <= 24))
+        && data.role in ['owner', 'admin', 'member']
+        && data.status in ['active', 'left', 'kicked']
+        && data.hiddenFromList is bool;
+    }
+
+    match /chat_groups/{groupId} {
+      allow get: if isSignedIn() && isValidId(groupId);
+      allow list: if false;
+
+      allow create: if isNotSuspended()
+        && isValidId(groupId)
+        && isValidChatGroupPayload(incoming(), groupId)
+        && incoming().creatorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isNotSuspended()
+        && isValidId(groupId)
+        && isValidChatGroupPayload(incoming(), groupId)
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isChatGroupAdmin(groupId) ||
+          (
+            isActiveChatGroupMember(groupId) &&
+            existing().permissions.editInfo == 'all' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'photoURL', 'disappearAfterSeconds', 'updatedAt'])
+          ) ||
+          (
+            isActiveChatGroupMember(groupId) &&
+            (existing().permissions.sendMessages == 'all' || isChatGroupAdmin(groupId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderName', 'lastSenderId', 'lastMessageAt', 'updatedAt'])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['membersCount', 'updatedAt']) &&
+            (isActiveChatGroupMember(groupId) || existing().permissions.approveNewMembers == false)
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(groupId) && (existing().creatorId == request.auth.uid || isAdmin());
+
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(memberId) && (
+          isOwner(memberId) ||
+          isActiveChatGroupMember(groupId) ||
+          isChatGroupAdmin(groupId)
+        );
+        allow list: if isSignedIn() && isValidId(groupId) && (
+          isActiveChatGroupMember(groupId) ||
+          isChatGroupAdmin(groupId)
+        );
+
+        allow create: if isNotSuspended()
+          && isValidId(groupId)
+          && isValidId(memberId)
+          && isValidChatGroupMemberPayload(incoming(), groupId, memberId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isOwner(memberId) &&
+              getAfter(/databases/$(database)/documents/chat_groups/$(groupId)).data.creatorId == request.auth.uid &&
+              incoming().role == 'owner' &&
+              incoming().status == 'active'
+            ) ||
+            (
+              isChatGroupAdmin(groupId) &&
+              incoming().role in ['member', 'admin']
+            ) ||
+            (
+              isActiveChatGroupMember(groupId) &&
+              chatGroupAllowsAddMembers(groupId) &&
+              incoming().role == 'member' &&
+              incoming().status == 'active'
+            ) ||
+            (
+              isOwner(memberId) &&
+              chatGroupExists(groupId) &&
+              chatGroupDoc(groupId).permissions.approveNewMembers == false &&
+              incoming().role == 'member' &&
+              incoming().status == 'active'
+            )
+          );
+
+        allow update: if isNotSuspended()
+          && isValidId(groupId)
+          && isValidId(memberId)
+          && isValidChatGroupMemberPayload(incoming(), groupId, memberId)
+          && incoming().userId == existing().userId
+          && incoming().groupId == existing().groupId
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isChatGroupAdmin(groupId) &&
+              (existing().role != 'owner' || incoming().role == 'owner')
+            ) ||
+            (
+              isOwner(memberId) &&
+              incoming().role == existing().role &&
+              existing().status != 'kicked' &&
+              (
+                (incoming().status == 'left' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hiddenFromList', 'updatedAt'])) ||
+                (incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenFromList', 'lastReadAt', 'displayName', 'photoURL', 'username', 'updatedAt'])) ||
+                (existing().status == 'left' && incoming().status == 'active' && chatGroupDoc(groupId).permissions.approveNewMembers == false && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hiddenFromList', 'joinedAt', 'updatedAt']))
+              )
+            )
+          );
+
+        allow delete: if isSignedIn() && isValidId(groupId) && isValidId(memberId) && (isChatGroupAdmin(groupId) || isOwner(memberId));
+      }
+
+      match /join_requests/{requesterId} {
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(requesterId) && (isOwner(requesterId) || isChatGroupAdmin(groupId));
+        allow list: if isSignedIn() && isValidId(groupId) && isChatGroupAdmin(groupId);
+        allow create, update: if isNotSuspended()
+          && isValidId(groupId)
+          && isValidId(requesterId)
+          && incoming().groupId == groupId
+          && incoming().userId == requesterId
+          && incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80
+          && incoming().updatedAt == request.time
+          && (
+            (isOwner(requesterId) && incoming().status == 'pending') ||
+            (isChatGroupAdmin(groupId) && incoming().status in ['approved', 'rejected', 'pending'])
+          );
+        allow delete: if isSignedIn() && isValidId(groupId) && isValidId(requesterId) && (isOwner(requesterId) || isChatGroupAdmin(groupId));
+      }
+
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() && isValidId(groupId) && isActiveChatGroupMember(groupId);
+        allow create: if isNotSuspended()
+          && isValidId(groupId)
+          && isValidId(messageId)
+          && isActiveChatGroupMember(groupId)
+          && incoming().senderId == request.auth.uid
+          && (chatGroupDoc(groupId).permissions.sendMessages == 'all' || isChatGroupAdmin(groupId));
+        allow update: if isNotSuspended()
+          && isValidId(groupId)
+          && isValidId(messageId)
+          && isActiveChatGroupMember(groupId)
+          && (
+            isChatGroupAdmin(groupId) ||
+            existing().senderId == request.auth.uid ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['deletedForUids', 'updatedAt'])
+          );
+        allow delete: if isSignedIn() && isValidId(groupId) && isValidId(messageId) && (
+          isChatGroupAdmin(groupId) ||
+          (isActiveChatGroupMember(groupId) && existing().senderId == request.auth.uid)
+        );
+      }
+    }
+
+    // 20. Group Invite Preview Registry (WhatsApp Join/View Card Lookup)
+    match /group_invites/{inviteCode} {
+      allow get: if isValidId(inviteCode);
+      allow list: if false;
+      allow create, update: if isNotSuspended()
+        && isValidId(inviteCode)
+        && incoming().keys().hasAll(['inviteCode', 'groupId', 'groupName', 'approveNewMembers', 'updatedAt'])
+        && incoming().keys().hasOnly(['inviteCode', 'groupId', 'groupName', 'description', 'photoURL', 'membersCount', 'approveNewMembers', 'creatorName', 'updatedAt'])
+        && incoming().inviteCode == inviteCode
+        && incoming().groupId is string && incoming().groupId.size() >= 1 && incoming().groupId.size() <= 128
+        && incoming().groupName is string && incoming().groupName.size() >= 2 && incoming().groupName.size() <= 100
+        && incoming().approveNewMembers is bool
+        && incoming().updatedAt == request.time
+        && (
+          isChatGroupAdmin(incoming().groupId) ||
+          getAfter(/databases/$(database)/documents/chat_groups/$(incoming().groupId)).data.creatorId == request.auth.uid
+        );
+      allow delete: if isSignedIn() && isValidId(inviteCode) && (isAdmin() || (chatGroupExists(existing().groupId) && isChatGroupAdmin(existing().groupId)));
     }
   }
 }

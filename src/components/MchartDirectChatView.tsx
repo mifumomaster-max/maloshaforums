@@ -35,11 +35,13 @@ import {
   Lock,
   MessageCirclePlus,
   MoreVertical,
+  Palette,
   Paperclip,
   Pin,
   Reply as ReplyIcon,
   Search,
   Send,
+  Share2,
   Smile,
   Trash2,
   UserPlus,
@@ -55,6 +57,13 @@ import {
   optimizeCloudinaryUrl,
   uploadChatFileToCloudinary,
 } from '../services/cloudinaryService';
+import {
+  buildUsernameShareUrl,
+  claimUsername,
+  isValidUsernameFormat,
+  normalizeUsernameInput,
+  resolveUsernameToMember,
+} from '../services/chatGroupService';
 import {
   DEFAULT_MCHART_GROUP_SETTINGS,
   deleteDirectMessageForMe,
@@ -75,16 +84,25 @@ import {
   ChatMessage,
   DirectChatMessage,
   DirectChatThread,
+  GroupInvitePreview,
   MchartGroupReadCursor,
   MchartGroupSettings,
   MchartStatus,
   MemberDirectoryCandidate,
+  UserGroupMembershipIndex,
+  UserProfile,
 } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserPresence } from '../context/UserPresenceContext';
 import { isChatSoundMuted, setChatSoundMuted } from '../utils/chatSound';
+import {
+  DEFAULT_MCHAT_THEME_ID,
+  MchatThemePreset,
+  getMchatThemeById,
+} from '../utils/mchatThemes';
 import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { ImageResizeModal } from './ImageResizeModal';
+import { MchartGroupInviteMessageCard, extractGroupInviteCodeFromText } from './MchartGroupInviteCard';
 import { MchartStatusTab } from './MchartStatusView';
 import { EditMessageModal, ForwardMessageModal, MessageInfoModal } from './MchartMessageModals';
 import { LinkedText } from './RichText';
@@ -179,6 +197,7 @@ interface MchartDirectInboxProps {
   user: User | null;
   userDisplayName: string;
   userPhoto: string;
+  userUsername?: string;
   isSuspended?: boolean;
   threads: DirectChatThread[];
   statuses: MchartStatus[];
@@ -190,7 +209,13 @@ interface MchartDirectInboxProps {
   groupUnreadCount?: number;
   groupTypingLabel?: string;
   isKickedFromGroup?: boolean;
+  hideCommunityGroup?: boolean;
+  leftCommunityGroup?: boolean;
+  customGroupMemberships?: UserGroupMembershipIndex[];
   onOpenGroupChat?: () => void;
+  onOpenCustomGroup?: (groupId: string) => void;
+  onOpenCreateGroup?: () => void;
+  onOpenThemePicker?: () => void;
   onOpenSlide?: () => void;
   unreadSlideCount?: number;
   onSelectThread: (thread: DirectChatThread) => void;
@@ -202,6 +227,7 @@ interface MchartDirectInboxProps {
     },
     initialMessage?: string
   ) => Promise<void>;
+  onStartChatByUsername?: (rawUsername: string) => Promise<void>;
   onSwitchToGroup: () => void;
   onSignIn: (reason?: AuthPromptReason) => void;
   onToast: (message: string, kind?: 'success' | 'error') => void;
@@ -245,6 +271,7 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
   user,
   userDisplayName,
   userPhoto,
+  userUsername = '',
   isSuspended = false,
   threads,
   statuses,
@@ -256,11 +283,18 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
   groupUnreadCount = 0,
   groupTypingLabel = '',
   isKickedFromGroup = false,
+  hideCommunityGroup = false,
+  leftCommunityGroup = false,
+  customGroupMemberships = [],
   onOpenGroupChat,
+  onOpenCustomGroup,
+  onOpenCreateGroup,
+  onOpenThemePicker,
   onOpenSlide,
   unreadSlideCount = 0,
   onSelectThread,
   onStartPrivateChatWith,
+  onStartChatByUsername,
   onSwitchToGroup,
   onSignIn,
   onToast,
@@ -272,8 +306,98 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [memberSearch, setMemberSearch] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
+  const [lookingUpMainSearch, setLookingUpMainSearch] = useState(false);
   const [startingUid, setStartingUid] = useState<string | null>(null);
   const [statusFullscreen, setStatusFullscreen] = useState(false);
+  const [copiedUsernameLink, setCopiedUsernameLink] = useState(false);
+  const [localUsername, setLocalUsername] = useState(userUsername || '');
+  const [editingUsername, setEditingUsername] = useState(false);
+  const [usernameAccordionOpen, setUsernameAccordionOpen] = useState(false);
+  const [usernameInput, setUsernameInput] = useState(userUsername || '');
+  const [savingUsername, setSavingUsername] = useState(false);
+
+  useEffect(() => {
+    if (userUsername) {
+      setLocalUsername(userUsername);
+      if (!editingUsername) {
+        setUsernameInput(userUsername);
+      }
+    }
+  }, [userUsername, editingUsername]);
+
+  const activeUsername = (localUsername || userUsername || '').trim();
+
+  const handleSaveUsernameInMchat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || savingUsername) return;
+    const clean = normalizeUsernameInput(usernameInput);
+    if (!isValidUsernameFormat(clean)) {
+      onToast(
+        tr(
+          'Username lazima iwe na herufi ndogo, namba au (_) kati ya herufi 3 hadi 24.',
+          'Username must be 3–24 lowercase letters, numbers, or underscores.'
+        ),
+        'error'
+      );
+      return;
+    }
+    setSavingUsername(true);
+    try {
+      const saved = await claimUsername(user, clean, {
+        displayName: userDisplayName,
+        photoURL: userPhoto,
+        username: activeUsername,
+      } as UserProfile);
+      setLocalUsername(saved);
+      setUsernameInput(saved);
+      setEditingUsername(false);
+      setUsernameAccordionOpen(true);
+      onToast(tr(`@${saved} imehifadhiwa kwenye Mchat!`, `@${saved} saved on Mchat!`));
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : tr('Imeshindwa kuhifadhi username.', 'Failed to save username.'),
+        'error'
+      );
+    } finally {
+      setSavingUsername(false);
+    }
+  };
+
+  const handleCopyOrShareUsername = async (preferNativeShare: boolean) => {
+    if (!activeUsername) return;
+    const url = buildUsernameShareUrl(activeUsername);
+    const shareMessage = `${tr(
+      `Nicheki kwenye Malosha Mchat kupitia username yangu @${activeUsername}:`,
+      `Chat with me directly on Malosha Mchat using @${activeUsername}:`
+    )}\n${url}`;
+
+    if (preferNativeShare && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `Malosha Mchat · @${activeUsername}`,
+          text: shareMessage,
+          url,
+        });
+        return;
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+      }
+    }
+
+    const ok = await copyTextToClipboard(preferNativeShare ? shareMessage : url);
+    if (ok) {
+      setCopiedUsernameLink(true);
+      onToast(
+        tr(
+          `Kiungo cha @${activeUsername} kimenakiliwa! Mtumie mtu yeyote aguse muanze kuchart.`,
+          `@${activeUsername} link copied! Share it so anyone can tap to chat.`
+        )
+      );
+      window.setTimeout(() => setCopiedUsernameLink(false), 2200);
+    }
+  };
 
   const sortedThreads = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -313,8 +437,13 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
 
   const directoryMatchesAZ = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const cleanQ = q.replace(/^@+/, '');
     if (!q) return allMembersAZ;
-    return allMembersAZ.filter((m) => m.displayName.toLowerCase().includes(q));
+    return allMembersAZ.filter(
+      (m) =>
+        m.displayName.toLowerCase().includes(q) ||
+        Boolean(m.username && (m.username.toLowerCase().includes(cleanQ) || `@${m.username.toLowerCase()}`.includes(q)))
+    );
   }, [allMembersAZ, search]);
 
   const groupedDirectoryAZ = useMemo(() => {
@@ -342,7 +471,11 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
   const filteredCandidates = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
     if (!q) return allMembersAZ;
-    return allMembersAZ.filter((m) => m.displayName.toLowerCase().includes(q));
+    return allMembersAZ.filter(
+      (m) =>
+        m.displayName.toLowerCase().includes(q) ||
+        (m.username && `@${m.username}`.toLowerCase().includes(q))
+    );
   }, [allMembersAZ, memberSearch]);
 
   const handleDirectLookup = async (e: React.FormEvent) => {
@@ -351,12 +484,18 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
     if (!q) return;
     setLookingUp(true);
     try {
-      const found = await lookupMemberProfileByIdOrCard(q);
+      let found: MemberDirectoryCandidate | null = null;
+      if (q.startsWith('@') || /^[a-zA-Z0-9_]{3,24}$/.test(q)) {
+        found = await resolveUsernameToMember(q);
+      }
+      if (!found) {
+        found = await lookupMemberProfileByIdOrCard(q);
+      }
       if (!found) {
         onToast(
           tr(
-            'Hakuna mwanachama aliyepatikana kwa namba hiyo ya MLF au kitambulisho.',
-            'No member found matching that MLF card ID or user ID.'
+            'Hakuna mwanachama aliyepatikana kwa @username hiyo au namba ya MLF.',
+            'No member found matching that @username or MLF card ID.'
           ),
           'error'
         );
@@ -423,9 +562,9 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
         }`}
       >
         <div className="mx-auto max-w-3xl pb-6">
-          {/* Search + New Chat Bar (WhatsApp Style) */}
-          <div className="flex items-center gap-2 px-3 pt-3 pb-2 sm:px-4">
-            <div className="relative flex-1">
+          {/* Search Bar (Full-Width Clean Row) */}
+          <div className="px-3 pt-3 pb-2 sm:px-4">
+            <div className="relative">
               <Search
                 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#667781]"
                 aria-hidden="true"
@@ -434,27 +573,18 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder={tr('Tafuta mazungumzo au jina...', 'Search...')}
-                className="min-h-[40px] w-full rounded-full bg-[#F0F2F5] py-2 pr-4 pl-10 text-xs text-[#111B21] placeholder:text-[#667781] focus:bg-[#E9EDEF] focus:outline-none sm:text-sm"
+                placeholder={tr('Tafuta jina, @username au kundi...', 'Search name, @username, or group...')}
+                className="min-h-[42px] w-full rounded-full bg-[#F0F2F5] py-2 pr-4 pl-10 text-xs text-[#111B21] placeholder:text-[#667781] focus:bg-[#E9EDEF] focus:outline-none sm:text-sm"
               />
             </div>
-            {onOpenSlide && (
-              <button
-                type="button"
-                onClick={onOpenSlide}
-                title={tr('Fungua Slide', 'Open Slide')}
-                aria-label={tr('Fungua Slide', 'Open Slide')}
-                className="relative inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#075E54] px-3 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#064E46]"
-              >
-                <BookOpen className="h-4 w-4 text-[#25D366]" aria-hidden="true" />
-                <span>Slide</span>
-                {unreadSlideCount > 0 && (
-                  <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#25D366] px-1 text-[10px] font-extrabold text-[#064E46] tabular-nums">
-                    {unreadSlideCount > 99 ? '99+' : unreadSlideCount}
-                  </span>
-                )}
-              </button>
-            )}
+          </div>
+
+          {/* Horizontal Carousel Strip for All Mchat Tools */}
+          <div
+            role="region"
+            aria-label={tr('Zana za Mchat', 'Mchat tools carousel')}
+            className="flex items-center gap-2 overflow-x-auto snap-x scroll-px-3 px-3 pb-2.5 sm:px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             <button
               type="button"
               onClick={() => setPickerOpen((prev) => !prev)}
@@ -463,16 +593,287 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
                   ? tr('Funga Orodha', 'Close Picker')
                   : tr('Anza Chat na Mtu', 'New Private Chat')
               }
-              className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#1DAB61] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#179453]"
+              className={`snap-start inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold whitespace-nowrap shadow-xs transition-colors ${
+                pickerOpen
+                  ? 'bg-[#075E54] text-white'
+                  : 'bg-[#1DAB61] text-white hover:bg-[#179453]'
+              }`}
             >
-              <MessageCirclePlus className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">
-                {pickerOpen
-                  ? tr('Funga', 'Close')
-                  : tr('Chat Mpya', 'New Chat')}
+              <MessageCirclePlus className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                {pickerOpen ? tr('Funga Chat', 'Close') : tr('Chat Mpya', 'New Chat')}
               </span>
             </button>
+
+            {onOpenCreateGroup && (
+              <button
+                type="button"
+                onClick={onOpenCreateGroup}
+                title={tr('Unda Kundi Jipya', 'Create New Group')}
+                className="snap-start inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#075E54]/20 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-[#075E54] whitespace-nowrap shadow-2xs transition-colors hover:bg-emerald-100"
+              >
+                <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{tr('+ Kundi', '+ Group')}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                if (editingUsername) {
+                  setEditingUsername(false);
+                  setUsernameAccordionOpen(false);
+                } else {
+                  setUsernameAccordionOpen((open) => !open);
+                }
+              }}
+              aria-expanded={usernameAccordionOpen || editingUsername}
+              className={`snap-start inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-bold whitespace-nowrap shadow-2xs transition-colors ${
+                usernameAccordionOpen || editingUsername
+                  ? 'border-[#075E54] bg-[#075E54] text-white'
+                  : 'border-emerald-200 bg-emerald-50/90 text-[#075E54] hover:bg-emerald-100'
+              }`}
+            >
+              <span className="font-mono text-[13px] font-black leading-none">@</span>
+              <span>
+                {activeUsername
+                  ? `@${activeUsername}`
+                  : tr('Weka Username', 'Set Username')}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                  usernameAccordionOpen || editingUsername ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {onOpenThemePicker && (
+              <button
+                type="button"
+                onClick={onOpenThemePicker}
+                title={tr('Mandhari ya Mchat (Themes)', 'Chat Themes')}
+                className="snap-start inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-[#075E54] whitespace-nowrap shadow-2xs transition-colors hover:bg-emerald-50"
+              >
+                <Palette className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{tr('Themes', 'Themes')}</span>
+              </button>
+            )}
+
+            {onOpenSlide && (
+              <button
+                type="button"
+                onClick={onOpenSlide}
+                title={tr('Fungua Slide', 'Open Slide')}
+                className="snap-start relative inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#075E54] px-3.5 py-2 text-xs font-bold text-white whitespace-nowrap shadow-xs transition-colors hover:bg-[#064E46]"
+              >
+                <BookOpen className="h-4 w-4 shrink-0 text-[#25D366]" aria-hidden="true" />
+                <span>Slide</span>
+                {unreadSlideCount > 0 && (
+                  <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#25D366] px-1 text-[10px] font-extrabold text-[#064E46] tabular-nums">
+                    {unreadSlideCount > 99 ? '99+' : unreadSlideCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                if (activeUsername) {
+                  void handleCopyOrShareUsername(true);
+                } else {
+                  setUsernameAccordionOpen(true);
+                  setEditingUsername(true);
+                }
+              }}
+              title={tr('Shiriki kiungo chako cha Mchat', 'Share your Mchat link')}
+              className="snap-start inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 whitespace-nowrap shadow-2xs transition-colors hover:bg-slate-50"
+            >
+              <Share2 className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+              <span>{tr('Shiriki', 'Share')}</span>
+            </button>
           </div>
+
+          {/* Quick direct @username lookup from main inbox search bar */}
+          {(() => {
+            const rawQ = search.trim();
+            const cleanHandle = normalizeUsernameInput(rawQ);
+            const looksLikeHandle =
+              Boolean(cleanHandle) &&
+              (rawQ.startsWith('@') || isValidUsernameFormat(rawQ)) &&
+              cleanHandle.length >= 3;
+            if (!looksLikeHandle) return null;
+            return (
+              <div className="px-3 pb-2 sm:px-4">
+                <button
+                  type="button"
+                  disabled={lookingUpMainSearch}
+                  onClick={() => {
+                    if (lookingUpMainSearch) return;
+                    setLookingUpMainSearch(true);
+                    const run = onStartChatByUsername
+                      ? onStartChatByUsername(cleanHandle)
+                      : resolveUsernameToMember(cleanHandle).then(async (found) => {
+                          if (!found) {
+                            onToast(
+                              tr(
+                                `Mtumiaji @${cleanHandle} hajapatikana.`,
+                                `User @${cleanHandle} not found.`
+                              ),
+                              'error'
+                            );
+                            return;
+                          }
+                          if (found.uid === user.uid) {
+                            onToast(tr('Hii ni @username yako mwenyewe.', 'This is your own @username.'), 'error');
+                            return;
+                          }
+                          await onStartPrivateChatWith(found);
+                        });
+                    void run.finally(() => setLookingUpMainSearch(false));
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-2xl border border-[#1DAB61]/40 bg-emerald-50/90 px-3.5 py-2 text-left text-xs font-bold text-[#075E54] transition-colors hover:bg-emerald-100 disabled:opacity-60"
+                >
+                  <span className="truncate">
+                    {lookingUpMainSearch
+                      ? tr(`Inamtafuta @${cleanHandle}...`, `Looking up @${cleanHandle}...`)
+                      : tr(
+                          `Anza mazungumzo (DM) na @${cleanHandle}`,
+                          `Message @${cleanHandle} directly`
+                        )}
+                  </span>
+                  <span className="shrink-0 rounded-lg bg-[#075E54] px-2.5 py-1 text-[11px] font-bold text-white">
+                    {lookingUpMainSearch ? '...' : tr('Fungua DM', 'Chat')}
+                  </span>
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Expandable Mchat @username Accordion (create, edit, copy link, share) */}
+          {(usernameAccordionOpen || editingUsername) && (
+            <div className="px-3 pb-2.5 sm:px-4">
+              {!activeUsername || editingUsername ? (
+                <form
+                  onSubmit={(e) => void handleSaveUsernameInMchat(e)}
+                  className="rounded-2xl border border-emerald-200/90 bg-emerald-50/75 px-3 py-2.5 shadow-2xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <p className="text-[11.5px] font-extrabold text-[#075E54]">
+                      {activeUsername
+                        ? tr('Badilisha @username yako ya Mchat', 'Edit your Mchat @username')
+                        : tr('Weka @username yako ya Mchat', 'Set your Mchat @username')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingUsername(false);
+                        setUsernameAccordionOpen(false);
+                        if (activeUsername) setUsernameInput(activeUsername);
+                      }}
+                      aria-label={tr('Funga', 'Close')}
+                      className="rounded-lg p-1 text-slate-500 hover:bg-emerald-100 hover:text-[#075E54]"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                  {!activeUsername && (
+                    <p className="mt-0.5 text-[10.5px] font-medium text-slate-600">
+                      {tr(
+                        'Mtu akigusa kiungo chako mnaanza kuchart papo hapo',
+                        'Anyone who taps your link can chat with you'
+                      )}
+                    </p>
+                  )}
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <div className="flex min-h-[40px] flex-1 items-center rounded-xl border border-emerald-300 bg-white px-2.5 focus-within:border-[#075E54]">
+                      <span className="font-mono text-xs font-extrabold text-[#075E54]">@</span>
+                      <input
+                        type="text"
+                        value={usernameInput}
+                        onChange={(e) =>
+                          setUsernameInput(e.target.value.replace(/^@+/, '').toLowerCase())
+                        }
+                        placeholder={tr('mfano: juma_255', 'e.g. juma_255')}
+                        maxLength={24}
+                        className="w-full bg-transparent pl-1 font-mono text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingUsername || !usernameInput.trim()}
+                      className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-xl bg-[#075E54] px-3.5 text-xs font-bold text-white hover:bg-[#064E46] disabled:opacity-50"
+                    >
+                      {savingUsername ? tr('Inahifadhi...', 'Saving...') : tr('Hifadhi', 'Save')}
+                    </button>
+                    {editingUsername && activeUsername && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingUsername(false);
+                          setUsernameInput(activeUsername);
+                        }}
+                        className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                      >
+                        {tr('Ghairi', 'Cancel')}
+                      </button>
+                    )}
+                  </div>
+                </form>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200/80 bg-emerald-50/75 px-3 py-2.5 text-xs shadow-2xs">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 truncate">
+                      <span className="font-semibold text-slate-600">
+                        {tr('Username yako:', 'Your @username:')}
+                      </span>
+                      <span className="font-mono font-extrabold text-[#075E54]">
+                        @{activeUsername}
+                      </span>
+                    </div>
+                    <p className="truncate font-mono text-[10.5px] text-slate-500">
+                      {buildUsernameShareUrl(activeUsername)}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUsernameInput(activeUsername);
+                        setEditingUsername(true);
+                      }}
+                      title={tr('Badilisha @username', 'Edit @username')}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
+                    >
+                      <Edit3 className="h-3 w-3" aria-hidden="true" />
+                      <span>{tr('Hariri', 'Edit')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyOrShareUsername(false)}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-white px-2.5 py-1 text-[11px] font-bold text-[#075E54] ring-1 ring-emerald-200 hover:bg-emerald-100"
+                    >
+                      {copiedUsernameLink ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copiedUsernameLink ? tr('Imenakiliwa', 'Copied') : tr('Nakili', 'Copy')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyOrShareUsername(true)}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[#075E54] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#064E46]"
+                    >
+                      <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tr('Shiriki', 'Share')}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Embedded Status Strip inside Chats */}
           <div className="px-3 pb-2 sm:px-4">
@@ -516,8 +917,8 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
                 value={memberSearch}
                 onChange={(e) => setMemberSearch(e.target.value)}
                 placeholder={tr(
-                  'Tafuta jina au weka namba ya MLF (mf. MLF-AB12CD34)...',
-                  'Search name or enter MLF card number...'
+                  'Tafuta jina, @username au namba ya MLF...',
+                  'Search name, @username, or MLF card ID...'
                 )}
                 className="min-h-[38px] flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs text-slate-900 focus:border-[#075E54] focus:bg-white focus:outline-none"
               />
@@ -526,7 +927,7 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
                 disabled={lookingUp || !memberSearch.trim()}
                 className="min-h-[38px] shrink-0 rounded-xl bg-[#00A884] px-3.5 text-xs font-bold text-white hover:bg-[#008F6F] disabled:opacity-50"
               >
-                {lookingUp ? tr('Inatafuta...', 'Finding...') : tr('Tafuta ID', 'Lookup ID')}
+                {lookingUp ? tr('Inatafuta...', 'Finding...') : tr('Tafuta', 'Find')}
               </button>
             </form>
 
@@ -596,7 +997,7 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
         <section className="bg-white">
           <div className="divide-y divide-slate-100 border-t border-slate-100">
             {/* #1 PINNED COMMUNITY GROUP CHAT ROW */}
-            {(() => {
+            {!hideCommunityGroup && (() => {
               const q = search.trim().toLowerCase();
               const latestText = latestGroupMessage
                 ? latestGroupMessage.isDeleted
@@ -721,6 +1122,11 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
                         </p>
                       )}
                       <div className="flex shrink-0 items-center gap-1.5">
+                        {leftCommunityGroup && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                            {tr('Umetoka', 'Left')}
+                          </span>
+                        )}
                         {hasGroupUnread && (
                           <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#1DAB61] px-1.5 text-[11px] font-bold text-white tabular-nums shadow-xs">
                             {groupUnreadCount > 99 ? '99+' : groupUnreadCount}
@@ -734,7 +1140,106 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
               );
             })()}
 
-            {/* 1-on-1 DM THREADS BELOW PINNED GROUP */}
+            {/* CUSTOM USER-CREATED GROUPS */}
+            {customGroupMemberships
+              .filter((g) => !g.hiddenFromList && g.status !== 'kicked')
+              .filter((g) => {
+                const q = search.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  g.groupName.toLowerCase().includes(q) ||
+                  g.lastMessageText.toLowerCase().includes(q)
+                );
+              })
+              .map((g) => {
+                const hasUnread = g.unreadCount > 0 && g.status === 'active';
+                return (
+                  <button
+                    key={g.groupId}
+                    type="button"
+                    onClick={() => onOpenCustomGroup?.(g.groupId)}
+                    className={`flex w-full items-center gap-3.5 px-4 py-3 text-left transition-colors ${
+                      hasUnread
+                        ? 'bg-emerald-50/45 hover:bg-emerald-50/75'
+                        : 'bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="relative h-12 w-12 shrink-0">
+                      {g.groupPhotoUrl ? (
+                        <img
+                          src={g.groupPhotoUrl}
+                          alt={g.groupName}
+                          referrerPolicy="no-referrer"
+                          className="h-12 w-12 rounded-full object-cover ring-1 ring-slate-200"
+                        />
+                      ) : (
+                        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#075E54] text-white">
+                          <Users className="h-5 w-5 text-[#25D366]" aria-hidden="true" />
+                        </div>
+                      )}
+                      {hasUnread && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute -top-0.5 -right-0.5 h-3.5 w-3.5 rounded-full bg-[#25D366] ring-2 ring-white"
+                        />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-[15px] font-bold text-[#111B21]">
+                            {g.groupName}
+                          </span>
+                          {(g.role === 'owner' || g.role === 'admin') && (
+                            <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#075E54]">
+                              Admin
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`shrink-0 text-[11px] tabular-nums ${
+                            hasUnread ? 'font-bold text-[#1DAB61]' : 'text-[#667781]'
+                          }`}
+                        >
+                          {g.lastMessageAt
+                            ? g.lastMessageAt.toDate().toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                hour12: false,
+                              })
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <p
+                          className={`truncate text-[13px] ${
+                            hasUnread ? 'font-semibold text-[#111B21]' : 'text-[#667781]'
+                          }`}
+                        >
+                          {g.status === 'left'
+                            ? tr('Ulitoka kwenye kundi hili', 'You left this group')
+                            : g.lastMessageText || tr('Gusa kufungua mazungumzo ya kundi', 'Tap to open group')}
+                        </p>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {g.status === 'left' && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                              {tr('Umetoka', 'Left')}
+                            </span>
+                          )}
+                          {hasUnread && (
+                            <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#1DAB61] px-1.5 text-[11px] font-bold text-white tabular-nums">
+                              {g.unreadCount > 99 ? '99+' : g.unreadCount}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+
+            {/* 1-on-1 DM THREADS BELOW GROUPS */}
             {sortedThreads.length === 0 ? (
               <div className="px-5 py-7 text-center">
                 <Lock className="mx-auto h-7 w-7 text-slate-300" aria-hidden="true" />
@@ -917,7 +1422,13 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
                                 </span>
                                 <AuthorVerificationBadge uid={m.uid} size="xs" />
                               </div>
-                              <p className="text-[11px] text-slate-500">
+                              <p className="truncate text-[11px] text-slate-500">
+                                {m.username ? (
+                                  <span className="font-mono font-semibold text-[#075E54]">
+                                    @{m.username}{' '}
+                                    <span className="font-sans font-normal text-slate-400">·</span>{' '}
+                                  </span>
+                                ) : null}
                                 {online
                                   ? tr('Mtandaoni sasa', 'Online now')
                                   : alreadyChatted
@@ -953,6 +1464,13 @@ interface MchartDirectRoomProps {
   memberCandidates?: MemberDirectoryCandidate[];
   groupSettings?: MchartGroupSettings;
   canSendToGroup?: boolean;
+  mchatTheme?: MchatThemePreset;
+  onOpenThemePicker?: () => void;
+  isCommunityJoined?: boolean;
+  communityPreview?: GroupInvitePreview;
+  onOpenGroupInvite?: (inviteCode: string) => void;
+  onOpenJoinedGroup?: (groupId: string) => void;
+  onMentionClick?: (username: string) => void;
   onBackToInbox: () => void;
   onOpenSlide?: (currentScrollTop: number) => void;
   unreadSlideCount?: number;
@@ -977,6 +1495,13 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
   memberCandidates = [],
   groupSettings = DEFAULT_MCHART_GROUP_SETTINGS,
   canSendToGroup = true,
+  mchatTheme,
+  onOpenThemePicker,
+  isCommunityJoined = true,
+  communityPreview,
+  onOpenGroupInvite,
+  onOpenJoinedGroup,
+  onMentionClick,
   onBackToInbox,
   onOpenSlide,
   unreadSlideCount = 0,
@@ -985,6 +1510,7 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
   onToast,
 }) => {
   const { lang, tr } = useLanguage();
+  const activeTheme = mchatTheme || getMchatThemeById(DEFAULT_MCHAT_THEME_ID);
   const { setMchartTyping, getDirectPartnerTyping } = useUserPresence();
   const partner = getPartnerFromThread(thread, user.uid);
   const blockedByUids = thread.blockedByUids || [];
@@ -2003,6 +2529,19 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                         <span>{tr('Fungua Slide', 'Open Slide')}</span>
                       </button>
                     )}
+                    {onOpenThemePicker && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoomMenuOpen(false);
+                          onOpenThemePicker();
+                        }}
+                        className="flex min-h-[42px] w-full items-center gap-3 px-4 text-left text-xs font-semibold text-[#075E54] hover:bg-emerald-50"
+                      >
+                        <Palette className="h-4 w-4 shrink-0" />
+                        <span>{tr('Mandhari ya Chat (Themes)', 'Chat Themes')}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={togglingBlock}
@@ -2101,11 +2640,22 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
       </header>
 
       {/* Scrollable Chat Canvas */}
-      <div className="bg-mchart-watermark relative z-0 min-h-0 flex-1 overflow-hidden">
+      <div
+        className="relative z-0 min-h-0 flex-1 overflow-hidden"
+        style={{ background: activeTheme.canvasBackground }}
+      >
+        <div
+          aria-hidden="true"
+          className="bg-mchart-watermark pointer-events-none absolute inset-0"
+          style={{
+            backgroundColor: 'transparent',
+            opacity: activeTheme.isDark ? 0.25 : 0.85,
+          }}
+        />
         <div
           ref={scrollBoxRef}
           onScroll={handleTimelineScroll}
-          className="h-full touch-pan-y overflow-y-auto overscroll-contain px-2.5 py-2 sm:px-5 sm:py-3"
+          className="relative z-10 h-full touch-pan-y overflow-y-auto overscroll-contain px-2.5 py-2 sm:px-5 sm:py-3"
         >
 
           {loading ? (
@@ -2161,7 +2711,13 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                   <React.Fragment key={msg.id}>
                     {showDateDivider && (
                       <div className="my-3 flex justify-center">
-                        <span className="rounded-lg bg-white/95 px-3 py-1 text-[11px] font-semibold text-slate-600 shadow-xs">
+                        <span
+                          className="rounded-lg px-3 py-1 text-[11px] font-semibold shadow-xs"
+                          style={{
+                            backgroundColor: activeTheme.dateBadgeBg,
+                            color: activeTheme.dateBadgeText,
+                          }}
+                        >
                           {formatDateDivider(msg.createdAt)}
                         </span>
                       </div>
@@ -2191,10 +2747,22 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                       className={isSameSenderAsPrev ? 'mt-0.5' : 'mt-2'}
                     >
                       <div
+                        style={{
+                          backgroundColor: isOwn
+                            ? activeTheme.ownBubbleBg
+                            : activeTheme.peerBubbleBg,
+                          color: isOwn
+                            ? activeTheme.ownBubbleText
+                            : activeTheme.peerBubbleText,
+                        }}
                         className={`relative max-w-[84%] rounded-2xl px-3 py-1.5 shadow-xs transition-all sm:max-w-[70%] ${
                           isOwn
-                            ? `bg-[#D9FDD3] text-[#111B21] ${isSameSenderAsPrev ? '' : 'rounded-tr-xs'}`
-                            : `bg-white text-[#111B21] ${isSameSenderAsPrev ? '' : 'rounded-tl-xs'}`
+                            ? isSameSenderAsPrev
+                              ? ''
+                              : 'rounded-tr-xs'
+                            : isSameSenderAsPrev
+                              ? ''
+                              : 'rounded-tl-xs'
                         } ${highlightedId === msg.id ? 'ring-2 ring-[#25D366] ring-offset-1' : ''}`}
                       >
                         {/* Subtle Desktop Hover Chevron OR Visible 3-Dots Trigger When Long-Pressed */}
@@ -2461,9 +3029,33 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                                 );
                               })()}
 
+                            {(() => {
+                              const inviteCode =
+                                !msg.isDeleted && msg.text
+                                  ? extractGroupInviteCodeFromText(msg.text)
+                                  : null;
+                              if (inviteCode && onOpenGroupInvite && onOpenJoinedGroup) {
+                                return (
+                                  <MchartGroupInviteMessageCard
+                                    inviteCode={inviteCode}
+                                    currentUid={user.uid}
+                                    isCommunityJoined={isCommunityJoined}
+                                    communityPreview={communityPreview}
+                                    onOpenInvite={onOpenGroupInvite}
+                                    onOpenJoinedGroup={onOpenJoinedGroup}
+                                  />
+                                );
+                              }
+                              return null;
+                            })()}
+
                             {msg.text && (
-                              <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-slate-900">
-                                <LinkedText text={msg.text} />
+                              <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed">
+                                <LinkedText
+                                  text={msg.text}
+                                  onMentionClick={onMentionClick}
+                                  onGroupInviteClick={onOpenGroupInvite}
+                                />
                               </p>
                             )}
 
@@ -2526,9 +3118,14 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                           </>
                         )}
 
-                        <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#667781] tabular-nums">
+                        <div
+                          className="mt-1 flex items-center justify-end gap-1 text-[10px] tabular-nums"
+                          style={{
+                            color: isOwn ? activeTheme.ownMetaText : activeTheme.peerMetaText,
+                          }}
+                        >
                           {msg.isEdited && !msg.isDeleted && (
-                            <span className="italic text-[#667781]">
+                            <span className="italic opacity-85">
                               {tr('imehaririwa', 'edited')}
                             </span>
                           )}
@@ -2599,7 +3196,10 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
       </div>
 
       {/* WhatsApp Pill Composer Footer */}
-      <footer className="bg-mchart-watermark shrink-0 px-2 py-2 sm:px-4 sm:py-2.5">
+      <footer
+        className="relative shrink-0 px-2 py-2 sm:px-4 sm:py-2.5"
+        style={{ background: activeTheme.footerBackground }}
+      >
         {replyTo && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border-l-4 border-[#1DAB61] bg-white px-3 py-2 shadow-xs">
             <div className="min-w-0">

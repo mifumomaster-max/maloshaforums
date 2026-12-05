@@ -1348,6 +1348,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
   // Hydrate strictly per-account Draft on Mount (uid-scoped local + owner-only private cloud)
   useEffect(() => {
     let cancelled = false;
+    draftHydratedRef.current = false;
     void (async () => {
       try {
         const [localDraft, cloudResult] = await Promise.all([
@@ -1435,7 +1436,9 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
           setCanvasRevision((r) => r + 1);
         }
       } finally {
-        draftHydratedRef.current = true;
+        if (!cancelled) {
+          draftHydratedRef.current = true;
+        }
       }
     })();
 
@@ -1444,12 +1447,12 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
     };
   }, [cartoonDraftKey, userUid, pushHistorySnapshot]);
 
-  // Debounced Auto-Save
+  // Fast Auto-Save (persists canvas drawings, scene items, bubbles, and reference photos offline/across weeks)
   useEffect(() => {
     if (!draftHydratedRef.current) return;
     const timer = window.setTimeout(() => {
       void saveDraftNow();
-    }, 360);
+    }, 150);
     return () => window.clearTimeout(timer);
   }, [saveDraftNow, canvasRevision]);
 

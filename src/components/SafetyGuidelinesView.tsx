@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import {
   AlertTriangle,
+  AtSign,
   Award,
   Banknote,
   BellRing,
@@ -20,6 +21,7 @@ import {
   ChevronUp,
   Circle,
   ClipboardList,
+  Clock,
   Copy,
   CreditCard,
   ExternalLink,
@@ -28,6 +30,7 @@ import {
   FileText,
   Globe,
   Heart,
+  History,
   Images,
   KeyRound,
   LayoutTemplate,
@@ -57,6 +60,12 @@ import {
 import { useLanguage } from '../context/LanguageContext';
 import { ADMIN_EMAIL, auth, reauthenticateWithGooglePopup } from '../firebase';
 import { uploadAudioToCloudinary, uploadImageToCloudinary } from '../services/cloudinaryService';
+import {
+  buildUsernameShareUrl,
+  claimUsername,
+  isValidUsernameFormat,
+  normalizeUsernameInput,
+} from '../services/chatGroupService';
 import {
   PhoneNotificationPermission,
   getNotificationPermission,
@@ -93,6 +102,7 @@ import {
   computeMemberControlSerial,
   findCommunityRule,
   formatMemberCode,
+  getDisplayNameCooldownInfo,
 } from '../types';
 import { DEFAULT_HEADER_THEME_SETTINGS } from '../utils/headerThemePresets';
 import {
@@ -261,6 +271,9 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   const { lang, setLang, tr, formatTime, getReportReasonLabel, getBadgeLabel, getBadgeDescription } =
     useLanguage();
   const [displayName, setDisplayName] = useState(userProfile?.displayName || '');
+  const [usernameInput, setUsernameInput] = useState(userProfile?.username || '');
+  const [savingUsername, setSavingUsername] = useState(false);
+  const [copiedUsernameLink, setCopiedUsernameLink] = useState(false);
   const [bio, setBio] = useState(userProfile?.bio || '');
   const [phone, setPhone] = useState(userPhone);
   const [saving, setSaving] = useState(false);
@@ -513,9 +526,12 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
     }
   };
 
+  const nameCooldown = useMemo(() => getDisplayNameCooldownInfo(userProfile), [userProfile]);
+
   useEffect(() => {
     if (userProfile) {
       setDisplayName(userProfile.displayName);
+      setUsernameInput(userProfile.username || '');
       setBio(userProfile.bio);
     }
   }, [userProfile]);
@@ -524,13 +540,51 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
     setPhone(userPhone);
   }, [userPhone]);
 
+  const handleSaveUsername = async () => {
+    if (!auth.currentUser || isSuspended) return;
+    const clean = normalizeUsernameInput(usernameInput);
+    if (!isValidUsernameFormat(clean)) {
+      onToast(
+        tr(
+          'Username lazima iwe herufi/namba/underscore 3–24 pekee (mfano: juma_tz).',
+          'Username must be 3–24 letters, numbers or underscores only.'
+        ),
+        'error'
+      );
+      return;
+    }
+    setSavingUsername(true);
+    try {
+      const claimed = await claimUsername(auth.currentUser, clean, userProfile);
+      setUsernameInput(claimed);
+      onToast(
+        tr(
+          `Username @${claimed} imehifadhiwa! Unaweza kuishiriki marafiki wakuchati.`,
+          `Username @${claimed} saved! Share it for direct Mchat.`
+        )
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : tr('Imeshindwa kuhifadhi username.', 'Failed to save username.'),
+        'error'
+      );
+    } finally {
+      setSavingUsername(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setError('');
     setSavedNotice('');
     try {
-      await onSaveProfile(displayName, bio, phone);
+      const effectiveDisplayName = nameCooldown.locked
+        ? userProfile?.displayName || displayName
+        : displayName;
+      await onSaveProfile(effectiveDisplayName, bio, phone);
       const msg = tr(
         'Wasifu wako umehifadhiwa na kubadilishwa kwenye akaunti yako yote.',
         'Your profile has been saved and updated across your entire account.'
@@ -1565,26 +1619,151 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                     </div>
                   )}
 
+                  {/* Unique @username & Shareable Direct Chat Link */}
+                  {userProfile && (
+                    <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <AtSign className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                          <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+                            {tr('Username yako ya Mchat (@username)', 'Your Mchat Username (@username)')}
+                          </h3>
+                        </div>
+                        {userProfile.username && (
+                          <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-mono text-[11px] font-bold text-[#075E54]">
+                            @{userProfile.username}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                        {tr(
+                          'Mtu akigusa username au kiungo chako ataweza kuanza kuchati nawe moja kwa moja (kama hajajiunga atajisajili kwanza).',
+                          'Anyone tapping your @username or share link opens a direct chat with you immediately (or registers first if logged out).'
+                        )}
+                      </p>
+
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                        <div className="relative flex-1">
+                          <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 font-mono text-sm font-bold text-slate-500">
+                            @
+                          </span>
+                          <input
+                            type="text"
+                            maxLength={24}
+                            disabled={savingUsername || isSuspended}
+                            value={usernameInput}
+                            onChange={(e) => setUsernameInput(normalizeUsernameInput(e.target.value))}
+                            placeholder="mfano_juma"
+                            className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-7 font-mono text-sm text-slate-900 outline-none focus:border-[#00A884] disabled:bg-slate-100"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={savingUsername || isSuspended}
+                          onClick={() => void handleSaveUsername()}
+                          className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#075E54] px-4 text-xs font-bold text-white hover:bg-[#064E46] disabled:opacity-60"
+                        >
+                          {savingUsername ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>{tr('Hifadhi @username', 'Save Username')}</span>
+                        </button>
+                      </div>
+
+                      {userProfile.username && (
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200/80 bg-white px-3 py-2 text-[11px]">
+                          <span className="min-w-0 flex-1 truncate font-mono text-[#075E54]">
+                            {buildUsernameShareUrl(userProfile.username)}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const url = buildUsernameShareUrl(userProfile.username || '');
+                                void navigator.clipboard?.writeText(url).then(() => {
+                                  setCopiedUsernameLink(true);
+                                  onToast(tr('Kiungo cha username kimenakiliwa!', 'Username link copied!'));
+                                  window.setTimeout(() => setCopiedUsernameLink(false), 2200);
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 font-bold text-[#075E54] hover:bg-emerald-100"
+                            >
+                              {copiedUsernameLink ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                              <span>{copiedUsernameLink ? tr('Imenakiliwa', 'Copied') : tr('Nakili Link', 'Copy Link')}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <form onSubmit={handleSubmit} className="mt-5 space-y-4">
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div>
-                        <label
-                          htmlFor="profile-name"
-                          className="block text-xs font-semibold text-slate-700"
-                        >
-                          {tr('Jina Linaloonekana Hadharani', 'Public Display Name')}
-                        </label>
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="profile-name"
+                            className="block text-xs font-semibold text-slate-700"
+                          >
+                            {tr('Jina Linaloonekana Hadharani', 'Public Display Name')}
+                          </label>
+                          {nameCooldown.locked && (
+                            <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                              <Clock className="h-3 w-3" aria-hidden="true" />
+                              {tr(`Siku ${nameCooldown.daysRemaining} zimebaki`, `${nameCooldown.daysRemaining}d lock`)}
+                            </span>
+                          )}
+                        </div>
                         <input
                           id="profile-name"
                           type="text"
                           required
                           minLength={1}
                           maxLength={80}
-                          disabled={saving || isSuspended}
+                          disabled={saving || isSuspended || nameCooldown.locked}
                           value={displayName}
                           onChange={(e) => setDisplayName(e.target.value)}
                           className="mt-1.5 min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#1D4E89] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                         />
+                        {nameCooldown.locked ? (
+                          <p className="mt-1.5 text-[11px] leading-snug font-medium text-amber-800">
+                            {tr(
+                              `Umebadilisha jina hivi karibuni. Kwa usalama, huwezi kubadilisha tena jina hadi zipite siku 60 (${nameCooldown.daysRemaining} zimebaki${
+                                nameCooldown.unlockAtMs
+                                  ? ` · tarehe ${new Date(nameCooldown.unlockAtMs).toLocaleDateString()}`
+                                  : ''
+                              }).`,
+                              `Name was changed recently. Locked for 60 days (${nameCooldown.daysRemaining} days remaining).`
+                            )}
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            {tr(
+                              'Ukibadilisha jina, litafungwa kwa siku 60 kabla ya kulibadilisha tena.',
+                              'Changing your display name locks further changes for 60 days.'
+                            )}
+                          </p>
+                        )}
+                        {userProfile?.previousNames && userProfile.previousNames.length > 0 && (
+                          <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
+                            <p className="flex items-center gap-1 text-[10.5px] font-bold text-slate-600">
+                              <History className="h-3 w-3" aria-hidden="true" />
+                              <span>{tr('Majina uliyowahi kutumia awali:', 'Previously used names:')}</span>
+                            </p>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {userProfile.previousNames.map((entry, idx) => (
+                                <span
+                                  key={`${entry.name}-${entry.changedAtMs}-${idx}`}
+                                  className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-700"
+                                >
+                                  {entry.name}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       <div>

@@ -460,9 +460,18 @@ export function normalizeAccountStatus(val: unknown): AccountStatus {
 
 export type AuthPromptReason = 'comment' | 'like' | 'post' | 'chat' | 'vote';
 
+export interface PreviousNameEntry {
+  name: string;
+  changedAtMs: number;
+}
+
 export interface UserProfile {
   uid: string;
   displayName: string;
+  username?: string;
+  nameChangedAt?: Timestamp | null;
+  nameChangedAtMs?: number;
+  previousNames?: PreviousNameEntry[];
   photoURL: string;
   bio: string;
   profileDetailsPublic?: boolean;
@@ -476,6 +485,32 @@ export interface UserProfile {
   followersCount?: number;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
+}
+
+export const NAME_CHANGE_COOLDOWN_DAYS = 60;
+export const NAME_CHANGE_COOLDOWN_MS = NAME_CHANGE_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+
+export function getDisplayNameCooldownInfo(
+  profile?: Pick<UserProfile, 'nameChangedAt' | 'nameChangedAtMs'> | null
+): {
+  locked: boolean;
+  daysRemaining: number;
+  unlockAtMs: number;
+  lastChangedAtMs: number;
+} {
+  const lastChangedAtMs = profile?.nameChangedAt
+    ? profile.nameChangedAt.toMillis()
+    : Number(profile?.nameChangedAtMs || 0);
+  if (!lastChangedAtMs || !Number.isFinite(lastChangedAtMs)) {
+    return { locked: false, daysRemaining: 0, unlockAtMs: 0, lastChangedAtMs: 0 };
+  }
+  const unlockAtMs = lastChangedAtMs + NAME_CHANGE_COOLDOWN_MS;
+  const remainingMs = unlockAtMs - Date.now();
+  if (remainingMs <= 0) {
+    return { locked: false, daysRemaining: 0, unlockAtMs, lastChangedAtMs };
+  }
+  const daysRemaining = Math.max(1, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)));
+  return { locked: true, daysRemaining, unlockAtMs, lastChangedAtMs };
 }
 
 export interface CommunitySafetyRule {
@@ -998,6 +1033,7 @@ export interface Topic {
   repliesCount: number;
   upvotesCount: number;
   sharesCount?: number;
+  viewsCount?: number;
   acceptedReplyId: string;
   company?: string;
   location?: string;
@@ -1278,6 +1314,7 @@ export interface MchartStatusView {
 export interface MemberDirectoryCandidate {
   uid: string;
   displayName: string;
+  username?: string;
   photoURL: string;
   verificationBadge?: VerificationBadgeType;
   isOnline?: boolean;
@@ -1910,4 +1947,111 @@ export interface HeaderThemeSettings {
   updatedAt?: Timestamp | null;
 }
 
+export type ChatGroupPermissionScope = 'admins' | 'all';
+
+export interface ChatGroupPermissions {
+  editInfo: ChatGroupPermissionScope;
+  sendMessages: ChatGroupPermissionScope;
+  addMembers: ChatGroupPermissionScope;
+  approveNewMembers: boolean;
+}
+
+export const DEFAULT_CHAT_GROUP_PERMISSIONS: ChatGroupPermissions = {
+  editInfo: 'admins',
+  sendMessages: 'all',
+  addMembers: 'admins',
+  approveNewMembers: false,
+};
+
+export type ChatGroupMemberRole = 'owner' | 'admin' | 'member';
+export type ChatGroupMemberStatus = 'active' | 'left' | 'kicked';
+
+export interface ChatGroup {
+  groupId: string;
+  name: string;
+  description: string;
+  photoURL: string;
+  inviteCode: string;
+  creatorId: string;
+  creatorName: string;
+  disappearAfterSeconds: number;
+  permissions: ChatGroupPermissions;
+  membersCount: number;
+  lastMessageText: string;
+  lastSenderName: string;
+  lastSenderId: string;
+  lastMessageAt: Timestamp | null;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface ChatGroupMember {
+  groupId: string;
+  userId: string;
+  displayName: string;
+  username?: string;
+  photoURL: string;
+  role: ChatGroupMemberRole;
+  status: ChatGroupMemberStatus;
+  hiddenFromList: boolean;
+  joinedAt: Timestamp | null;
+  lastReadAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface UserGroupMembershipIndex {
+  groupId: string;
+  userId: string;
+  groupName: string;
+  groupPhotoUrl: string;
+  description: string;
+  inviteCode: string;
+  role: ChatGroupMemberRole;
+  status: ChatGroupMemberStatus;
+  hiddenFromList: boolean;
+  lastMessageText: string;
+  lastSenderName: string;
+  lastMessageAt: Timestamp | null;
+  unreadCount: number;
+  updatedAt: Timestamp | null;
+}
+
+export interface ChatGroupJoinRequest {
+  groupId: string;
+  userId: string;
+  displayName: string;
+  photoURL: string;
+  note: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface GroupInvitePreview {
+  inviteCode: string;
+  groupId: string;
+  isCommunityDefault?: boolean;
+  groupName: string;
+  description: string;
+  photoURL: string;
+  membersCount: number;
+  approveNewMembers: boolean;
+  creatorName?: string;
+}
+
+export interface UsernameRecord {
+  username: string;
+  uid: string;
+  displayName: string;
+  photoURL: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface UserMchatPrefs {
+  themeId: string;
+  hideCommunityGroup?: boolean;
+  leftCommunityGroup?: boolean;
+  updatedAt?: Timestamp | null;
+}
 

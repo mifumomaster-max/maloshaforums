@@ -27,6 +27,7 @@ import {
 } from '../services/forumService';
 import {
   ChatMessage,
+  GroupInvitePreview,
   MchartGroupSettings,
   MemberDirectoryCandidate,
 } from '../types';
@@ -60,6 +61,8 @@ interface MchartGroupInfoModalProps {
   messages: ChatMessage[];
   onToast: (msg: string, kind?: 'success' | 'error') => void;
   onClearAllChats: () => Promise<void> | void;
+  onStartPrivateChatWith?: (m: MemberDirectoryCandidate) => void;
+  onLeaveGroup?: () => void;
 }
 
 export const MchartGroupInfoModal: React.FC<MchartGroupInfoModalProps> = ({
@@ -72,6 +75,8 @@ export const MchartGroupInfoModal: React.FC<MchartGroupInfoModalProps> = ({
   messages,
   onToast,
   onClearAllChats,
+  onStartPrivateChatWith,
+  onLeaveGroup,
 }) => {
   const { tr } = useLanguage();
   const [editingMeta, setEditingMeta] = useState(false);
@@ -700,35 +705,62 @@ export const MchartGroupInfoModal: React.FC<MchartGroupInfoModalProps> = ({
                         )}
                       </div>
                     </div>
-                    {isAdmin && !isSelf && (
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => void handleToggleKick(m.uid, m.displayName)}
-                        className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
-                          kicked
-                            ? 'bg-emerald-50 text-[#075E54] ring-1 ring-emerald-200 hover:bg-emerald-100'
-                            : 'bg-red-50 text-red-700 ring-1 ring-red-200 hover:bg-red-100'
-                        }`}
-                      >
-                        {kicked ? (
-                          <>
-                            <UserPlus className="h-3.5 w-3.5" />
-                            <span>{tr('Rejesha', 'Restore')}</span>
-                          </>
-                        ) : (
-                          <>
-                            <UserMinus className="h-3.5 w-3.5" />
-                            <span>{tr('Ondoa', 'Remove')}</span>
-                          </>
-                        )}
-                      </button>
-                    )}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {!isSelf && onStartPrivateChatWith && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onStartPrivateChatWith(m);
+                          }}
+                          className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-[#075E54] hover:bg-emerald-100"
+                        >
+                          DM
+                        </button>
+                      )}
+                      {isAdmin && !isSelf && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void handleToggleKick(m.uid, m.displayName)}
+                          className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+                            kicked
+                              ? 'bg-emerald-50 text-[#075E54] ring-1 ring-emerald-200 hover:bg-emerald-100'
+                              : 'bg-red-50 text-red-700 ring-1 ring-red-200 hover:bg-red-100'
+                          }`}
+                        >
+                          {kicked ? (
+                            <>
+                              <UserPlus className="h-3.5 w-3.5" />
+                              <span>{tr('Rejesha', 'Restore')}</span>
+                            </>
+                          ) : (
+                            <>
+                              <UserMinus className="h-3.5 w-3.5" />
+                              <span>{tr('Ondoa', 'Remove')}</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
             </div>
           </section>
+
+          {user && onLeaveGroup && (
+            <section className="overflow-hidden rounded-2xl border border-red-200 bg-white p-3.5 shadow-xs">
+              <button
+                type="button"
+                onClick={onLeaveGroup}
+                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-red-50 px-4 py-2 text-xs font-extrabold text-red-700 transition-colors hover:bg-red-100"
+              >
+                <UserMinus className="h-4 w-4" />
+                <span>{tr('Toka Kwenye Kundi (Leave Group)', 'Leave Group')}</span>
+              </button>
+            </section>
+          )}
         </div>
       </div>
     </div>
@@ -739,7 +771,12 @@ interface MchartGroupInviteModalProps {
   isOpen: boolean;
   groupSettings: MchartGroupSettings;
   membersCount: number;
+  customInvite?: GroupInvitePreview | null;
+  isAlreadyMember?: boolean;
+  isPendingApproval?: boolean;
+  joiningBusy?: boolean;
   onJoin: () => void;
+  onViewGroup?: () => void;
   onClose: () => void;
 }
 
@@ -747,59 +784,105 @@ export const MchartGroupInviteModal: React.FC<MchartGroupInviteModalProps> = ({
   isOpen,
   groupSettings,
   membersCount,
+  customInvite,
+  isAlreadyMember = false,
+  isPendingApproval = false,
+  joiningBusy = false,
   onJoin,
+  onViewGroup,
   onClose,
 }) => {
   const { tr } = useLanguage();
   if (!isOpen) return null;
 
+  const title = customInvite ? customInvite.groupName : groupSettings.groupName;
+  const photo = customInvite ? customInvite.photoURL : groupSettings.groupPhotoUrl;
+  const desc = customInvite
+    ? customInvite.description
+    : groupSettings.description ||
+      tr(
+        'Karibu kwenye gumzo la pamoja:\n• Pata taarifa muhimu na mijadala ya moja kwa moja\n• Shiriki picha, sauti na nyaraka na wanachama wote',
+        'Join our live community group chat:\n• Real-time updates and discussions\n• Share photos, voice notes, and documents'
+      );
+  const count = customInvite ? customInvite.membersCount : membersCount || 1;
+  const inviteCode = customInvite ? customInvite.inviteCode : groupSettings.inviteCode || 'malosha';
+  const approveRequired = Boolean(customInvite?.approveNewMembers);
+  const inviteUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/?g=${encodeURIComponent(inviteCode)}`
+      : `/?g=${encodeURIComponent(inviteCode)}`;
+
   return (
     <div className="flex h-full min-h-0 flex-col items-center justify-center overflow-y-auto bg-[#EFEAE2] p-4">
-      <div className="w-full max-w-sm overflow-hidden rounded-3xl border border-slate-200 bg-white text-center shadow-md">
-        <div className="bg-[#075E54] px-6 pt-7 pb-10 text-white">
-          <p className="text-[11px] font-bold uppercase tracking-widest text-[#25D366]">
-            {tr('Mwaliko wa Kundi · Malosha', 'Group Invite · Malosha')}
+      <div className="w-full max-w-sm overflow-hidden rounded-3xl border border-slate-200 bg-white text-center shadow-lg">
+        <div className="bg-[#075E54] px-6 pt-6 pb-12 text-white">
+          <p className="text-[11px] font-extrabold uppercase tracking-widest text-[#25D366]">
+            {tr('Mwaliko wa Kundi · Malosha Mchat', 'Group Chat Invite · Malosha')}
           </p>
         </div>
 
-        <div className="-mt-10 px-6 pb-6">
-          <div className="mx-auto h-20 w-20 overflow-hidden rounded-full border-4 border-white bg-[#075E54] shadow-md">
-            {groupSettings.groupPhotoUrl ? (
+        <div className="-mt-11 px-5 pb-6">
+          <div className="mx-auto h-24 w-24 overflow-hidden rounded-full border-4 border-white bg-[#075E54] shadow-md">
+            {photo ? (
               <img
-                src={groupSettings.groupPhotoUrl}
-                alt={groupSettings.groupName}
+                src={photo}
+                alt={title}
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-cover"
               />
             ) : (
               <div className="flex h-full w-full items-center justify-center text-white">
-                <Users className="h-9 w-9 text-[#25D366]" aria-hidden="true" />
+                <Users className="h-10 w-10 text-[#25D366]" aria-hidden="true" />
               </div>
             )}
           </div>
 
-          <h2 className="mt-3 font-display text-lg font-bold text-slate-900">
-            {groupSettings.groupName}
-          </h2>
+          <h2 className="mt-3 font-display text-lg font-extrabold text-slate-900">{title}</h2>
           <p className="mt-0.5 text-xs font-semibold text-slate-500">
-            {tr(`Kundi la Wanachama ${membersCount || 1}+`, `Community Group · ${membersCount || 1}+ members`)}
-          </p>
-          <p className="mt-2.5 text-xs leading-relaxed text-slate-600">
-            {groupSettings.description ||
-              tr(
-                'Jiunge sasa ushiriki mijadala ya moja kwa moja, picha, sauti na nyaraka na wanachama wote!',
-                'Join now to participate in live discussions, photos, voice notes, and shared documents!'
-              )}
+            {tr(`Group chat invite · Wanachama ${count}`, `Group chat invite · ${count} members`)}
           </p>
 
-          <div className="mt-5 flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={onJoin}
-              className="min-h-[44px] w-full rounded-xl bg-[#00A884] px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-[#008F6F]"
-            >
-              {tr('Jiunge na Kundi Sasa', 'Join Group Chat')}
-            </button>
+          {desc && (
+            <div className="mt-3 rounded-2xl border border-slate-200/80 bg-slate-50/90 px-3.5 py-2.5 text-left text-xs leading-relaxed text-slate-700 whitespace-pre-line">
+              {desc}
+            </div>
+          )}
+
+          <p className="mt-2.5 truncate rounded-lg bg-emerald-50/70 px-2.5 py-1.5 font-mono text-[10.5px] font-semibold text-[#075E54]">
+            {inviteUrl}
+          </p>
+
+          <div className="mt-4 flex flex-col gap-2">
+            {isAlreadyMember ? (
+              <button
+                type="button"
+                onClick={onViewGroup || onJoin}
+                className="min-h-[44px] w-full rounded-xl bg-[#075E54] px-5 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#064E46]"
+              >
+                {tr('Fungua Kundi (View group)', 'View group')}
+              </button>
+            ) : isPendingApproval ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-800">
+                {tr(
+                  'Ombi lako limetumwa · Subiri Admin akuidhinishe.',
+                  'Request sent · Waiting for admin approval.'
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={joiningBusy}
+                onClick={onJoin}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#00A884] px-5 py-2.5 text-sm font-extrabold text-white shadow-sm hover:bg-[#008F6F] disabled:opacity-60"
+              >
+                {joiningBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>
+                  {approveRequired
+                    ? tr('Omba Kujiunga na Kundi', 'Request to Join Group')
+                    : tr('Jiunge na Kundi (Join group)', 'Join group')}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}

@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   Heart,
+  History,
   Loader2,
   Lock,
   MessageCircle,
@@ -448,9 +449,15 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
               </div>
 
               <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-[#536471]">
-                <span className="font-mono text-[12px] text-[#536471]">
-                  @{formatMemberCode(memberUid).toLowerCase()}
-                </span>
+                {profile?.username ? (
+                  <span className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-[12px] font-bold text-[#075E54]">
+                    @{profile.username}
+                  </span>
+                ) : (
+                  <span className="font-mono text-[12px] text-[#536471]">
+                    @{formatMemberCode(memberUid).toLowerCase()}
+                  </span>
+                )}
                 {profile?.verificationBadge && profile.verificationBadge !== 'none' && (
                   <span className="font-medium text-[#1D4E89]">
                     · {getBadgeLabel(profile.verificationBadge, true)}
@@ -477,6 +484,23 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
                     <p className="mx-auto mt-2.5 max-w-lg text-[13.5px] leading-relaxed text-[#0F1419]">
                       {profile.bio}
                     </p>
+                  )}
+
+                  {canViewDetails && profile?.previousNames && profile.previousNames.length > 0 && (
+                    <div className="mx-auto mt-2.5 inline-flex max-w-lg flex-wrap items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] text-slate-600">
+                      <span className="inline-flex items-center gap-1 font-bold text-slate-700">
+                        <History className="h-3 w-3 text-[#1D4E89]" aria-hidden="true" />
+                        {tr('Majina ya awali:', 'Previously known as:')}
+                      </span>
+                      {profile.previousNames.map((entry, idx) => (
+                        <span
+                          key={`${entry.name}-${entry.changedAtMs}-${idx}`}
+                          className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700"
+                        >
+                          {entry.name}
+                        </span>
+                      ))}
+                    </div>
                   )}
                 </>
               )}

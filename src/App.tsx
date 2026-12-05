@@ -118,6 +118,7 @@ import {
   updateUserProfilePhoto,
   writeUserPresence,
 } from './services/forumService';
+import { resolveUsernameToMember } from './services/chatGroupService';
 import { shareTopic } from './utils/formatters';
 import {
   DEFAULT_HEADER_THEME_SETTINGS,
@@ -335,6 +336,9 @@ function readCachedUserProfile(uid?: string | null): UserProfile | null {
     return {
       uid: d.uid,
       displayName: String(d.displayName || 'Mwanachama'),
+      username: typeof d.username === 'string' ? d.username : undefined,
+      nameChangedAtMs: typeof d.nameChangedAtMs === 'number' ? d.nameChangedAtMs : undefined,
+      previousNames: Array.isArray(d.previousNames) ? d.previousNames : undefined,
       photoURL: String(d.photoURL || ''),
       bio: String(d.bio || ''),
       role: (d.role as UserProfile['role']) || 'member',
@@ -360,6 +364,9 @@ function writeCachedUserProfile(profile: UserProfile) {
     const serializable = {
       uid: profile.uid,
       displayName: profile.displayName,
+      username: profile.username || '',
+      nameChangedAtMs: profile.nameChangedAtMs || 0,
+      previousNames: profile.previousNames || [],
       photoURL: profile.photoURL,
       bio: profile.bio,
       role: profile.role,
@@ -652,6 +659,7 @@ function mapTopicSnapshotDoc(d: { id: string; data: () => Record<string, unknown
     repliesCount: Number(data.repliesCount || 0),
     upvotesCount: Number(data.upvotesCount || 0),
     sharesCount: Number(data.sharesCount || 0),
+    viewsCount: Number(data.viewsCount || 0),
     acceptedReplyId: String(data.acceptedReplyId || ''),
     company: String(data.company || ''),
     location: String(data.location || ''),
@@ -833,6 +841,16 @@ function ForumShell() {
     ...DEFAULT_MCHART_GROUP_SETTINGS,
   }));
   const [groupReadCursors, setGroupReadCursors] = useState<MchartGroupReadCursor[]>([]);
+  const [pendingGroupInviteCode, setPendingGroupInviteCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const gParam = params.get('g')?.trim();
+    if (gParam) return gParam;
+    const pathMatch = window.location.pathname.match(/^\/g\/([^/]+)\/?$/);
+    if (pathMatch && pathMatch[1]) return decodeURIComponent(pathMatch[1]).trim();
+    if (params.get('join') === 'group') return 'malosha';
+    return null;
+  });
   const [pendingGroupInvite, setPendingGroupInvite] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
@@ -842,6 +860,17 @@ function ForumShell() {
       params.get('join') === 'group'
     );
   });
+  const [pendingChatUsername, setPendingChatUsername] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('u')?.trim();
+    if (raw) return raw.replace(/^@+/, '').toLowerCase();
+    const pathMatch = window.location.pathname.match(/^\/u\/([a-zA-Z0-9_]{3,24})\/?$/);
+    if (pathMatch && pathMatch[1]) return pathMatch[1].toLowerCase();
+    return null;
+  });
+  const [activeCustomGroupId, setActiveCustomGroupId] = useState<string | null>(null);
+  const autoPromptedUsernameAuthRef = useRef(false);
   const [lastSeenChatMs, setLastSeenChatMs] = useState<number>(() =>
     Math.max(
       getStartOfTodayLocalMs(),
@@ -914,7 +943,17 @@ function ForumShell() {
       /^\/g\/[^/]+\/?$/.test(window.location.pathname) ||
       params.has('g') ||
       params.get('join') === 'group';
-    if (tabParam === 'mchart' || tabParam === 'chat' || params.has('chat') || isGroupInvite) return 'chat';
+    const isUsernameChatLink =
+      /^\/u\/[a-zA-Z0-9_]{3,24}\/?$/.test(window.location.pathname) || params.has('u');
+    if (
+      tabParam === 'mchart' ||
+      tabParam === 'chat' ||
+      params.has('chat') ||
+      isGroupInvite ||
+      isUsernameChatLink
+    ) {
+      return 'chat';
+    }
     if (tabParam === 'video' || tabParam === 'videos' || params.has('v')) return 'video';
     if (tabParam === 'fursa') return 'fursa';
     if (tabParam === 'makala' || isShortMakalaPath || params.has('m')) return 'makala';
@@ -977,12 +1016,15 @@ function ForumShell() {
       /^\/g\/[^/]+\/?$/.test(window.location.pathname) ||
       params.has('g') ||
       params.get('join') === 'group';
+    const isUsernameChatLink =
+      /^\/u\/[a-zA-Z0-9_]{3,24}\/?$/.test(window.location.pathname) || params.has('u');
     if (tabParam === 'fursa') return 'Fursa';
     if (tabParam === 'makala' || isShortMakalaPath || params.has('m')) return 'Makala';
     if (
       tabParam === 'mchart' ||
       tabParam === 'chat' ||
       isGroupInvite ||
+      isUsernameChatLink ||
       tabParam === 'video' ||
       tabParam === 'videos' ||
       tabParam === 'mpoll' ||
@@ -1483,6 +1525,13 @@ function ForumShell() {
         const nextProfile: UserProfile = {
           uid: d.uid,
           displayName: resolvedName,
+          username: typeof d.username === 'string' ? d.username : undefined,
+          nameChangedAt: d.nameChangedAt || null,
+          nameChangedAtMs:
+            d.nameChangedAt && typeof d.nameChangedAt.toMillis === 'function'
+              ? d.nameChangedAt.toMillis()
+              : Number(d.nameChangedAtMs || 0) || undefined,
+          previousNames: Array.isArray(d.previousNames) ? d.previousNames : undefined,
           photoURL: resolvedPhoto,
           bio: d.bio || '',
           role: d.role || 'member',
@@ -1513,6 +1562,77 @@ function ForumShell() {
 
     return () => unsub();
   }, [authReady, user, setLocalUserIdentity]);
+
+  // If visitor arrives via ?u=<username>, prompt auth if logged out OR open direct DM once signed in
+  useEffect(() => {
+    if (!authReady || !pendingChatUsername) return;
+    if (!user) {
+      if (!cachedSession && !autoPromptedUsernameAuthRef.current) {
+        autoPromptedUsernameAuthRef.current = true;
+        returnDestinationRef.current = { tab: 'chat', topicId: null, pollId: null };
+        setAuthPromptReason('chat');
+        setActiveTab('auth');
+      }
+      return;
+    }
+
+    let cancelled = false;
+    const targetUsername = pendingChatUsername;
+    void (async () => {
+      try {
+        const targetMember = await resolveUsernameToMember(targetUsername);
+        if (cancelled) return;
+        if (!targetMember) {
+          showToast(
+            tr(`Mtumiaji @${targetUsername} hajapatikana.`, `User @${targetUsername} not found.`),
+            'error'
+          );
+          setPendingChatUsername(null);
+          return;
+        }
+        if (targetMember.uid === user.uid) {
+          setPendingChatUsername(null);
+          return;
+        }
+        const thread = await ensureDirectChatThread(
+          user,
+          userProfile?.displayName || user.displayName || 'Mwanachama',
+          userProfile?.photoURL || user.photoURL || '',
+          targetMember
+        );
+        if (cancelled) return;
+        setActiveTab('chat');
+        setSelectedCategory('all');
+        setSelectedTopicId(null);
+        setMchartSubTab('direct');
+        setActiveDirectChatId(thread.chatId);
+        setPendingChatUsername(null);
+      } catch (err) {
+        if (!cancelled) {
+          showToast(
+            err instanceof Error
+              ? err.message
+              : tr('Imeshindwa kufungua DM ya username.', 'Failed to open chat.'),
+            'error'
+          );
+          setPendingChatUsername(null);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authReady,
+    user,
+    cachedSession,
+    pendingChatUsername,
+    userProfile?.displayName,
+    userProfile?.photoURL,
+    showToast,
+    tr,
+  ]);
 
   const topics = useMemo(() => {
     const rawList =
@@ -4484,11 +4604,16 @@ function ForumShell() {
       }
       if (
         !pendingGroupInvite &&
+        !pendingGroupInviteCode &&
         (url.searchParams.has('g') || url.searchParams.get('join') === 'group' || /^\/g\/[^/]+\/?$/.test(url.pathname))
       ) {
         url.searchParams.delete('g');
         if (url.searchParams.get('join') === 'group') url.searchParams.delete('join');
         if (/^\/g\/[^/]+\/?$/.test(url.pathname)) url.pathname = '/';
+      }
+      if (!pendingChatUsername && (url.searchParams.has('u') || /^\/u\/[^/]+\/?$/.test(url.pathname))) {
+        url.searchParams.delete('u');
+        if (/^\/u\/[^/]+\/?$/.test(url.pathname)) url.pathname = '/';
       }
 
       if (snap.selectedTopicId) {
@@ -4552,7 +4677,7 @@ function ForumShell() {
 
       return url.toString();
     },
-    [pendingGroupInvite]
+    [pendingGroupInvite, pendingGroupInviteCode, pendingChatUsername]
   );
 
   // Mobile Back button & edge-swipe history handler (never reload or bounce signed-in user to login)
@@ -4769,6 +4894,7 @@ function ForumShell() {
           repliesCount: Number(data.repliesCount || 0),
           upvotesCount: Number(data.upvotesCount || 0),
           sharesCount: Number(data.sharesCount || 0),
+          viewsCount: Number(data.viewsCount || 0),
           acceptedReplyId: data.acceptedReplyId || '',
           company: data.company || '',
           location: data.location || '',
@@ -6305,9 +6431,18 @@ function ForumShell() {
     phoneNumber?: string
   ) => {
     if (!user || blockIfSuspended()) return;
-    const cleanName = await updateUserProfile(user.uid, displayName, bio);
+    const saved = await updateUserProfile(user.uid, displayName, bio);
+    const cleanName = saved.displayName;
     setUserProfile((prev) =>
-      prev ? { ...prev, displayName: cleanName, bio: bio.trim() } : prev
+      prev
+        ? {
+            ...prev,
+            displayName: cleanName,
+            bio: bio.trim(),
+            ...(saved.nameChangedAtMs ? { nameChangedAtMs: saved.nameChangedAtMs } : {}),
+            ...(saved.previousNames ? { previousNames: saved.previousNames } : {}),
+          }
+        : prev
     );
     setLocalUserIdentity(user.uid, { displayName: cleanName });
     await updateProfile(user, { displayName: cleanName }).catch(() => {});
@@ -6616,7 +6751,7 @@ function ForumShell() {
         }
         className={`flex-1 ${
           isAuthView
-            ? 'h-[100dvh] overflow-hidden'
+            ? 'min-h-[100dvh]'
             : isMchartView
               ? 'pt-0'
               : isVideoView
@@ -6789,7 +6924,12 @@ function ForumShell() {
                         : 'all'
                 );
                 setSelectedTopicId(dest.topicId);
-              } else if (dest.tab === 'chat' && !isNewUser) {
+              } else if (
+                dest.tab === 'chat' ||
+                Boolean(pendingChatUsername) ||
+                pendingGroupInvite ||
+                Boolean(pendingGroupInviteCode)
+              ) {
                 setActiveTab('chat');
                 setSelectedCategory('all');
                 setSelectedTopicId(null);
@@ -6901,6 +7041,7 @@ function ForumShell() {
             user={user}
             userDisplayName={userProfile?.displayName || user?.displayName || 'Mwanachama'}
             userPhoto={userProfile ? userProfile.photoURL : user?.photoURL || ''}
+            userUsername={userProfile?.username || ''}
             isAdmin={isAdmin}
             isSuspended={isSuspended}
             keyboardOpen={isMchartView && mobileKeyboardOpen}
@@ -6910,7 +7051,13 @@ function ForumShell() {
             onMarkGroupRead={markGroupMessagesSeen}
             onBackToForum={() => handleSelectTab('kijiweni')}
             pendingGroupInvite={pendingGroupInvite}
-            onDismissGroupInvite={() => setPendingGroupInvite(false)}
+            pendingGroupInviteCode={pendingGroupInviteCode}
+            onDismissGroupInvite={() => {
+              setPendingGroupInvite(false);
+              setPendingGroupInviteCode(null);
+            }}
+            activeCustomGroupId={activeCustomGroupId}
+            onChangeActiveCustomGroupId={setActiveCustomGroupId}
             onSignIn={handleSignIn}
             onToast={showToast}
             onRequestConfirm={(opts) => setConfirmState(opts)}

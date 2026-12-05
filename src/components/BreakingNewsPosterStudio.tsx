@@ -1978,6 +1978,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
   // Hydrate strictly per-account multi-template draft (uid-scoped local + owner-only private cloud)
   useEffect(() => {
     let cancelled = false;
+    draftHydratedRef.current = false;
     void (async () => {
       try {
         const [draftV3Local, savedVideo, cloudDraft, cloudPresets] = await Promise.all([
@@ -2083,7 +2084,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           if (effectiveSavedAt > 0) setDraftSavedAt(effectiveSavedAt);
         }
       } finally {
-        draftHydratedRef.current = true;
+        if (!cancelled) {
+          draftHydratedRef.current = true;
+        }
       }
     })();
 
@@ -2092,13 +2095,13 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     };
   }, [posterDraftKey, posterVideoBlobKey, savedPresetsKey, userUid, hydrateTemplateState]);
 
-  // Debounced Auto-Save on every edit (strictly scoped per user account)
+  // Fast Auto-Save on every edit & uploaded photo/media change (survives phone shutdown across weeks)
   useEffect(() => {
     if (!draftHydratedRef.current) return;
     const timer = window.setTimeout(() => {
       const payload = buildDraftPayload();
       void persistPosterDraft(payload);
-    }, 320);
+    }, 120);
     return () => window.clearTimeout(timer);
   }, [buildDraftPayload, persistPosterDraft]);
 

@@ -764,19 +764,15 @@ export function optimizeCloudinaryVideoPlaybackUrl(
   }
   const idx = clean.indexOf(marker);
   const after = clean.slice(idx + marker.length);
-  const dataSaver = options?.dataSaver === true;
   if (/^(?:[a-z_]+:[^/]+,?)+(\/|$)/i.test(after) || after.startsWith('f_')) {
     return clean;
   }
   const head = clean.slice(0, idx + marker.length);
   const mp4Tail = after.replace(/\.[a-z0-9]+(\?.*)?$/i, '.mp4');
+  // Only rewrite via Cloudinary transformation when H.264 compatibility or non-MP4 container transcoding is required.
+  // Keeping native .mp4/.webm direct URLs preserves instant HTTP 206 byte-range seeking, full duration metadata, and zero transcoding stalls.
   if (options?.forceH264 || needsBrowserVideoTranscode(clean)) {
-    return dataSaver
-      ? `${head}f_mp4,vc_h264,q_auto:eco,w_540,c_limit/${mp4Tail}`
-      : `${head}f_mp4,vc_h264,q_auto:good,w_720,c_limit/${mp4Tail}`;
-  }
-  if (dataSaver) {
-    return `${head}q_auto:eco,w_540,c_limit/${after}`;
+    return `${head}f_mp4,vc_h264,q_auto:good,w_720,c_limit/${mp4Tail}`;
   }
   return clean;
 }
@@ -789,7 +785,11 @@ export function prewarmCloudinaryVideoUrl(url: string): void {
     return;
   }
   prewarmedCloudinaryUrls.add(clean);
-  void fetch(clean, { mode: 'cors', credentials: 'omit' }).catch(() => {});
+  void fetch(clean, {
+    mode: 'cors',
+    credentials: 'omit',
+    headers: { Range: 'bytes=0-524287' },
+  }).catch(() => {});
 }
 
 export function optimizeCloudinaryPhotoUrl(
@@ -1212,26 +1212,48 @@ export async function uploadAudioToCloudinary(
   onProgress?: (percent: number) => void
 ): Promise<CloudinaryAudioUploadResult> {
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
-  const mime = (file.type || '').toLowerCase();
+  const rawMime = (file.type || '').toLowerCase();
+  const baseMime = rawMime.split(';')[0].trim();
   const typeOk =
-    mime.startsWith('audio/') ||
-    ALLOWED_AUDIO_TYPES.has(mime) ||
-    ALLOWED_AUDIO_EXTENSIONS.has(ext);
+    rawMime.startsWith('audio/') ||
+    ALLOWED_AUDIO_TYPES.has(baseMime) ||
+    ALLOWED_AUDIO_EXTENSIONS.has(ext) ||
+    baseMime === 'video/webm';
 
   if (!typeOk) {
-    throw new Error('Aina hii ya sauti/muziki hairuhusiwi. Tumia MP3, M4A, WAV, AAC, au OGG.');
+    throw new Error('Aina hii ya sauti/muziki hairuhusiwi. Tumia MP3, M4A, WAV, AAC, OGG au WEBM.');
   }
 
   if (file.size <= 0) {
-    throw new Error('Faili la muziki halina maudhui.');
+    throw new Error('Faili la sauti halina maudhui.');
   }
 
   if (file.size > MAX_AUDIO_BYTES) {
-    throw new Error('Muziki ni mkubwa sana. Ukubwa usizidi MB 25.');
+    throw new Error('Faili la sauti ni kubwa sana. Ukubwa usizidi MB 25.');
   }
+
+  const normalizedMime = baseMime || (ext === 'm4a' ? 'audio/mp4' : ext === 'ogg' ? 'audio/ogg' : 'audio/webm');
+  const uploadFile =
+    normalizedMime !== file.type
+      ? new File([file], file.name || `voice_${Date.now()}.${ext || 'webm'}`, { type: normalizedMime })
+      : file;
+
+  const tryFirestoreAudioFallback = async (): Promise<CloudinaryAudioUploadResult | null> => {
+    if (!auth.currentUser || uploadFile.size > 15 * 1024 * 1024) return null;
+    onProgress?.(45);
+    const stored = await uploadFileToFirestore(uploadFile, auth.currentUser.uid);
+    onProgress?.(100);
+    return {
+      secureUrl: stored.url,
+      publicId: `firestore:${stored.fileId}`,
+      durationSec: 0,
+    };
+  };
 
   const { cloudName, uploadPreset, configured } = getCloudinaryConfig();
   if (!configured) {
+    const fb = await tryFirestoreAudioFallback();
+    if (fb) return fb;
     throw new Error(
       'Mipangilio ya Cloudinary (Cloud Name na Upload Preset) bado haijawekwa.'
     );
@@ -1239,65 +1261,73 @@ export async function uploadAudioToCloudinary(
 
   const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/video/upload`;
 
-  const result = await new Promise<{
-    secure_url?: string;
-    public_id?: string;
-    duration?: number;
-  }>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', endpoint, true);
+  try {
+    const result = await new Promise<{
+      secure_url?: string;
+      public_id?: string;
+      duration?: number;
+    }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', endpoint, true);
 
-    xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable && onProgress) {
-        const pct = Math.min(99, Math.max(1, Math.round((ev.loaded / ev.total) * 100)));
-        onProgress(pct);
-      }
-    };
-
-    xhr.onload = () => {
-      try {
-        const parsed = JSON.parse(xhr.responseText || '{}') as {
-          secure_url?: string;
-          public_id?: string;
-          duration?: number;
-          error?: { message?: string };
-        };
-        if (xhr.status >= 200 && xhr.status < 300) {
-          onProgress?.(100);
-          resolve(parsed);
-        } else {
-          reject(
-            new Error(
-              parsed?.error?.message
-                ? `Cloudinary: ${parsed.error.message}`
-                : 'Imeshindwa kupakia muziki kwenda Cloudinary.'
-            )
-          );
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && onProgress) {
+          const pct = Math.min(95, Math.max(1, Math.round((ev.loaded / ev.total) * 100)));
+          onProgress(pct);
         }
-      } catch {
-        reject(new Error('Imeshindwa kupakia muziki kwenda Cloudinary.'));
-      }
-    };
+      };
 
-    xhr.onerror = () => {
-      reject(new Error('Mtandao umekatika wakati wa kupakia muziki. Jaribu tena.'));
-    };
+      xhr.onload = () => {
+        try {
+          const parsed = JSON.parse(xhr.responseText || '{}') as {
+            secure_url?: string;
+            public_id?: string;
+            duration?: number;
+            error?: { message?: string };
+          };
+          if (xhr.status >= 200 && xhr.status < 300) {
+            onProgress?.(100);
+            resolve(parsed);
+          } else {
+            reject(
+              new Error(
+                parsed?.error?.message
+                  ? `Cloudinary: ${parsed.error.message}`
+                  : 'Imeshindwa kupakia sauti kwenda Cloudinary.'
+              )
+            );
+          }
+        } catch {
+          reject(new Error('Imeshindwa kupakia sauti kwenda Cloudinary.'));
+        }
+      };
 
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('upload_preset', uploadPreset);
-    xhr.send(formData);
-  });
+      xhr.onerror = () => {
+        reject(new Error('Mtandao umekatika wakati wa kupakia sauti.'));
+      };
 
-  if (!result.secure_url || !result.secure_url.startsWith('https://')) {
-    throw new Error('Cloudinary haikurudisha kiungo sahihi cha muziki.');
+      const formData = new FormData();
+      formData.append('file', uploadFile);
+      formData.append('upload_preset', uploadPreset);
+      xhr.send(formData);
+    });
+
+    if (result.secure_url && result.secure_url.startsWith('https://')) {
+      return {
+        secureUrl: result.secure_url.slice(0, 500),
+        publicId: String(result.public_id || '').slice(0, 240),
+        durationSec: Math.max(0, Math.min(1200, Math.round(Number(result.duration || 0)))),
+      };
+    }
+  } catch (cloudErr) {
+    const fb = await tryFirestoreAudioFallback();
+    if (fb) return fb;
+    throw cloudErr;
   }
 
-  return {
-    secureUrl: result.secure_url.slice(0, 500),
-    publicId: String(result.public_id || '').slice(0, 240),
-    durationSec: Math.max(0, Math.min(1200, Math.round(Number(result.duration || 0)))),
-  };
+  const fb = await tryFirestoreAudioFallback();
+  if (fb) return fb;
+  throw new Error('Imeshindwa kupakia faili la sauti.');
 }
 
 async function prepareCompactFeedPhotoFile(file: File): Promise<File> {

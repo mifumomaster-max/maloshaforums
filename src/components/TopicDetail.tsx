@@ -32,7 +32,14 @@ import {
   resolveMakalaCover,
 } from '../types';
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
+import { incrementTopicViewCount } from '../services/forumService';
 import { estimateReadMinutes } from '../utils/formatters';
+import {
+  MakalaReadProgressEntry,
+  clearMakalaReadProgress,
+  getMakalaTopicReadProgress,
+  saveMakalaReadProgress,
+} from '../utils/makalaReadProgress';
 import { useLanguage } from '../context/LanguageContext';
 import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { MakalaArticleRenderer } from './MakalaArticleRenderer';
@@ -127,6 +134,104 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
 
   const otherLatestMakala = latestMakala.filter((item) => item.id !== topic.id).slice(0, 6);
   const makalaSection = getMakalaSection(topic.tags);
+
+  // Makala "Soma Ulipoishia": restore saved scroll position across tabs, restarts, and weeks
+  const [savedMakalaPos, setSavedMakalaPos] = useState<MakalaReadProgressEntry | null>(null);
+  const [showResumeBar, setShowResumeBar] = useState(false);
+  const [kijiweniViewAdded, setKijiweniViewAdded] = useState(false);
+
+  useEffect(() => {
+    setKijiweniViewAdded(false);
+    if (!isKijiweni || !userUid) return;
+    void incrementTopicViewCount(topic.id).then((counted) => {
+      if (counted) setKijiweniViewAdded(true);
+    });
+  }, [isKijiweni, topic.id, userUid]);
+
+  const kijiweniViews = Math.max(0, Number(topic.viewsCount || 0) + (kijiweniViewAdded ? 1 : 0));
+
+  useEffect(() => {
+    if (!isMakala) {
+      setSavedMakalaPos(null);
+      setShowResumeBar(false);
+      return;
+    }
+
+    const existing = getMakalaTopicReadProgress(userUid, topic.id);
+    if (existing && existing.scrollY > 110) {
+      setSavedMakalaPos(existing);
+      setShowResumeBar(true);
+
+      const jumpToSaved = () => {
+        if (window.scrollY < 100) {
+          window.scrollTo({ top: existing.scrollY, behavior: 'auto' });
+        }
+      };
+      const raf = window.requestAnimationFrame(jumpToSaved);
+      const t1 = window.setTimeout(jumpToSaved, 160);
+      const t2 = window.setTimeout(jumpToSaved, 480);
+      return () => {
+        window.cancelAnimationFrame(raf);
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+      };
+    } else {
+      setSavedMakalaPos(null);
+      setShowResumeBar(false);
+    }
+  }, [isMakala, topic.id, userUid]);
+
+  useEffect(() => {
+    if (!isMakala) return;
+
+    let throttleTimer: number | null = null;
+    const persistCurrentPosition = () => {
+      const y = Math.round(window.scrollY || 0);
+      if (y < 90) return;
+      const docHeight = Math.max(
+        1,
+        document.documentElement.scrollHeight - window.innerHeight
+      );
+      const pct = Math.min(100, Math.max(1, Math.round((y / docHeight) * 100)));
+      saveMakalaReadProgress(userUid, {
+        topicId: topic.id,
+        title: topic.title,
+        coverImage: topic.coverImage,
+        section: makalaSection,
+        scrollY: y,
+        progressPct: pct,
+        updatedAtMs: Date.now(),
+      });
+    };
+
+    const onScroll = () => {
+      if (throttleTimer !== null) return;
+      throttleTimer = window.setTimeout(() => {
+        throttleTimer = null;
+        persistCurrentPosition();
+      }, 280);
+    };
+
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        persistCurrentPosition();
+      }
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('pagehide', persistCurrentPosition);
+
+    return () => {
+      if (throttleTimer !== null) {
+        window.clearTimeout(throttleTimer);
+      }
+      persistCurrentPosition();
+      window.removeEventListener('scroll', onScroll);
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('pagehide', persistCurrentPosition);
+    };
+  }, [isMakala, topic.id, topic.title, topic.coverImage, makalaSection, userUid]);
 
   return (
     <div className={`mx-auto px-3.5 py-4 sm:px-6 sm:py-6 ${isMakala ? 'max-w-6xl' : 'max-w-4xl'}`}>
@@ -261,6 +366,42 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
               <span className="hidden sm:inline">{tr('Makala Zote Mpya →', 'All Latest Articles →')}</span>
             </button>
           </div>
+
+          {showResumeBar && savedMakalaPos && (
+            <div className="-mx-3.5 flex flex-wrap items-center justify-between gap-2 border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-950 shadow-xs sm:mx-0 sm:px-5">
+              <div className="flex items-center gap-2 font-bold">
+                <Clock className="h-4 w-4 shrink-0 text-[#B80000]" aria-hidden="true" />
+                <span>
+                  {tr(
+                    `Umeendelea ulipoishia (${savedMakalaPos.progressPct}%)`,
+                    `Resumed where you left off (${savedMakalaPos.progressPct}%)`
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.scrollTo({ top: savedMakalaPos.scrollY, behavior: 'smooth' });
+                  }}
+                  className="rounded border border-[#B80000] bg-[#B80000] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#8C0000]"
+                >
+                  {tr('Nenda Ulipoishia', 'Jump Back')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearMakalaReadProgress(userUid, topic.id);
+                    setShowResumeBar(false);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="rounded border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-900 hover:bg-rose-100"
+                >
+                  {tr('Rudi Mwanzo', 'Start Over')}
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start lg:gap-6">
             {/* Main Essay Column (8 cols) */}
@@ -644,6 +785,14 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                     <span>{formatTime(topic.createdAt)}</span>
                     <OnlineStatusPill uid={topic.authorId} />
                     <span>· {getBoardLabel('Kijiweni')}</span>
+                    <span
+                      title={tr('Idadi ya watazamaji', 'Post views')}
+                      aria-label={tr(`Watazamaji ${kijiweniViews}`, `${kijiweniViews} views`)}
+                      className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-slate-600 tabular-nums"
+                    >
+                      · <Eye className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                      <span>{kijiweniViews}</span>
+                    </span>
                     {topic.isPinned && (
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B45309]">
                         · <Pin className="h-3 w-3" aria-hidden="true" /> {tr('Maalum', 'Pinned')}

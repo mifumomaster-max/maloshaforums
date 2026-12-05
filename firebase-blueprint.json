@@ -7,6 +7,10 @@
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 24, "pattern": "^[a-z0-9_]{3,24}$" },
+        "nameChangedAt": { "type": "string", "format": "date-time" },
+        "nameChangedAtMs": { "type": "integer" },
+        "previousNames": { "type": "array", "description": "Up to 20 historical display names used by this member." },
         "photoURL": { "type": "string", "maxLength": 500 },
         "bio": { "type": "string", "maxLength": 300 },
         "profileDetailsPublic": { "type": "boolean", "description": "Whether the account owner chose to display profile stats and bio publicly." },
@@ -89,6 +93,7 @@
         "repliesCount": { "type": "integer" },
         "upvotesCount": { "type": "integer" },
         "sharesCount": { "type": "integer" },
+        "viewsCount": { "type": "integer" },
         "acceptedReplyId": { "type": "string", "maxLength": 128 },
         "company": { "type": "string", "maxLength": 100 },
         "location": { "type": "string", "maxLength": 100 },
@@ -985,6 +990,130 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "draftType", "payload", "savedAtMs", "updatedAt"]
+    },
+    "UsernameRecord": {
+      "title": "UsernameRecord",
+      "description": "Unique lowercase @username handle lookup record enabling WhatsApp-style DM links.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]{3,24}$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "uid", "displayName", "photoURL", "createdAt", "updatedAt"]
+    },
+    "UserMchatPrefs": {
+      "title": "UserMchatPrefs",
+      "description": "Strictly owner-only per-account Mchat wallpaper theme and community group leave/hide preferences.",
+      "type": "object",
+      "properties": {
+        "themeId": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "hideCommunityGroup": { "type": "boolean" },
+        "leftCommunityGroup": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["themeId", "updatedAt"]
+    },
+    "UserGroupMembershipIndex": {
+      "title": "UserGroupMembershipIndex",
+      "description": "Per-user index of joined user-created Mchat groups for zero-index Mchat list rendering and per-user leave/delete preferences.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "groupPhotoUrl": { "type": "string", "maxLength": 500 },
+        "description": { "type": "string", "maxLength": 600 },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
+        "status": { "type": "string", "enum": ["active", "left", "kicked"] },
+        "hiddenFromList": { "type": "boolean" },
+        "lastMessageText": { "type": "string", "maxLength": 240 },
+        "lastSenderName": { "type": "string", "maxLength": 80 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "unreadCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "userId", "groupName", "role", "status", "hiddenFromList", "updatedAt"]
+    },
+    "ChatGroup": {
+      "title": "ChatGroup",
+      "description": "User-created WhatsApp-style community group with granular WhatsApp group permissions, admins, invite link, and formatted description.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 600 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "disappearAfterSeconds": { "type": "integer" },
+        "permissions": { "type": "object", "description": "WhatsApp group permissions map: editInfo, sendMessages, addMembers, approveNewMembers." },
+        "membersCount": { "type": "integer" },
+        "lastMessageText": { "type": "string", "maxLength": 240 },
+        "lastSenderName": { "type": "string", "maxLength": 80 },
+        "lastSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "name", "inviteCode", "creatorId", "creatorName", "permissions", "membersCount", "createdAt", "updatedAt"]
+    },
+    "ChatGroupMember": {
+      "title": "ChatGroupMember",
+      "description": "Membership record controlling role (owner/admin/member), active/left/kicked status, and hiddenFromList preference inside a user-created group.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 24 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
+        "status": { "type": "string", "enum": ["active", "left", "kicked"] },
+        "hiddenFromList": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "lastReadAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "userId", "displayName", "role", "status", "hiddenFromList", "joinedAt", "updatedAt"]
+    },
+    "ChatGroupJoinRequest": {
+      "title": "ChatGroupJoinRequest",
+      "description": "Pending invite join request awaiting Group Admin approval when approveNewMembers is enabled.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "note": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "userId", "displayName", "status", "createdAt", "updatedAt"]
+    },
+    "GroupInvitePreview": {
+      "title": "GroupInvitePreview",
+      "description": "Invite lookup metadata keyed by inviteCode to render WhatsApp-style Join/View invite cards cleanly.",
+      "type": "object",
+      "properties": {
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "groupName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 600 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "membersCount": { "type": "integer" },
+        "approveNewMembers": { "type": "boolean" },
+        "creatorName": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteCode", "groupId", "groupName", "approveNewMembers", "updatedAt"]
     }
   },
   "firestore": {
@@ -1015,6 +1144,34 @@
     "/users/{userId}/studio_drafts/{draftId}": {
       "schema": { "$ref": "#/entities/UserStudioDraft" },
       "description": "Strictly owner-only private Poster Studio, Cartoon Studio, and preset cloud drafts."
+    },
+    "/users/{userId}/group_memberships/{groupId}": {
+      "schema": { "$ref": "#/entities/UserGroupMembershipIndex" },
+      "description": "Per-user group membership list supporting active/left state and hide/delete from list."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameRecord" },
+      "description": "Unique @username handle lookup map enabling shareable DM links."
+    },
+    "/chat_groups/{groupId}": {
+      "schema": { "$ref": "#/entities/ChatGroup" },
+      "description": "User-created WhatsApp-style community groups with granular permissions."
+    },
+    "/chat_groups/{groupId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/ChatGroupMember" },
+      "description": "Group member records (owner, admin, member), status, and leave/hide state."
+    },
+    "/chat_groups/{groupId}/join_requests/{requesterId}": {
+      "schema": { "$ref": "#/entities/ChatGroupJoinRequest" },
+      "description": "Pending membership approval requests when approveNewMembers is active."
+    },
+    "/chat_groups/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a user-created chat group gated by active membership & sendMessages permission."
+    },
+    "/group_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/GroupInvitePreview" },
+      "description": "Public get-only invite preview mapping inviteCode -> group summary for WhatsApp-style Join/View cards."
     },
     "/topics/{topicId}": {
       "schema": { "$ref": "#/entities/Topic" },
