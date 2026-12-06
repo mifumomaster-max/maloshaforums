@@ -23,7 +23,7 @@ export default defineConfig(() => {
         manifest: {
           id: '/',
           name: 'Malosha Forums — Jukwaa la Mijadala',
-          short_name: 'Malosha',
+          short_name: 'Mforum',
           description:
             'Mfumo wa kisasa wa mijadala, fursa za ajira, na habari za jamii unaofanya kazi kama app ya simu.',
           theme_color: '#0E2640',

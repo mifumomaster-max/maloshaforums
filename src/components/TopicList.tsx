@@ -136,6 +136,7 @@ interface TopicListProps {
   loadingMoreCloudTopics?: boolean;
   onLoadMoreCloudTopics?: () => void;
   kijiweniEntryToken?: number;
+  makalaEntryToken?: number;
   initialVisibleCount?: number;
 }
 
@@ -197,6 +198,7 @@ export const TopicList: React.FC<TopicListProps> = ({
   loadingMoreCloudTopics = false,
   onLoadMoreCloudTopics,
   kijiweniEntryToken = 0,
+  makalaEntryToken = 0,
   initialVisibleCount,
 }) => {
   const getBoardUnread = (board: PrimaryBoard): number => {
@@ -576,6 +578,7 @@ export const TopicList: React.FC<TopicListProps> = ({
         inlineExpanded={makalaInlineOpen}
         onInlineExpandedChange={setMakalaInlineOpen}
         expandTrigger={makalaExpandTrigger}
+        entryToken={makalaEntryToken}
         onVisibleTopicIdsChange={onVisibleTopicIdsChange}
         onAuthorClick={onAuthorClick}
       />

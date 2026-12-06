@@ -11,13 +11,41 @@ declare global {
   }
 }
 
+const MALOSHA_PWA_INSTALLED_KEY = 'malosha_pwa_installed_v1';
+
+function readPersistedInstalledFlag(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(MALOSHA_PWA_INSTALLED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writePersistedInstalledFlag(installed: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (installed) {
+      window.localStorage.setItem(MALOSHA_PWA_INSTALLED_KEY, '1');
+    } else {
+      window.localStorage.removeItem(MALOSHA_PWA_INSTALLED_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function checkStandalone(): boolean {
   if (typeof window === 'undefined') return false;
-  return (
+  const standaloneDisplay =
     window.matchMedia('(display-mode: standalone)').matches ||
-    (window.navigator as unknown as { standalone?: boolean }).standalone === true
-  );
+    window.matchMedia('(display-mode: minimal-ui)').matches ||
+    window.matchMedia('(display-mode: window-controls-overlay)').matches;
+  const iosStandalone =
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+  const androidTwa =
+    typeof document !== 'undefined' && document.referrer.startsWith('android-app://');
+  return standaloneDisplay || iosStandalone || androidTwa;
 }
 
 function checkIsIOS(): boolean {
@@ -41,16 +69,27 @@ export function usePWAInstall() {
     if (typeof window === 'undefined') return null;
     return window.__deferredPWAPrompt || null;
   });
-  const [isInstalled, setIsInstalled] = useState<boolean>(() => checkStandalone());
+  const [isInstalled, setIsInstalled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (checkStandalone()) return true;
+    // If browser already fired beforeinstallprompt, app is guaranteed not installed
+    if (window.__deferredPWAPrompt) return false;
+    return readPersistedInstalledFlag();
+  });
   const [isIOS] = useState<boolean>(() => checkIsIOS());
   const [isMobile] = useState<boolean>(() => checkIsMobile());
   const [installing, setInstalling] = useState(false);
 
   useEffect(() => {
-    setIsInstalled(checkStandalone());
+    if (checkStandalone()) {
+      writePersistedInstalledFlag(true);
+      setIsInstalled(true);
+    }
 
     const syncFromWindow = () => {
       if (window.__deferredPWAPrompt) {
+        writePersistedInstalledFlag(false);
+        setIsInstalled(false);
         setDeferredPrompt(window.__deferredPWAPrompt);
       }
     };
@@ -59,18 +98,28 @@ export function usePWAInstall() {
       e.preventDefault();
       const promptEvent = e as BeforeInstallPromptEvent;
       window.__deferredPWAPrompt = promptEvent;
+      writePersistedInstalledFlag(false);
+      setIsInstalled(false);
       setDeferredPrompt(promptEvent);
     };
 
     const handleAppInstalled = () => {
+      writePersistedInstalledFlag(true);
       setIsInstalled(true);
       setDeferredPrompt(null);
       window.__deferredPWAPrompt = null;
+      window.dispatchEvent(new CustomEvent('malosha-pwa-installed'));
+    };
+
+    const handleCustomInstalled = () => {
+      setIsInstalled(true);
+      setDeferredPrompt(null);
     };
 
     const mediaQuery = window.matchMedia('(display-mode: standalone)');
     const handleDisplayChange = (e: MediaQueryListEvent) => {
-      if (e.matches) {
+      if (e.matches || checkStandalone()) {
+        writePersistedInstalledFlag(true);
         setIsInstalled(true);
       }
     };
@@ -79,12 +128,14 @@ export function usePWAInstall() {
     syncFromWindow();
 
     window.addEventListener('malosha-pwa-prompt-ready', syncFromWindow);
+    window.addEventListener('malosha-pwa-installed', handleCustomInstalled);
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
     mediaQuery.addEventListener('change', handleDisplayChange);
 
     return () => {
       window.removeEventListener('malosha-pwa-prompt-ready', syncFromWindow);
+      window.removeEventListener('malosha-pwa-installed', handleCustomInstalled);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
       mediaQuery.removeEventListener('change', handleDisplayChange);
@@ -92,7 +143,25 @@ export function usePWAInstall() {
   }, []);
 
   const install = useCallback(async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
-    const promptEvent = deferredPrompt || window.__deferredPWAPrompt;
+    let promptEvent = deferredPrompt || window.__deferredPWAPrompt;
+
+    // Wait briefly if browser is still finalizing service worker / manifest installability
+    if (!promptEvent && typeof window !== 'undefined') {
+      promptEvent = await new Promise<BeforeInstallPromptEvent | null>((resolve) => {
+        let settled = false;
+        const finish = (ev: BeforeInstallPromptEvent | null) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          window.removeEventListener('malosha-pwa-prompt-ready', onReady);
+          resolve(ev);
+        };
+        const onReady = () => finish(window.__deferredPWAPrompt || null);
+        const timer = window.setTimeout(() => finish(window.__deferredPWAPrompt || null), 650);
+        window.addEventListener('malosha-pwa-prompt-ready', onReady, { once: true });
+      });
+    }
+
     if (!promptEvent) return 'unavailable';
 
     setInstalling(true);
@@ -100,9 +169,11 @@ export function usePWAInstall() {
       await promptEvent.prompt();
       const { outcome } = await promptEvent.userChoice;
       if (outcome === 'accepted') {
+        writePersistedInstalledFlag(true);
         setIsInstalled(true);
         setDeferredPrompt(null);
         window.__deferredPWAPrompt = null;
+        window.dispatchEvent(new CustomEvent('malosha-pwa-installed'));
       }
       return outcome;
     } catch {

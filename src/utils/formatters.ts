@@ -29,6 +29,51 @@ export function formatRelativeSwahili(ts: Timestamp | null | undefined): string 
   }).format(date);
 }
 
+export function formatElapsedMinutesLabel(
+  ts: Timestamp | null | undefined,
+  nowMs = Date.now(),
+  lang: 'sw' | 'en' = 'sw'
+): string {
+  if (!ts) return lang === 'en' ? 'Just now (0 min)' : 'Sasa hivi (Dakika 0)';
+  const date = ts.toDate();
+  const diffMs = Math.max(0, nowMs - date.getTime());
+  const diffMin = Math.floor(diffMs / 60000);
+
+  if (diffMin < 1) {
+    return lang === 'en' ? 'Just now · <1 min' : 'Sasa hivi · <Dakika 1';
+  }
+  if (diffMin < 60) {
+    if (lang === 'en') {
+      return diffMin === 1 ? '1 minute ago' : `${diffMin} minutes ago`;
+    }
+    return diffMin === 1 ? 'Dakika 1 iliyopita' : `Dakika ${diffMin} zilizopita`;
+  }
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) {
+    const remMins = diffMin % 60;
+    if (lang === 'en') {
+      return remMins > 0 ? `${diffHours}h ${remMins}m ago` : `${diffHours} hours ago`;
+    }
+    return remMins > 0
+      ? `Saa ${diffHours} na dak ${remMins} zilizopita`
+      : diffHours === 1
+        ? 'Saa 1 iliyopita'
+        : `Saa ${diffHours} zilizopita`;
+  }
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) {
+    if (lang === 'en') {
+      return diffDays === 1 ? '1 day ago' : `${diffDays} days ago`;
+    }
+    return diffDays === 1 ? 'Siku 1 iliyopita' : `Siku ${diffDays} zilizopita`;
+  }
+  return new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'sw-TZ', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
+
 export function sanitizeTextInput(value: string, maxLength: number): string {
   return value
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, MoreVertical, Share, Smartphone, X } from 'lucide-react';
+import { Download, Share, X } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 
 interface PWAInstallBannerProps {
@@ -152,8 +152,8 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
         </aside>
       )}
 
-      {/* Guided Installation Modal (iOS Safari & Fallback Browsers) */}
-      {guideOpen && (
+      {/* Guided Installation Modal (iOS Safari only — Android/Desktop use direct install) */}
+      {guideOpen && isIOS && (
         <div
           role="dialog"
           aria-modal="true"
@@ -165,17 +165,15 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
               <div className="flex items-center gap-3">
                 <img
                   src="/pwa-192x192.png"
-                  alt="Malosha Forums"
+                  alt="Mforum"
                   className="h-10 w-10 rounded-xl ring-1 ring-white/25"
                 />
                 <div>
                   <h2 id="pwa-guide-title" className="font-display text-base font-bold text-white">
-                    {tr('Sakinisha Malosha Forums', 'Install Malosha Forums')}
+                    {tr('Sakinisha Mforum', 'Install Mforum')}
                   </h2>
                   <p className="text-xs text-slate-300">
-                    {isIOS
-                      ? tr('Kwa watumiaji wa iPhone / iPad (Safari)', 'For iPhone / iPad (Safari)')
-                      : tr('Hatua za haraka kwenye kivinjari chako', 'Quick steps in your browser')}
+                    {tr('Kwa watumiaji wa iPhone / iPad (Safari)', 'For iPhone / iPad (Safari)')}
                   </p>
                 </div>
               </div>
@@ -191,86 +189,43 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
             </div>
 
             <div className="space-y-4 p-5 text-sm text-slate-700">
-              {isIOS ? (
-                <ol className="space-y-3">
-                  <li className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0E2640] text-xs font-bold text-amber-400">
-                      1
-                    </span>
-                    <div className="flex-1">
-                      <p className="font-semibold text-slate-900">
-                        {tr('Gusa kitufe cha Share', 'Tap the Share button')}
-                      </p>
-                      <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-600">
-                        <Share className="h-3.5 w-3.5 text-[#1D4E89]" aria-hidden="true" />
-                        <span>
-                          {tr(
-                            'Kipo chini katikati ya skrini ya Safari.',
-                            'Located at the bottom toolbar of Safari.'
-                          )}
-                        </span>
-                      </p>
-                    </div>
-                  </li>
-                  <li className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0E2640] text-xs font-bold text-amber-400">
-                      2
-                    </span>
-                    <div className="flex-1">
-                      <p className="font-semibold text-slate-900">
-                        {tr('Chagua "Add to Home Screen"', 'Tap "Add to Home Screen"')}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-600">
+              <ol className="space-y-3">
+                <li className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0E2640] text-xs font-bold text-amber-400">
+                    1
+                  </span>
+                  <div className="flex-1">
+                    <p className="font-semibold text-slate-900">
+                      {tr('Gusa kitufe cha Share', 'Tap the Share button')}
+                    </p>
+                    <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-600">
+                      <Share className="h-3.5 w-3.5 text-[#1D4E89]" aria-hidden="true" />
+                      <span>
                         {tr(
-                          'Kisha gusa "Add" ili app icon ya Malosha ionekane kwenye simu yako.',
-                          'Then tap "Add" to place the Malosha app icon on your home screen.'
+                          'Kipo chini katikati ya skrini ya Safari.',
+                          'Located at the bottom toolbar of Safari.'
                         )}
-                      </p>
-                    </div>
-                  </li>
-                </ol>
-              ) : (
-                <ol className="space-y-3">
-                  <li className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0E2640] text-xs font-bold text-amber-400">
-                      1
-                    </span>
-                    <div className="flex-1">
-                      <p className="font-semibold text-slate-900">
-                        {tr('Fungua menyu ya kivinjari', 'Open your browser menu')}
-                      </p>
-                      <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-600">
-                        <MoreVertical className="h-3.5 w-3.5 text-[#1D4E89]" aria-hidden="true" />
-                        <span>
-                          {tr(
-                            'Gusa alama ya nukta tatu juu kulia (au fungua kupitia Chrome).',
-                            'Tap the three-dot menu icon in Chrome or Edge.'
-                          )}
-                        </span>
-                      </p>
-                    </div>
-                  </li>
-                  <li className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0E2640] text-xs font-bold text-amber-400">
-                      2
-                    </span>
-                    <div className="flex-1">
-                      <p className="font-semibold text-slate-900">
-                        {tr('Chagua "Install app" au "Add to Home screen"', 'Select "Install app" or "Add to Home screen"')}
-                      </p>
-                      <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-600">
-                        <Smartphone className="h-3.5 w-3.5 text-[#D97706]" aria-hidden="true" />
-                        <span>
-                          {tr(
-                            'Malosha Forums itasakinishwa na icon yake kamili.',
-                            'Malosha Forums will install directly with its app icon.'
-                          )}
-                        </span>
-                      </p>
-                    </div>
-                  </li>
-                </ol>
-              )}
+                      </span>
+                    </p>
+                  </div>
+                </li>
+                <li className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0E2640] text-xs font-bold text-amber-400">
+                    2
+                  </span>
+                  <div className="flex-1">
+                    <p className="font-semibold text-slate-900">
+                      {tr('Chagua "Add to Home Screen"', 'Tap "Add to Home Screen"')}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      {tr(
+                        'Kisha gusa "Add" ili app icon ya Mforum ionekane kwenye simu yako.',
+                        'Then tap "Add" to place the Mforum app icon on your home screen.'
+                      )}
+                    </p>
+                  </div>
+                </li>
+              </ol>
 
               <button
                 type="button"

@@ -33,7 +33,7 @@ import {
 } from '../types';
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import { incrementTopicViewCount } from '../services/forumService';
-import { estimateReadMinutes } from '../utils/formatters';
+import { estimateReadMinutes, formatElapsedMinutesLabel } from '../utils/formatters';
 import {
   MakalaReadProgressEntry,
   clearMakalaReadProgress,
@@ -107,12 +107,20 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
   onToast,
   onRequestConfirm,
 }) => {
-  const { tr, formatTime, getBoardLabel, getJobTypeLabel, getMakalaSectionLabel } = useLanguage();
+  const { lang, tr, formatTime, getBoardLabel, getJobTypeLabel, getMakalaSectionLabel } = useLanguage();
   const [coverFailed, setCoverFailed] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [showExactTime, setShowExactTime] = useState(false);
 
   useEffect(() => {
     setCoverFailed(false);
+    setShowExactTime(false);
   }, [topic.id, topic.coverImage]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const isTopicAuthor = userUid !== null && topic.authorId === userUid;
   const canManageTopic = isTopicAuthor || isAdmin;
@@ -407,11 +415,33 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
             {/* Main Essay Column (8 cols) */}
             <div className="min-w-0 space-y-5 lg:col-span-8">
               <article className="-mx-3.5 overflow-hidden border-y border-slate-200 bg-white sm:mx-0 sm:border">
-                <div className="min-w-0 px-4 py-4 sm:px-8 sm:py-8">
-                  <div className="mb-1.5 flex items-center gap-2 text-[11px] font-black tracking-wide text-[#B80000] uppercase sm:mb-2 sm:text-xs">
-                    <span>{getMakalaSectionLabel(makalaSection)}</span>
+                {/* Top Elapsed-Time Ribbon */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-100 bg-gradient-to-r from-[#FFF5F5] via-rose-50/75 to-white px-4 py-2.5 sm:px-8">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowExactTime((prev) => !prev)}
+                      aria-pressed={showExactTime}
+                      className="inline-flex min-h-[30px] items-center gap-1.5 border border-[#B80000]/25 bg-white px-3 py-1 text-xs font-extrabold text-[#B80000] shadow-2xs transition-colors hover:bg-[#B80000] hover:text-white"
+                      title={tr('Bonyeza kuona saa na tarehe kamili', 'Tap to toggle exact timestamp')}
+                    >
+                      <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="tabular-nums">
+                        {showExactTime
+                          ? formatTime(topic.createdAt)
+                          : formatElapsedMinutesLabel(topic.createdAt, nowMs, lang)}
+                      </span>
+                    </button>
+                    <span className="text-[11px] font-black tracking-wide text-[#B80000] uppercase sm:text-xs">
+                      {getMakalaSectionLabel(makalaSection)}
+                    </span>
                   </div>
+                  <span className="text-[11px] font-medium text-slate-500">
+                    {formatTime(topic.createdAt)}
+                  </span>
+                </div>
 
+                <div className="min-w-0 px-4 py-4 sm:px-8 sm:py-8">
                   <h1 className="break-words font-display text-[22px] font-bold leading-[1.24] text-slate-950 sm:text-4xl sm:leading-tight [text-wrap:balance]">
                     {topic.title}
                   </h1>

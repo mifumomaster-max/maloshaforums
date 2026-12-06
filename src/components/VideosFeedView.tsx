@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Timestamp,
@@ -117,6 +117,7 @@ interface VideosFeedViewProps {
   videos: VideoPost[];
   loading: boolean;
   likedVideoIds: Set<string>;
+  onVideoLikedChange?: (videoId: string, isLiked: boolean) => void;
   user: User | null;
   userDisplayName: string;
   userPhoto: string;
@@ -157,6 +158,67 @@ const DATA_SAVER_VIDEO_KEY = 'malosha_video_data_saver_v1';
 const NOT_INTERESTED_VIDEOS_KEY = 'malosha_not_interested_videos_v1';
 const BG_AUDIO_VIDEO_KEY = 'malosha_video_bg_audio_v1';
 const VIDEOS_STUDIO_DRAFT_PREFIX = 'videos_studio_draft_v1__';
+const VIDEO_PLAYBACK_RESUME_PREFIX = 'malosha_video_playback_resume_v1__';
+const THIRTY_MINUTES_MS = 30 * 60 * 1000;
+const LATEST_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+
+interface VideoPlaybackResumeState {
+  videoId: string;
+  currentTime: number;
+  duration: number;
+  updatedAt: number;
+}
+
+function loadVideoPlaybackResume(uid?: string | null): VideoPlaybackResumeState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(`${VIDEO_PLAYBACK_RESUME_PREFIX}${uid || 'guest'}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<VideoPlaybackResumeState>;
+    if (
+      !parsed ||
+      typeof parsed.videoId !== 'string' ||
+      !parsed.videoId.trim() ||
+      typeof parsed.updatedAt !== 'number' ||
+      Date.now() - parsed.updatedAt > 14 * 24 * 60 * 60 * 1000
+    ) {
+      return null;
+    }
+    return {
+      videoId: parsed.videoId,
+      currentTime:
+        typeof parsed.currentTime === 'number' &&
+        Number.isFinite(parsed.currentTime) &&
+        parsed.currentTime >= 0
+          ? parsed.currentTime
+          : 0,
+      duration:
+        typeof parsed.duration === 'number' &&
+        Number.isFinite(parsed.duration) &&
+        parsed.duration >= 0
+          ? parsed.duration
+          : 0,
+      updatedAt: parsed.updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveVideoPlaybackResume(
+  uid: string | null | undefined,
+  state: VideoPlaybackResumeState
+) {
+  if (typeof window === 'undefined' || !state.videoId) return;
+  try {
+    window.localStorage.setItem(
+      `${VIDEO_PLAYBACK_RESUME_PREFIX}${uid || 'guest'}`,
+      JSON.stringify(state)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 interface VideosStudioDraftPayload {
   uploadMediaType: 'video' | 'photo';
@@ -186,6 +248,35 @@ function seededShuffle<T>(items: T[], seed: number): T[] {
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
+}
+
+function avoidConsecutiveSameAuthor(
+  items: VideoPost[],
+  seedAuthorId = '',
+  seedMediaType = ''
+): VideoPost[] {
+  if (items.length <= 2) return items;
+  const pool = [...items];
+  const arranged: VideoPost[] = [];
+  let lastAuthorId = seedAuthorId;
+  let lastMediaType = seedMediaType;
+
+  while (pool.length > 0) {
+    let pickIdx = pool.findIndex(
+      (item) => item.authorId !== lastAuthorId && (item.mediaType || 'video') !== lastMediaType
+    );
+    if (pickIdx < 0) {
+      pickIdx = pool.findIndex((item) => item.authorId !== lastAuthorId);
+    }
+    if (pickIdx < 0) {
+      pickIdx = 0;
+    }
+    const [chosen] = pool.splice(pickIdx, 1);
+    arranged.push(chosen);
+    lastAuthorId = chosen.authorId;
+    lastMediaType = chosen.mediaType || 'video';
+  }
+  return arranged;
 }
 
 const DEFAULT_CREATOR_SETTINGS: CreatorDefaultSettings = {
@@ -243,6 +334,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
   videos,
   loading,
   likedVideoIds,
+  onVideoLikedChange,
   user,
   userDisplayName,
   userPhoto,
@@ -320,9 +412,71 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
 
   const [feedMode, setFeedMode] = useState<'mix' | 'foryou' | 'following' | 'saved' | 'private'>('mix');
   const [mixSeed, setMixSeed] = useState<number>(() => Math.floor(Math.random() * 900_000) + 1000);
+  const [latestSeed, setLatestSeed] = useState<number>(() => Math.floor(Math.random() * 900_000) + 1000);
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
   const [justPublishedId, setJustPublishedId] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [muted, setMuted] = useState(false);
+
+  const userUidRef = useRef<string | null>(user?.uid || null);
+  const savedResumeRef = useRef<VideoPlaybackResumeState | null>(
+    typeof window !== 'undefined' ? loadVideoPlaybackResume(user?.uid) : null
+  );
+  const initialJumpDoneRef = useRef(false);
+  const lastInitialVideoIdRef = useRef<string | null>(initialVideoId || null);
+  const pendingSeekTimeRef = useRef<Record<string, number>>({});
+  const lastSavedResumeAtRef = useRef(0);
+  const activeVideoIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    userUidRef.current = user?.uid || null;
+  }, [user?.uid]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowTickMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const persistPlaybackProgress = useCallback(
+    (videoId: string, currentTime: number, duration: number, force = false) => {
+      if (!videoId) return;
+      const now = Date.now();
+      if (!force && now - lastSavedResumeAtRef.current < 700) return;
+      lastSavedResumeAtRef.current = now;
+      const payload: VideoPlaybackResumeState = {
+        videoId,
+        currentTime: Number.isFinite(currentTime) && currentTime > 0 ? currentTime : 0,
+        duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
+        updatedAt: now,
+      };
+      savedResumeRef.current = payload;
+      saveVideoPlaybackResume(userUidRef.current, payload);
+    },
+    []
+  );
+
+  const applyPendingResumeSeek = useCallback((videoId: string, el: HTMLMediaElement) => {
+    const target = pendingSeekTimeRef.current[videoId];
+    if (typeof target !== 'number' || target <= 0.5) return;
+    if (!Number.isFinite(el.duration) || el.duration <= 0) return;
+    if (target < el.duration - 1.2) {
+      try {
+        el.currentTime = target;
+      } catch {
+        // Ignore seek failure before media is ready
+      }
+      setProgressById((prev) => ({
+        ...prev,
+        [videoId]: {
+          current: Math.min(target, el.duration),
+          duration: el.duration,
+        },
+      }));
+    }
+    delete pendingSeekTimeRef.current[videoId];
+  }, []);
   const mutedRef = useRef(false);
   const [needsSoundTapPrompt, setNeedsSoundTapPrompt] = useState(false);
   const needsSoundTapPromptRef = useRef(false);
@@ -793,54 +947,158 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
   }, [user?.uid, videos]);
 
   const visibleVideos = useMemo(() => {
+    const getCreatedMs = (v: VideoPost) => (v.createdAt ? v.createdAt.toMillis() : Date.now());
+    const byNewest = (a: VideoPost, b: VideoPost) => {
+      const diff = getCreatedMs(b) - getCreatedMs(a);
+      return diff !== 0 ? diff : b.id.localeCompare(a.id);
+    };
+
     if (feedMode === 'following') {
-      return videos.filter(
-        (v) => !v.isArchived && !notInterestedIds.has(v.id) && followingByAuthor[v.authorId]
-      );
+      return videos
+        .filter((v) => !v.isArchived && !notInterestedIds.has(v.id) && followingByAuthor[v.authorId])
+        .sort(byNewest);
     }
     if (feedMode === 'saved') {
-      return videos.filter(
-        (v) => bookmarkedIds.has(v.id) && (!v.isArchived || (user && v.authorId === user.uid))
-      );
+      return videos
+        .filter((v) => bookmarkedIds.has(v.id) && (!v.isArchived || (user && v.authorId === user.uid)))
+        .sort(byNewest);
     }
     if (feedMode === 'private') {
-      return videos.filter((v) => v.isArchived && user && v.authorId === user.uid);
+      return videos
+        .filter((v) => v.isArchived && user && v.authorId === user.uid)
+        .sort(byNewest);
     }
-    const publicList = videos.filter((v) => !v.isArchived && !notInterestedIds.has(v.id));
-    if (feedMode === 'foryou') {
-      return publicList;
-    }
-    // Mix mode: interleave Newer half & Older half so feed alternates fresh and classic clips
-    const pinned = justPublishedId
-      ? publicList.find((v) => v.id === justPublishedId) || null
-      : null;
-    const rest = pinned ? publicList.filter((v) => v.id !== pinned.id) : publicList;
-    if (rest.length <= 2) {
-      return pinned ? [pinned, ...rest] : rest;
-    }
-    const mid = Math.ceil(rest.length / 2);
-    const newerBucket = seededShuffle(rest.slice(0, mid), mixSeed);
-    const olderBucket = seededShuffle(rest.slice(mid), mixSeed + 7919);
-    const mixed: VideoPost[] = [];
-    const maxLen = Math.max(newerBucket.length, olderBucket.length);
-    for (let i = 0; i < maxLen; i++) {
-      if (i < newerBucket.length) mixed.push(newerBucket[i]);
-      if (i < olderBucket.length) mixed.push(olderBucket[i]);
-    }
-    return pinned ? [pinned, ...mixed] : mixed;
-  }, [videos, feedMode, followingByAuthor, bookmarkedIds, notInterestedIds, user, mixSeed, justPublishedId]);
 
-  // Deep link jump to a specific video ID if present
-  useEffect(() => {
-    if (!initialVideoId || visibleVideos.length === 0) return;
-    const idx = visibleVideos.findIndex((v) => v.id === initialVideoId);
-    if (idx >= 0) {
-      setActiveIndex(idx);
-      const slide = slideRefs.current[initialVideoId];
-      if (slide) {
-        slide.scrollIntoView({ behavior: 'auto', block: 'start' });
+    const publicSorted = videos
+      .filter((v) => !v.isArchived && !notInterestedIds.has(v.id))
+      .sort(byNewest);
+
+    const pinnedCandidate = justPublishedId
+      ? publicSorted.find((v) => v.id === justPublishedId) || null
+      : null;
+    const pinned =
+      pinnedCandidate && nowTickMs - getCreatedMs(pinnedCandidate) <= THIRTY_MINUTES_MS
+        ? pinnedCandidate
+        : null;
+    const rest = pinned ? publicSorted.filter((v) => v.id !== pinned.id) : publicSorted;
+
+    if (feedMode === 'foryou') {
+      // Mpya Zaidi: prioritize recent videos (<= 14 days, or newest batch) SHUFFLED randomly (never sequential upload order)
+      if (rest.length <= 1) {
+        return pinned ? [pinned, ...rest] : rest;
+      }
+      const minRecentCount = Math.min(rest.length, Math.max(12, Math.ceil(rest.length * 0.6)));
+      let splitIdx = rest.findIndex((item) => nowTickMs - getCreatedMs(item) > LATEST_WINDOW_MS);
+      if (splitIdx === -1) {
+        splitIdx = rest.length;
+      } else {
+        splitIdx = Math.max(splitIdx, minRecentCount);
+      }
+      const newestBatch = rest.slice(0, splitIdx);
+      const olderBatch = rest.slice(splitIdx);
+
+      const shuffledNewest = avoidConsecutiveSameAuthor(
+        seededShuffle(newestBatch, latestSeed),
+        pinned?.authorId || '',
+        pinned?.mediaType || ''
+      );
+      const shuffledOlder =
+        olderBatch.length > 0
+          ? avoidConsecutiveSameAuthor(
+              seededShuffle(olderBatch, latestSeed + 7919),
+              shuffledNewest[shuffledNewest.length - 1]?.authorId || pinned?.authorId || '',
+              shuffledNewest[shuffledNewest.length - 1]?.mediaType || pinned?.mediaType || ''
+            )
+          : [];
+
+      const latestCombined = [...shuffledNewest, ...shuffledOlder];
+      return pinned ? [pinned, ...latestCombined] : latestCombined;
+    }
+
+    // Mix mode (matching Kijiweni): videos uploaded within the last 30 minutes stay pinned at top for 30 min only;
+    // once 30 minutes pass, they join all older videos and shuffle randomly across the entire feed.
+    const freshWithin30m: VideoPost[] = [];
+    const olderPool: VideoPost[] = [];
+    for (const item of rest) {
+      if (nowTickMs - getCreatedMs(item) <= THIRTY_MINUTES_MS) {
+        freshWithin30m.push(item);
+      } else {
+        olderPool.push(item);
       }
     }
+
+    const lastFresh = freshWithin30m[freshWithin30m.length - 1] || pinned;
+    const shuffledOlder = avoidConsecutiveSameAuthor(
+      seededShuffle(olderPool, mixSeed),
+      lastFresh?.authorId || '',
+      lastFresh?.mediaType || ''
+    );
+    const mixed = [...freshWithin30m, ...shuffledOlder];
+    return pinned ? [pinned, ...mixed] : mixed;
+  }, [
+    videos,
+    feedMode,
+    followingByAuthor,
+    bookmarkedIds,
+    notInterestedIds,
+    user,
+    mixSeed,
+    latestSeed,
+    nowTickMs,
+    justPublishedId,
+  ]);
+
+  // Open on Mix & jump straight to deep-linked video OR saved resume video + timestamp before paint
+  useLayoutEffect(() => {
+    if (visibleVideos.length === 0) return;
+
+    if (initialVideoId && initialVideoId !== lastInitialVideoIdRef.current) {
+      lastInitialVideoIdRef.current = initialVideoId;
+      initialJumpDoneRef.current = false;
+    }
+
+    if (initialVideoId) {
+      const idx = visibleVideos.findIndex((v) => v.id === initialVideoId);
+      if (idx >= 0) {
+        initialJumpDoneRef.current = true;
+        activeIndexRef.current = idx;
+        setActiveIndex(idx);
+        const root = feedScrollRef.current;
+        const slide = slideRefs.current[initialVideoId];
+        if (root && slide) {
+          root.scrollTop = slide.offsetTop;
+        }
+      }
+      return;
+    }
+
+    if (initialJumpDoneRef.current) return;
+
+    const saved = savedResumeRef.current;
+    if (saved?.videoId) {
+      const idx = visibleVideos.findIndex((v) => v.id === saved.videoId);
+      if (idx >= 0) {
+        if (saved.currentTime > 0.5) {
+          pendingSeekTimeRef.current[saved.videoId] = saved.currentTime;
+        }
+        activeIndexRef.current = idx;
+        setActiveIndex(idx);
+        const root = feedScrollRef.current;
+        const slide = slideRefs.current[saved.videoId];
+        if (root && slide) {
+          root.scrollTop = slide.offsetTop;
+          window.requestAnimationFrame(() => {
+            if (feedScrollRef.current && slideRefs.current[saved.videoId]) {
+              const targetTop = slideRefs.current[saved.videoId]!.offsetTop;
+              if (Math.abs(feedScrollRef.current.scrollTop - targetTop) > 4) {
+                feedScrollRef.current.scrollTop = targetTop;
+              }
+            }
+          });
+        }
+      }
+    }
+    initialJumpDoneRef.current = true;
   }, [initialVideoId, visibleVideos]);
 
   // Clamp activeIndex if list shrinks
@@ -903,6 +1161,24 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
 
   const activePost = visibleVideos[activeIndex] || null;
   const activeVideoId = activePost?.id || null;
+
+  useEffect(() => {
+    activeVideoIdRef.current = activeVideoId;
+    if (!activeVideoId || !initialJumpDoneRef.current) return;
+    const el = videoRefs.current[activeVideoId] || audioRefs.current[activeVideoId];
+    const pendingSec = pendingSeekTimeRef.current[activeVideoId];
+    const curSec =
+      typeof pendingSec === 'number' && pendingSec > 0
+        ? pendingSec
+        : el && Number.isFinite(el.currentTime)
+          ? el.currentTime
+          : 0;
+    const durSec =
+      el && Number.isFinite(el.duration) && el.duration > 0
+        ? el.duration
+        : activePost?.durationSec || 0;
+    persistPlaybackProgress(activeVideoId, curSec, durSec, true);
+  }, [activeVideoId, activePost?.durationSec, persistPlaybackProgress]);
 
   const openSettingsModal = useCallback(
     (targetPostId?: string | null) => {
@@ -1024,6 +1300,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
   }, []);
 
   const handleReshuffleMix = useCallback(() => {
+    setNowTickMs(Date.now());
     setMixSeed(Math.floor(Math.random() * 900_000) + 1000);
     setFeedMode('mix');
     setActiveIndex(0);
@@ -1399,9 +1676,42 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
     scrollToIndex,
   ]);
 
-  // Release active video/audio streams cleanly when leaving the page or unmounting
+  // Flush current playback position on background/pagehide and release media streams on unmount
   useEffect(() => {
+    const flushPlaybackResume = () => {
+      const currentId = activeVideoIdRef.current;
+      if (!currentId) return;
+      const vidEl = videoRefs.current[currentId];
+      const audEl = audioRefs.current[currentId];
+      const el =
+        vidEl && vidEl.currentTime > 0
+          ? vidEl
+          : audEl && audEl.currentTime > 0
+            ? audEl
+            : vidEl || audEl || null;
+      const pendingSec = pendingSeekTimeRef.current[currentId];
+      const currentTime =
+        el && Number.isFinite(el.currentTime) && el.currentTime > 0
+          ? el.currentTime
+          : typeof pendingSec === 'number'
+            ? pendingSec
+            : 0;
+      const duration = el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+      persistPlaybackProgress(currentId, currentTime, duration, true);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPlaybackResume();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flushPlaybackResume);
+
     return () => {
+      flushPlaybackResume();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flushPlaybackResume);
       Object.values(videoRefs.current).forEach((el) => {
         if (!el) return;
         el.pause();
@@ -1416,7 +1726,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
       });
       if (previewAudioRef.current) previewAudioRef.current.pause();
     };
-  }, []);
+  }, [persistPlaybackProgress]);
 
   // Keyboard navigation on desktop (ArrowUp / ArrowDown / ArrowLeft / ArrowRight / Space)
   useEffect(() => {
@@ -1526,10 +1836,14 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
         return;
       }
       if (likeBusyIds[video.id]) return;
+      const prevLiked = likedVideoIds.has(video.id);
+      onVideoLikedChange?.(video.id, !prevLiked);
       setLikeBusyIds((prev) => ({ ...prev, [video.id]: true }));
       try {
-        await toggleVideoLike(video.id, user.uid, likedVideoIds.has(video.id));
+        const finalLiked = await toggleVideoLike(video.id, user.uid, prevLiked);
+        onVideoLikedChange?.(video.id, finalLiked);
       } catch (err) {
+        onVideoLikedChange?.(video.id, prevLiked);
         onToast(
           err instanceof Error ? err.message : tr('Imeshindwa kupenda.', 'Failed to like.'),
           'error'
@@ -1538,7 +1852,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
         setLikeBusyIds((prev) => ({ ...prev, [video.id]: false }));
       }
     },
-    [user, isSuspended, isAdmin, likeBusyIds, likedVideoIds, onSignIn, onToast, tr]
+    [user, isSuspended, isAdmin, likeBusyIds, likedVideoIds, onVideoLikedChange, onSignIn, onToast, tr]
   );
 
   const stepPhotoSlide = useCallback((videoId: string, total: number, delta: number) => {
@@ -2590,7 +2904,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
             {(
               [
                 { id: 'mix', label: tr('Mix', 'Mix') },
-                { id: 'foryou', label: tr('Mpya', 'For You') },
+                { id: 'foryou', label: tr('Mpya Zaidi', 'Latest Mix') },
                 {
                   id: 'following',
                   label: tr('Wanaofuatwa', 'Following'),
@@ -2617,9 +2931,16 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                   key={mode.id}
                   type="button"
                   onClick={() => {
-                    if (mode.id === 'mix' && feedMode === 'mix') {
+                    if (mode.id === 'mix') {
                       handleReshuffleMix();
+                      if (feedMode !== 'mix') {
+                        setFeedMode('mix');
+                      }
                       return;
+                    }
+                    if (mode.id === 'foryou') {
+                      setNowTickMs(Date.now());
+                      setLatestSeed(Math.floor(Math.random() * 900_000) + 1000);
                     }
                     setFeedMode(mode.id);
                     setActiveIndex(0);
@@ -2992,6 +3313,32 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                           loop
                           muted={muted}
                           preload={dataSaverMode ? 'metadata' : 'auto'}
+                          onLoadedMetadata={(e) => {
+                            applyPendingResumeSeek(video.id, e.currentTarget);
+                          }}
+                          onCanPlay={(e) => {
+                            applyPendingResumeSeek(video.id, e.currentTarget);
+                          }}
+                          onPause={(e) => {
+                            if (isActive && e.currentTarget.currentTime > 0.2) {
+                              persistPlaybackProgress(
+                                video.id,
+                                e.currentTarget.currentTime,
+                                e.currentTarget.duration || 0,
+                                true
+                              );
+                            }
+                          }}
+                          onTimeUpdate={(e) => {
+                            if (isActive) {
+                              persistPlaybackProgress(
+                                video.id,
+                                e.currentTarget.currentTime || 0,
+                                e.currentTarget.duration || 0,
+                                false
+                              );
+                            }
+                          }}
                         />
                       )}
 
@@ -3087,6 +3434,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                                 setHevcForceH264Ids((prev) => ({ ...prev, [video.id]: true }));
                                 return;
                               }
+                              applyPendingResumeSeek(video.id, el);
                               const realDuration =
                                 Number.isFinite(el.duration) && el.duration > 0
                                   ? el.duration
@@ -3104,6 +3452,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                             }}
                             onDurationChange={(e) => {
                               const el = e.currentTarget;
+                              applyPendingResumeSeek(video.id, el);
                               if (Number.isFinite(el.duration) && el.duration > 0) {
                                 setProgressById((prev) => ({
                                   ...prev,
@@ -3116,12 +3465,14 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                             }}
                             onLoadedData={(e) => {
                               setBufferingVideoId((curr) => (curr === video.id ? null : curr));
+                              applyPendingResumeSeek(video.id, e.currentTarget);
                               if (isActive && e.currentTarget.paused && !pausedByTapRef.current && !uploadOpen && !settingsOpen) {
                                 void tryPlayMediaElement(e.currentTarget, video.id);
                               }
                             }}
                             onCanPlay={(e) => {
                               setBufferingVideoId((curr) => (curr === video.id ? null : curr));
+                              applyPendingResumeSeek(video.id, e.currentTarget);
                               if (isActive && e.currentTarget.paused && !pausedByTapRef.current && !uploadOpen && !settingsOpen) {
                                 void tryPlayMediaElement(e.currentTarget, video.id);
                               }
@@ -3136,6 +3487,16 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                               setBufferingVideoId((curr) => (curr === video.id ? null : curr));
                               setStalledPlayPromptId((curr) => (curr === video.id ? null : curr));
                               setEndedOutroVideoId((curr) => (curr === video.id ? null : curr));
+                            }}
+                            onPause={(e) => {
+                              if (isActive && e.currentTarget.currentTime > 0.2) {
+                                persistPlaybackProgress(
+                                  video.id,
+                                  e.currentTarget.currentTime,
+                                  e.currentTarget.duration || video.durationSec || 0,
+                                  true
+                                );
+                              }
                             }}
                             onError={() => {
                               if (!transcodeToggledVideoIds[video.id] && fallbackStreamUrl !== playableVideoUrl) {
@@ -3181,6 +3542,14 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                               if (seekingVideoIdRef.current === video.id) {
                                 return;
                               }
+                              if (isActive) {
+                                persistPlaybackProgress(
+                                  video.id,
+                                  el.currentTime || 0,
+                                  el.duration || video.durationSec || 0,
+                                  false
+                                );
+                              }
                               setProgressById((prev) => {
                                 const prevEntry = prev[video.id];
                                 const validDur =
@@ -3215,6 +3584,12 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                           loop
                           muted={muted}
                           preload={dataSaverMode ? 'metadata' : 'auto'}
+                          onLoadedMetadata={(e) => {
+                            applyPendingResumeSeek(video.id, e.currentTarget);
+                          }}
+                          onCanPlay={(e) => {
+                            applyPendingResumeSeek(video.id, e.currentTarget);
+                          }}
                         />
                       )}
                     </>

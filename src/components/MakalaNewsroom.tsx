@@ -25,7 +25,7 @@ import {
 } from '../types';
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import { extractEditorialPreview } from '../utils/editorialFormatter';
-import { estimateReadMinutes } from '../utils/formatters';
+import { estimateReadMinutes, formatElapsedMinutesLabel } from '../utils/formatters';
 import { sortTopicsList } from '../utils/topicSort';
 import {
   MakalaReadProgressEntry,
@@ -68,6 +68,7 @@ interface MakalaNewsroomProps {
   inlineExpanded: boolean;
   onInlineExpandedChange: (next: boolean) => void;
   expandTrigger?: number;
+  entryToken?: number;
   onVisibleTopicIdsChange?: (ids: string[]) => void;
   onAuthorClick?: (author: { uid: string; displayName: string; photoURL?: string }) => void;
 }
@@ -177,6 +178,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
   inlineExpanded,
   onInlineExpandedChange,
   expandTrigger = 0,
+  entryToken = 0,
   onVisibleTopicIdsChange,
   onAuthorClick,
 }) => {
@@ -184,12 +186,32 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
   const [selectedSection, setSelectedSection] = useState<string>('recent');
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_MAKALA_PAGE_SIZE);
   const [mixSeed, setMixSeed] = useState<number>(1);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [expandedTimeArticleId, setExpandedTimeArticleId] = useState<string | null>(null);
   const [resumeEntry, setResumeEntry] = useState<MakalaReadProgressEntry | null>(() =>
     getLatestMakalaReadProgress(userUid)
   );
   const composerAnchorRef = useRef<HTMLDivElement>(null);
   const prevExpandedRef = useRef(inlineExpanded);
   const lastExpandTriggerRef = useRef(expandTrigger);
+  const lastEntryTokenRef = useRef(entryToken);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (entryToken > 0 && entryToken !== lastEntryTokenRef.current) {
+      lastEntryTokenRef.current = entryToken;
+      setSelectedSection('recent');
+      if (sortMode !== 'newest') {
+        onChangeSort('newest');
+      }
+    }
+  }, [entryToken, sortMode, onChangeSort]);
 
   useEffect(() => {
     const refreshResume = () => {
@@ -243,9 +265,12 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
     }
   }, [lang]);
 
+  // "Mpya Hivi Punde" always starts from newest articles across ALL published Makala so no account misses older entries
   const recentArticles = useMemo(() => {
-    const withinWindow = articles.filter((art) => matchesMakalaSection(art, 'recent'));
-    return withinWindow.length > 0 ? withinWindow : articles;
+    return [...articles].sort((a, b) => {
+      const diff = getCreatedMillis(b) - getCreatedMillis(a);
+      return diff !== 0 ? diff : b.id.localeCompare(a.id);
+    });
   }, [articles]);
 
   const sectionCounts = useMemo(() => {
@@ -423,6 +448,47 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
           </>
         )}
       </button>
+    );
+  };
+
+  const renderElapsedTimeRibbon = (art: Topic, kickerOverride?: string) => {
+    const elapsedText = formatElapsedMinutesLabel(art.createdAt, nowMs, lang);
+    const exactTimeText = formatTime(art.createdAt);
+    const isExpanded = expandedTimeArticleId === art.id;
+    const sectionLabel = getMakalaSectionLabel(getMakalaSection(art.tags, art.title));
+
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-100 bg-gradient-to-r from-[#FFF5F5] via-rose-50/75 to-white px-4 py-2 text-xs">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpandedTimeArticleId((curr) => (curr === art.id ? null : art.id));
+            }}
+            aria-expanded={isExpanded}
+            className="inline-flex min-h-[28px] items-center gap-1.5 border border-[#B80000]/25 bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#B80000] shadow-2xs transition-colors hover:bg-[#B80000] hover:text-white"
+            title={tr('Bonyeza kuona muda kamili wa chapisho', 'Tap to view exact publication timestamp')}
+          >
+            <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="tabular-nums">{isExpanded ? exactTimeText : elapsedText}</span>
+          </button>
+
+          {kickerOverride ? (
+            <span className="font-black tracking-wide text-[#B80000] uppercase">
+              {kickerOverride}
+            </span>
+          ) : null}
+
+          <span className="truncate font-bold text-slate-800 uppercase text-[11px] tracking-wide">
+            {sectionLabel}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {renderVisibilityBadge(art)}
+        </div>
+      </div>
     );
   };
 
@@ -832,182 +898,169 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
         <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
           {/* Left 8 Columns: BBC Lead Story + Grid + Archive */}
           <div className="space-y-6 lg:col-span-8">
-            {/* Tier 1: Lead Top Story (BBC Hero Split) */}
+            {/* Tier 1: Lead Top Story — Strict Order: 1. Elapsed Ribbon -> 2. Title -> 3. Photo -> 4. Editorial Description */}
             {leadArticle && (
               <article className="group -mx-3.5 overflow-hidden border-y border-slate-200 bg-white sm:mx-0 sm:border">
-                <div className="grid grid-cols-1 md:grid-cols-12 md:items-center">
-                  <div className="order-2 flex min-w-0 flex-col justify-between p-4 sm:p-6 md:order-1 md:col-span-5">
-                    <div className="min-w-0">
-                      <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
-                        <span className="font-black tracking-wide text-[#B80000] uppercase">
-                          {leadKickerLabel}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-semibold text-slate-800">
-                          {getMakalaSectionLabel(
-                            getMakalaSection(leadArticle.tags, leadArticle.title)
-                          )}
-                        </span>
-                        {renderVisibilityBadge(leadArticle)}
-                      </div>
+                {renderElapsedTimeRibbon(leadArticle, leadKickerLabel)}
 
-                      <button
-                        type="button"
-                        onClick={() => onOpenTopic(leadArticle.id)}
-                        className="block w-full break-words text-left font-display text-[20px] font-bold leading-snug text-slate-950 transition-colors hover:text-[#B80000] sm:text-2xl [text-wrap:balance]"
-                      >
-                        {leadArticle.title}
-                      </button>
-
-                      {(() => {
-                        const preview = extractEditorialPreview(leadArticle.body);
-                        return (
-                          <>
-                            <p className="mt-2.5 line-clamp-3 break-words text-[14.5px] leading-relaxed text-slate-700 sm:text-sm">
-                              {preview.leadText}
-                            </p>
-                            {preview.bulletHighlights.length > 0 && (
-                              <ul className="mt-2.5 space-y-1.5 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
-                                {preview.bulletHighlights.map((bullet, bIdx) => (
-                                  <li key={bIdx} className="flex min-w-0 items-start gap-2">
-                                    <span
-                                      aria-hidden="true"
-                                      className="mt-1.5 h-1.5 w-1.5 shrink-0 bg-[#B80000]"
-                                    />
-                                    <span className="min-w-0 flex-1 line-clamp-1 break-words">{bullet}</span>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </>
-                        );
-                      })()}
-                    </div>
-
-                    <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onAuthorClick?.({
-                              uid: leadArticle.authorId,
-                              displayName: leadArticle.authorName,
-                              photoURL: leadArticle.authorPhoto,
-                            })
-                          }
-                          className="inline-flex items-center gap-1.5 font-semibold text-slate-800 hover:text-[#1D4E89] hover:underline"
-                        >
-                          <Avatar
-                            name={leadArticle.authorName}
-                            photoURL={leadArticle.authorPhoto}
-                            uid={leadArticle.authorId}
-                            size="sm"
-                          />
-                          <span>
-                            <AuthorName uid={leadArticle.authorId} fallback={leadArticle.authorName} />
-                          </span>
-                          <AuthorVerificationBadge uid={leadArticle.authorId} size="xs" />
-                        </button>
-                        <span aria-hidden="true">·</span>
-                        <span>{formatTime(leadArticle.createdAt)}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                          <span>
-                            {tr(
-                              `Dakika ${estimateReadMinutes(leadArticle.body)}`,
-                              `${estimateReadMinutes(leadArticle.body)} min read`
-                            )}
-                          </span>
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onToggleVote(leadArticle)}
-                            aria-pressed={votedTopicIds.has(leadArticle.id)}
-                            className={`inline-flex min-h-[36px] items-center gap-1 border px-2.5 py-1 font-semibold transition-colors ${
-                              votedTopicIds.has(leadArticle.id)
-                                ? 'border-rose-300 bg-rose-50 text-rose-700'
-                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            <Heart
-                              className={`h-3.5 w-3.5 ${
-                                votedTopicIds.has(leadArticle.id)
-                                  ? 'fill-rose-600 text-rose-600'
-                                  : ''
-                              }`}
-                              aria-hidden="true"
-                            />
-                            <span className="font-mono tabular-nums">
-                              {leadArticle.upvotesCount}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => onOpenTopic(leadArticle.id)}
-                            className="inline-flex min-h-[36px] items-center gap-1 border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <MessageCircle className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                            <span className="font-mono tabular-nums">
-                              {leadArticle.repliesCount}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => onShareTopic(leadArticle)}
-                            aria-label={tr(
-                              `Shiriki ${leadArticle.title} (${leadArticle.sharesCount ?? 0})`,
-                              `Share ${leadArticle.title} (${leadArticle.sharesCount ?? 0})`
-                            )}
-                            className="inline-flex min-h-[36px] items-center gap-1 border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
-                          >
-                            <Share2 className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                            <span className="font-mono tabular-nums">
-                              {leadArticle.sharesCount ?? 0}
-                            </span>
-                          </button>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {renderVisibilityToggle(leadArticle)}
-                          <button
-                            type="button"
-                            onClick={() => onOpenTopic(leadArticle.id)}
-                            className="bbc-read-more-btn inline-flex min-h-[40px] items-center gap-1.5 px-4 py-2 text-xs font-extrabold tracking-wide uppercase whitespace-nowrap shrink-0"
-                          >
-                            <span>{tr('Soma Zaidi', 'Read More')}</span>
-                            <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
+                <div className="px-4 pt-3.5 pb-3 sm:px-6 sm:pt-4">
                   <button
                     type="button"
                     onClick={() => onOpenTopic(leadArticle.id)}
-                    className="order-1 block w-full overflow-hidden bg-slate-100 text-left md:order-2 md:col-span-7"
+                    className="block w-full break-words text-left font-display text-[21px] font-bold leading-snug text-slate-950 transition-colors hover:text-[#B80000] sm:text-3xl [text-wrap:balance]"
                   >
-                    <BbcCoverImage
-                      src={leadArticle.coverImage}
-                      alt={leadArticle.title}
-                      wrapperClass="w-full bg-slate-100"
-                      imgClass="block h-auto w-full"
-                      widthHint={1080}
-                      isPosterCard={isPosterCardTopic(leadArticle)}
-                    />
+                    {leadArticle.title}
                   </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenTopic(leadArticle.id)}
+                  className="block w-full overflow-hidden border-y border-slate-100 bg-slate-100 text-left"
+                >
+                  <BbcCoverImage
+                    src={leadArticle.coverImage}
+                    alt={leadArticle.title}
+                    wrapperClass="w-full bg-slate-100"
+                    imgClass="block h-auto max-h-[540px] w-full object-cover"
+                    widthHint={1080}
+                    isPosterCard={isPosterCardTopic(leadArticle)}
+                  />
+                </button>
+
+                <div className="p-4 sm:p-6">
+                  {(() => {
+                    const preview = extractEditorialPreview(leadArticle.body);
+                    return (
+                      <>
+                        <p className="line-clamp-3 break-words text-[15px] leading-relaxed text-slate-700 sm:text-base">
+                          {preview.leadText}
+                        </p>
+                        {preview.bulletHighlights.length > 0 && (
+                          <ul className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 text-xs text-slate-600">
+                            {preview.bulletHighlights.map((bullet, bIdx) => (
+                              <li key={bIdx} className="flex min-w-0 items-start gap-2">
+                                <span
+                                  aria-hidden="true"
+                                  className="mt-1.5 h-1.5 w-1.5 shrink-0 bg-[#B80000]"
+                                />
+                                <span className="min-w-0 flex-1 line-clamp-1 break-words">{bullet}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    );
+                  })()}
+
+                  <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAuthorClick?.({
+                            uid: leadArticle.authorId,
+                            displayName: leadArticle.authorName,
+                            photoURL: leadArticle.authorPhoto,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 font-semibold text-slate-800 hover:text-[#1D4E89] hover:underline"
+                      >
+                        <Avatar
+                          name={leadArticle.authorName}
+                          photoURL={leadArticle.authorPhoto}
+                          uid={leadArticle.authorId}
+                          size="sm"
+                        />
+                        <span>
+                          <AuthorName uid={leadArticle.authorId} fallback={leadArticle.authorName} />
+                        </span>
+                        <AuthorVerificationBadge uid={leadArticle.authorId} size="xs" />
+                      </button>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatTime(leadArticle.createdAt)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                        <span>
+                          {tr(
+                            `Dakika ${estimateReadMinutes(leadArticle.body)}`,
+                            `${estimateReadMinutes(leadArticle.body)} min read`
+                          )}
+                        </span>
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onToggleVote(leadArticle)}
+                          aria-pressed={votedTopicIds.has(leadArticle.id)}
+                          className={`inline-flex min-h-[36px] items-center gap-1 border px-2.5 py-1 font-semibold transition-colors ${
+                            votedTopicIds.has(leadArticle.id)
+                              ? 'border-rose-300 bg-rose-50 text-rose-700'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Heart
+                            className={`h-3.5 w-3.5 ${
+                              votedTopicIds.has(leadArticle.id)
+                                ? 'fill-rose-600 text-rose-600'
+                                : ''
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="font-mono tabular-nums">
+                            {leadArticle.upvotesCount}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onOpenTopic(leadArticle.id)}
+                          className="inline-flex min-h-[36px] items-center gap-1 border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                          <span className="font-mono tabular-nums">
+                            {leadArticle.repliesCount}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onShareTopic(leadArticle)}
+                          aria-label={tr(
+                            `Shiriki ${leadArticle.title} (${leadArticle.sharesCount ?? 0})`,
+                            `Share ${leadArticle.title} (${leadArticle.sharesCount ?? 0})`
+                          )}
+                          className="inline-flex min-h-[36px] items-center gap-1 border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Share2 className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                          <span className="font-mono tabular-nums">
+                            {leadArticle.sharesCount ?? 0}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {renderVisibilityToggle(leadArticle)}
+                        <button
+                          type="button"
+                          onClick={() => onOpenTopic(leadArticle.id)}
+                          className="bbc-read-more-btn inline-flex min-h-[40px] items-center gap-1.5 px-4 py-2 text-xs font-extrabold tracking-wide uppercase whitespace-nowrap shrink-0"
+                        >
+                          <span>{tr('Soma Zaidi', 'Read More')}</span>
+                          <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </article>
             )}
 
-            {/* Tier 2: Secondary BBC Grid */}
+            {/* Tier 2: Secondary BBC Grid — Strict Order: 1. Elapsed Ribbon -> 2. Title -> 3. Photo -> 4. Description */}
             {secondaryArticles.length > 0 && (
               <div>
                 <div className="mb-3 flex items-center justify-between border-b-2 border-slate-900 pb-1.5">
@@ -1026,19 +1079,28 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
                   {secondaryArticles.map((article) => {
                     const voted = votedTopicIds.has(article.id);
                     const readMins = estimateReadMinutes(article.body);
-                    const sectionLabel = getMakalaSectionLabel(
-                      getMakalaSection(article.tags, article.title)
-                    );
 
                     return (
                       <article
                         key={article.id}
                         className="group -mx-3.5 flex flex-col overflow-hidden border-y border-slate-200 bg-white sm:mx-0 sm:border"
                       >
+                        {renderElapsedTimeRibbon(article)}
+
+                        <div className="px-4 pt-3 pb-2.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenTopic(article.id)}
+                            className="block w-full text-left font-display text-lg font-bold leading-snug text-slate-950 transition-colors hover:text-[#B80000] [text-wrap:balance]"
+                          >
+                            {article.title}
+                          </button>
+                        </div>
+
                         <button
                           type="button"
                           onClick={() => onOpenTopic(article.id)}
-                          className="block w-full overflow-hidden bg-slate-100 text-left"
+                          className="block w-full overflow-hidden border-y border-slate-100 bg-slate-100 text-left"
                         >
                           <BbcCoverImage
                             src={article.coverImage}
@@ -1053,27 +1115,14 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
                         <div className="flex flex-1 flex-col justify-between p-4">
                           <div>
                             <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
-                              <span className="font-bold text-[#B80000] uppercase">
-                                {sectionLabel}
-                              </span>
-                              <span aria-hidden="true">·</span>
                               <span>{formatTime(article.createdAt)}</span>
                               <span aria-hidden="true">·</span>
                               <span>
                                 {tr(`Dakika ${readMins}`, `${readMins} min read`)}
                               </span>
-                              {renderVisibilityBadge(article)}
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={() => onOpenTopic(article.id)}
-                              className="block text-left font-display text-lg font-bold leading-snug text-slate-950 transition-colors hover:text-[#B80000] [text-wrap:balance]"
-                            >
-                              {article.title}
-                            </button>
-
-                            <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600">
+                            <p className="line-clamp-2 text-xs leading-relaxed text-slate-600">
                               {getLeadPreviewText(article.body)}
                             </p>
                           </div>
@@ -1153,7 +1202,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
               </div>
             )}
 
-            {/* Tier 3: Compact BBC Lower News List (Full Soma Zaidi & Actions on Mobile + Desktop) */}
+            {/* Tier 3: Lower Articles — Strict Order: 1. Elapsed Ribbon -> 2. Title -> 3. Photo -> 4. Description */}
             {archiveArticles.length > 0 && (
               <section aria-label={tr('Makala nyingine', 'More articles')}>
                 <div className="mb-3 flex items-center justify-between border-b-2 border-slate-900 pb-1.5">
@@ -1164,116 +1213,119 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
                     {archiveArticles.length}
                   </span>
                 </div>
-                <div className="-mx-3.5 divide-y divide-slate-200 border-y border-slate-200 bg-white sm:mx-0 sm:border">
+                <div className="space-y-4">
                   {archiveArticles.map((art) => {
                     const artVoted = votedTopicIds.has(art.id);
                     const artReadMins = estimateReadMinutes(art.body);
                     return (
                       <article
                         key={art.id}
-                        className="group flex flex-col gap-3 py-4 transition-colors hover:bg-slate-50 sm:flex-row sm:items-start sm:px-4"
+                        className="group -mx-3.5 overflow-hidden border-y border-slate-200 bg-white sm:mx-0 sm:border"
                       >
-                        <button
-                          type="button"
-                          onClick={() => onOpenTopic(art.id)}
-                          className="block w-full overflow-hidden bg-slate-100 text-left sm:w-48 shrink-0"
-                        >
-                          <BbcCoverImage
-                            src={art.coverImage}
-                            alt={art.title}
-                            wrapperClass="w-full bg-slate-100"
-                            imgClass="block h-auto w-full"
-                            widthHint={760}
-                            isPosterCard={isPosterCardTopic(art)}
-                          />
-                        </button>
-                        <div className="flex min-w-0 flex-1 flex-col justify-between px-3.5 sm:px-0">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
-                              <span className="font-bold text-[#B80000] uppercase">
-                                {getMakalaSectionLabel(getMakalaSection(art.tags, art.title))}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span>{formatTime(art.createdAt)}</span>
-                              <span aria-hidden="true">·</span>
-                              <span>
-                                {tr(`Dakika ${artReadMins}`, `${artReadMins} min`)}
-                              </span>
-                              {renderVisibilityBadge(art)}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => onOpenTopic(art.id)}
-                              className="mt-1 block w-full text-left font-display text-lg font-bold leading-snug text-slate-950 transition-colors hover:text-[#B80000] sm:text-base [text-wrap:balance]"
-                            >
-                              {art.title}
-                            </button>
-                            <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600">
-                              {getLeadPreviewText(art.body)}
-                            </p>
-                          </div>
+                        {renderElapsedTimeRibbon(art)}
 
-                          <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => onToggleVote(art)}
-                                aria-pressed={artVoted}
-                                aria-label={tr(`Penda ${art.title}`, `Like ${art.title}`)}
-                                className={`inline-flex min-h-[36px] items-center gap-1 border px-2 py-1 transition-colors ${
-                                  artVoted
-                                    ? 'border-rose-300 bg-rose-50 text-rose-700'
-                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                                }`}
-                              >
-                                <Heart
-                                  className={`h-3.5 w-3.5 ${
-                                    artVoted ? 'fill-rose-600 text-rose-600' : ''
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                                <span className="font-mono tabular-nums">{art.upvotesCount}</span>
-                              </button>
+                        <div className="px-4 pt-3 pb-2.5 sm:px-5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenTopic(art.id)}
+                            className="block w-full text-left font-display text-lg font-bold leading-snug text-slate-950 transition-colors hover:text-[#B80000] [text-wrap:balance]"
+                          >
+                            {art.title}
+                          </button>
+                        </div>
 
-                              <button
-                                type="button"
-                                onClick={() => onOpenTopic(art.id)}
-                                aria-label={tr(
-                                  `Maoni kwenye ${art.title}`,
-                                  `Comments on ${art.title}`
-                                )}
-                                className="inline-flex min-h-[36px] items-center gap-1 border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-50"
-                              >
-                                <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span className="font-mono tabular-nums">{art.repliesCount}</span>
-                              </button>
+                        <div className="flex flex-col sm:flex-row sm:items-stretch sm:border-t sm:border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => onOpenTopic(art.id)}
+                            className="block w-full overflow-hidden bg-slate-100 text-left sm:w-60 shrink-0"
+                          >
+                            <BbcCoverImage
+                              src={art.coverImage}
+                              alt={art.title}
+                              wrapperClass="w-full bg-slate-100"
+                              imgClass="block h-auto w-full"
+                              widthHint={760}
+                              isPosterCard={isPosterCardTopic(art)}
+                            />
+                          </button>
 
-                              <button
-                                type="button"
-                                onClick={() => onShareTopic(art)}
-                                aria-label={tr(
-                                  `Shiriki ${art.title} (${art.sharesCount ?? 0})`,
-                                  `Share ${art.title} (${art.sharesCount ?? 0})`
-                                )}
-                                className="inline-flex min-h-[36px] items-center gap-1 border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-50"
-                              >
-                                <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span className="font-mono tabular-nums">
-                                  {art.sharesCount ?? 0}
+                          <div className="flex min-w-0 flex-1 flex-col justify-between p-4 sm:px-5">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                                <span>{formatTime(art.createdAt)}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>
+                                  {tr(`Dakika ${artReadMins}`, `${artReadMins} min`)}
                                 </span>
-                              </button>
+                              </div>
+                              <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600">
+                                {getLeadPreviewText(art.body)}
+                              </p>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {renderVisibilityToggle(art)}
-                              <button
-                                type="button"
-                                onClick={() => onOpenTopic(art.id)}
-                                className="bbc-read-more-btn inline-flex min-h-[38px] items-center gap-1 px-3.5 py-1.5 text-[11px] font-extrabold tracking-wide uppercase whitespace-nowrap shrink-0"
-                              >
-                                <span>{tr('Soma Zaidi', 'Read More')}</span>
-                                <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-                              </button>
+                            <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleVote(art)}
+                                  aria-pressed={artVoted}
+                                  aria-label={tr(`Penda ${art.title}`, `Like ${art.title}`)}
+                                  className={`inline-flex min-h-[36px] items-center gap-1 border px-2 py-1 transition-colors ${
+                                    artVoted
+                                      ? 'border-rose-300 bg-rose-50 text-rose-700'
+                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <Heart
+                                    className={`h-3.5 w-3.5 ${
+                                      artVoted ? 'fill-rose-600 text-rose-600' : ''
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="font-mono tabular-nums">{art.upvotesCount}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenTopic(art.id)}
+                                  aria-label={tr(
+                                    `Maoni kwenye ${art.title}`,
+                                    `Comments on ${art.title}`
+                                  )}
+                                  className="inline-flex min-h-[36px] items-center gap-1 border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-50"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span className="font-mono tabular-nums">{art.repliesCount}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => onShareTopic(art)}
+                                  aria-label={tr(
+                                    `Shiriki ${art.title} (${art.sharesCount ?? 0})`,
+                                    `Share ${art.title} (${art.sharesCount ?? 0})`
+                                  )}
+                                  className="inline-flex min-h-[36px] items-center gap-1 border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-50"
+                                >
+                                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span className="font-mono tabular-nums">
+                                    {art.sharesCount ?? 0}
+                                  </span>
+                                </button>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {renderVisibilityToggle(art)}
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenTopic(art.id)}
+                                  className="bbc-read-more-btn inline-flex min-h-[38px] items-center gap-1 px-3.5 py-1.5 text-[11px] font-extrabold tracking-wide uppercase whitespace-nowrap shrink-0"
+                                >
+                                  <span>{tr('Soma Zaidi', 'Read More')}</span>
+                                  <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                                </button>
+                              </div>
                             </div>
                           </div>
                         </div>

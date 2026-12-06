@@ -24,6 +24,29 @@ export function sortTopicsList(
   _previousTopId?: string,
   isKijiweni = false
 ): Topic[] {
+  if (sortMode === 'votes') {
+    return [...list].sort((a, b) => {
+      const likesDiff = (b.upvotesCount || 0) - (a.upvotesCount || 0);
+      if (likesDiff !== 0) {
+        return likesDiff;
+      }
+      const repliesDiff = (b.repliesCount || 0) - (a.repliesCount || 0);
+      if (repliesDiff !== 0) {
+        return repliesDiff;
+      }
+      const diff = getCreatedMillis(b) - getCreatedMillis(a);
+      return diff !== 0 ? diff : b.id.localeCompare(a.id);
+    });
+  }
+
+  if (sortMode === 'oldest') {
+    return [...list].sort((a, b) => {
+      const diff = getCreatedMillis(a) - getCreatedMillis(b);
+      if (diff !== 0) return diff;
+      return a.id.localeCompare(b.id);
+    });
+  }
+
   if (isKijiweni) {
     const thirtyMinutesMs = 30 * 60 * 1000;
     const now = Date.now();
@@ -51,26 +74,6 @@ export function sortTopicsList(
     });
 
     return [...freshPinned, ...arrangedOlder];
-  }
-  if (sortMode === 'votes') {
-    return [...list].sort((a, b) => {
-      if (b.upvotesCount !== a.upvotesCount) {
-        return b.upvotesCount - a.upvotesCount;
-      }
-      if (b.repliesCount !== a.repliesCount) {
-        return b.repliesCount - a.repliesCount;
-      }
-      const diff = getCreatedMillis(b) - getCreatedMillis(a);
-      return diff !== 0 ? diff : b.id.localeCompare(a.id);
-    });
-  }
-
-  if (sortMode === 'oldest') {
-    return [...list].sort((a, b) => {
-      const diff = getCreatedMillis(a) - getCreatedMillis(b);
-      if (diff !== 0) return diff;
-      return a.id.localeCompare(b.id);
-    });
   }
 
   const newestFirst = [...list].sort((a, b) => {

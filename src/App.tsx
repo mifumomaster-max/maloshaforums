@@ -705,6 +705,7 @@ function ForumShell() {
 
   const [baseTopics, setBaseTopics] = useState<Topic[]>(() => initialCachedTopicsRef.current || []);
   const [olderArchiveTopics, setOlderArchiveTopics] = useState<Topic[]>([]);
+  const [popularArchiveTopics, setPopularArchiveTopics] = useState<Topic[]>([]);
   const [topicsFetchLimit, setTopicsFetchLimit] = useState(24);
   const [hasMoreCloudTopics, setHasMoreCloudTopics] = useState(false);
   const [loadingMoreCloudTopics, setLoadingMoreCloudTopics] = useState(false);
@@ -1043,6 +1044,7 @@ function ForumShell() {
   });
   const [sortMode, setSortMode] = useState<SortMode>('newest');
   const [kijiweniEntryToken, setKijiweniEntryToken] = useState(0);
+  const [makalaEntryToken, setMakalaEntryToken] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyMine, setOnlyMine] = useState(false);
 
@@ -1160,6 +1162,7 @@ function ForumShell() {
   const optimisticReadUserNotifIdsRef = useRef<Set<string>>(optimisticReadUserNotifIds);
   optimisticReadUserNotifIdsRef.current = optimisticReadUserNotifIds;
   const effectiveGroupReadMsRef = useRef<number>(lastSeenChatMs);
+  const playedPopSignaturesRef = useRef<Set<string>>(new Set());
 
   const persistDismissedPopSig = useCallback((sig: string, uidOverride?: string | null) => {
     if (!sig) return;
@@ -1218,6 +1221,19 @@ function ForumShell() {
     if (item.timestampMs > 0 && item.timestampMs < todayStartMsRef.current) return;
     const sig = `${item.id}:${item.timestampMs}`;
     if (dismissedPopSignaturesRef.current.has(sig)) return;
+    const soundSig = `${sig}:${item.unreadCount || 1}`;
+    if (
+      !playedPopSignaturesRef.current.has(soundSig) &&
+      (typeof document === 'undefined' || document.visibilityState === 'visible')
+    ) {
+      playedPopSignaturesRef.current.add(soundSig);
+      if (playedPopSignaturesRef.current.size > 350) {
+        playedPopSignaturesRef.current = new Set(
+          Array.from(playedPopSignaturesRef.current).slice(-250)
+        );
+      }
+      playIncomingMessageSound();
+    }
     setPopNotifications((prev) => {
       const rest = prev.filter((p) => p.id !== item.id);
       return [item, ...rest].sort((a, b) => b.timestampMs - a.timestampMs);
@@ -1478,6 +1494,7 @@ function ForumShell() {
       scopedStorageKey(NOTIFIED_EVENT_IDS_KEY, uid)
     );
     seededPopSourcesRef.current.clear();
+    playedPopSignaturesRef.current.clear();
     setPopNotifications([]);
     initialChatLoadedRef.current = false;
     knownChatIdsRef.current.clear();
@@ -1635,18 +1652,30 @@ function ForumShell() {
   ]);
 
   const topics = useMemo(() => {
+    const includeOlder = (sortMode === 'oldest' || sortMode === 'mixed') && olderArchiveTopics.length > 0;
+    const includePopular = sortMode === 'votes' && popularArchiveTopics.length > 0;
     const rawList =
-      (sortMode !== 'oldest' && sortMode !== 'mixed') || olderArchiveTopics.length === 0
+      !includeOlder && !includePopular
         ? baseTopics
         : (() => {
             const byId = new Map<string, Topic>();
             for (const item of baseTopics) {
               byId.set(item.id, item);
             }
-            for (const item of olderArchiveTopics) {
-              if (item.status === 'archived') continue;
-              if (!byId.has(item.id)) {
-                byId.set(item.id, item);
+            if (includeOlder) {
+              for (const item of olderArchiveTopics) {
+                if (item.status === 'archived' || item.status === 'private') continue;
+                if (!byId.has(item.id)) {
+                  byId.set(item.id, item);
+                }
+              }
+            }
+            if (includePopular) {
+              for (const item of popularArchiveTopics) {
+                if (item.status === 'archived' || item.status === 'private') continue;
+                if (!byId.has(item.id)) {
+                  byId.set(item.id, item);
+                }
               }
             }
             return Array.from(byId.values()).sort((a, b) => {
@@ -1660,7 +1689,7 @@ function ForumShell() {
       return rawList.filter((item) => normalizeBoardCategory(item.category) === 'Kijiweni');
     }
     return rawList;
-  }, [baseTopics, olderArchiveTopics, sortMode, isSuspended]);
+  }, [baseTopics, olderArchiveTopics, popularArchiveTopics, sortMode, isSuspended]);
 
   useEffect(() => {
     if (!hasLoadedInitialTopicsRef.current) {
@@ -1669,13 +1698,27 @@ function ForumShell() {
     const path = 'topics';
 
     let publicTopics: Topic[] = [];
+    let makalaPublicTopics: Topic[] = [];
+    let fursaPublicTopics: Topic[] = [];
     let ownTopics: Topic[] = [];
     let adminArchivedMakala: Topic[] = [];
 
     const mergeTopicLists = () => {
       const byId = new Map<string, Topic>();
       for (const item of publicTopics) {
-        if (item.status !== 'archived') byId.set(item.id, item);
+        if (item.status !== 'archived' && item.status !== 'private') {
+          byId.set(item.id, item);
+        }
+      }
+      for (const item of makalaPublicTopics) {
+        if (item.status !== 'archived' && item.status !== 'private') {
+          byId.set(item.id, item);
+        }
+      }
+      for (const item of fursaPublicTopics) {
+        if (item.status !== 'archived' && item.status !== 'private') {
+          byId.set(item.id, item);
+        }
       }
       for (const item of ownTopics) {
         if (item.status !== 'archived' || normalizeBoardCategory(item.category) === 'Makala') {
@@ -1740,6 +1783,82 @@ function ForumShell() {
       }
     );
 
+    const subscribeDedicatedBoard = (
+      board: 'Makala' | 'Fursa',
+      assignTopics: (rows: Topic[]) => void
+    ) => {
+      let unsubTier2: (() => void) | null = null;
+      let unsubTier3: (() => void) | null = null;
+
+      const qOrdered = query(
+        collection(db, path),
+        where('status', 'in', ['open', 'locked']),
+        where('category', '==', board),
+        orderBy('createdAt', 'desc'),
+        limit(150)
+      );
+
+      const unsubTier1 = onSnapshot(
+        qOrdered,
+        (snapshot) => {
+          assignTopics(snapshot.docs.map((d) => mapTopicSnapshotDoc(d)));
+          mergeTopicLists();
+        },
+        (err) => {
+          if ((err as { code?: string })?.code !== 'failed-precondition') return;
+          const qCategoryUnordered = query(
+            collection(db, path),
+            where('status', 'in', ['open', 'locked']),
+            where('category', '==', board),
+            limit(200)
+          );
+          unsubTier2 = onSnapshot(
+            qCategoryUnordered,
+            (snap2) => {
+              assignTopics(snap2.docs.map((d) => mapTopicSnapshotDoc(d)));
+              mergeTopicLists();
+            },
+            (err2) => {
+              if ((err2 as { code?: string })?.code !== 'failed-precondition') return;
+              const qBoardFallback = query(
+                collection(db, path),
+                where('status', 'in', ['open', 'locked']),
+                limit(800)
+              );
+              unsubTier3 = onSnapshot(
+                qBoardFallback,
+                (snap3) => {
+                  assignTopics(
+                    snap3.docs
+                      .map((d) => mapTopicSnapshotDoc(d))
+                      .filter((item) => normalizeBoardCategory(item.category) === board)
+                  );
+                  mergeTopicLists();
+                },
+                () => {
+                  // Non-fatal fallback
+                }
+              );
+            }
+          );
+        }
+      );
+
+      return () => {
+        unsubTier1();
+        if (unsubTier2) unsubTier2();
+        if (unsubTier3) unsubTier3();
+      };
+    };
+
+    // Dedicated Makala & Fursa listeners so all users see every published post regardless of Kijiweni volume
+    const unsubMakala = subscribeDedicatedBoard('Makala', (rows) => {
+      makalaPublicTopics = rows;
+    });
+    const unsubFursa = subscribeDedicatedBoard('Fursa', (rows) => {
+      fursaPublicTopics = rows;
+    });
+
     let unsubOwn: (() => void) | null = null;
     if (user?.uid) {
       const qOwn = query(collection(db, path), where('authorId', '==', user.uid));
@@ -1775,6 +1894,8 @@ function ForumShell() {
     return () => {
       unsubPublic();
       if (unsubPublicFallback) unsubPublicFallback();
+      unsubMakala();
+      unsubFursa();
       if (unsubOwn) unsubOwn();
       if (unsubAdminArchived) unsubAdminArchived();
     };
@@ -1793,13 +1914,29 @@ function ForumShell() {
             collection(db, 'topics'),
             where('status', 'in', ['open', 'locked']),
             orderBy('createdAt', 'asc'),
-            limit(100)
+            limit(150)
           )
         );
         if (cancelled) return;
         setOlderArchiveTopics(snap.docs.map((d) => mapTopicSnapshotDoc(d)));
       } catch {
-        // Optional composite index; already-loaded cloud topics still sort properly
+        try {
+          const fallbackSnap = await getDocs(
+            query(collection(db, 'topics'), where('status', 'in', ['open', 'locked']), limit(500))
+          );
+          if (cancelled) return;
+          const oldestSorted = fallbackSnap.docs
+            .map((d) => mapTopicSnapshotDoc(d))
+            .sort((a, b) => {
+              const am = a.createdAt ? a.createdAt.toMillis() : Date.now();
+              const bm = b.createdAt ? b.createdAt.toMillis() : Date.now();
+              return am - bm;
+            })
+            .slice(0, 150);
+          setOlderArchiveTopics(oldestSorted);
+        } catch {
+          // Non-fatal
+        }
       }
     })();
 
@@ -1807,6 +1944,46 @@ function ForumShell() {
       cancelled = true;
     };
   }, [authReady, sortMode, olderArchiveTopics.length]);
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (sortMode !== 'votes') return;
+    if (popularArchiveTopics.length > 0) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, 'topics'),
+            where('status', 'in', ['open', 'locked']),
+            orderBy('upvotesCount', 'desc'),
+            limit(150)
+          )
+        );
+        if (cancelled) return;
+        setPopularArchiveTopics(snap.docs.map((d) => mapTopicSnapshotDoc(d)));
+      } catch {
+        try {
+          const fallbackSnap = await getDocs(
+            query(collection(db, 'topics'), where('status', 'in', ['open', 'locked']), limit(500))
+          );
+          if (cancelled) return;
+          const popularSorted = fallbackSnap.docs
+            .map((d) => mapTopicSnapshotDoc(d))
+            .sort((a, b) => (b.upvotesCount || 0) - (a.upvotesCount || 0))
+            .slice(0, 150);
+          setPopularArchiveTopics(popularSorted);
+        } catch {
+          // Non-fatal
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, sortMode, popularArchiveTopics.length]);
 
   const handleLoadMoreCloudTopics = useCallback(() => {
     if (loadingMoreCloudTopics || !hasMoreCloudTopics) return;
@@ -1879,7 +2056,7 @@ function ForumShell() {
       collection(db, path),
       where('isArchived', '==', false),
       orderBy('createdAt', 'desc'),
-      limit(60)
+      limit(150)
     );
 
     const unsubPublic = onSnapshot(
@@ -1980,7 +2157,7 @@ function ForumShell() {
       if (user?.uid && p.createdBy === user.uid) return false;
       if (readPollIdsRef.current.has(p.id)) return false;
       if (hasNotifiedEventId(`poll:${p.id}`)) return false;
-      const createdMs = p.createdAt ? p.createdAt.toMillis() : 0;
+      const createdMs = p.createdAt ? p.createdAt.toMillis() : Date.now();
       return createdMs >= todayCutoff;
     });
     knownPollIdsRef.current = new Set(polls.map((p) => p.id));
@@ -5345,6 +5522,7 @@ function ForumShell() {
     } else if (tab === 'makala') {
       setSelectedCategory('Makala');
       setSortMode('newest');
+      setMakalaEntryToken((n) => n + 1);
     } else {
       setSelectedCategory('all');
     }
@@ -5379,6 +5557,7 @@ function ForumShell() {
     } else {
       setActiveTab('makala');
       setSortMode('newest');
+      setMakalaEntryToken((n) => n + 1);
     }
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'auto' });
@@ -5503,64 +5682,72 @@ function ForumShell() {
       return;
     }
 
-    const newlyPublished = topics.find((t) => {
+    const newlyPublishedList = topics.filter((t) => {
       if (knownTopicIdsRef.current.has(t.id) || t.status === 'private' || t.status === 'archived') return false;
       if (readTopicIdsRef.current.has(t.id)) return false;
       if (hasNotifiedEventId(`topic:${t.id}`)) return false;
-      const createdMs = t.createdAt ? t.createdAt.toMillis() : 0;
+      const createdMs = t.createdAt ? t.createdAt.toMillis() : Date.now();
       return createdMs >= todayStartMsRef.current;
     });
     knownTopicIdsRef.current = new Set(topics.map((t) => t.id));
 
-    if (newlyPublished && newlyPublished.authorId !== user?.uid && newlyPublished.status !== 'private') {
-      markNotifiedEventId(`topic:${newlyPublished.id}`);
-      const board = normalizeBoardCategory(newlyPublished.category);
-      if (isSuspended && board !== 'Kijiweni') {
-        return;
+    const latestByBoard = new Map<PrimaryBoard, Topic>();
+    for (const candidate of newlyPublishedList) {
+      if (candidate.authorId === user?.uid || candidate.status === 'private') continue;
+      markNotifiedEventId(`topic:${candidate.id}`);
+      const board = normalizeBoardCategory(candidate.category);
+      if (isSuspended && board !== 'Kijiweni') continue;
+      if (!latestByBoard.has(board)) {
+        latestByBoard.set(board, candidate);
       }
-      playIncomingMessageSound();
-      const alertTitle =
-        board === 'Makala'
-          ? tr('Habari Mpya · Makala', 'Breaking News · Makala')
-          : board === 'Fursa'
-            ? tr('Fursa Mpya · Malosha', 'New Opportunity · Fursa')
-            : tr('Chapisho Jipya · Kijiweni', 'New Post · Kijiweni');
-      const alertBody = newlyPublished.title.trim() || newlyPublished.body.slice(0, 100);
-      const popSource: NotificationPopSource =
-        board === 'Makala' ? 'makala' : board === 'Fursa' ? 'fursa' : 'kijiweni';
-      const targetTab: NavTab =
-        board === 'Makala' ? 'makala' : board === 'Fursa' ? 'fursa' : 'kijiweni';
-      const coverUrl =
-        board === 'Makala'
-          ? resolveMakalaCover(newlyPublished.coverImage || newlyPublished.images?.[0]) || undefined
-          : newlyPublished.coverImage || newlyPublished.images?.[0] || undefined;
-      const createdMs = newlyPublished.createdAt ? newlyPublished.createdAt.toMillis() : Date.now();
+    }
 
-      if (typeof document !== 'undefined' && !document.hidden) {
-        upsertPopNotification({
-          id: `pop:board:${board}`,
-          source: popSource,
-          platform: 'facebook',
-          title: `${newlyPublished.authorName} · ${board}`,
-          sourceLabel: board,
-          body: alertBody.slice(0, 140),
-          avatarName: newlyPublished.authorName || 'Mwanachama',
-          avatarPhoto: newlyPublished.authorPhoto || '',
-          actorUid: newlyPublished.authorId || undefined,
-          thumbnailUrl: coverUrl,
+    if (latestByBoard.size > 0) {
+      playIncomingMessageSound();
+      latestByBoard.forEach((newlyPublished, board) => {
+        const alertTitle =
+          board === 'Makala'
+            ? tr('Habari Mpya · Makala', 'Breaking News · Makala')
+            : board === 'Fursa'
+              ? tr('Fursa Mpya · Malosha', 'New Opportunity · Fursa')
+              : tr('Chapisho Jipya · Kijiweni', 'New Post · Kijiweni');
+        const alertBody = newlyPublished.title.trim() || newlyPublished.body.slice(0, 100);
+        const popSource: NotificationPopSource =
+          board === 'Makala' ? 'makala' : board === 'Fursa' ? 'fursa' : 'kijiweni';
+        const targetTab: NavTab =
+          board === 'Makala' ? 'makala' : board === 'Fursa' ? 'fursa' : 'kijiweni';
+        const coverUrl =
+          board === 'Makala'
+            ? resolveMakalaCover(newlyPublished.coverImage || newlyPublished.images?.[0]) || undefined
+            : newlyPublished.coverImage || newlyPublished.images?.[0] || undefined;
+        const createdMs = newlyPublished.createdAt ? newlyPublished.createdAt.toMillis() : Date.now();
+
+        if (typeof document !== 'undefined' && !document.hidden) {
+          upsertPopNotification({
+            id: `pop:board:${board}`,
+            source: popSource,
+            platform: 'facebook',
+            title: `${newlyPublished.authorName} · ${board}`,
+            sourceLabel: board,
+            body: alertBody.slice(0, 140),
+            avatarName: newlyPublished.authorName || 'Mwanachama',
+            avatarPhoto: newlyPublished.authorPhoto || '',
+            actorUid: newlyPublished.authorId || undefined,
+            thumbnailUrl: coverUrl,
+            timestampMs: createdMs,
+            target: {
+              tab: targetTab,
+              topicId: newlyPublished.id,
+            },
+          });
+        }
+        void sendPhoneNotification({
+          title: alertTitle,
+          body: alertBody,
+          topicId: newlyPublished.id,
           timestampMs: createdMs,
-          target: {
-            tab: targetTab,
-            topicId: newlyPublished.id,
-          },
+          badgeCount: Math.max(1, totalAppUnreadCountRef.current + 1),
         });
-      }
-      void sendPhoneNotification({
-        title: alertTitle,
-        body: alertBody,
-        topicId: newlyPublished.id,
-        timestampMs: createdMs,
-        badgeCount: Math.max(1, totalAppUnreadCountRef.current + 1),
       });
     }
   }, [loadingTopics, topics, user?.uid, isSuspended, tr, upsertPopNotification, hasNotifiedEventId, markNotifiedEventId]);
@@ -7067,6 +7254,14 @@ function ForumShell() {
             videos={videos}
             loading={loadingVideos}
             likedVideoIds={likedVideoIds}
+            onVideoLikedChange={(videoId, isLiked) => {
+              setLikedVideoIds((prev) => {
+                const next = new Set(prev);
+                if (isLiked) next.add(videoId);
+                else next.delete(videoId);
+                return next;
+              });
+            }}
             user={user}
             userDisplayName={userProfile?.displayName || user?.displayName || 'Mwanachama'}
             userPhoto={userProfile ? userProfile.photoURL : user?.photoURL || ''}
@@ -7165,6 +7360,7 @@ function ForumShell() {
             loadingMoreCloudTopics={loadingMoreCloudTopics}
             onLoadMoreCloudTopics={handleLoadMoreCloudTopics}
             kijiweniEntryToken={kijiweniEntryToken}
+            makalaEntryToken={makalaEntryToken}
             initialVisibleCount={
               initialResumeRef.current?.scrollY
                 ? Math.min(20, Math.max(3, Math.ceil(initialResumeRef.current.scrollY / 420)))

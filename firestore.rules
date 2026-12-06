@@ -247,7 +247,7 @@ service cloud.firestore {
           ) ||
           (
             isNotSuspended() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'topicsCount', 'repliesCount', 'updatedAt'])
           )
         );
 
@@ -287,9 +287,8 @@ service cloud.firestore {
 
       match /followers/{followerId} {
         allow get, list: if isSignedIn();
-        allow create: if isNotSuspended() && isValidId(userId) && isValidId(followerId) && (followerId == request.auth.uid || isAdmin());
-        allow update: if false;
-        allow delete: if isSignedIn() && (isAdmin() || (isNotSuspended() && followerId == request.auth.uid));
+        allow create, update: if isSignedIn() && isValidId(userId) && isValidId(followerId) && (followerId == request.auth.uid || isAdmin());
+        allow delete: if isSignedIn() && (isAdmin() || followerId == request.auth.uid);
       }
 
       match /diary_entries/{entryId} {
@@ -402,63 +401,58 @@ service cloud.firestore {
       allow get: if isValidId(topicId)
         && (
           isAdmin() ||
-          (
-            (!isSignedIn() || isNotSuspended() || existing().category == 'Kijiweni' || existing().category == 'kijiweni') &&
-            (
-              existing().status in ['open', 'locked'] ||
-              (isSignedIn() && existing().authorId == request.auth.uid)
-            )
-          )
+          !('status' in existing()) ||
+          existing().status in ['open', 'locked'] ||
+          (isSignedIn() && existing().authorId == request.auth.uid)
         );
 
-      allow list: if resource.data.status in ['open', 'locked']
-        || (isAdmin() && resource.data.status != 'private')
+      allow list: if !('status' in resource.data)
+        || resource.data.status in ['open', 'locked']
+        || (isAdmin() && (!('status' in resource.data) || resource.data.status != 'private'))
         || (isSignedIn() && resource.data.authorId == request.auth.uid);
 
-      allow create: if isNotSuspended()
+      allow create: if isSignedIn()
+        && isNotSuspended()
         && isValidId(topicId)
         && incoming().authorId == request.auth.uid
-        && incoming().title is string && incoming().title.size() <= 300
-        && incoming().body is string && incoming().body.size() <= 50000;
+        && (!('title' in incoming()) || (incoming().title is string && incoming().title.size() <= 300))
+        && (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 50000));
 
       allow update: if isSignedIn()
         && isValidId(topicId)
-        && isNotSuspended()
         && (!('title' in incoming()) || (incoming().title is string && incoming().title.size() <= 300))
         && (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 50000))
         && (
-          (isAdmin() && existing().status != 'private') ||
+          (isAdmin() && (!('status' in existing()) || existing().status != 'private')) ||
           existing().authorId == request.auth.uid ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['repliesCount', 'lastActivityAt', 'updatedAt']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['upvotesCount', 'updatedAt']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['upvotesCount']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount', 'updatedAt']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount'])
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'repliesCount', 'upvotesCount', 'sharesCount', 'viewsCount', 'lastActivityAt', 'updatedAt'
+          ])
         );
 
       allow delete: if isSignedIn()
         && isValidId(topicId)
-        && (isAdmin() || (isNotSuspended() && existing().authorId == request.auth.uid));
+        && (isAdmin() || existing().authorId == request.auth.uid);
 
       match /votes/{userId} {
         allow get: if isSignedIn() && isValidId(topicId) && isValidId(userId);
         allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-        allow create: if isNotSuspended() && isValidId(topicId) && isValidId(userId) && userId == request.auth.uid;
-        allow update: if false;
-        allow delete: if isSignedIn() && isValidId(topicId) && isValidId(userId) && (isAdmin() || (isNotSuspended() && userId == request.auth.uid));
+        allow create, update: if isSignedIn() && isValidId(topicId) && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+        allow delete: if isSignedIn() && isValidId(topicId) && isValidId(userId) && (userId == request.auth.uid || isAdmin());
       }
 
       match /replies/{replyId} {
         allow get: if isValidId(topicId)
           && isValidId(replyId)
-          && (existing().isDeleted == false || isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
+          && (!('isDeleted' in existing()) || existing().isDeleted != true || isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
 
-        allow list: if resource.data.isDeleted == false
+        allow list: if !('isDeleted' in resource.data)
+          || resource.data.isDeleted != true
           || isAdmin()
           || (isSignedIn() && resource.data.authorId == request.auth.uid);
 
-        allow create: if isNotSuspended()
+        allow create: if isSignedIn()
+          && isNotSuspended()
           && isValidId(topicId)
           && isValidId(replyId)
           && incoming().authorId == request.auth.uid;
@@ -466,26 +460,22 @@ service cloud.firestore {
         allow update: if isSignedIn()
           && isValidId(topicId)
           && isValidId(replyId)
-          && isNotSuspended()
           && (
             isAdmin() ||
             existing().authorId == request.auth.uid ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['isAcceptedAnswer', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['upvotesCount', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['upvotesCount'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['isAcceptedAnswer', 'upvotesCount', 'updatedAt'])
           );
 
         allow delete: if isSignedIn()
           && isValidId(topicId)
           && isValidId(replyId)
-          && (isAdmin() || (isNotSuspended() && existing().authorId == request.auth.uid));
+          && (isAdmin() || existing().authorId == request.auth.uid);
 
         match /votes/{userId} {
           allow get: if isSignedIn() && isValidId(topicId) && isValidId(replyId) && isValidId(userId);
           allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-          allow create: if isNotSuspended() && isValidId(topicId) && isValidId(replyId) && isValidId(userId) && userId == request.auth.uid;
-          allow update: if false;
-          allow delete: if isSignedIn() && isValidId(topicId) && isValidId(replyId) && isValidId(userId) && (isAdmin() || (isNotSuspended() && userId == request.auth.uid));
+          allow create, update: if isSignedIn() && isValidId(topicId) && isValidId(replyId) && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+          allow delete: if isSignedIn() && isValidId(topicId) && isValidId(replyId) && isValidId(userId) && (userId == request.auth.uid || isAdmin());
         }
       }
     }
@@ -641,49 +631,47 @@ service cloud.firestore {
       }
     }
 
-    // 12. Videos & Reels
+    // 12. Videos & Reels (Simple, Frictionless Member Rules for Video & Photo Posts)
     match /videos/{videoId} {
       allow get: if isValidId(videoId)
-        && (!isSignedIn() || isNotSuspended())
-        && (existing().isArchived == false || isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
+        && (!('isArchived' in existing()) || existing().isArchived != true || isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
 
-      allow list: if resource.data.isArchived == false
+      allow list: if !('isArchived' in resource.data)
+        || resource.data.isArchived != true
         || isAdmin()
         || (isSignedIn() && resource.data.authorId == request.auth.uid);
 
-      allow create: if isNotSuspended() && isValidId(videoId) && incoming().authorId == request.auth.uid;
+      allow create: if isSignedIn() && isNotSuspended() && isValidId(videoId) && incoming().authorId == request.auth.uid;
+
       allow update: if isSignedIn()
         && isValidId(videoId)
-        && isNotSuspended()
         && (
           isAdmin() ||
           existing().authorId == request.auth.uid ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['likesCount']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'commentsCount', 'sharesCount', 'updatedAt'])
         );
-      allow delete: if isSignedIn() && isValidId(videoId) && (isAdmin() || (isNotSuspended() && existing().authorId == request.auth.uid));
+
+      allow delete: if isSignedIn() && isValidId(videoId) && (isAdmin() || existing().authorId == request.auth.uid);
 
       match /likes/{userId} {
         allow get: if isSignedIn() && isValidId(videoId) && isValidId(userId);
         allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-        allow create: if isNotSuspended() && isValidId(videoId) && isValidId(userId) && userId == request.auth.uid;
-        allow update: if false;
-        allow delete: if isSignedIn() && isValidId(videoId) && isValidId(userId) && (isAdmin() || userId == request.auth.uid);
+        allow create, update: if isSignedIn() && isValidId(videoId) && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+        allow delete: if isSignedIn() && isValidId(videoId) && isValidId(userId) && (userId == request.auth.uid || isAdmin());
       }
 
       match /comments/{commentId} {
         allow get: if isValidId(videoId)
           && isValidId(commentId)
-          && (existing().isDeleted == false || isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
+          && (!('isDeleted' in existing()) || existing().isDeleted != true || isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
 
-        allow list: if resource.data.isDeleted == false
+        allow list: if !('isDeleted' in resource.data)
+          || resource.data.isDeleted != true
           || isAdmin()
           || (isSignedIn() && resource.data.authorId == request.auth.uid);
 
-        allow create: if isNotSuspended() && isValidId(videoId) && isValidId(commentId);
-        allow update: if isSignedIn() && isValidId(videoId) && isValidId(commentId) && (isAdmin() || existing().authorId == request.auth.uid);
-        allow delete: if isSignedIn() && isValidId(videoId) && isValidId(commentId) && (isAdmin() || existing().authorId == request.auth.uid);
+        allow create: if isSignedIn() && isNotSuspended() && isValidId(videoId) && isValidId(commentId);
+        allow update, delete: if isSignedIn() && isValidId(videoId) && isValidId(commentId) && (isAdmin() || existing().authorId == request.auth.uid);
       }
     }
 
@@ -784,67 +772,62 @@ service cloud.firestore {
     // 15. Community Polls & Voting
     match /polls/{pollId} {
       allow get: if isValidId(pollId)
-        && (!isSignedIn() || isNotSuspended())
-        && (existing().status in ['open', 'closed'] || isAdmin() || (isSignedIn() && existing().createdBy == request.auth.uid));
+        && (!('status' in existing()) || existing().status in ['open', 'closed'] || isAdmin() || (isSignedIn() && existing().createdBy == request.auth.uid));
 
-      allow list: if resource.data.status in ['open', 'closed']
+      allow list: if !('status' in resource.data)
+        || resource.data.status in ['open', 'closed']
         || isAdmin()
         || (isSignedIn() && resource.data.createdBy == request.auth.uid);
 
-      allow create: if isNotSuspended() && isValidId(pollId) && incoming().createdBy == request.auth.uid;
+      allow create: if isSignedIn() && isNotSuspended() && isValidId(pollId) && incoming().createdBy == request.auth.uid;
 
-      allow update: if isNotSuspended()
+      allow update: if isSignedIn()
         && isValidId(pollId)
         && (
           isAdmin() ||
           ('createdBy' in existing() && existing().createdBy == request.auth.uid) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['totalBallots', 'updatedAt']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['totalBallots', 'commentsCount', 'updatedAt'])
         );
 
       allow delete: if isSignedIn()
         && isValidId(pollId)
-        && (isAdmin() || (isNotSuspended() && 'createdBy' in existing() && existing().createdBy == request.auth.uid));
+        && (isAdmin() || ('createdBy' in existing() && existing().createdBy == request.auth.uid));
 
       match /tallies/{optionId} {
-        allow list: if isValidId(pollId);
-        allow get: if isValidId(pollId) && isValidId(optionId) && (!isSignedIn() || isNotSuspended());
-        allow create, update: if isNotSuspended() && isValidId(pollId) && isValidId(optionId);
+        allow list, get: if isValidId(pollId) && isValidId(optionId);
+        allow create, update: if isSignedIn() && isNotSuspended() && isValidId(pollId) && isValidId(optionId);
         allow delete: if isSignedIn() && isValidId(pollId) && isValidId(optionId) && (
           isAdmin() ||
-          (isNotSuspended() && exists(/databases/$(database)/documents/polls/$(pollId)) && 'createdBy' in pollDocData(pollId) && pollDocData(pollId).createdBy == request.auth.uid)
+          (exists(/databases/$(database)/documents/polls/$(pollId)) && 'createdBy' in pollDocData(pollId) && pollDocData(pollId).createdBy == request.auth.uid)
         );
       }
 
       match /ballots/{userId} {
-        allow get: if isNotSuspended() && isValidId(pollId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow get: if isSignedIn() && isValidId(pollId) && isValidId(userId) && (isOwner(userId) || isAdmin());
         allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-        allow create, update: if isNotSuspended() && isValidId(pollId) && isValidId(userId) && isOwner(userId);
+        allow create, update: if isSignedIn() && isNotSuspended() && isValidId(pollId) && isValidId(userId) && isOwner(userId);
         allow delete: if isAdmin() && isValidId(pollId) && isValidId(userId);
       }
 
       match /comments/{commentId} {
-        allow get: if isValidId(pollId) && isValidId(commentId) && (!isSignedIn() || isNotSuspended());
+        allow get: if isValidId(pollId) && isValidId(commentId);
         allow list: if true;
-        allow create: if isNotSuspended() && isValidId(pollId) && isValidId(commentId) && incoming().authorId == request.auth.uid;
-        allow update: if isNotSuspended() && isValidId(pollId) && isValidId(commentId) && (
+        allow create: if isSignedIn() && isNotSuspended() && isValidId(pollId) && isValidId(commentId) && incoming().authorId == request.auth.uid;
+        allow update: if isSignedIn() && isValidId(pollId) && isValidId(commentId) && (
           isAdmin() ||
           existing().authorId == request.auth.uid ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['likesCount'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
         );
         allow delete: if isSignedIn() && isValidId(pollId) && isValidId(commentId) && (
           isAdmin() ||
-          (isNotSuspended() && (
-            existing().authorId == request.auth.uid ||
-            (exists(/databases/$(database)/documents/polls/$(pollId)) && 'createdBy' in pollDocData(pollId) && pollDocData(pollId).createdBy == request.auth.uid)
-          ))
+          existing().authorId == request.auth.uid ||
+          (exists(/databases/$(database)/documents/polls/$(pollId)) && 'createdBy' in pollDocData(pollId) && pollDocData(pollId).createdBy == request.auth.uid)
         );
 
         match /likes/{userId} {
           allow get, list: if isSignedIn();
-          allow create: if isNotSuspended() && isValidId(pollId) && isValidId(commentId) && isValidId(userId) && userId == request.auth.uid;
-          allow update: if false;
-          allow delete: if isSignedIn() && isValidId(pollId) && isValidId(commentId) && isValidId(userId) && (isAdmin() || (isNotSuspended() && userId == request.auth.uid));
+          allow create, update: if isSignedIn() && isValidId(pollId) && isValidId(commentId) && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+          allow delete: if isSignedIn() && isValidId(pollId) && isValidId(commentId) && isValidId(userId) && (userId == request.auth.uid || isAdmin());
         }
       }
     }

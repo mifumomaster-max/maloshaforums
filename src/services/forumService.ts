@@ -1474,8 +1474,16 @@ export async function toggleTopicVote(
   const path = `topics/${topicId}/votes/${userId}`;
 
   try {
+    let currentlyVoted = hasVoted;
+    try {
+      const snap = await getDoc(voteRef);
+      currentlyVoted = snap.exists();
+    } catch {
+      currentlyVoted = hasVoted;
+    }
+
     const batch = writeBatch(db);
-    if (hasVoted) {
+    if (currentlyVoted) {
       batch.delete(voteRef);
       batch.update(topicRef, {
         upvotesCount: increment(-1),
@@ -4537,14 +4545,22 @@ export async function toggleVideoLike(
   videoId: string,
   userId: string,
   hasLiked: boolean
-): Promise<void> {
+): Promise<boolean> {
   const likeRef = doc(db, 'videos', videoId, 'likes', userId);
   const videoRef = doc(db, 'videos', videoId);
   const path = `videos/${videoId}/likes/${userId}`;
 
   try {
+    let currentlyLiked = hasLiked;
+    try {
+      const snap = await getDoc(likeRef);
+      currentlyLiked = snap.exists();
+    } catch {
+      currentlyLiked = hasLiked;
+    }
+
     const batch = writeBatch(db);
-    if (hasLiked) {
+    if (currentlyLiked) {
       batch.delete(likeRef);
       batch.update(videoRef, {
         likesCount: increment(-1),
@@ -4559,6 +4575,7 @@ export async function toggleVideoLike(
       });
     }
     await batch.commit();
+    return !currentlyLiked;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

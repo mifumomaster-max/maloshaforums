@@ -13,6 +13,7 @@ import {
   Camera,
   CheckCircle2,
   Crop,
+  Download,
   Eye,
   EyeOff,
   KeyRound,
@@ -23,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { auth, signInWithGooglePopup } from '../firebase';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import { uploadImageToCloudinary } from '../services/cloudinaryService';
 import {
   clearPendingRegistrationMeta,
@@ -109,6 +111,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
   onSuccess,
 }) => {
   const { tr } = useLanguage();
+  const { isInstalled, isIOS, installing, install } = usePWAInstall();
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [fullName, setFullName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -152,6 +155,44 @@ export const AuthView: React.FC<AuthViewProps> = ({
   }>({ height: null, keyboardInset: 0 });
 
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  const handleDirectInstall = async () => {
+    setErrorMsg('');
+    const outcome = await install();
+    if (outcome === 'accepted') {
+      setInfoMsg(
+        tr(
+          'App ya Mforum imepakuliwa na kusakinishwa kwenye simu yako!',
+          'Mforum app has been downloaded and installed on your device!'
+        )
+      );
+      return;
+    }
+    if (outcome === 'dismissed') {
+      return;
+    }
+    if (isIOS) {
+      setInfoMsg(
+        tr(
+          'Kwenye iPhone/iPad, gusa Share kisha chagua "Add to Home Screen" kuweka Mforum.',
+          'On iPhone/iPad, tap Share then choose "Add to Home Screen" to add Mforum.'
+        )
+      );
+      return;
+    }
+    const insideIframe = typeof window !== 'undefined' && window.self !== window.top;
+    setInfoMsg(
+      insideIframe
+        ? tr(
+            'Fungua ukurasa huu moja kwa moja kwenye kivinjari cha simu ili upakue Mforum papo hapo.',
+            'Open this page directly in your phone browser to install Mforum immediately.'
+          )
+        : tr(
+            'Kivinjari kinaandaa usakinishaji wa moja kwa moja — subiri sekunde chache kisha gusa tena.',
+            'Browser is preparing direct installation — wait a moment and tap again.'
+          )
+    );
+  };
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -710,6 +751,41 @@ export const AuthView: React.FC<AuthViewProps> = ({
             {/* Brand Header: Large Circular Fade-Animated Logo + Letter-by-Letter "Malosha Forums" */}
             <div className="relative z-10 shrink-0 overflow-hidden bg-gradient-to-br from-[#091D33] via-[#0E2A4A] to-[#174678] px-5 pt-5 pb-4 sm:px-6 text-center text-white">
               <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-[#10B981] via-[#F59E0B] to-[#38BDF8]" />
+
+              {!isInstalled && (
+                <button
+                  type="button"
+                  disabled={installing}
+                  onClick={() => {
+                    void handleDirectInstall();
+                  }}
+                  aria-label={tr(
+                    'Pakua na sakinisha app ya Mforum moja kwa moja',
+                    'Download and install Mforum app directly'
+                  )}
+                  title={tr('Pakua App ya Mforum', 'Download Mforum App')}
+                  className="animate-malosha-download-pulse group absolute top-3.5 right-3.5 z-20 flex items-center gap-2 overflow-hidden rounded-2xl border border-emerald-300/65 bg-gradient-to-br from-[#10B981] via-[#059669] to-[#047857] px-2.5 py-2 text-left text-white shadow-lg transition-transform hover:brightness-110 active:scale-95 disabled:opacity-65 sm:px-3"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="animate-malosha-download-shimmer pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/30 to-transparent"
+                  />
+                  <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-white/18 ring-1 ring-white/30">
+                    <Download
+                      className="animate-malosha-download-arrow h-4 w-4 text-amber-200"
+                      aria-hidden="true"
+                    />
+                  </span>
+                  <span className="relative flex flex-col leading-tight">
+                    <span className="text-[11px] font-extrabold tracking-wide whitespace-nowrap">
+                      {installing ? tr('Inapakua...', 'Installing...') : tr('Pakua App', 'Install App')}
+                    </span>
+                    <span className="text-[9.5px] font-bold text-emerald-100 whitespace-nowrap">
+                      Mforum
+                    </span>
+                  </span>
+                </button>
+              )}
 
               <div className="mx-auto flex flex-col items-center">
                 <div className="animate-malosha-logo-fade h-[84px] w-[84px] sm:h-[90px] sm:w-[90px] rounded-full bg-gradient-to-br from-amber-300 via-sky-300 to-emerald-400 p-[3px] shadow-[0_0_26px_rgba(56,189,248,0.38)] ring-2 ring-white/25">
