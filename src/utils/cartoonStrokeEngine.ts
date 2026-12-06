@@ -4,8 +4,34 @@ export interface StrokePoint {
   t?: number;
 }
 
-export type VectorBrushType = 'ink' | 'pencil' | 'marker' | 'airbrush' | 'calligraphy';
-export type VectorGeometryKind = 'freehand' | 'line' | 'curve' | 'circle' | 'ellipse' | 'rect';
+export type VectorBrushType =
+  | 'ink'
+  | 'pencil'
+  | 'marker'
+  | 'airbrush'
+  | 'calligraphy'
+  | 'dots'
+  | 'crosshatch'
+  | 'chalk'
+  | 'shadow_soft'
+  | 'highlight_glow';
+
+export type VectorGeometryKind =
+  | 'freehand'
+  | 'line'
+  | 'curve'
+  | 'circle'
+  | 'ellipse'
+  | 'rect'
+  | 'triangle'
+  | 'star';
+
+export interface GradientFillSpec {
+  type: 'linear' | 'radial';
+  from: string;
+  to: string;
+  angleDeg: number;
+}
 
 export interface CartoonVectorStroke {
   id: string;
@@ -15,11 +41,26 @@ export interface CartoonVectorStroke {
   points: StrokePoint[];
   color: string;
   fillColor?: string;
+  gradientFill?: GradientFillSpec | null;
   size: number;
   opacity: number;
   closed?: boolean;
   /** Optional raw original points before geometric beautification so user can toggle/re-smooth anytime */
   rawPoints?: StrokePoint[];
+}
+
+export type ScenicBackgroundId =
+  | 'sky_clouds'
+  | 'city_horizon'
+  | 'studio_spotlight'
+  | 'park_meadow';
+
+export interface CartoonBackgroundConfig {
+  mode: 'solid' | 'gradient' | 'transparent' | 'scenic';
+  color: string;
+  gradientTo?: string;
+  gradientAngle?: number;
+  scenicId?: ScenicBackgroundId;
 }
 
 export interface BoundingBox {
@@ -128,7 +169,6 @@ export function smoothFreehandStroke(
 ): StrokePoint[] {
   if (rawPoints.length <= 2 || smoothLevel <= 0) return rawPoints;
 
-  // 1. Pre-filter micro-jitter points closer than 2px
   const filtered: StrokePoint[] = [rawPoints[0]];
   for (let i = 1; i < rawPoints.length - 1; i += 1) {
     const prev = filtered[filtered.length - 1];
@@ -139,7 +179,6 @@ export function smoothFreehandStroke(
   filtered.push(rawPoints[rawPoints.length - 1]);
   if (filtered.length <= 2) return filtered;
 
-  // 2. Weighted moving-average window depending on smoothLevel (1..10)
   const passes = Math.min(4, Math.max(1, Math.round(smoothLevel / 2.5)));
   let working = filtered.map((p) => ({ ...p }));
   for (let pass = 0; pass < passes; pass += 1) {
@@ -158,7 +197,6 @@ export function smoothFreehandStroke(
     working = next;
   }
 
-  // 3. Simplify slight hand tremor while keeping artistic curves
   const epsilon = Math.max(1.2, smoothLevel * 0.75);
   const simplified = simplifyPointsRDP(working, epsilon);
   return smoothPointsChaikin(simplified, smoothLevel >= 6 ? 2 : 1);
@@ -203,13 +241,51 @@ export function buildRectPoints(
   ];
 }
 
+/** Generate clean isosceles triangle points */
+export function buildTrianglePoints(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): StrokePoint[] {
+  const minX = Math.min(x1, x2);
+  const maxX = Math.max(x1, x2);
+  const minY = Math.min(y1, y2);
+  const maxY = Math.max(y1, y2);
+  const midX = (minX + maxX) / 2;
+  return [
+    { x: midX, y: minY },
+    { x: maxX, y: maxY },
+    { x: minX, y: maxY },
+    { x: midX, y: minY },
+  ];
+}
+
+/** Generate 5-point comic star polygon points */
+export function buildStarPoints(
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR?: number,
+  spikes = 5
+): StrokePoint[] {
+  const rOut = Math.max(12, outerR);
+  const rIn = innerR ?? rOut * 0.44;
+  const pts: StrokePoint[] = [];
+  const total = spikes * 2;
+  for (let i = 0; i <= total; i += 1) {
+    const ang = -Math.PI / 2 + (i / total) * Math.PI * 2;
+    const rad = i % 2 === 0 ? rOut : rIn;
+    pts.push({
+      x: cx + Math.cos(ang) * rad,
+      y: cy + Math.sin(ang) * rad,
+    });
+  }
+  return pts;
+}
+
 /**
  * Pure computational geometry shape detector & stroke beautifier (no AI).
- * Inspects a hand-drawn stroke and refines it into:
- * - Straight line if chord deviation is minimal
- * - Clean circle / ellipse if nearly closed with consistent radial profile
- * - Clean rectangle if nearly closed 4-corner box
- * - Otherwise smoothly stabilized freehand cartoon ink curve
  */
 export function refineHandDrawnStroke(
   rawPoints: StrokePoint[],
@@ -248,7 +324,6 @@ export function refineHandDrawnStroke(
   }
 
   if (snapShapes) {
-    // 1. Check Straight Line: chord length close to total path length and small max perpendicular deviation
     const chordLen = Math.hypot(end.x - start.x, end.y - start.y);
     if (chordLen > 18 && totalPathLen > 0) {
       let maxDev = 0;
@@ -265,7 +340,6 @@ export function refineHandDrawnStroke(
       }
     }
 
-    // 2. Check Closed Shape (Circle / Ellipse / Rectangle)
     const closeDist = Math.hypot(end.x - start.x, end.y - start.y);
     const maxSide = Math.max(bounds.width, bounds.height);
     const minSide = Math.min(bounds.width, bounds.height);
@@ -275,9 +349,7 @@ export function refineHandDrawnStroke(
       const rx = bounds.width / 2;
       const ry = bounds.height / 2;
 
-      // Normalized radial error against ellipse equation ((x-cx)/rx)^2 + ((y-cy)/ry)^2 = 1
       let radialErrSum = 0;
-      let cornerHitCount = 0;
       const cornerThreshold = Math.max(10, Math.min(rx, ry) * 0.34);
       const corners: StrokePoint[] = [
         { x: bounds.minX, y: bounds.minY },
@@ -299,10 +371,9 @@ export function refineHandDrawnStroke(
           }
         });
       }
-      cornerHitCount = cornerHits.filter(Boolean).length;
+      const cornerHitCount = cornerHits.filter(Boolean).length;
       const meanRadialErr = radialErrSum / rawPoints.length;
 
-      // Check how closely points hug the bounding box perimeter (rectangle test)
       let boxPerimeterErr = 0;
       for (const p of rawPoints) {
         const dLeft = Math.abs(p.x - bounds.minX);
@@ -347,7 +418,6 @@ export function refineHandDrawnStroke(
   };
 }
 
-/** Deterministic PRNG for textured pencil / airbrush rendering so redraws never flicker */
 function hashSeed(input: string): number {
   let h = 2166136261;
   for (let i = 0; i < input.length; i += 1) {
@@ -355,6 +425,154 @@ function hashSeed(input: string): number {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
+}
+
+function createCanvasFillStyle(
+  ctx: CanvasRenderingContext2D,
+  bounds: BoundingBox,
+  fillColor?: string,
+  gradientFill?: GradientFillSpec | null
+): string | CanvasGradient | null {
+  if (gradientFill) {
+    if (gradientFill.type === 'radial') {
+      const r = Math.max(12, Math.hypot(bounds.width, bounds.height) * 0.52);
+      const grad = ctx.createRadialGradient(bounds.cx, bounds.cy, r * 0.08, bounds.cx, bounds.cy, r);
+      grad.addColorStop(0, gradientFill.from);
+      grad.addColorStop(1, gradientFill.to);
+      return grad;
+    }
+    const rad = (gradientFill.angleDeg * Math.PI) / 180;
+    const dx = Math.cos(rad) * (Math.max(20, bounds.width) * 0.55);
+    const dy = Math.sin(rad) * (Math.max(20, bounds.height) * 0.55);
+    const grad = ctx.createLinearGradient(
+      bounds.cx - dx,
+      bounds.cy - dy,
+      bounds.cx + dx,
+      bounds.cy + dy
+    );
+    grad.addColorStop(0, gradientFill.from);
+    grad.addColorStop(1, gradientFill.to);
+    return grad;
+  }
+  if (fillColor && fillColor !== 'transparent') {
+    return fillColor;
+  }
+  return null;
+}
+
+/** Render background (Solid, Gradient, Scenic Vector, or Transparent checkerboard preview) */
+export function renderCartoonBackground(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  bg: CartoonBackgroundConfig,
+  forExport: boolean
+) {
+  ctx.save();
+  if (bg.mode === 'transparent') {
+    if (!forExport) {
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(0, 0, w, h);
+      const tile = 24;
+      ctx.fillStyle = '#E2E8F0';
+      for (let y = 0; y < h; y += tile) {
+        for (let x = ((y / tile) % 2) * tile; x < w; x += tile * 2) {
+          ctx.fillRect(x, y, tile, tile);
+        }
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (bg.mode === 'gradient') {
+    const angle = ((bg.gradientAngle ?? 135) * Math.PI) / 180;
+    const dx = Math.cos(angle) * w * 0.55;
+    const dy = Math.sin(angle) * h * 0.55;
+    const grad = ctx.createLinearGradient(w / 2 - dx, h / 2 - dy, w / 2 + dx, h / 2 + dy);
+    grad.addColorStop(0, bg.color || '#EFF6FF');
+    grad.addColorStop(1, bg.gradientTo || '#DBEAFE');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+    return;
+  }
+
+  if (bg.mode === 'scenic') {
+    const id = bg.scenicId || 'sky_clouds';
+    if (id === 'sky_clouds') {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#7DD3FC');
+      grad.addColorStop(0.75, '#E0F2FE');
+      grad.addColorStop(1, '#F8FAFC');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.fillStyle = 'rgba(255,255,255,0.88)';
+      const clouds = [
+        [w * 0.2, h * 0.22, w * 0.1],
+        [w * 0.72, h * 0.18, w * 0.12],
+        [w * 0.48, h * 0.3, w * 0.08],
+      ];
+      for (const [cx, cy, r] of clouds) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2);
+        ctx.arc(cx - r * 0.5, cy + r * 0.12, r * 0.42, 0, Math.PI * 2);
+        ctx.arc(cx + r * 0.5, cy + r * 0.12, r * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (id === 'city_horizon') {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#FDBA74');
+      grad.addColorStop(0.55, '#FEF3C7');
+      grad.addColorStop(1, '#E2E8F0');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.fillStyle = '#334155';
+      const cols = 10;
+      const bw = w / cols;
+      const heights = [0.35, 0.52, 0.28, 0.62, 0.44, 0.58, 0.34, 0.48, 0.38, 0.45];
+      for (let i = 0; i < cols; i += 1) {
+        const bh = h * heights[i % heights.length] * 0.68;
+        ctx.fillRect(i * bw + 3, h * 0.82 - bh, bw - 6, bh);
+      }
+      ctx.fillStyle = '#64748B';
+      ctx.fillRect(0, h * 0.82, w, h * 0.18);
+    } else if (id === 'studio_spotlight') {
+      const grad = ctx.createRadialGradient(w * 0.5, h * 0.42, 20, w * 0.5, h * 0.48, Math.max(w, h) * 0.72);
+      grad.addColorStop(0, '#FEF9C3');
+      grad.addColorStop(0.45, '#FDE68A');
+      grad.addColorStop(1, '#1E293B');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
+      ctx.beginPath();
+      ctx.ellipse(w * 0.5, h * 0.85, w * 0.36, h * 0.06, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // park_meadow
+      const sky = ctx.createLinearGradient(0, 0, 0, h * 0.72);
+      sky.addColorStop(0, '#BAE6FD');
+      sky.addColorStop(1, '#F0F9FF');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#86EFAC';
+      ctx.beginPath();
+      ctx.ellipse(w * 0.28, h * 0.96, w * 0.62, h * 0.26, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4ADE80';
+      ctx.beginPath();
+      ctx.ellipse(w * 0.78, h * 0.98, w * 0.58, h * 0.24, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  ctx.fillStyle = bg.color || '#FFFFFF';
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
 }
 
 /** Render a single CartoonVectorStroke onto a 2D canvas context */
@@ -376,7 +594,12 @@ export function renderVectorStroke(
     ctx.moveTo(pts[0].x, pts[0].y);
     if (pts.length === 2) {
       ctx.lineTo(pts[1].x, pts[1].y);
-    } else if (stroke.geometry === 'rect' || stroke.geometry === 'line') {
+    } else if (
+      stroke.geometry === 'rect' ||
+      stroke.geometry === 'line' ||
+      stroke.geometry === 'triangle' ||
+      stroke.geometry === 'star'
+    ) {
       for (let i = 1; i < pts.length; i += 1) {
         ctx.lineTo(pts[i].x, pts[i].y);
       }
@@ -394,9 +617,15 @@ export function renderVectorStroke(
     }
   };
 
-  if (stroke.fillColor && stroke.fillColor !== 'transparent' && (stroke.closed || pts.length >= 3)) {
+  const bounds = computePointsBounds(pts);
+  const fillStyle =
+    stroke.closed || pts.length >= 3
+      ? createCanvasFillStyle(ctx, bounds, stroke.fillColor, stroke.gradientFill)
+      : null;
+
+  if (fillStyle) {
     traceSmoothPolyline();
-    ctx.fillStyle = stroke.fillColor;
+    ctx.fillStyle = fillStyle;
     ctx.fill();
   }
 
@@ -405,28 +634,97 @@ export function renderVectorStroke(
     ctx.beginPath();
     ctx.arc(pts[0].x, pts[0].y, Math.max(1.5, stroke.size / 2), 0, Math.PI * 2);
     ctx.fill();
-  } else if (stroke.brush === 'airbrush') {
+  } else if (stroke.brush === 'airbrush' || stroke.brush === 'chalk') {
     let seed = hashSeed(stroke.id);
     const rand = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
     };
     ctx.fillStyle = stroke.color;
-    const radius = Math.max(6, stroke.size * 2.2);
+    const isChalk = stroke.brush === 'chalk';
+    const radius = Math.max(isChalk ? 3 : 6, stroke.size * (isChalk ? 0.95 : 2.1));
     const baseAlpha = ctx.globalAlpha;
     for (let i = 0; i < pts.length; i += 1) {
       const p = pts[i];
-      const dots = Math.max(4, Math.round(stroke.size * 0.9));
+      const dots = Math.max(isChalk ? 6 : 4, Math.round(stroke.size * (isChalk ? 1.15 : 0.9)));
       for (let d = 0; d < dots; d += 1) {
         const angle = rand() * Math.PI * 2;
         const dist = Math.sqrt(rand()) * radius;
-        const dotR = 0.8 + rand() * 1.6;
-        ctx.globalAlpha = baseAlpha * (0.12 + rand() * 0.25);
+        const dotR = isChalk ? 0.7 + rand() * 1.4 : 0.8 + rand() * 1.6;
+        ctx.globalAlpha = baseAlpha * (isChalk ? 0.25 + rand() * 0.45 : 0.12 + rand() * 0.25);
         ctx.beginPath();
         ctx.arc(p.x + Math.cos(angle) * dist, p.y + Math.sin(angle) * dist, dotR, 0, Math.PI * 2);
         ctx.fill();
       }
     }
+  } else if (stroke.brush === 'dots') {
+    // Comic Ben-Day / Halftone Stipple Texture
+    ctx.fillStyle = stroke.color;
+    const step = Math.max(7, stroke.size * 1.15);
+    const dotR = Math.max(1.8, stroke.size * 0.26);
+    let accum = 0;
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+      if (segLen < 0.5) continue;
+      const nx = -(b.y - a.y) / segLen;
+      const ny = (b.x - a.x) / segLen;
+      while (accum <= segLen) {
+        const t = accum / segLen;
+        const cx = a.x + (b.x - a.x) * t;
+        const cy = a.y + (b.y - a.y) * t;
+        for (const offset of [-stroke.size * 0.45, 0, stroke.size * 0.45]) {
+          ctx.beginPath();
+          ctx.arc(cx + nx * offset, cy + ny * offset, dotR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        accum += step;
+      }
+      accum -= segLen;
+    }
+  } else if (stroke.brush === 'crosshatch') {
+    // Pen Crosshatch Texture along path
+    ctx.strokeStyle = stroke.color;
+    ctx.lineWidth = Math.max(1.2, stroke.size * 0.16);
+    const half = Math.max(5, stroke.size * 0.75);
+    let accum = 0;
+    const step = Math.max(5, stroke.size * 0.55);
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+      if (segLen < 0.5) continue;
+      while (accum <= segLen) {
+        const t = accum / segLen;
+        const cx = a.x + (b.x - a.x) * t;
+        const cy = a.y + (b.y - a.y) * t;
+        ctx.beginPath();
+        ctx.moveTo(cx - half * 0.7, cy - half * 0.7);
+        ctx.lineTo(cx + half * 0.7, cy + half * 0.7);
+        ctx.moveTo(cx - half * 0.7, cy + half * 0.7);
+        ctx.lineTo(cx + half * 0.7, cy - half * 0.7);
+        ctx.stroke();
+        accum += step;
+      }
+      accum -= segLen;
+    }
+  } else if (stroke.brush === 'shadow_soft') {
+    ctx.globalAlpha = Math.max(0.08, ctx.globalAlpha * 0.34);
+    ctx.strokeStyle = stroke.color === '#FFFFFF' ? '#334155' : stroke.color;
+    ctx.lineWidth = Math.max(8, stroke.size * 2.1);
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.28)';
+    ctx.shadowBlur = Math.max(6, stroke.size * 0.8);
+    traceSmoothPolyline();
+    ctx.stroke();
+  } else if (stroke.brush === 'highlight_glow') {
+    ctx.globalAlpha = Math.max(0.15, ctx.globalAlpha * 0.58);
+    ctx.strokeStyle = stroke.color === '#0F172A' ? '#FFFFFF' : stroke.color;
+    ctx.lineWidth = Math.max(4, stroke.size * 1.4);
+    ctx.shadowColor = 'rgba(255, 255, 255, 0.72)';
+    ctx.shadowBlur = Math.max(8, stroke.size * 1.1);
+    traceSmoothPolyline();
+    ctx.stroke();
   } else if (stroke.brush === 'calligraphy') {
     const nibW = Math.max(3, stroke.size * 1.45);
     const angle = Math.PI / 5;
@@ -447,7 +745,6 @@ export function renderVectorStroke(
       ctx.fill();
     }
   } else if (stroke.brush === 'ink' && stroke.geometry === 'freehand' && pts.length > 4) {
-    // Variable-width cartoon brush pen: subtle taper on entry/exit + speed sensitivity
     ctx.strokeStyle = stroke.color;
     const segCount = pts.length - 1;
     for (let i = 0; i < segCount; i += 1) {
@@ -482,19 +779,18 @@ export function renderVectorStroke(
   }
 
   if (isSelected) {
-    const b = computePointsBounds(pts);
     const pad = Math.max(8, stroke.size * 0.8);
     ctx.globalAlpha = 1;
     ctx.setLineDash([7, 5]);
     ctx.lineWidth = 2;
     ctx.strokeStyle = '#0284C7';
-    ctx.strokeRect(b.minX - pad, b.minY - pad, b.width + pad * 2, b.height + pad * 2);
+    ctx.strokeRect(bounds.minX - pad, bounds.minY - pad, bounds.width + pad * 2, bounds.height + pad * 2);
     ctx.setLineDash([]);
     const handlePts = [
-      { x: b.minX - pad, y: b.minY - pad },
-      { x: b.maxX + pad, y: b.minY - pad },
-      { x: b.maxX + pad, y: b.maxY + pad },
-      { x: b.minX - pad, y: b.maxY + pad },
+      { x: bounds.minX - pad, y: bounds.minY - pad },
+      { x: bounds.maxX + pad, y: bounds.minY - pad },
+      { x: bounds.maxX + pad, y: bounds.maxY + pad },
+      { x: bounds.minX - pad, y: bounds.maxY + pad },
     ];
     for (const hp of handlePts) {
       ctx.fillStyle = '#FFFFFF';
@@ -524,8 +820,11 @@ export function hitTestVectorStroke(
     return false;
   }
 
-  // If stroke has a solid fill and is closed, allow clicking inside its interior
-  if (stroke.fillColor && stroke.fillColor !== 'transparent' && stroke.closed && pts.length >= 3) {
+  if (
+    (stroke.gradientFill || (stroke.fillColor && stroke.fillColor !== 'transparent')) &&
+    stroke.closed &&
+    pts.length >= 3
+  ) {
     let inside = false;
     for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
       const xi = pts[i].x;
@@ -628,10 +927,6 @@ function hexToRgba(hex: string): [number, number, number, number] {
   return [(num >> 16) & 255, (num >> 8) & 255, num & 255, 255];
 }
 
-/**
- * Scanline Flood Fill on targetPaintCtx using boundaryMaskData (composite lines + paint)
- * so hand-drawn ink outlines enclose regions cleanly.
- */
 export function scanlineFloodFillWithBoundary(
   targetPaintCtx: CanvasRenderingContext2D,
   boundaryData: Uint8ClampedArray,
@@ -732,4 +1027,123 @@ export function scanlineFloodFillWithBoundary(
   if (filledPixels === 0) return false;
   targetPaintCtx.putImageData(paintImg, 0, 0);
   return true;
+}
+
+function escapeXml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function strokePointsToSvgPath(pts: StrokePoint[], closed?: boolean): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) {
+    return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} l 0.1 0`;
+  }
+  const segs: string[] = [`M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`];
+  for (let i = 1; i < pts.length; i += 1) {
+    segs.push(`L ${pts[i].x.toFixed(1)} ${pts[i].y.toFixed(1)}`);
+  }
+  if (closed) segs.push('Z');
+  return segs.join(' ');
+}
+
+export interface SvgExportBubble {
+  id: string;
+  kind: 'speech' | 'thought' | 'shout' | 'banner' | 'free_text';
+  text: string;
+  xPct: number;
+  yPct: number;
+  widthPct: number;
+  fontSize: number;
+  textColor?: string;
+  bgColor?: string;
+}
+
+export function exportCartoonToSvgString(params: {
+  width: number;
+  height: number;
+  background: CartoonBackgroundConfig;
+  strokes: CartoonVectorStroke[];
+  rigSvgFragment?: string;
+  bubbles: SvgExportBubble[];
+  showCornerBadge?: boolean;
+  cornerBadgeText?: string;
+  showSignature?: boolean;
+  signatureText?: string;
+}): string {
+  const { width, height, background, strokes, rigSvgFragment, bubbles } = params;
+  const defs: string[] = [];
+  const body: string[] = [];
+
+  if (background.mode === 'solid') {
+    body.push(`<rect width="${width}" height="${height}" fill="${escapeXml(background.color)}" />`);
+  } else if (background.mode === 'gradient') {
+    defs.push(
+      `<linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${escapeXml(background.color)}"/><stop offset="100%" stop-color="${escapeXml(background.gradientTo || '#DBEAFE')}"/></linearGradient>`
+    );
+    body.push(`<rect width="${width}" height="${height}" fill="url(#bgGrad)" />`);
+  } else if (background.mode === 'scenic') {
+    body.push(`<rect width="${width}" height="${height}" fill="#E0F2FE" />`);
+  }
+
+  if (rigSvgFragment) {
+    body.push(rigSvgFragment);
+  }
+
+  strokes.forEach((s, idx) => {
+    const d = strokePointsToSvgPath(s.points, s.closed);
+    if (!d) return;
+    let fillAttr = 'none';
+    if (s.gradientFill && s.closed) {
+      const gid = `sg_${idx}`;
+      if (s.gradientFill.type === 'radial') {
+        defs.push(
+          `<radialGradient id="${gid}"><stop offset="0%" stop-color="${escapeXml(s.gradientFill.from)}"/><stop offset="100%" stop-color="${escapeXml(s.gradientFill.to)}"/></radialGradient>`
+        );
+      } else {
+        defs.push(
+          `<linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${escapeXml(s.gradientFill.from)}"/><stop offset="100%" stop-color="${escapeXml(s.gradientFill.to)}"/></linearGradient>`
+        );
+      }
+      fillAttr = `url(#${gid})`;
+    } else if (s.fillColor && s.fillColor !== 'transparent' && s.closed) {
+      fillAttr = escapeXml(s.fillColor);
+    }
+    body.push(
+      `<path d="${d}" fill="${fillAttr}" stroke="${escapeXml(s.color)}" stroke-width="${s.size}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="${s.opacity.toFixed(2)}" />`
+    );
+  });
+
+  bubbles.forEach((b) => {
+    const bx = (b.xPct / 100) * width;
+    const by = (b.yPct / 100) * height;
+    const bw = Math.max(140, (b.widthPct / 100) * width);
+    const fontPx = Math.max(18, Math.round(b.fontSize * (width / 1100)));
+    const bh = fontPx * 2.6;
+    if (b.kind !== 'free_text') {
+      const bg = b.bgColor || (b.kind === 'banner' ? '#0E2640' : b.kind === 'shout' ? '#FEF08A' : '#FFFFFF');
+      body.push(
+        `<rect x="${(bx - bw / 2).toFixed(1)}" y="${(by - bh / 2).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="18" fill="${escapeXml(bg)}" stroke="#0F172A" stroke-width="3" />`
+      );
+    }
+    body.push(
+      `<text x="${bx.toFixed(1)}" y="${by.toFixed(1)}" fill="${escapeXml(b.textColor || (b.kind === 'banner' ? '#FFFFFF' : '#0F172A'))}" font-family="sans-serif" font-weight="800" font-size="${fontPx}" text-anchor="middle" dominant-baseline="middle">${escapeXml(b.text)}</text>`
+    );
+  });
+
+  if (params.showCornerBadge && params.cornerBadgeText?.trim()) {
+    const label = escapeXml(params.cornerBadgeText.trim().toUpperCase());
+    body.push(`<rect x="22" y="22" width="120" height="34" rx="8" fill="#0E2640"/>`);
+    body.push(`<text x="82" y="40" fill="#FFFFFF" font-family="sans-serif" font-weight="800" font-size="16" text-anchor="middle" dominant-baseline="middle">${label}</text>`);
+  }
+  if (params.showSignature && params.signatureText?.trim()) {
+    body.push(
+      `<text x="${width - 22}" y="${height - 18}" fill="#334155" font-family="sans-serif" font-weight="700" font-size="18" text-anchor="end">© ${escapeXml(params.signatureText.trim())}</text>`
+    );
+  }
+
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">\n${defs.length ? `<defs>${defs.join('\n')}</defs>\n` : ''}${body.join('\n')}\n</svg>`;
 }
