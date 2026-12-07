@@ -224,16 +224,16 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   return (
     <article
       ref={cardArticleRef}
-      className={`overflow-hidden rounded-xl border sm:rounded-lg ${
+      className={`w-full overflow-hidden border-y ${
         isPrivate
-          ? 'border-amber-300 bg-[#F4F2EC]'
+          ? 'border-amber-300 bg-[#FAF7EE]'
           : post.isPinned
-            ? 'border-[#D5DCE4] bg-[#F1F3F6]'
-            : 'border-[#D5DCE4] bg-[#F3F5F8]'
+            ? 'border-[#D5DCE4] bg-[#F7F9FC]'
+            : 'border-[#D5DCE4] bg-white'
       }`}
     >
-      {/* Post Header — Crisp X-Style Horizontal Author Line */}
-      <div className="px-4 pt-4 sm:px-6 sm:pt-5">
+      {/* Post Header — Crisp Facebook-Style Edge-to-Edge Author Line */}
+      <div className="px-3.5 pt-3.5 sm:px-6 sm:pt-4">
         <div className="border-b border-[#DFE5ED] pb-3">
           <div className="flex items-start gap-2.5">
             <button
@@ -559,35 +559,38 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             </div>
           )}
 
-          {albumImages.length > 0 && (
-            <OrderedPhotoAlbum
-              images={albumImages}
-              altBase={post.title.trim() || tr('Picha iliyochapishwa Kijiweni', 'Kijiweni photo post')}
-              initialPreviewLimit={6}
-              priorityLoad={priorityLoad}
-              variant={isPosterCard ? 'poster_card' : 'default'}
-              className={post.title.trim() || post.body.trim() ? 'mt-4' : ''}
-              enableDoubleTapLike={!(isSuspended && !isAdmin)}
-              enableWatermarkedDownload
-              onToast={onToast}
-              onDoubleTapLike={() => {
-                if (isSuspended && !isAdmin) return;
-                if (!hasVoted) {
-                  onToggleVote(post);
-                }
-              }}
-            />
-          )}
-
           {visibleTags.length > 0 && (
             <p className="mt-3 text-xs tracking-wide text-slate-400">
               {visibleTags.map((t) => `#${t}`).join('  ·  ')}
             </p>
           )}
         </div>
+      </div>
 
-        {/* Live Typing Preview When Comments Thread is Collapsed */}
-        {typingUsers.length > 0 && !commentsOpen && (
+      {/* Edge-to-Edge Facebook-Style Photo/Album Stage */}
+      {albumImages.length > 0 && (
+        <OrderedPhotoAlbum
+          images={albumImages}
+          altBase={post.title.trim() || tr('Picha iliyochapishwa Kijiweni', 'Kijiweni photo post')}
+          initialPreviewLimit={6}
+          priorityLoad={priorityLoad}
+          variant={isPosterCard ? 'poster_card' : 'default'}
+          className={post.title.trim() || post.body.trim() ? 'mt-3' : 'mt-2'}
+          enableDoubleTapLike={!(isSuspended && !isAdmin)}
+          enableWatermarkedDownload
+          onToast={onToast}
+          onDoubleTapLike={() => {
+            if (isSuspended && !isAdmin) return;
+            if (!hasVoted) {
+              onToggleVote(post);
+            }
+          }}
+        />
+      )}
+
+      {/* Live Typing Preview When Comments Thread is Collapsed */}
+      {typingUsers.length > 0 && !commentsOpen && (
+        <div className="px-3.5 sm:px-6">
           <button
             type="button"
             onClick={() => handleToggleComments(false)}
@@ -615,8 +618,8 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                   )}
             </span>
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Facebook-style 3-Button Social Action Row with Counts Directly on Icons */}
       <div className="mt-3 grid grid-cols-3 border-t border-[#DFE5ED] px-2 py-1 text-xs sm:px-3">

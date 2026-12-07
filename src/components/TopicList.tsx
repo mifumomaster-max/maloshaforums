@@ -597,96 +597,98 @@ export const TopicList: React.FC<TopicListProps> = ({
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-3.5 py-4 sm:px-6 sm:py-6">
-      {/* Breadcrumb Bar when inside a specific section (hidden in Kijiweni to avoid wasted header space) */}
-      {effectiveCategory !== 'all' && effectiveCategory !== 'Kijiweni' && (
-        <div className="mb-3 flex items-center gap-1.5 text-xs text-slate-600 sm:mb-4">
-          <button
-            type="button"
-            onClick={() => handleBoardSelect('all')}
-            className="font-medium text-[#1D4E89] hover:underline"
-          >
-            {tr('Mada Zote', 'All Topics')}
-          </button>
-          <ChevronRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-          <span className="truncate font-medium text-slate-800">
-            {activeBoardMeta ? getBoardLabel(activeBoardMeta.id) : ''}
-          </span>
-        </div>
-      )}
-
-      {/* Forum Masthead Banner (hidden in Kijiweni where compact Chapisha Kijiweni + Search leads directly) */}
-      {effectiveCategory !== 'Kijiweni' && (
-        <div className="mb-4 flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-4 sm:mb-6 sm:flex-row sm:items-center sm:rounded-lg sm:px-5 sm:py-5">
-          <div>
-            <h1 className="font-display text-xl font-bold tracking-tight text-slate-900 sm:text-3xl [text-wrap:balance]">
-              {pageHeading}
-            </h1>
-            <p className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm">{pageSubheading}</p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {effectiveCategory !== 'all' && (
-              <button
-                type="button"
-                onClick={() => handleBoardSelect('all')}
-                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-              >
-                {tr('Onyesha Zote', 'Show All')}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                if (effectiveCategory === 'Fursa') {
-                  if (!userUid) {
-                    onToast(
-                      tr(
-                        'Tengeneza akaunti au ingia ili kutangaza fursa.',
-                        'Create an account or sign in to post an opportunity.'
-                      ),
-                      'error'
-                    );
-                    onSignIn('post');
-                    return;
-                  }
-                  if (isSuspended) {
-                    onToast(
-                      tr('Akaunti yako imefungwa na msimamizi.', 'Your account is suspended.'),
-                      'error'
-                    );
-                    return;
-                  }
-                  setFursaInlineOpen(true);
-                  window.setTimeout(() => {
-                    fursaComposerAnchorRef.current?.scrollIntoView({
-                      behavior: 'smooth',
-                      block: 'start',
-                    });
-                  }, 70);
-                } else {
-                  onOpenComposer();
-                }
-              }}
-              className="hidden sm:inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1D4E89] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#163A5F] whitespace-nowrap shrink-0"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>{composerButtonLabel}</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Main Split Grid */}
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        {/* Left/Primary Feed */}
+    <div className="w-full px-0 py-0">
+      {/* Main Full-Page Split Layout */}
+      <div className="flex w-full flex-col lg:flex-row lg:items-start">
+        {/* Left/Primary Full-Width Feed */}
         <div className="min-w-0 flex-1">
-          {/* Kijiweni Compact Top Action: Read-only notice for suspended accounts, otherwise "+ Chapisha Kijiweni" */}
-          {effectiveCategory === 'Kijiweni' && (
-            <div
-              ref={inlineComposerAnchorRef}
-              className="mb-3 scroll-mt-[calc(var(--malosha-header-h,106px)+14px)]"
-            >
+          {/* Top Full-Width Header & Toolbar Band */}
+          <div className="border-b border-[#DFE5ED] bg-white px-3.5 py-3 sm:px-6 sm:py-4">
+            {/* Breadcrumb Bar when inside a specific section (hidden in Kijiweni to avoid wasted header space) */}
+            {effectiveCategory !== 'all' && effectiveCategory !== 'Kijiweni' && (
+              <div className="mb-2.5 flex items-center gap-1.5 text-xs text-slate-600 sm:mb-3">
+                <button
+                  type="button"
+                  onClick={() => handleBoardSelect('all')}
+                  className="font-medium text-[#1D4E89] hover:underline"
+                >
+                  {tr('Mada Zote', 'All Topics')}
+                </button>
+                <ChevronRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                <span className="truncate font-medium text-slate-800">
+                  {activeBoardMeta ? getBoardLabel(activeBoardMeta.id) : ''}
+                </span>
+              </div>
+            )}
+
+            {/* Forum Masthead Banner (hidden in Kijiweni where compact Chapisha Kijiweni + Search leads directly) */}
+            {effectiveCategory !== 'Kijiweni' && (
+              <div className="mb-3.5 flex flex-col justify-between gap-3 border-b border-slate-100 pb-3.5 sm:mb-4 sm:flex-row sm:items-center sm:pb-4">
+                <div>
+                  <h1 className="font-display text-xl font-bold tracking-tight text-slate-900 sm:text-3xl [text-wrap:balance]">
+                    {pageHeading}
+                  </h1>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm">{pageSubheading}</p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  {effectiveCategory !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => handleBoardSelect('all')}
+                      className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      {tr('Onyesha Zote', 'Show All')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (effectiveCategory === 'Fursa') {
+                        if (!userUid) {
+                          onToast(
+                            tr(
+                              'Tengeneza akaunti au ingia ili kutangaza fursa.',
+                              'Create an account or sign in to post an opportunity.'
+                            ),
+                            'error'
+                          );
+                          onSignIn('post');
+                          return;
+                        }
+                        if (isSuspended) {
+                          onToast(
+                            tr('Akaunti yako imefungwa na msimamizi.', 'Your account is suspended.'),
+                            'error'
+                          );
+                          return;
+                        }
+                        setFursaInlineOpen(true);
+                        window.setTimeout(() => {
+                          fursaComposerAnchorRef.current?.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'start',
+                          });
+                        }, 70);
+                      } else {
+                        onOpenComposer();
+                      }
+                    }}
+                    className="hidden sm:inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1D4E89] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#163A5F] whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    <span>{composerButtonLabel}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Kijiweni Compact Top Action: Read-only notice for suspended accounts, otherwise "+ Chapisha Kijiweni" */}
+            {effectiveCategory === 'Kijiweni' && (
+              <div
+                ref={inlineComposerAnchorRef}
+                className="mb-3 scroll-mt-[calc(var(--malosha-header-h,106px)+14px)]"
+              >
               {isRestrictedSuspended ? (
                 <div className="rounded-xl border border-red-200 bg-red-50/90 px-3.5 py-2.5 text-xs font-medium text-red-900">
                   {tr(
@@ -949,7 +951,7 @@ export const TopicList: React.FC<TopicListProps> = ({
             <div
               role="group"
               aria-label={tr('Chuja aina ya fursa', 'Filter opportunity type')}
-              className="mb-4 flex items-center gap-2 overflow-x-auto pb-1"
+              className="mb-1 flex items-center gap-2 overflow-x-auto pb-1"
             >
               <button
                 type="button"
@@ -978,13 +980,14 @@ export const TopicList: React.FC<TopicListProps> = ({
               ))}
             </div>
           )}
+          </div>
 
-          {/* Fursa Inline Composer — always inline inside the Fursa page, never a popup */}
+          {/* Fursa Inline Composer — always inline inside the Fursa page, edge-to-edge */}
           {effectiveCategory === 'Fursa' && (
             <div
               ref={fursaComposerAnchorRef}
               className={`scroll-mt-[calc(var(--malosha-header-h,106px)+14px)] ${
-                fursaInlineOpen ? 'mb-4' : ''
+                fursaInlineOpen ? 'border-b-4 border-[#E5E9EF]' : ''
               }`}
             >
               <FursaInlineComposer
@@ -1001,9 +1004,9 @@ export const TopicList: React.FC<TopicListProps> = ({
             </div>
           )}
 
-          {/* Feed Body */}
+          {/* Feed Body — Facebook Full-Page Edge-to-Edge Stream */}
           {loading && topics.length === 0 ? (
-            <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white sm:rounded-lg">
+            <div className="divide-y divide-slate-200 border-b border-slate-200 bg-white">
               {[1, 2, 3, 4].map((idx) => (
                 <div key={idx} className="flex gap-3.5 p-4 animate-pulse">
                   <div className="h-10 w-10 rounded-full bg-slate-100 shrink-0" />
@@ -1015,7 +1018,7 @@ export const TopicList: React.FC<TopicListProps> = ({
               ))}
             </div>
           ) : filteredTopics.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center sm:rounded-lg sm:py-14">
+            <div className="border-b border-slate-200 bg-white px-5 py-12 text-center sm:py-14">
               <h2 className="font-display text-xl font-semibold text-slate-900">
                 {tr('Hakuna machapisho yaliyopatikana', 'No posts found')}
               </h2>
@@ -1097,8 +1100,8 @@ export const TopicList: React.FC<TopicListProps> = ({
               </div>
             </div>
           ) : effectiveCategory === 'Fursa' ? (
-            /* ── FURSA: Youth Job Announcements & Opportunities Feed ───────────── */
-            <div className="space-y-4">
+            /* ── FURSA: Full-Page Edge-to-Edge Youth Job & Opportunity Stream ──── */
+            <div className="space-y-2 bg-[#E5E9EF] pb-4">
               {paginatedTopics.map((job) => (
                 <FursaPostCard
                   key={job.id}
@@ -1127,7 +1130,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                 />
               ))}
               {canAutoScrollMore && (
-                <div ref={scrollSentinelRef} className="flex flex-col items-center gap-2 py-3 text-center">
+                <div ref={scrollSentinelRef} className="flex flex-col items-center gap-2 bg-white py-3.5 text-center border-y border-slate-200">
                   <span className="text-xs font-medium text-slate-400">
                     {loadingMoreCloudTopics
                       ? tr('Inapakia fursa kutoka wingu...', 'Loading from cloud...')
@@ -1136,7 +1139,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                 </div>
               )}
               {reachedGateCap && (
-                <div className="flex justify-center pt-2">
+                <div className="flex justify-center bg-white py-3 border-y border-slate-200">
                   <button
                     type="button"
                     onClick={handleUnlockNextBatch}
@@ -1155,8 +1158,8 @@ export const TopicList: React.FC<TopicListProps> = ({
               )}
             </div>
           ) : effectiveCategory === 'Kijiweni' ? (
-            /* ── KIJIWENI: Cloud-First Lazy Feed (100 posts progressive scroll before Load More) ─ */
-            <div className="space-y-4">
+            /* ── KIJIWENI: Full-Page Edge-to-Edge Facebook-Style Feed ────────── */
+            <div className="space-y-2 bg-[#DCE2EA] pb-4">
               {paginatedTopics.map((post, idx) => (
                 <KijiweniPostCard
                   key={post.id}
@@ -1188,7 +1191,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                 />
               ))}
               {canAutoScrollMore && (
-                <div ref={scrollSentinelRef} className="flex flex-col items-center gap-2 py-3 text-center">
+                <div ref={scrollSentinelRef} className="flex flex-col items-center gap-2 bg-white py-3.5 text-center border-y border-[#D5DCE4]">
                   <span className="text-xs font-medium text-slate-400">
                     {loadingMoreCloudTopics
                       ? tr('Inapakia machapisho kutoka wingu...', 'Loading posts from cloud...')
@@ -1197,7 +1200,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                 </div>
               )}
               {reachedGateCap && (
-                <div className="flex justify-center pt-2">
+                <div className="flex justify-center bg-white py-3 border-y border-[#D5DCE4]">
                   <button
                     type="button"
                     onClick={handleUnlockNextBatch}
@@ -1216,8 +1219,8 @@ export const TopicList: React.FC<TopicListProps> = ({
               )}
             </div>
           ) : (
-            /* ── MADA ZOTE & ZILIZOVUMA: JamiiForums-Inspired Responsive Thread List ─ */
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white sm:rounded-lg">
+            /* ── MADA ZOTE: Full-Width Seamless Thread List ─────────────────── */
+            <div className="overflow-hidden border-b border-slate-200 bg-white">
               {/* Desktop Column Header Strip */}
               <div className="hidden md:flex items-center justify-between bg-[#1D4E89] px-5 py-2.5 text-xs font-semibold text-white">
                 <span className="flex-1">{tr('Mada na Muanzishaji', 'Topic & Author')}</span>
@@ -1517,9 +1520,9 @@ export const TopicList: React.FC<TopicListProps> = ({
           )}
         </div>
 
-        {/* Right Sidebar (Desktop Only) */}
-        <aside className="hidden w-76 shrink-0 space-y-5 lg:block">
-          <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+        {/* Right Sidebar (Desktop Only — Flush Right Panel, No Floating Cards) */}
+        <aside className="hidden w-72 shrink-0 border-l border-slate-200 bg-white lg:block xl:w-80">
+          <div className="border-b border-slate-200">
             <div className="bg-[#163A5F] px-4 py-2.5 text-white">
               <h3 className="text-xs font-semibold tracking-wide uppercase">
                 {tr('Vipengele vya Jukwaa', 'Forum Sections')}
@@ -1621,7 +1624,7 @@ export const TopicList: React.FC<TopicListProps> = ({
             )}
           </div>
 
-          <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+          <div className="bg-white">
             <div className="bg-[#163A5F] px-4 py-2.5 text-white">
               <h3 className="text-xs font-semibold tracking-wide uppercase">
                 {tr('Takwimu za Malosha Forums', 'Malosha Forums Stats')}

@@ -306,7 +306,7 @@ export const MakalaInlineComposer: React.FC<MakalaInlineComposerProps> = ({
   return (
     <section
       aria-label={tr('Andika makala mpya', 'Write new article')}
-      className="overflow-hidden border border-slate-300 bg-white"
+      className="w-full overflow-hidden border-b border-slate-200 bg-white"
     >
       {/* Editorial Crimson Top Bar */}
       <div className="flex items-center justify-between border-b-2 border-[#B80000] bg-[#141414] px-4 py-3 text-white sm:px-5">

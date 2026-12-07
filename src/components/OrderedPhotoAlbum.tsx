@@ -328,14 +328,11 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   // Single photo preserves full-width edge-to-edge broadcast display
   if (total === 1) {
     if (failedUrls.has(0)) return null;
-    const isPosterCard = variant === 'poster_card';
     return (
       <>
         <div
           ref={albumRootRef}
-          className={`${className} relative -mx-4 overflow-hidden border-y border-slate-200 bg-black sm:mx-0 sm:border ${
-            isPosterCard ? 'sm:rounded-none' : 'sm:rounded-lg'
-          }`}
+          className={`${className} relative w-full overflow-hidden border-y border-slate-200 bg-black`}
         >
           <div className="relative">
             <button
@@ -414,7 +411,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
         ref={albumRootRef}
         onMouseEnter={() => setIsPausedByPointer(true)}
         onMouseLeave={() => setIsPausedByPointer(false)}
-        className={`${className} -mx-4 overflow-hidden border-y border-slate-200 bg-white sm:mx-0 sm:rounded-lg sm:border`}
+        className={`${className} w-full overflow-hidden border-y border-slate-200 bg-white`}
       >
         {/* Top Control Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/75 px-3 py-2">

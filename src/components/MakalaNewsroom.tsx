@@ -111,18 +111,16 @@ const BbcCoverImage: React.FC<{
 
   if (isPosterCard) {
     return (
-      <div className="w-full overflow-hidden bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/80 p-2.5 sm:p-3.5">
-        <div className="overflow-hidden rounded-xl bg-white shadow-[0_12px_30px_-10px_rgba(15,23,42,0.24)] ring-1 ring-slate-900/10">
-          <img
-            src={resolved}
-            alt={alt}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onError={() => setFailed(true)}
-            className="block h-auto max-h-[540px] w-full bg-white object-contain transition-transform duration-300 group-hover:scale-[1.01]"
-          />
-        </div>
+      <div className="w-full overflow-hidden bg-white">
+        <img
+          src={resolved}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="block h-auto max-h-[540px] w-full bg-white object-contain transition-transform duration-300 group-hover:scale-[1.01]"
+        />
       </div>
     );
   }
@@ -493,9 +491,9 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-6xl px-3.5 py-4 sm:px-6 sm:py-6">
+    <div className="w-full bg-white px-0 py-0">
       {/* Top Breadcrumb */}
-      <div className="mb-3 flex items-center justify-between gap-2 text-xs text-slate-600">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3.5 py-2.5 text-xs text-slate-600 sm:px-6">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -513,7 +511,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
       </div>
 
       {/* BBC News Swahili Authoritative Editorial Masthead */}
-      <header className="-mx-3.5 overflow-hidden border-y border-slate-300 bg-white shadow-sm sm:mx-0 sm:border">
+      <header className="w-full overflow-hidden border-b border-slate-200 bg-white">
         {/* Top Institutional Dark BBC Utility Ribbon */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#141414] px-3.5 py-2 text-[11px] text-white/90 sm:px-6">
           <div className="flex items-center gap-2 font-sans font-bold tracking-wider uppercase">
@@ -684,9 +682,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
       {/* Inline Makala Composer (Always Inline Inside the Page, Never a Popup) */}
       <div
         ref={composerAnchorRef}
-        className={`scroll-mt-[calc(var(--malosha-header-h,106px)+14px)] ${
-          inlineExpanded ? 'mt-4' : ''
-        }`}
+        className="scroll-mt-[calc(var(--malosha-header-h,106px)+14px)]"
       >
         <MakalaInlineComposer
           expanded={inlineExpanded}
@@ -706,11 +702,11 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
         />
       </div>
 
-      {/* Soma Ulipoishia Quick-Resume Card */}
+      {/* Soma Ulipoishia Quick-Resume Strip */}
       {resumeEntry && (resumeMatchedArticle || articles.length === 0) && (
         <section
           aria-label={tr('Endelea kusoma ulipoishia', 'Continue reading where you left off')}
-          className="mt-4 overflow-hidden border border-[#B80000]/30 bg-white shadow-xs"
+          className="w-full overflow-hidden border-b border-rose-200 bg-white"
         >
           <div className="flex items-center justify-between border-b border-rose-100 bg-rose-50/75 px-3.5 py-2 sm:px-4">
             <div className="flex items-center gap-2 text-[11px] font-black tracking-wide text-[#B80000] uppercase">
@@ -768,7 +764,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
 
       {/* Explicit Active Section & Sort Feedback Strip */}
       {(selectedSection !== 'recent' || sortMode !== 'newest' || searchQuery.trim() !== '') && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border border-slate-200 bg-white px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-[#FAFAFA] px-3.5 py-2.5 text-xs sm:px-6">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-700">
             <span className="font-bold text-[#B80000]">{activeSectionLabel}</span>
             <span aria-hidden="true">·</span>
@@ -802,9 +798,9 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
         latestMakala.length > 0 && (
           <section
             aria-label={tr('Makala mpya hivi punde', 'Just in articles')}
-            className="mt-4 border border-slate-200 bg-white"
+            className="border-b border-slate-200 bg-white"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2">
+            <div className="flex items-center justify-between border-b border-slate-200 px-3.5 py-2 sm:px-6">
               <span className="text-xs font-black tracking-wide text-[#B80000] uppercase">
                 {tr('Mpya Hivi Punde', 'Just In')}
               </span>
@@ -836,17 +832,15 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
           </section>
         )}
 
-      {/* Main BBC Newsroom Content Grid */}
+      {/* Main BBC Newsroom Full-Page Content */}
       {loading ? (
-        <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-8">
-            <div className="border border-slate-200 bg-white p-5 animate-pulse">
-              <div className="aspect-[16/9] w-full bg-slate-100" />
-              <div className="mt-4 h-7 w-3/4 bg-slate-100" />
-              <div className="mt-2 h-4 w-full bg-slate-100" />
-            </div>
+        <div className="grid grid-cols-1 divide-y divide-slate-200 bg-white lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          <div className="p-4 sm:p-6 animate-pulse lg:col-span-8">
+            <div className="aspect-[16/9] w-full bg-slate-100" />
+            <div className="mt-4 h-7 w-3/4 bg-slate-100" />
+            <div className="mt-2 h-4 w-full bg-slate-100" />
           </div>
-          <div className="border border-slate-200 bg-white p-4 animate-pulse lg:col-span-4">
+          <div className="p-4 sm:p-6 animate-pulse lg:col-span-4">
             <div className="h-5 w-1/2 bg-slate-100" />
             <div className="mt-4 space-y-3">
               {[1, 2, 3, 4].map((i) => (
@@ -856,7 +850,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
           </div>
         </div>
       ) : displayedArticles.length === 0 ? (
-        <div className="mt-5 border border-slate-200 bg-white px-6 py-12 text-center">
+        <div className="border-b border-slate-200 bg-white px-6 py-12 text-center">
           <h2 className="font-display text-xl font-bold text-slate-900">
             {tr(
               'Hakuna makala zilizopatikana katika sehemu hii',
@@ -895,15 +889,15 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
           </div>
         </div>
       ) : (
-        <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-          {/* Left 8 Columns: BBC Lead Story + Grid + Archive */}
-          <div className="space-y-6 lg:col-span-8">
-            {/* Tier 1: Lead Top Story — Strict Order: 1. Elapsed Ribbon -> 2. Title -> 3. Photo -> 4. Editorial Description */}
+        <div className="grid grid-cols-1 bg-white lg:grid-cols-12 lg:items-start lg:divide-x lg:divide-slate-200">
+          {/* Left 8 Columns: Full-Page Lead Story + Seamless Grid + Archive */}
+          <div className="divide-y divide-slate-200 lg:col-span-8">
+            {/* Tier 1: Lead Top Story — Full-Screen Seamless Page */}
             {leadArticle && (
-              <article className="group -mx-3.5 overflow-hidden border-y border-slate-200 bg-white sm:mx-0 sm:border">
+              <article className="group w-full overflow-hidden bg-white">
                 {renderElapsedTimeRibbon(leadArticle, leadKickerLabel)}
 
-                <div className="px-4 pt-3.5 pb-3 sm:px-6 sm:pt-4">
+                <div className="px-3.5 pt-3.5 pb-3 sm:px-6 sm:pt-5">
                   <button
                     type="button"
                     onClick={() => onOpenTopic(leadArticle.id)}
@@ -928,7 +922,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
                   />
                 </button>
 
-                <div className="p-4 sm:p-6">
+                <div className="px-3.5 py-4 sm:p-6">
                   {(() => {
                     const preview = extractEditorialPreview(leadArticle.body);
                     return (
@@ -1060,10 +1054,10 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
               </article>
             )}
 
-            {/* Tier 2: Secondary BBC Grid — Strict Order: 1. Elapsed Ribbon -> 2. Title -> 3. Photo -> 4. Description */}
+            {/* Tier 2: Secondary Editorial Grid — Full-Page Seamless Rows */}
             {secondaryArticles.length > 0 && (
-              <div>
-                <div className="mb-3 flex items-center justify-between border-b-2 border-slate-900 pb-1.5">
+              <div className="bg-white">
+                <div className="flex items-center justify-between border-b border-slate-200 bg-[#FAFAFA] px-3.5 py-2.5 sm:px-6">
                   <h2 className="font-sans text-sm font-black tracking-wide text-slate-900 uppercase">
                     {tr('Ripoti & Uchambuzi', 'Reports & Analysis')}
                   </h2>
@@ -1075,7 +1069,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="grid grid-cols-1 divide-y divide-slate-200 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
                   {secondaryArticles.map((article) => {
                     const voted = votedTopicIds.has(article.id);
                     const readMins = estimateReadMinutes(article.body);
@@ -1083,11 +1077,11 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
                     return (
                       <article
                         key={article.id}
-                        className="group -mx-3.5 flex flex-col overflow-hidden border-y border-slate-200 bg-white sm:mx-0 sm:border"
+                        className="group flex flex-col overflow-hidden bg-white sm:border-b sm:border-slate-200"
                       >
                         {renderElapsedTimeRibbon(article)}
 
-                        <div className="px-4 pt-3 pb-2.5">
+                        <div className="px-3.5 pt-3 pb-2.5 sm:px-5">
                           <button
                             type="button"
                             onClick={() => onOpenTopic(article.id)}
@@ -1202,10 +1196,10 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
               </div>
             )}
 
-            {/* Tier 3: Lower Articles — Strict Order: 1. Elapsed Ribbon -> 2. Title -> 3. Photo -> 4. Description */}
+            {/* Tier 3: Lower Articles — Full-Screen Seamless Story Rows */}
             {archiveArticles.length > 0 && (
-              <section aria-label={tr('Makala nyingine', 'More articles')}>
-                <div className="mb-3 flex items-center justify-between border-b-2 border-slate-900 pb-1.5">
+              <section aria-label={tr('Makala nyingine', 'More articles')} className="bg-white">
+                <div className="flex items-center justify-between border-b border-slate-200 bg-[#FAFAFA] px-3.5 py-2.5 sm:px-6">
                   <h2 className="font-sans text-sm font-black tracking-wide text-slate-900 uppercase">
                     {tr('Makala Zaidi', 'More Articles')}
                   </h2>
@@ -1213,18 +1207,18 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
                     {archiveArticles.length}
                   </span>
                 </div>
-                <div className="space-y-4">
+                <div className="divide-y divide-slate-200">
                   {archiveArticles.map((art) => {
                     const artVoted = votedTopicIds.has(art.id);
                     const artReadMins = estimateReadMinutes(art.body);
                     return (
                       <article
                         key={art.id}
-                        className="group -mx-3.5 overflow-hidden border-y border-slate-200 bg-white sm:mx-0 sm:border"
+                        className="group w-full overflow-hidden bg-white"
                       >
                         {renderElapsedTimeRibbon(art)}
 
-                        <div className="px-4 pt-3 pb-2.5 sm:px-5">
+                        <div className="px-3.5 pt-3 pb-2.5 sm:px-6">
                           <button
                             type="button"
                             onClick={() => onOpenTopic(art.id)}
@@ -1338,7 +1332,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
 
             {/* Progressive Load More Button to Save Mobile Data */}
             {remainingCount > 0 && (
-              <div className="flex justify-center pt-1">
+              <div className="flex justify-center bg-white py-4">
                 <button
                   type="button"
                   onClick={() => setVisibleCount((prev) => prev + INITIAL_MAKALA_PAGE_SIZE)}
@@ -1355,10 +1349,10 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
             )}
           </div>
 
-          {/* Right 4 Columns: BBC "Makala Mpya Zaidi" + "Pendwa Zaidi" */}
-          <aside className="space-y-5 lg:col-span-4">
+          {/* Right 4 Columns: Seamless "Makala Mpya Zaidi" + "Pendwa Zaidi" Rail */}
+          <aside className="divide-y divide-slate-200 border-t border-slate-200 bg-white lg:col-span-4 lg:border-t-0">
             {/* Makala Mpya Zaidi Rail */}
-            <div className="border border-slate-200 bg-white">
+            <div className="bg-white">
               <div className="border-b-2 border-[#B80000] bg-[#141414] px-4 py-2.5 text-white">
                 <h2 className="text-xs font-black tracking-wider uppercase">
                   {tr('Makala Mpya Zaidi', 'Latest Articles')}
@@ -1400,7 +1394,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
 
             {/* Zilizosomwa / Pendwa Zaidi Rail */}
             {popularMakala.length > 0 && (
-              <div className="border border-slate-200 bg-white">
+              <div className="bg-white">
                 <div className="border-b-2 border-[#B80000] bg-white px-4 py-2.5">
                   <h2 className="text-xs font-black tracking-wider text-slate-900 uppercase">
                     {tr('Zilizovuma Kwenye Makala', 'Most Popular')}

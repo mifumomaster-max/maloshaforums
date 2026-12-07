@@ -485,17 +485,17 @@ export const RichText: React.FC<RichTextProps> = ({
         blocks.push(
           <figure
             key={`rt-img-${index}`}
-            className="my-3.5 overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
+            className="my-3.5 -mx-3.5 overflow-hidden border-y border-slate-200 bg-slate-100 sm:-mx-6"
           >
             <img
               src={optimizeCloudinaryPhotoUrl(mediaToken.url)}
               alt={mediaToken.caption || 'Picha'}
               loading="lazy"
               referrerPolicy="no-referrer"
-              className="block max-h-[480px] w-full bg-slate-100 object-contain"
+              className="block max-h-[540px] w-full bg-slate-100 object-contain"
             />
             {showCaption && (
-              <figcaption className="border-t border-[#D5DCE4] bg-[#EAEEF3] px-3 py-1.5 text-xs font-medium text-[#3B4A59]">
+              <figcaption className="border-t border-[#D5DCE4] bg-[#EAEEF3] px-3.5 py-1.5 text-xs font-medium text-[#3B4A59] sm:px-6">
                 {mediaToken.caption}
               </figcaption>
             )}
@@ -506,11 +506,7 @@ export const RichText: React.FC<RichTextProps> = ({
         blocks.push(
           <figure
             key={`rt-vid-${index}`}
-            className={
-              posterCardFrame
-                ? 'my-3.5 -mx-4 overflow-hidden border-y border-slate-200 bg-black sm:mx-0 sm:border'
-                : 'my-3.5 overflow-hidden rounded-xl border border-slate-200 bg-black'
-            }
+            className="my-3.5 -mx-3.5 overflow-hidden border-y border-slate-200 bg-black sm:-mx-6"
           >
             <video
               src={optimizeCloudinaryVideoPlaybackUrl(mediaToken.url)}
@@ -521,7 +517,7 @@ export const RichText: React.FC<RichTextProps> = ({
               className="block max-h-[540px] w-full bg-black object-contain"
             />
             {mediaToken.caption && !posterCardFrame && (
-              <figcaption className="border-t border-[#D5DCE4] bg-[#EAEEF3] px-3 py-1.5 text-xs font-medium text-[#3B4A59]">
+              <figcaption className="border-t border-[#D5DCE4] bg-[#EAEEF3] px-3.5 py-1.5 text-xs font-medium text-[#3B4A59] sm:px-6">
                 {mediaToken.caption}
               </figcaption>
             )}
@@ -564,9 +560,7 @@ export const RichText: React.FC<RichTextProps> = ({
   return (
     <div
       style={fontStyle ? { fontFamily: fontMeta.fontFamilyCss } : undefined}
-      className={`${fontStyle ? fontMeta.bodySizeClass : 'text-[15px]'} ${
-        scholarly ? 'max-w-[68ch]' : ''
-      } ${className}`}
+      className={`${fontStyle ? fontMeta.bodySizeClass : 'text-[15px]'} w-full ${className}`}
     >
       {blocks}
     </div>
