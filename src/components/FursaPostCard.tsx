@@ -12,9 +12,10 @@ import {
   MessageCircle,
   Pin,
   Share2,
+  Store,
   Trash2,
 } from 'lucide-react';
-import { AuthPromptReason, Topic, getDisplayTopicTags, isPosterCardTopic } from '../types';
+import { AuthPromptReason, BusinessAd, Topic, getDisplayTopicTags, isPosterCardTopic } from '../types';
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserPresence } from '../context/UserPresenceContext';
@@ -22,6 +23,7 @@ import { AuthorName, Avatar } from './Avatar';
 import { FacebookCommentsThread } from './FacebookCommentsThread';
 import { LinkedText, RichText, extractFirstUrl } from './RichText';
 import { AuthorVerificationBadge } from './VerificationBadge';
+import { InlineBusinessShowcase } from './InlineBusinessShowcase';
 
 interface FursaPostCardProps {
   post: Topic;
@@ -47,6 +49,11 @@ interface FursaPostCardProps {
     destructive: boolean;
     action: () => Promise<void>;
   }) => void;
+  businessAds?: BusinessAd[];
+  hideBusinessIcon?: boolean;
+  hasUnseenBusinessAds?: boolean;
+  unseenBusinessAdsCount?: number;
+  onMarkBusinessAdsSeen?: () => void;
 }
 
 export const FursaPostCard: React.FC<FursaPostCardProps> = ({
@@ -67,6 +74,11 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
   onSignIn,
   onToast,
   onRequestConfirm,
+  businessAds = [],
+  hideBusinessIcon = false,
+  hasUnseenBusinessAds = false,
+  unseenBusinessAdsCount = 0,
+  onMarkBusinessAdsSeen,
 }) => {
   const { tr, formatTime, getJobTypeLabel } = useLanguage();
   const { getTopicCommentTypingUsers } = useUserPresence();
@@ -74,7 +86,24 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
   const [autoFocusComment, setAutoFocusComment] = useState(false);
   const [expandedText, setExpandedText] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
+  const [businessShowcaseOpen, setBusinessShowcaseOpen] = useState(false);
   const typingUsers = getTopicCommentTypingUsers(post.id);
+
+  const activeBusinessAds = React.useMemo(
+    () => businessAds.filter((ad) => ad.isActive),
+    [businessAds]
+  );
+  const showBusinessIcon = !hideBusinessIcon;
+
+  const handleToggleBusinessShowcase = () => {
+    setBusinessShowcaseOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        onMarkBusinessAdsSeen?.();
+      }
+      return next;
+    });
+  };
 
   const isLongPost = post.body.length > 420;
   const displayedBody =
@@ -160,6 +189,38 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {showBusinessIcon && (
+              <button
+                type="button"
+                onClick={handleToggleBusinessShowcase}
+                aria-expanded={businessShowcaseOpen}
+                title={tr('Tazama Biashara Rasmi', 'View Featured Business')}
+                aria-label={tr('Biashara Rasmi', 'Featured Business')}
+                className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+                  businessShowcaseOpen
+                    ? 'border-[#0E2640] bg-[#0E2640] text-amber-300 shadow-sm'
+                    : 'animate-malosha-business-btn border-amber-300 bg-gradient-to-br from-amber-50 via-amber-100 to-yellow-50 text-amber-800 hover:border-amber-500 hover:from-amber-100 hover:to-amber-200'
+                }`}
+              >
+                <Store
+                  className={`h-4 w-4 ${businessShowcaseOpen ? '' : 'animate-malosha-business-icon'}`}
+                  aria-hidden="true"
+                />
+                {hasUnseenBusinessAds && activeBusinessAds.length > 0 && !businessShowcaseOpen && (
+                  <span
+                    aria-label={tr(
+                      `${unseenBusinessAdsCount || activeBusinessAds.length} matangazo mapya`,
+                      `${unseenBusinessAdsCount || activeBusinessAds.length} new business ads`
+                    )}
+                    className="animate-malosha-business-notify absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-white bg-rose-600 px-1 font-mono text-[9px] font-extrabold leading-none text-white shadow-xs"
+                  >
+                    {(unseenBusinessAdsCount || activeBusinessAds.length) > 9
+                      ? '9+'
+                      : unseenBusinessAdsCount || activeBusinessAds.length}
+                  </span>
+                )}
+              </button>
+            )}
             {canManage && post.status === 'open' && (!isSuspended || isAdmin) && (
               <button
                 type="button"
@@ -204,6 +265,14 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
             </button>
           </div>
         </div>
+
+        {businessShowcaseOpen && showBusinessIcon && (
+          <InlineBusinessShowcase
+            ads={activeBusinessAds}
+            isAdmin={isAdmin}
+            onClose={() => setBusinessShowcaseOpen(false)}
+          />
+        )}
 
         {/* Title */}
         <button

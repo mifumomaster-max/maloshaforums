@@ -727,7 +727,7 @@ service cloud.firestore {
         && data.stickers is list && data.stickers.size() <= 8;
     }
 
-    // 13. Site Settings (Navigation, Community Stats, Mchart Group Settings, Retention, Header Theme)
+    // 13. Site Settings (Navigation, Community Stats, Mchart Group Settings, Retention, Header Theme, Business Showcase)
     match /site_settings/{settingId} {
       allow get: if isValidId(settingId) && (
         settingId == 'navigation' ||
@@ -736,13 +736,21 @@ service cloud.firestore {
         settingId == 'platform_lock' ||
         settingId == 'notification_sound' ||
         settingId == 'header_theme' ||
+        settingId == 'business_showcase' ||
         isAdmin()
       );
       allow list: if false;
 
       allow create, update: if isValidId(settingId) && (
         (settingId == 'header_theme' && isAdmin() && isValidHeaderThemeData(incoming())) ||
-        (settingId != 'header_theme' && (isAdmin() || (settingId == 'community_stats' && isSignedIn())))
+        (settingId == 'business_showcase' && isAdmin()
+          && incoming().keys().hasAll(['hideBusinessIcon', 'updatedBy', 'updatedAt'])
+          && incoming().keys().hasOnly(['hideBusinessIcon', 'hideBusinessIconInMchart', 'updatedBy', 'updatedAt'])
+          && incoming().hideBusinessIcon is bool
+          && (!('hideBusinessIconInMchart' in incoming()) || incoming().hideBusinessIconInMchart is bool)
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time) ||
+        (settingId != 'header_theme' && settingId != 'business_showcase' && (isAdmin() || (settingId == 'community_stats' && isSignedIn())))
       );
 
       allow delete: if isAdmin() && isValidId(settingId);
@@ -1137,6 +1145,48 @@ service cloud.firestore {
           getAfter(/databases/$(database)/documents/chat_groups/$(incoming().groupId)).data.creatorId == request.auth.uid
         );
       allow delete: if isSignedIn() && isValidId(inviteCode) && (isAdmin() || (chatGroupExists(existing().groupId) && isChatGroupAdmin(existing().groupId)));
+    }
+
+    function isValidBusinessAdData(data) {
+      return data.keys().hasAll([
+          'adId', 'ownerUid', 'title', 'badgeLabel', 'description',
+          'imageUrl', 'videoUrl', 'linkUrl', 'ctaLabel', 'contactInfo',
+          'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'adId', 'ownerUid', 'title', 'badgeLabel', 'description',
+          'imageUrl', 'videoUrl', 'linkUrl', 'ctaLabel', 'contactInfo',
+          'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.adId is string && data.adId.size() >= 1 && data.adId.size() <= 128
+        && data.ownerUid == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.badgeLabel is string && data.badgeLabel.size() <= 40
+        && data.description is string && data.description.size() <= 2000
+        && data.imageUrl is string && data.imageUrl.size() <= 500
+        && data.videoUrl is string && data.videoUrl.size() <= 500
+        && data.linkUrl is string && data.linkUrl.size() <= 500
+        && data.ctaLabel is string && data.ctaLabel.size() <= 50
+        && data.contactInfo is string && data.contactInfo.size() <= 60
+        && data.isActive is bool
+        && data.updatedAt == request.time;
+    }
+
+    // 21. Owner Business Showcase Ads (Publicly readable active ads, Owner-managed CRUD)
+    match /business_ads/{adId} {
+      allow get: if isValidId(adId) && (resource == null || resource.data.isActive == true || isAdmin());
+      allow list: if resource.data.isActive == true || isAdmin();
+      allow create: if isAdmin()
+        && isValidId(adId)
+        && isValidBusinessAdData(incoming())
+        && incoming().adId == adId
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(adId)
+        && isValidBusinessAdData(incoming())
+        && incoming().adId == adId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(adId);
     }
   }
 }

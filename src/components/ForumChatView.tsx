@@ -32,6 +32,7 @@ import {
   Settings,
   Share2,
   Smile,
+  Store,
   Trash2,
   UserPlus,
   Users,
@@ -83,6 +84,7 @@ import {
 } from '../services/chatGroupService';
 import {
   AuthPromptReason,
+  BusinessAd,
   ChatGroup,
   ChatGroupMember,
   ChatMessage,
@@ -100,6 +102,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useUserPresence } from '../context/UserPresenceContext';
 import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { ImageResizeModal } from './ImageResizeModal';
+import { InlineBusinessShowcase } from './InlineBusinessShowcase';
 import { MchartDirectInbox, MchartDirectRoom } from './MchartDirectChatView';
 import {
   MchartGroupInfoModal,
@@ -174,6 +177,11 @@ interface ForumChatViewProps {
   activeCustomGroupId?: string | null;
   onChangeActiveCustomGroupId?: (groupId: string | null) => void;
   onMarkGroupRead?: () => void;
+  businessAds?: BusinessAd[];
+  hideBusinessIconInMchart?: boolean;
+  hasUnseenBusinessAds?: boolean;
+  unseenBusinessAdsCount?: number;
+  onMarkBusinessAdsSeen?: () => void;
   onSignIn: (reason?: AuthPromptReason) => void;
   onToast: (message: string, kind?: 'success' | 'error') => void;
   onRequestConfirm?: (opts: {
@@ -297,6 +305,11 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   activeCustomGroupId: activeCustomGroupIdProp,
   onChangeActiveCustomGroupId,
   onMarkGroupRead,
+  businessAds = [],
+  hideBusinessIconInMchart = false,
+  hasUnseenBusinessAds = false,
+  unseenBusinessAdsCount = 0,
+  onMarkBusinessAdsSeen,
   onSignIn,
   onToast,
   onRequestConfirm,
@@ -588,6 +601,12 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const [selectionMenuOpen, setSelectionMenuOpen] = useState(false);
   const [roomMenuOpen, setRoomMenuOpen] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [businessShowcaseOpen, setBusinessShowcaseOpen] = useState(false);
+  const activeBusinessAds = useMemo(() => businessAds.filter((ad) => ad.isActive), [businessAds]);
+  const showBusinessIcon = !hideBusinessIconInMchart;
+  useEffect(() => {
+    setBusinessShowcaseOpen(false);
+  }, [effectiveSubTab, effectiveCustomGroupId, activeDirectChatId]);
   const [soundMuted, setSoundMuted] = useState(() => isChatSoundMuted());
   const [showOlderHistory, setShowOlderHistory] = useState(false);
   const [slideReturnState, setSlideReturnState] = useState<{
@@ -1860,7 +1879,44 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                   </button>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-0.5">
+                <div className="flex shrink-0 items-center gap-1">
+                  {showBusinessIcon && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !businessShowcaseOpen;
+                        setBusinessShowcaseOpen(next);
+                        if (next) onMarkBusinessAdsSeen?.();
+                      }}
+                      aria-expanded={businessShowcaseOpen}
+                      title={tr('Tazama Biashara Rasmi', 'View Featured Business')}
+                      aria-label={tr('Biashara Rasmi', 'Featured Business')}
+                      className={`relative flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                        businessShowcaseOpen
+                          ? 'border-[#0E2640] bg-[#0E2640] text-amber-300 shadow-sm'
+                          : 'animate-malosha-business-btn border-amber-300 bg-gradient-to-br from-amber-50 via-amber-100 to-yellow-50 text-amber-800 hover:border-amber-500 hover:from-amber-100 hover:to-amber-200'
+                      }`}
+                    >
+                      <Store
+                        className={`h-4 w-4 ${businessShowcaseOpen ? '' : 'animate-malosha-business-icon'}`}
+                        aria-hidden="true"
+                      />
+                      {hasUnseenBusinessAds && activeBusinessAds.length > 0 && !businessShowcaseOpen && (
+                        <span
+                          aria-label={tr(
+                            `${unseenBusinessAdsCount || activeBusinessAds.length} matangazo mapya`,
+                            `${unseenBusinessAdsCount || activeBusinessAds.length} new business ads`
+                          )}
+                          className="animate-malosha-business-notify absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-white bg-rose-600 px-1 font-mono text-[9px] font-extrabold leading-none text-white shadow-xs"
+                        >
+                          {(unseenBusinessAdsCount || activeBusinessAds.length) > 9
+                            ? '9+'
+                            : unseenBusinessAdsCount || activeBusinessAds.length}
+                        </span>
+                      )}
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => openSlideFromCurrentContext()}
@@ -2057,64 +2113,103 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 </div>
               </div>
 
-              {user && (
-                <div className="relative shrink-0" ref={headerMenuRef}>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {showBusinessIcon && (
                   <button
                     type="button"
-                    onClick={() => setHeaderMenuOpen((open) => !open)}
-                    title={tr('Chaguo za Mchat', 'Mchat options')}
-                    aria-label={tr('Chaguo za Mchat', 'Mchat options')}
-                    aria-expanded={headerMenuOpen}
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/12 text-white transition-colors hover:bg-white/22"
+                    onClick={() => {
+                      const next = !businessShowcaseOpen;
+                      setBusinessShowcaseOpen(next);
+                      if (next) onMarkBusinessAdsSeen?.();
+                    }}
+                    aria-expanded={businessShowcaseOpen}
+                    title={tr('Tazama Biashara Rasmi', 'View Featured Business')}
+                    aria-label={tr('Biashara Rasmi', 'Featured Business')}
+                    className={`relative flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                      businessShowcaseOpen
+                        ? 'border-amber-300 bg-[#0E2640] text-amber-300 shadow-sm ring-1 ring-amber-300/60'
+                        : 'animate-malosha-business-btn border-amber-300 bg-gradient-to-br from-amber-50 via-amber-100 to-yellow-50 text-amber-800 hover:border-amber-400 hover:from-amber-100 hover:to-amber-200'
+                    }`}
                   >
-                    <MoreVertical className="h-5 w-5" aria-hidden="true" />
+                    <Store
+                      className={`h-4 w-4 ${businessShowcaseOpen ? '' : 'animate-malosha-business-icon'}`}
+                      aria-hidden="true"
+                    />
+                    {hasUnseenBusinessAds && activeBusinessAds.length > 0 && !businessShowcaseOpen && (
+                      <span
+                        aria-label={tr(
+                          `${unseenBusinessAdsCount || activeBusinessAds.length} matangazo mapya`,
+                          `${unseenBusinessAdsCount || activeBusinessAds.length} new business ads`
+                        )}
+                        className="animate-malosha-business-notify absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-white bg-rose-600 px-1 font-mono text-[9px] font-extrabold leading-none text-white shadow-xs"
+                      >
+                        {(unseenBusinessAdsCount || activeBusinessAds.length) > 9
+                          ? '9+'
+                          : unseenBusinessAdsCount || activeBusinessAds.length}
+                      </span>
+                    )}
                   </button>
+                )}
 
-                  {headerMenuOpen && (
-                    <div
-                      role="menu"
-                      className="absolute right-0 top-12 z-50 w-56 overflow-hidden rounded-2xl border border-slate-200 bg-white py-1.5 text-slate-900 shadow-xl"
+                {user && (
+                  <div className="relative shrink-0" ref={headerMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => setHeaderMenuOpen((open) => !open)}
+                      title={tr('Chaguo za Mchat', 'Mchat options')}
+                      aria-label={tr('Chaguo za Mchat', 'Mchat options')}
+                      aria-expanded={headerMenuOpen}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/12 text-white transition-colors hover:bg-white/22"
                     >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setHeaderMenuOpen(false);
-                          setCreateGroupOpen(true);
-                        }}
-                        className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-slate-800 hover:bg-emerald-50"
+                      <MoreVertical className="h-5 w-5" aria-hidden="true" />
+                    </button>
+
+                    {headerMenuOpen && (
+                      <div
+                        role="menu"
+                        className="absolute right-0 top-12 z-50 w-56 overflow-hidden rounded-2xl border border-slate-200 bg-white py-1.5 text-slate-900 shadow-xl"
                       >
-                        <UserPlus className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
-                        <span>{tr('Unda Kundi Jipya', 'Create New Group')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setHeaderMenuOpen(false);
-                          setThemePickerOpen(true);
-                        }}
-                        className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-slate-800 hover:bg-emerald-50"
-                      >
-                        <Palette className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
-                        <span>{tr('Mandhari ya Chat (Themes)', 'Chat Themes')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setHeaderMenuOpen(false);
-                          void handleShareMchartLink();
-                        }}
-                        className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-slate-800 hover:bg-emerald-50"
-                      >
-                        <Share2 className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
-                        <span>{tr('Shiriki Kiungo cha Mchat', 'Share Mchat Link')}</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderMenuOpen(false);
+                            setCreateGroupOpen(true);
+                          }}
+                          className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-slate-800 hover:bg-emerald-50"
+                        >
+                          <UserPlus className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                          <span>{tr('Unda Kundi Jipya', 'Create New Group')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderMenuOpen(false);
+                            setThemePickerOpen(true);
+                          }}
+                          className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-slate-800 hover:bg-emerald-50"
+                        >
+                          <Palette className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                          <span>{tr('Mandhari ya Chat (Themes)', 'Chat Themes')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderMenuOpen(false);
+                            void handleShareMchartLink();
+                          }}
+                          className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-slate-800 hover:bg-emerald-50"
+                        >
+                          <Share2 className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                          <span>{tr('Shiriki Kiungo cha Mchat', 'Share Mchat Link')}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Clean 3-Tab Bar: Chats | Slide | Private Diary */}
@@ -2193,6 +2288,15 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
           </header>
         )}
 
+        {businessShowcaseOpen && showBusinessIcon && !insideDmRoom && (
+          <InlineBusinessShowcase
+            ads={activeBusinessAds}
+            isAdmin={isAdmin}
+            onClose={() => setBusinessShowcaseOpen(false)}
+            className="mx-2.5 my-2 max-h-[54vh] shrink-0 overflow-y-auto shadow-md sm:mx-4"
+          />
+        )}
+
         {!user ? (
           <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto bg-[#EFEAE2] px-6 py-10 text-center">
             <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#075E54]/12 text-[#075E54] ring-1 ring-[#075E54]/20">
@@ -2252,6 +2356,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 user={user}
                 userDisplayName={userDisplayName}
                 userPhoto={userPhoto}
+                isAdmin={isAdmin}
                 isSuspended={isSuspended}
                 memberCandidates={mergedMemberCandidates}
                 groupSettings={groupSettings}
@@ -2272,6 +2377,11 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 unreadSlideCount={unreadNotesCount}
                 restoreScrollTop={pendingDmRestoreScrollTop}
                 onClearRestoreScroll={() => setPendingDmRestoreScrollTop(null)}
+                businessAds={activeBusinessAds}
+                hideBusinessIconInMchart={hideBusinessIconInMchart}
+                hasUnseenBusinessAds={hasUnseenBusinessAds}
+                unseenBusinessAdsCount={unseenBusinessAdsCount}
+                onMarkBusinessAdsSeen={onMarkBusinessAdsSeen}
                 onToast={onToast}
               />
             ) : (

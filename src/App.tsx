@@ -1,5 +1,5 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Bell, Lock, LogOut, Plus, ShieldAlert, Unlock, X } from 'lucide-react';
+import React, { type ComponentType, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Bell, Lock, LogOut, ShieldAlert, Unlock, X } from 'lucide-react';
 import {
   User,
   onAuthStateChanged,
@@ -29,6 +29,8 @@ import {
 } from './firebase';
 import {
   AuthPromptReason,
+  BusinessAd,
+  BusinessShowcaseSettings,
   ChatMessage,
   ContentRetentionPeriod,
   ContentRetentionSettings,
@@ -69,6 +71,8 @@ import {
   resolveMakalaCover,
 } from './types';
 import {
+  type BusinessAdInput,
+  DEFAULT_BUSINESS_SHOWCASE_SETTINGS,
   DEFAULT_CONTENT_RETENTION_SETTINGS,
   DEFAULT_MCHART_GROUP_SETTINGS,
   DEFAULT_NOTIFICATION_SOUND_SETTINGS,
@@ -76,7 +80,9 @@ import {
   READ_NOTIFICATION_TTL_MS,
   checkUserVideoLikesBatch,
   cleanupExpiredReadNotifications,
+  createBusinessAd,
   createTopic,
+  deleteBusinessAd,
   deleteTopic,
   editTopic,
   ensureDirectChatThread,
@@ -95,6 +101,8 @@ import {
   saveHeaderThemeSettings,
   seedStarterTopics,
   submitReport,
+  subscribeBusinessAds,
+  subscribeBusinessShowcaseSettings,
   subscribeContentRetentionSettings,
   subscribeHeaderThemeSettings,
   subscribeMchartGroupReadCursors,
@@ -103,9 +111,12 @@ import {
   subscribePlatformLockSettings,
   subscribeSiteNavSettings,
   syncUserProfile,
+  toggleBusinessAdActive,
   toggleTopicPin,
   toggleTopicVote,
   unlockEntirePlatform,
+  updateBusinessAd,
+  updateBusinessShowcaseSettings,
   updateContentRetentionSettings,
   updateHideVideoTabForUsers,
   updateNotificationSoundSettings,
@@ -140,27 +151,67 @@ import { AppLaunchLoader } from './components/AppLaunchLoader';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { FloatingScrollButton } from './components/FloatingScrollButton';
-import { type MchartSubTab } from './components/ForumChatView';
+import { ForumChatView, type MchartSubTab } from './components/ForumChatView';
 import { MemberProfileModal } from './components/MemberProfileModal';
 import { NotificationPopStack } from './components/NotificationPopStack';
 import { usePWAInstall } from './hooks/usePWAInstall';
 
-const TopicDetail = lazy(() =>
+const CHUNK_RELOAD_GUARD_KEY = 'malosha_chunk_reload_at_v1';
+
+function isChunkLoadError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const low = msg.toLowerCase();
+  return (
+    low.includes('failed to fetch dynamically imported module') ||
+    low.includes('importing a module script failed') ||
+    low.includes('loading chunk') ||
+    low.includes('loading css chunk')
+  );
+}
+
+function lazyWithRetry<T extends ComponentType<any>>(
+  loader: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        return await loader();
+      } catch (err) {
+        lastError = err;
+        if (!isChunkLoadError(err) || attempt === 1) break;
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    }
+    if (typeof window !== 'undefined' && isChunkLoadError(lastError)) {
+      try {
+        const lastReload = Number(window.sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY) || '0');
+        if (!Number.isFinite(lastReload) || Date.now() - lastReload > 15000) {
+          window.sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(Date.now()));
+          window.location.reload();
+          return new Promise<{ default: T }>(() => {});
+        }
+      } catch {
+        // Ignore sessionStorage restrictions
+      }
+    }
+    throw lastError;
+  });
+}
+
+const TopicDetail = lazyWithRetry(() =>
   import('./components/TopicDetail').then((m) => ({ default: m.TopicDetail }))
 );
-const SafetyGuidelinesView = lazy(() =>
+const SafetyGuidelinesView = lazyWithRetry(() =>
   import('./components/SafetyGuidelinesView').then((m) => ({ default: m.SafetyGuidelinesView }))
 );
-const AuthView = lazy(() =>
+const AuthView = lazyWithRetry(() =>
   import('./components/AuthView').then((m) => ({ default: m.AuthView }))
 );
-const ForumChatView = lazy(() =>
-  import('./components/ForumChatView').then((m) => ({ default: m.ForumChatView }))
-);
-const VideosFeedView = lazy(() =>
+const VideosFeedView = lazyWithRetry(() =>
   import('./components/VideosFeedView').then((m) => ({ default: m.VideosFeedView }))
 );
-const VotingPollsView = lazy(() =>
+const VotingPollsView = lazyWithRetry(() =>
   import('./components/VotingPollsView').then((m) => ({ default: m.VotingPollsView }))
 );
 import {
@@ -204,6 +255,7 @@ const MPOLL_BG_THEME_KEY = 'malosha_mpoll_bg_theme_v1';
 const DISMISSED_POP_SIGS_KEY = 'malosha_dismissed_pop_sigs_v2';
 const NOTIFIED_EVENT_IDS_KEY = 'malosha_notified_event_ids_v1';
 const OPTIMISTIC_READ_USER_NOTIF_IDS_KEY = 'malosha_read_user_notif_ids_v1';
+const SEEN_BUSINESS_AD_IDS_KEY = 'malosha_seen_business_ads_v1';
 
 function getStartOfTodayLocalMs(nowMs = Date.now()): number {
   const d = new Date(nowMs);
@@ -788,6 +840,14 @@ function ForumShell() {
     }
     return { ...DEFAULT_HEADER_THEME_SETTINGS };
   });
+  const [businessShowcaseSettings, setBusinessShowcaseSettings] =
+    useState<BusinessShowcaseSettings>(() => ({
+      ...DEFAULT_BUSINESS_SHOWCASE_SETTINGS,
+    }));
+  const [businessAds, setBusinessAds] = useState<BusinessAd[]>([]);
+  const [seenBusinessAdIds, setSeenBusinessAdIds] = useState<Set<string>>(() =>
+    readStoredStringSet(scopedStorageKey(SEEN_BUSINESS_AD_IDS_KEY, initialHydratedUid))
+  );
   const suppressNextTopicsAlertRef = useRef(false);
   const [platformLock, setPlatformLock] = useState<PlatformLockSettings>(() => ({
     ...DEFAULT_PLATFORM_LOCK_SETTINGS,
@@ -1487,6 +1547,7 @@ function ForumShell() {
     setOptimisticReadUserNotifIds(
       readStoredStringSet(scopedStorageKey(OPTIMISTIC_READ_USER_NOTIF_IDS_KEY, uid))
     );
+    setSeenBusinessAdIds(readStoredStringSet(scopedStorageKey(SEEN_BUSINESS_AD_IDS_KEY, uid)));
     dismissedPopSignaturesRef.current = readStoredStringSet(
       scopedStorageKey(DISMISSED_POP_SIGS_KEY, uid)
     );
@@ -3799,6 +3860,163 @@ function ForumShell() {
               'Default Malosha notification sound restored.'
             )
       );
+    },
+    [user?.uid, isAdmin, showToast, tr]
+  );
+
+  // Real-time Owner Business Showcase visibility setting (show/hide Kijiweni business icon)
+  useEffect(() => {
+    const unsub = subscribeBusinessShowcaseSettings((settings) => {
+      setBusinessShowcaseSettings(settings);
+    });
+    return () => unsub();
+  }, []);
+
+  // Real-time Owner Business Ads subscription (admins see all, members/guests see active ads immediately)
+  useEffect(() => {
+    const unsub = subscribeBusinessAds(isAdmin, (ads) => {
+      setBusinessAds(ads);
+    });
+    return () => unsub();
+  }, [isAdmin]);
+
+  const activeBusinessAds = useMemo(
+    () => businessAds.filter((ad) => ad.isActive),
+    [businessAds]
+  );
+
+  const unseenBusinessAdsCount = useMemo(() => {
+    if (
+      activeBusinessAds.length === 0 ||
+      (businessShowcaseSettings.hideBusinessIcon && businessShowcaseSettings.hideBusinessIconInMchart)
+    ) {
+      return 0;
+    }
+    return activeBusinessAds.filter((ad) => !seenBusinessAdIds.has(ad.adId)).length;
+  }, [
+    businessShowcaseSettings.hideBusinessIcon,
+    businessShowcaseSettings.hideBusinessIconInMchart,
+    activeBusinessAds,
+    seenBusinessAdIds,
+  ]);
+
+  const hasUnseenBusinessAds = unseenBusinessAdsCount > 0;
+
+  const handleMarkBusinessAdsSeen = useCallback(() => {
+    const activeIds = activeBusinessAds.map((ad) => ad.adId).filter(Boolean);
+    if (activeIds.length === 0) return;
+    setSeenBusinessAdIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      activeIds.forEach((id) => {
+        if (!next.has(id)) {
+          next.add(id);
+          changed = true;
+        }
+      });
+      if (!changed) return prev;
+      try {
+        window.localStorage.setItem(
+          scopedStorageKey(SEEN_BUSINESS_AD_IDS_KEY, activeUidRef.current),
+          JSON.stringify(Array.from(next).slice(-200))
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, [activeBusinessAds]);
+
+  const handleToggleHideBusinessIcon = useCallback(async () => {
+    if (!user?.uid || !isAdmin) return;
+    const nextHide = !businessShowcaseSettings.hideBusinessIcon;
+    await updateBusinessShowcaseSettings(user.uid, {
+      hideBusinessIcon: nextHide,
+      hideBusinessIconInMchart: businessShowcaseSettings.hideBusinessIconInMchart,
+    });
+    showToast(
+      nextHide
+        ? tr(
+            'Icon ya biashara imefichwa kwenye machapisho ya Kijiweni.',
+            'Business icon hidden on Kijiweni posts.'
+          )
+        : tr(
+            'Icon ya biashara sasa inaonekana karibu na three dots Kijiweni.',
+            'Business icon is now visible next to three dots on Kijiweni.'
+          )
+    );
+  }, [
+    user?.uid,
+    isAdmin,
+    businessShowcaseSettings.hideBusinessIcon,
+    businessShowcaseSettings.hideBusinessIconInMchart,
+    showToast,
+    tr,
+  ]);
+
+  const handleToggleHideBusinessIconInMchart = useCallback(async () => {
+    if (!user?.uid || !isAdmin) return;
+    const nextHideMchart = !businessShowcaseSettings.hideBusinessIconInMchart;
+    await updateBusinessShowcaseSettings(user.uid, {
+      hideBusinessIcon: businessShowcaseSettings.hideBusinessIcon,
+      hideBusinessIconInMchart: nextHideMchart,
+    });
+    showToast(
+      nextHideMchart
+        ? tr(
+            'Icon ya biashara imefichwa kwenye Mchart (makundi na mazungumzo ya watumiaji).',
+            'Business icon hidden inside Mchart.'
+          )
+        : tr(
+            'Icon ya biashara sasa inaonekana ndani ya Mchart kwenye kila kundi na DM.',
+            'Business icon is now visible across all groups and DMs in Mchart.'
+          )
+    );
+  }, [
+    user?.uid,
+    isAdmin,
+    businessShowcaseSettings.hideBusinessIcon,
+    businessShowcaseSettings.hideBusinessIconInMchart,
+    showToast,
+    tr,
+  ]);
+
+  const handleCreateBusinessAd = useCallback(
+    async (input: BusinessAdInput) => {
+      if (!user?.uid || !isAdmin) return;
+      await createBusinessAd(user.uid, input);
+      showToast(tr('Tangazo jipya la biashara limechapishwa Kijiweni!', 'New business ad published!'));
+    },
+    [user?.uid, isAdmin, showToast, tr]
+  );
+
+  const handleUpdateBusinessAd = useCallback(
+    async (adId: string, input: BusinessAdInput) => {
+      if (!user?.uid || !isAdmin) return;
+      await updateBusinessAd(user.uid, adId, input);
+      showToast(tr('Taarifa za biashara zimesasishwa!', 'Business ad updated!'));
+    },
+    [user?.uid, isAdmin, showToast, tr]
+  );
+
+  const handleToggleBusinessAdActive = useCallback(
+    async (adId: string, nextActive: boolean) => {
+      if (!user?.uid || !isAdmin) return;
+      await toggleBusinessAdActive(user.uid, adId, nextActive);
+      showToast(
+        nextActive
+          ? tr('Tangazo la biashara limewashwa Kijiweni.', 'Business ad is now active.')
+          : tr('Tangazo la biashara limefichwa kwa muda.', 'Business ad hidden.')
+      );
+    },
+    [user?.uid, isAdmin, showToast, tr]
+  );
+
+  const handleDeleteBusinessAd = useCallback(
+    async (adId: string) => {
+      if (!user?.uid || !isAdmin) return;
+      await deleteBusinessAd(adId);
+      showToast(tr('Tangazo la biashara limefutwa kabisa.', 'Business ad deleted.'));
     },
     [user?.uid, isAdmin, showToast, tr]
   );
@@ -7059,6 +7277,11 @@ function ForumShell() {
             onSignIn={handleSignIn}
             onToast={showToast}
             onRequestConfirm={(opts) => setConfirmState(opts)}
+            businessAds={activeBusinessAds}
+            hideBusinessIcon={businessShowcaseSettings.hideBusinessIcon}
+            hasUnseenBusinessAds={hasUnseenBusinessAds}
+            unseenBusinessAdsCount={unseenBusinessAdsCount}
+            onMarkBusinessAdsSeen={handleMarkBusinessAdsSeen}
           />
         ) : activeTab === 'auth' && authReady && !user && !cachedSession ? (
           <AuthView
@@ -7205,6 +7428,17 @@ function ForumShell() {
             headerTheme={headerTheme}
             onPublishHeaderTheme={isAdmin ? handlePublishHeaderTheme : undefined}
             onResetHeaderTheme={isAdmin ? handleResetHeaderTheme : undefined}
+            businessAds={businessAds}
+            hideBusinessIcon={businessShowcaseSettings.hideBusinessIcon}
+            hideBusinessIconInMchart={businessShowcaseSettings.hideBusinessIconInMchart}
+            onToggleHideBusinessIcon={isAdmin ? handleToggleHideBusinessIcon : undefined}
+            onToggleHideBusinessIconInMchart={
+              isAdmin ? handleToggleHideBusinessIconInMchart : undefined
+            }
+            onCreateBusinessAd={isAdmin ? handleCreateBusinessAd : undefined}
+            onUpdateBusinessAd={isAdmin ? handleUpdateBusinessAd : undefined}
+            onToggleBusinessAdActive={isAdmin ? handleToggleBusinessAdActive : undefined}
+            onDeleteBusinessAd={isAdmin ? handleDeleteBusinessAd : undefined}
           />
         ) : activeTab === 'chat' && !isSuspended ? (
           <ForumChatView
@@ -7245,6 +7479,11 @@ function ForumShell() {
             }}
             activeCustomGroupId={activeCustomGroupId}
             onChangeActiveCustomGroupId={setActiveCustomGroupId}
+            businessAds={activeBusinessAds}
+            hideBusinessIconInMchart={businessShowcaseSettings.hideBusinessIconInMchart}
+            hasUnseenBusinessAds={hasUnseenBusinessAds}
+            unseenBusinessAdsCount={unseenBusinessAdsCount}
+            onMarkBusinessAdsSeen={handleMarkBusinessAdsSeen}
             onSignIn={handleSignIn}
             onToast={showToast}
             onRequestConfirm={(opts) => setConfirmState(opts)}
@@ -7366,6 +7605,11 @@ function ForumShell() {
                 ? Math.min(20, Math.max(3, Math.ceil(initialResumeRef.current.scrollY / 420)))
                 : 3
             }
+            businessAds={activeBusinessAds}
+            hideBusinessIcon={businessShowcaseSettings.hideBusinessIcon}
+            hasUnseenBusinessAds={hasUnseenBusinessAds}
+            unseenBusinessAdsCount={unseenBusinessAdsCount}
+            onMarkBusinessAdsSeen={handleMarkBusinessAdsSeen}
           />
         )}
         </Suspense>
@@ -7470,29 +7714,8 @@ function ForumShell() {
       {!isFullStageView && !isAuthView && (
         <FloatingScrollButton
           resetKey={`${activeTab}:${selectedTopicId || ''}`}
-          hasBottomRightFab={
-            !isFullStageView &&
-            !isAuthView &&
-            !isKijiweniView &&
-            !isMakalaView &&
-            !isSuspended &&
-            activeTab !== 'votes' &&
-            !mobileKeyboardOpen
-          }
+          hasBottomRightFab={false}
         />
-      )}
-
-      {/* Floating Add Topic / Post Action Icon (hidden on Kijiweni, Makala, Mpoll, and for suspended accounts) */}
-      {!isFullStageView && !isAuthView && !isKijiweniView && !isMakalaView && !isSuspended && activeTab !== 'votes' && !mobileKeyboardOpen && (
-        <button
-          type="button"
-          onClick={handleOpenNewTopic}
-          aria-label={tr('Ongeza Mada Mpya', 'Add New Post')}
-          title={tr('Ongeza Mada', 'Add Post')}
-          className="fixed right-4 bottom-[calc(86px+env(safe-area-inset-bottom,0px))] z-[42] flex h-[54px] w-[54px] items-center justify-center rounded-full bg-gradient-to-br from-[#F59E0B] via-[#D97706] to-[#B45309] text-white shadow-[0_10px_26px_rgba(14,38,64,0.34)] ring-2 ring-white/85 transition-transform hover:scale-105 hover:brightness-105 active:scale-95 md:right-6 md:bottom-6 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-400"
-        >
-          <Plus className="h-6 w-6 stroke-[2.6]" aria-hidden="true" />
-        </button>
       )}
 
       {/* Modals */}

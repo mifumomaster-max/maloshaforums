@@ -32,6 +32,8 @@ import {
 import { isFirestoreChatFileUrl } from './chatFileStorage';
 import {
   AccountStatus,
+  BusinessAd,
+  BusinessShowcaseSettings,
   ChatAttachmentType,
   ContentRetentionPeriod,
   ContentRetentionSettings,
@@ -1548,15 +1550,21 @@ export async function incrementTopicShareCount(topicId: string): Promise<void> {
   }
 }
 
-const VIEWED_TOPICS_STORAGE_KEY = 'malosha_viewed_topics_v1';
+const VIEWED_TOPICS_STORAGE_KEY_PREFIX = 'malosha_viewed_topics_v2_';
 const viewedTopicsSessionSet = new Set<string>();
+const viewingTopicsInFlightSet = new Set<string>();
 
-export function hasRecordedTopicView(topicId: string): boolean {
-  if (!topicId) return true;
-  if (viewedTopicsSessionSet.has(topicId)) return true;
+function topicViewScopedKey(topicId: string, uid: string): string {
+  return `${uid}:${topicId}`;
+}
+
+export function hasRecordedTopicView(topicId: string, uid?: string | null): boolean {
+  const cleanUid = (uid || auth.currentUser?.uid || '').trim();
+  if (!topicId || !cleanUid) return false;
+  if (viewedTopicsSessionSet.has(topicViewScopedKey(topicId, cleanUid))) return true;
   if (typeof window === 'undefined') return false;
   try {
-    const raw = window.localStorage.getItem(VIEWED_TOPICS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(`${VIEWED_TOPICS_STORAGE_KEY_PREFIX}${cleanUid}`);
     if (!raw) return false;
     const arr = JSON.parse(raw);
     return Array.isArray(arr) && arr.includes(topicId);
@@ -1566,32 +1574,39 @@ export function hasRecordedTopicView(topicId: string): boolean {
 }
 
 export async function incrementTopicViewCount(topicId: string): Promise<boolean> {
-  if (!topicId) return false;
-  if (!auth.currentUser || auth.currentUser.isAnonymous) return false;
-  if (hasRecordedTopicView(topicId)) return false;
-
-  viewedTopicsSessionSet.add(topicId);
-  if (typeof window !== 'undefined') {
-    try {
-      const raw = window.localStorage.getItem(VIEWED_TOPICS_STORAGE_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      const arr = Array.isArray(parsed)
-        ? parsed.filter((x): x is string => typeof x === 'string' && x !== topicId)
-        : [];
-      arr.unshift(topicId);
-      window.localStorage.setItem(VIEWED_TOPICS_STORAGE_KEY, JSON.stringify(arr.slice(0, 500)));
-    } catch {
-      // Ignore quota errors
-    }
+  const currentUser = auth.currentUser;
+  if (!topicId || !currentUser || currentUser.isAnonymous) return false;
+  const uid = currentUser.uid;
+  const scopedKey = topicViewScopedKey(topicId, uid);
+  if (hasRecordedTopicView(topicId, uid) || viewingTopicsInFlightSet.has(scopedKey)) {
+    return false;
   }
 
+  viewingTopicsInFlightSet.add(scopedKey);
   try {
     await updateDoc(doc(db, 'topics', topicId), {
       viewsCount: increment(1),
     });
+    viewedTopicsSessionSet.add(scopedKey);
+    if (typeof window !== 'undefined') {
+      try {
+        const storageKey = `${VIEWED_TOPICS_STORAGE_KEY_PREFIX}${uid}`;
+        const raw = window.localStorage.getItem(storageKey);
+        const parsed = raw ? JSON.parse(raw) : [];
+        const arr = Array.isArray(parsed)
+          ? parsed.filter((x): x is string => typeof x === 'string' && x !== topicId)
+          : [];
+        arr.unshift(topicId);
+        window.localStorage.setItem(storageKey, JSON.stringify(arr.slice(0, 600)));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
     return true;
   } catch {
     return false;
+  } finally {
+    viewingTopicsInFlightSet.delete(scopedKey);
   }
 }
 
@@ -6140,6 +6155,221 @@ export async function clearUserStudioDraftCloud(
   }
 }
 
+export const DEFAULT_BUSINESS_SHOWCASE_SETTINGS: BusinessShowcaseSettings = {
+  hideBusinessIcon: false,
+  hideBusinessIconInMchart: false,
+  updatedBy: '',
+  updatedAt: null,
+};
 
+function sanitizeBusinessExternalUrl(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  let candidate = trimmed;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate)) {
+    candidate = `https://${candidate}`;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString().slice(0, 500);
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
 
+function sanitizeBusinessHttpsMediaUrl(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  return trimmed.startsWith('https://') ? trimmed.slice(0, 500) : '';
+}
 
+export function subscribeBusinessShowcaseSettings(
+  onUpdate: (settings: BusinessShowcaseSettings) => void
+): () => void {
+  const ref = doc(db, 'site_settings', 'business_showcase');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate({ ...DEFAULT_BUSINESS_SHOWCASE_SETTINGS });
+        return;
+      }
+      const data = snap.data();
+      onUpdate({
+        hideBusinessIcon: Boolean(data?.hideBusinessIcon),
+        hideBusinessIconInMchart: Boolean(data?.hideBusinessIconInMchart),
+        updatedBy: typeof data?.updatedBy === 'string' ? data.updatedBy : '',
+        updatedAt: (data?.updatedAt as Timestamp | null) || null,
+      });
+    },
+    () => {
+      onUpdate({ ...DEFAULT_BUSINESS_SHOWCASE_SETTINGS });
+    }
+  );
+}
+
+export async function updateBusinessShowcaseSettings(
+  ownerUid: string,
+  nextSettings: {
+    hideBusinessIcon: boolean;
+    hideBusinessIconInMchart: boolean;
+  }
+): Promise<void> {
+  const path = 'site_settings/business_showcase';
+  try {
+    await setDoc(doc(db, 'site_settings', 'business_showcase'), {
+      hideBusinessIcon: Boolean(nextSettings.hideBusinessIcon),
+      hideBusinessIconInMchart: Boolean(nextSettings.hideBusinessIconInMchart),
+      updatedBy: ownerUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeBusinessAds(
+  isAdmin: boolean,
+  onUpdate: (ads: BusinessAd[]) => void
+): () => void {
+  const colRef = collection(db, 'business_ads');
+  const q = isAdmin
+    ? query(colRef, limit(40))
+    : query(colRef, where('isActive', '==', true), limit(40));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: BusinessAd[] = snap.docs
+        .map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          return {
+            adId: String(data.adId || d.id),
+            ownerUid: String(data.ownerUid || ''),
+            title: String(data.title || '').slice(0, 120),
+            badgeLabel: String(data.badgeLabel || '').slice(0, 40),
+            description: String(data.description || '').slice(0, 2000),
+            imageUrl: sanitizeBusinessHttpsMediaUrl(String(data.imageUrl || '')),
+            videoUrl: sanitizeBusinessHttpsMediaUrl(String(data.videoUrl || '')),
+            linkUrl: sanitizeBusinessExternalUrl(String(data.linkUrl || '')),
+            ctaLabel: String(data.ctaLabel || '').slice(0, 50),
+            contactInfo: String(data.contactInfo || '').slice(0, 60),
+            isActive: data.isActive !== false,
+            createdAt: (data.createdAt as Timestamp | null) || null,
+            updatedAt: (data.updatedAt as Timestamp | null) || null,
+          };
+        })
+        .sort((a, b) => {
+          const bMs = b.createdAt ? b.createdAt.toMillis() : 0;
+          const aMs = a.createdAt ? a.createdAt.toMillis() : 0;
+          return bMs - aMs;
+        });
+      onUpdate(items);
+    },
+    (error) => {
+      console.warn('[BusinessAds] subscription error:', error);
+      onUpdate([]);
+    }
+  );
+}
+
+export interface BusinessAdInput {
+  title: string;
+  badgeLabel?: string;
+  description?: string;
+  imageUrl?: string;
+  videoUrl?: string;
+  linkUrl?: string;
+  ctaLabel?: string;
+  contactInfo?: string;
+  isActive?: boolean;
+}
+
+export async function createBusinessAd(ownerUid: string, input: BusinessAdInput): Promise<string> {
+  const adRef = doc(collection(db, 'business_ads'));
+  const path = `business_ads/${adRef.id}`;
+  const cleanTitle = sanitizeTextInput(input.title, 120);
+  if (!cleanTitle) {
+    throw new Error('Weka jina au kichwa cha biashara.');
+  }
+  const payload = {
+    adId: adRef.id,
+    ownerUid,
+    title: cleanTitle,
+    badgeLabel: sanitizeTextInput(input.badgeLabel || 'Biashara Rasmi', 40),
+    description: sanitizeTextInput(input.description || '', 2000),
+    imageUrl: sanitizeBusinessHttpsMediaUrl(input.imageUrl || ''),
+    videoUrl: sanitizeBusinessHttpsMediaUrl(input.videoUrl || ''),
+    linkUrl: sanitizeBusinessExternalUrl(input.linkUrl || ''),
+    ctaLabel: sanitizeTextInput(input.ctaLabel || '', 50),
+    contactInfo: sanitizeTextInput(input.contactInfo || '', 60),
+    isActive: input.isActive !== false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(adRef, payload);
+    return adRef.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateBusinessAd(
+  ownerUid: string,
+  adId: string,
+  input: BusinessAdInput
+): Promise<void> {
+  const path = `business_ads/${adId}`;
+  const cleanTitle = sanitizeTextInput(input.title, 120);
+  if (!cleanTitle) {
+    throw new Error('Weka jina au kichwa cha biashara.');
+  }
+  try {
+    await updateDoc(doc(db, 'business_ads', adId), {
+      adId,
+      ownerUid,
+      title: cleanTitle,
+      badgeLabel: sanitizeTextInput(input.badgeLabel || 'Biashara Rasmi', 40),
+      description: sanitizeTextInput(input.description || '', 2000),
+      imageUrl: sanitizeBusinessHttpsMediaUrl(input.imageUrl || ''),
+      videoUrl: sanitizeBusinessHttpsMediaUrl(input.videoUrl || ''),
+      linkUrl: sanitizeBusinessExternalUrl(input.linkUrl || ''),
+      ctaLabel: sanitizeTextInput(input.ctaLabel || '', 50),
+      contactInfo: sanitizeTextInput(input.contactInfo || '', 60),
+      isActive: input.isActive !== false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleBusinessAdActive(
+  ownerUid: string,
+  adId: string,
+  isActive: boolean
+): Promise<void> {
+  const path = `business_ads/${adId}`;
+  try {
+    await updateDoc(doc(db, 'business_ads', adId), {
+      ownerUid,
+      isActive: Boolean(isActive),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteBusinessAd(adId: string): Promise<void> {
+  const path = `business_ads/${adId}`;
+  try {
+    await deleteDoc(doc(db, 'business_ads', adId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

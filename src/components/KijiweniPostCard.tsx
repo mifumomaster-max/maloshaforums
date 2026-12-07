@@ -13,10 +13,11 @@ import {
   MoreVertical,
   Pin,
   Share2,
+  Store,
   Trash2,
   Unlock,
 } from 'lucide-react';
-import { AuthPromptReason, Topic, formatMemberCode, getDisplayTopicTags, isPosterCardTopic } from '../types';
+import { AuthPromptReason, BusinessAd, Topic, formatMemberCode, getDisplayTopicTags, isPosterCardTopic } from '../types';
 import { incrementTopicViewCount } from '../services/forumService';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserPresence } from '../context/UserPresenceContext';
@@ -26,6 +27,7 @@ import { RichText } from './RichText';
 import { FacebookCommentsThread } from './FacebookCommentsThread';
 import { AuthorVerificationBadge } from './VerificationBadge';
 import { OrderedPhotoAlbum } from './OrderedPhotoAlbum';
+import { InlineBusinessShowcase } from './InlineBusinessShowcase';
 
 interface KijiweniPostCardProps {
   post: Topic;
@@ -54,6 +56,11 @@ interface KijiweniPostCardProps {
     destructive: boolean;
     action: () => Promise<void>;
   }) => void;
+  businessAds?: BusinessAd[];
+  hideBusinessIcon?: boolean;
+  hasUnseenBusinessAds?: boolean;
+  unseenBusinessAdsCount?: number;
+  onMarkBusinessAdsSeen?: () => void;
 }
 
 export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
@@ -77,6 +84,11 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   onSignIn,
   onToast,
   onRequestConfirm,
+  businessAds = [],
+  hideBusinessIcon = false,
+  hasUnseenBusinessAds = false,
+  unseenBusinessAdsCount = 0,
+  onMarkBusinessAdsSeen,
 }) => {
   const { tr, formatTime, getBoardLabel } = useLanguage();
   const { getTopicCommentTypingUsers } = useUserPresence();
@@ -84,12 +96,33 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   const [autoFocusComment, setAutoFocusComment] = useState(false);
   const [expandedText, setExpandedText] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [businessShowcaseOpen, setBusinessShowcaseOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const cardArticleRef = useRef<HTMLElement>(null);
-  const [optimisticViewAdded, setOptimisticViewAdded] = useState(false);
+  const [optimisticMinViews, setOptimisticMinViews] = useState(0);
   const typingUsers = getTopicCommentTypingUsers(post.id);
 
-  // Record Kijiweni post view once per device after visible for ~900ms (count only, no names)
+  const activeBusinessAds = useMemo(
+    () => businessAds.filter((ad) => ad.isActive),
+    [businessAds]
+  );
+  const showBusinessIcon = !hideBusinessIcon;
+
+  useEffect(() => {
+    setOptimisticMinViews(0);
+    setBusinessShowcaseOpen(false);
+  }, [post.id]);
+
+  const recordPostView = React.useCallback(() => {
+    if (!userUid) return;
+    void incrementTopicViewCount(post.id).then((counted) => {
+      if (counted) {
+        setOptimisticMinViews((prev) => Math.max(prev, Number(post.viewsCount || 0) + 1));
+      }
+    });
+  }, [post.id, post.viewsCount, userUid]);
+
+  // Record Kijiweni post view once per account after visible for ~650ms (count only, no names)
   useEffect(() => {
     const el = cardArticleRef.current;
     if (!el || !userUid) return;
@@ -97,30 +130,31 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
-        if (entry?.isIntersecting && entry.intersectionRatio >= 0.45) {
+        const isEnoughVisible =
+          Boolean(entry?.isIntersecting) &&
+          (entry.intersectionRatio >= 0.15 || (entry.intersectionRect?.height || 0) >= 120);
+        if (isEnoughVisible) {
           if (dwellTimer === null) {
             dwellTimer = window.setTimeout(() => {
               dwellTimer = null;
-              void incrementTopicViewCount(post.id).then((counted) => {
-                if (counted) setOptimisticViewAdded(true);
-              });
-            }, 900);
+              recordPostView();
+            }, 650);
           }
         } else if (dwellTimer !== null) {
           window.clearTimeout(dwellTimer);
           dwellTimer = null;
         }
       },
-      { threshold: [0.45] }
+      { threshold: [0, 0.1, 0.25, 0.45] }
     );
     observer.observe(el);
     return () => {
       observer.disconnect();
       if (dwellTimer !== null) window.clearTimeout(dwellTimer);
     };
-  }, [post.id, userUid]);
+  }, [post.id, userUid, recordPostView]);
 
-  const displayViews = Math.max(0, Number(post.viewsCount || 0) + (optimisticViewAdded ? 1 : 0));
+  const displayViews = Math.max(0, Number(post.viewsCount || 0), optimisticMinViews);
 
   // Close three dots menu on click outside
   useEffect(() => {
@@ -153,6 +187,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   }, [post.images, post.coverImage]);
 
   const handleToggleComments = (focusInput: boolean) => {
+    recordPostView();
     if (commentsOpen && focusInput) {
       setCommentsOpen(false);
       setAutoFocusComment(false);
@@ -160,6 +195,18 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
     }
     setAutoFocusComment(focusInput);
     setCommentsOpen((prev) => !prev);
+  };
+
+  const handleToggleBusinessShowcase = () => {
+    setMenuOpen(false);
+    recordPostView();
+    setBusinessShowcaseOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        onMarkBusinessAdsSeen?.();
+      }
+      return next;
+    });
   };
 
   return (
@@ -223,29 +270,74 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                       <OnlineStatusPill uid={post.authorId} />
                     </span>
                   </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11.5px] font-medium text-slate-500">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11.5px] font-medium text-slate-500">
                     <span>{formatTime(post.createdAt)}</span>
-                    <span
+                    <button
+                      type="button"
+                      onClick={() => {
+                        recordPostView();
+                        onToast(
+                          tr(
+                            `Chapisho hili limetazamwa mara ${displayViews.toLocaleString()}`,
+                            `This post has ${displayViews.toLocaleString()} views`
+                          )
+                        );
+                      }}
                       title={tr('Idadi ya watazamaji', 'Post views')}
                       aria-label={tr(`Watazamaji ${displayViews}`, `${displayViews} views`)}
-                      className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-slate-500 tabular-nums"
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600 tabular-nums transition-colors hover:bg-slate-200/80 hover:text-[#1D4E89]"
                     >
-                      · <Eye className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                      <span>{displayViews}</span>
-                    </span>
+                      · <Eye className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                      <span>{displayViews.toLocaleString()}</span>
+                    </button>
                   </div>
                 </div>
 
-                {/* Three Dots Menu Button */}
-                <div ref={menuRef} className="relative shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setMenuOpen((prev) => !prev)}
-                    aria-label={tr('Chaguo zaidi (Menu)', 'More options')}
-                    className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
-                  >
-                    <MoreVertical className="h-4 w-4" aria-hidden="true" />
-                  </button>
+                {/* Animated Owner Business Icon + Three Dots Menu */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {showBusinessIcon && (
+                    <button
+                      type="button"
+                      onClick={handleToggleBusinessShowcase}
+                      aria-expanded={businessShowcaseOpen}
+                      title={tr('Tazama Biashara Rasmi', 'View Featured Business')}
+                      aria-label={tr('Biashara Rasmi', 'Featured Business')}
+                      className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+                        businessShowcaseOpen
+                          ? 'border-[#0E2640] bg-[#0E2640] text-amber-300 shadow-sm'
+                          : 'animate-malosha-business-btn border-amber-300 bg-gradient-to-br from-amber-50 via-amber-100 to-yellow-50 text-amber-800 hover:border-amber-500 hover:from-amber-100 hover:to-amber-200'
+                      }`}
+                    >
+                      <Store
+                        className={`h-4 w-4 ${businessShowcaseOpen ? '' : 'animate-malosha-business-icon'}`}
+                        aria-hidden="true"
+                      />
+                      {hasUnseenBusinessAds && activeBusinessAds.length > 0 && !businessShowcaseOpen && (
+                        <span
+                          aria-label={tr(
+                            `${unseenBusinessAdsCount || activeBusinessAds.length} matangazo mapya`,
+                            `${unseenBusinessAdsCount || activeBusinessAds.length} new business ads`
+                          )}
+                          className="animate-malosha-business-notify absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-white bg-rose-600 px-1 font-mono text-[9px] font-extrabold leading-none text-white shadow-xs"
+                        >
+                          {(unseenBusinessAdsCount || activeBusinessAds.length) > 9
+                            ? '9+'
+                            : unseenBusinessAdsCount || activeBusinessAds.length}
+                        </span>
+                      )}
+                    </button>
+                  )}
+
+                  {/* Three Dots Menu Button */}
+                  <div ref={menuRef} className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setMenuOpen((prev) => !prev)}
+                      aria-label={tr('Chaguo zaidi (Menu)', 'More options')}
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
+                    >
+                      <MoreVertical className="h-4 w-4" aria-hidden="true" />
+                    </button>
 
                   {menuOpen && (
                     <div className="absolute right-0 top-9 z-30 w-56 rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl">
@@ -394,11 +486,21 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                       </button>
                     </div>
                   )}
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
+
+        {/* Inline Expandable Owner Business Showcase (Strictly inline inside page, NOT a popup) */}
+        {businessShowcaseOpen && showBusinessIcon && (
+          <InlineBusinessShowcase
+            ads={activeBusinessAds}
+            isAdmin={isAdmin}
+            onClose={() => setBusinessShowcaseOpen(false)}
+          />
+        )}
 
         {/* Compact Attractive Title & Crisp Ink Description */}
         <div className="mt-3.5">
@@ -511,6 +613,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           disabled={Boolean(isSuspended && !isAdmin)}
           onClick={() => {
             if (isSuspended && !isAdmin) return;
+            recordPostView();
             onToggleVote(post);
           }}
           aria-pressed={hasVoted}
@@ -554,6 +657,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           disabled={Boolean(isSuspended && !isAdmin)}
           onClick={() => {
             if (isSuspended && !isAdmin) return;
+            recordPostView();
             onShareTopic(post);
           }}
           aria-label={tr(

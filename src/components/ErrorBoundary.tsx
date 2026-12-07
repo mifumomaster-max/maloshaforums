@@ -32,7 +32,14 @@ export class ErrorBoundary extends Component<Props, State> {
     } catch {
       if (error.message) {
         const low = error.message.toLowerCase();
-        if (low.includes('internal assertion failed') || low.includes('unexpected state')) {
+        if (
+          low.includes('failed to fetch dynamically imported module') ||
+          low.includes('importing a module script failed') ||
+          low.includes('loading chunk')
+        ) {
+          readable =
+            'Mabadiliko mapya yamepakiwa au mtandao ulikatika kwa muda. Bonyeza Pakia Upya kuendelea.';
+        } else if (low.includes('internal assertion failed') || low.includes('unexpected state')) {
           readable = 'Mawasiliano ya mtandao yalipoteza mwelekeo kwa muda. Bonyeza hapa kupakia upya.';
         } else {
           readable = error.message;
@@ -44,6 +51,24 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('ErrorBoundary caught error:', error, errorInfo);
+    const low = (error?.message || '').toLowerCase();
+    if (
+      typeof window !== 'undefined' &&
+      (low.includes('failed to fetch dynamically imported module') ||
+        low.includes('importing a module script failed') ||
+        low.includes('loading chunk'))
+    ) {
+      try {
+        const key = 'malosha_eb_chunk_reload_at_v1';
+        const last = Number(window.sessionStorage.getItem(key) || '0');
+        if (!Number.isFinite(last) || Date.now() - last > 15000) {
+          window.sessionStorage.setItem(key, String(Date.now()));
+          window.location.reload();
+        }
+      } catch {
+        // Ignore sessionStorage restrictions
+      }
+    }
   }
 
   public render() {

@@ -46,6 +46,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Store,
   Trash2,
   Unlock,
   Upload,
@@ -80,6 +81,7 @@ import {
   syncFcmTokenEnabledState,
 } from '../services/fcmService';
 import {
+  BusinessAd,
   COMMUNITY_SAFETY_RULES,
   ContentRetentionPeriod,
   ContentRetentionSettings,
@@ -104,6 +106,7 @@ import {
   formatMemberCode,
   getDisplayNameCooldownInfo,
 } from '../types';
+import type { BusinessAdInput } from '../services/forumService';
 import { DEFAULT_HEADER_THEME_SETTINGS } from '../utils/headerThemePresets';
 import {
   isChatSoundMuted,
@@ -132,6 +135,9 @@ const ModerationView = lazy(() =>
 );
 const TrainingCertificateStudio = lazy(() =>
   import('./TrainingCertificateStudio').then((m) => ({ default: m.TrainingCertificateStudio }))
+);
+const OwnerBusinessAdsManager = lazy(() =>
+  import('./OwnerBusinessAdsManager').then((m) => ({ default: m.OwnerBusinessAdsManager }))
 );
 
 interface SafetyGuidelinesViewProps {
@@ -203,6 +209,15 @@ interface SafetyGuidelinesViewProps {
   headerTheme?: HeaderThemeSettings;
   onPublishHeaderTheme?: (theme: HeaderThemeSettings) => Promise<void>;
   onResetHeaderTheme?: () => Promise<void>;
+  businessAds?: BusinessAd[];
+  hideBusinessIcon?: boolean;
+  hideBusinessIconInMchart?: boolean;
+  onToggleHideBusinessIcon?: () => Promise<void>;
+  onToggleHideBusinessIconInMchart?: () => Promise<void>;
+  onCreateBusinessAd?: (input: BusinessAdInput) => Promise<void>;
+  onUpdateBusinessAd?: (adId: string, input: BusinessAdInput) => Promise<void>;
+  onToggleBusinessAdActive?: (adId: string, nextActive: boolean) => Promise<void>;
+  onDeleteBusinessAd?: (adId: string) => Promise<void>;
 }
 
 const BADGE_LEGEND_ORDER: VerificationBadgeType[] = [
@@ -267,6 +282,15 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   headerTheme,
   onPublishHeaderTheme,
   onResetHeaderTheme,
+  businessAds = [],
+  hideBusinessIcon = false,
+  hideBusinessIconInMchart = false,
+  onToggleHideBusinessIcon,
+  onToggleHideBusinessIconInMchart,
+  onCreateBusinessAd,
+  onUpdateBusinessAd,
+  onToggleBusinessAdActive,
+  onDeleteBusinessAd,
 }) => {
   const { lang, setLang, tr, formatTime, getReportReasonLabel, getBadgeLabel, getBadgeDescription } =
     useLanguage();
@@ -2960,6 +2984,90 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
               )}
             </section>
           )}
+
+          {/* Accordion 7A-BIZ (Owner): Business Showcase Ads Manager */}
+          {userUid &&
+            isAdmin &&
+            onToggleHideBusinessIcon &&
+            onToggleHideBusinessIconInMchart &&
+            onCreateBusinessAd &&
+            onUpdateBusinessAd &&
+            onToggleBusinessAdActive &&
+            onDeleteBusinessAd && (
+              <section className="overflow-hidden rounded-xl border border-amber-300 bg-white">
+                <button
+                  type="button"
+                  aria-expanded={Boolean(openAccordions.admin_business_ads)}
+                  onClick={() => toggleAccordion('admin_business_ads')}
+                  className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-amber-50/50 sm:px-5"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800 ring-1 ring-amber-300">
+                      <Store className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="truncate font-display text-sm font-bold text-slate-900 sm:text-base">
+                          {tr(
+                            'Matangazo ya Biashara Kijiweni & Mchart (Mmiliki)',
+                            'Business Ads Showcase — Kijiweni & Mchart (Owner)'
+                          )}
+                        </h2>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10.5px] font-extrabold uppercase ${
+                            hideBusinessIcon && hideBusinessIconInMchart
+                              ? 'bg-amber-200 text-amber-950'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {hideBusinessIcon && hideBusinessIconInMchart
+                            ? tr('Icon Zimefichwa', 'All Icons Hidden')
+                            : tr(`${businessAds.length} Matangazo`, `${businessAds.length} Ads`)}
+                        </span>
+                      </div>
+                      <p className="truncate text-xs text-slate-500">
+                        {tr(
+                          'Tangaza biashara nyingi (picha, video, link, maelezo), futa au ficha icon Kijiweni au Mchart',
+                          'Publish multiple business ads (photo, video, link, copy), delete ads, or hide icons on Kijiweni or Mchart'
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronDown
+                    className={`h-5 w-5 shrink-0 text-slate-500 transition-transform duration-200 ${
+                      openAccordions.admin_business_ads ? 'rotate-180 text-[#0E2640]' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {openAccordions.admin_business_ads && (
+                  <div className="border-t border-slate-100 p-4 sm:p-5">
+                    <Suspense
+                      fallback={
+                        <div className="flex items-center justify-center gap-2 py-6 text-xs font-semibold text-slate-500">
+                          <Loader2 className="h-4 w-4 animate-spin text-[#1D4E89]" />
+                          <span>{tr('Inapakia sehemu ya biashara...', 'Loading business ads studio...')}</span>
+                        </div>
+                      }
+                    >
+                      <OwnerBusinessAdsManager
+                        ads={businessAds}
+                        hideBusinessIcon={hideBusinessIcon}
+                        hideBusinessIconInMchart={hideBusinessIconInMchart}
+                        onToggleHideBusinessIcon={onToggleHideBusinessIcon}
+                        onToggleHideBusinessIconInMchart={onToggleHideBusinessIconInMchart}
+                        onCreateAd={onCreateBusinessAd}
+                        onUpdateAd={onUpdateBusinessAd}
+                        onToggleAdActive={onToggleBusinessAdActive}
+                        onDeleteAd={onDeleteBusinessAd}
+                        onToast={onToast}
+                      />
+                    </Suspense>
+                  </div>
+                )}
+              </section>
+            )}
 
           {/* Accordion 7A-0 (Owner): Global Notification Sound (Mchart & Notification Bell) */}
           {userUid && isAdmin && onUpdateNotificationSound && (

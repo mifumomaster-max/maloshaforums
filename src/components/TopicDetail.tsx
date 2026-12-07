@@ -19,11 +19,13 @@ import {
   Pin,
   RotateCcw,
   Share2,
+  Store,
   Trash2,
   Unlock,
 } from 'lucide-react';
 import {
   AuthPromptReason,
+  BusinessAd,
   Topic,
   getDisplayTopicTags,
   getMakalaSection,
@@ -47,6 +49,7 @@ import { LinkedText, RichText, extractFirstUrl } from './RichText';
 import { FacebookCommentsThread } from './FacebookCommentsThread';
 import { AuthorVerificationBadge } from './VerificationBadge';
 import { OrderedPhotoAlbum } from './OrderedPhotoAlbum';
+import { InlineBusinessShowcase } from './InlineBusinessShowcase';
 
 interface TopicDetailProps {
   topic: Topic;
@@ -79,6 +82,11 @@ interface TopicDetailProps {
     destructive: boolean;
     action: () => Promise<void>;
   }) => void;
+  businessAds?: BusinessAd[];
+  hideBusinessIcon?: boolean;
+  hasUnseenBusinessAds?: boolean;
+  unseenBusinessAdsCount?: number;
+  onMarkBusinessAdsSeen?: () => void;
 }
 
 export const TopicDetail: React.FC<TopicDetailProps> = ({
@@ -106,15 +114,38 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
   onSignIn,
   onToast,
   onRequestConfirm,
+  businessAds = [],
+  hideBusinessIcon = false,
+  hasUnseenBusinessAds = false,
+  unseenBusinessAdsCount = 0,
+  onMarkBusinessAdsSeen,
 }) => {
   const { lang, tr, formatTime, getBoardLabel, getJobTypeLabel, getMakalaSectionLabel } = useLanguage();
   const [coverFailed, setCoverFailed] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [showExactTime, setShowExactTime] = useState(false);
+  const [businessShowcaseOpen, setBusinessShowcaseOpen] = useState(false);
+
+  const activeBusinessAds = React.useMemo(
+    () => businessAds.filter((ad) => ad.isActive),
+    [businessAds]
+  );
+  const showBusinessIcon = !hideBusinessIcon;
+
+  const handleToggleBusinessShowcase = () => {
+    setBusinessShowcaseOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        onMarkBusinessAdsSeen?.();
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     setCoverFailed(false);
     setShowExactTime(false);
+    setBusinessShowcaseOpen(false);
   }, [topic.id, topic.coverImage]);
 
   useEffect(() => {
@@ -146,17 +177,19 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
   // Makala "Soma Ulipoishia": restore saved scroll position across tabs, restarts, and weeks
   const [savedMakalaPos, setSavedMakalaPos] = useState<MakalaReadProgressEntry | null>(null);
   const [showResumeBar, setShowResumeBar] = useState(false);
-  const [kijiweniViewAdded, setKijiweniViewAdded] = useState(false);
+  const [optimisticMinViews, setOptimisticMinViews] = useState(0);
 
   useEffect(() => {
-    setKijiweniViewAdded(false);
+    setOptimisticMinViews(0);
     if (!isKijiweni || !userUid) return;
     void incrementTopicViewCount(topic.id).then((counted) => {
-      if (counted) setKijiweniViewAdded(true);
+      if (counted) {
+        setOptimisticMinViews((prev) => Math.max(prev, Number(topic.viewsCount || 0) + 1));
+      }
     });
-  }, [isKijiweni, topic.id, userUid]);
+  }, [isKijiweni, topic.id, topic.viewsCount, userUid]);
 
-  const kijiweniViews = Math.max(0, Number(topic.viewsCount || 0) + (kijiweniViewAdded ? 1 : 0));
+  const kijiweniViews = Math.max(0, Number(topic.viewsCount || 0), optimisticMinViews);
 
   useEffect(() => {
     if (!isMakala) {
@@ -815,14 +848,23 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                     <span>{formatTime(topic.createdAt)}</span>
                     <OnlineStatusPill uid={topic.authorId} />
                     <span>· {getBoardLabel('Kijiweni')}</span>
-                    <span
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onToast(
+                          tr(
+                            `Chapisho hili limetazamwa mara ${kijiweniViews.toLocaleString()}`,
+                            `This post has ${kijiweniViews.toLocaleString()} views`
+                          )
+                        )
+                      }
                       title={tr('Idadi ya watazamaji', 'Post views')}
                       aria-label={tr(`Watazamaji ${kijiweniViews}`, `${kijiweniViews} views`)}
-                      className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-slate-600 tabular-nums"
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600 tabular-nums transition-colors hover:bg-slate-200/70 hover:text-[#1D4E89]"
                     >
                       · <Eye className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                      <span>{kijiweniViews}</span>
-                    </span>
+                      <span>{kijiweniViews.toLocaleString()}</span>
+                    </button>
                     {topic.isPinned && (
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#B45309]">
                         · <Pin className="h-3 w-3" aria-hidden="true" /> {tr('Maalum', 'Pinned')}
@@ -844,6 +886,38 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
+                {showBusinessIcon && (
+                  <button
+                    type="button"
+                    onClick={handleToggleBusinessShowcase}
+                    aria-expanded={businessShowcaseOpen}
+                    title={tr('Tazama Biashara Rasmi', 'View Featured Business')}
+                    aria-label={tr('Biashara Rasmi', 'Featured Business')}
+                    className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+                      businessShowcaseOpen
+                        ? 'border-[#0E2640] bg-[#0E2640] text-amber-300 shadow-sm'
+                        : 'animate-malosha-business-btn border-amber-300 bg-gradient-to-br from-amber-50 via-amber-100 to-yellow-50 text-amber-800 hover:border-amber-500 hover:from-amber-100 hover:to-amber-200'
+                    }`}
+                  >
+                    <Store
+                      className={`h-4 w-4 ${businessShowcaseOpen ? '' : 'animate-malosha-business-icon'}`}
+                      aria-hidden="true"
+                    />
+                    {hasUnseenBusinessAds && activeBusinessAds.length > 0 && !businessShowcaseOpen && (
+                      <span
+                        aria-label={tr(
+                          `${unseenBusinessAdsCount || activeBusinessAds.length} matangazo mapya`,
+                          `${unseenBusinessAdsCount || activeBusinessAds.length} new business ads`
+                        )}
+                        className="animate-malosha-business-notify absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-white bg-rose-600 px-1 font-mono text-[9px] font-extrabold leading-none text-white shadow-xs"
+                      >
+                        {(unseenBusinessAdsCount || activeBusinessAds.length) > 9
+                          ? '9+'
+                          : unseenBusinessAdsCount || activeBusinessAds.length}
+                      </span>
+                    )}
+                  </button>
+                )}
                 {canManageTopic && (topic.status === 'open' || topic.status === 'private') && (!isSuspended || isAdmin) && (
                   <button
                     type="button"
@@ -947,6 +1021,14 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                 )}
               </div>
             </div>
+
+            {businessShowcaseOpen && showBusinessIcon && (
+              <InlineBusinessShowcase
+                ads={activeBusinessAds}
+                isAdmin={isAdmin}
+                onClose={() => setBusinessShowcaseOpen(false)}
+              />
+            )}
 
             {topic.title.trim() && (
               <h1 className="mt-4 w-full font-sans text-[18px] font-bold leading-[1.32] tracking-[-0.015em] text-[#0F1419] sm:text-[20px]">
@@ -1137,6 +1219,38 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {showBusinessIcon && (
+                  <button
+                    type="button"
+                    onClick={handleToggleBusinessShowcase}
+                    aria-expanded={businessShowcaseOpen}
+                    title={tr('Tazama Biashara Rasmi', 'View Featured Business')}
+                    aria-label={tr('Biashara Rasmi', 'Featured Business')}
+                    className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+                      businessShowcaseOpen
+                        ? 'border-[#0E2640] bg-[#0E2640] text-amber-300 shadow-sm'
+                        : 'animate-malosha-business-btn border-amber-300 bg-gradient-to-br from-amber-50 via-amber-100 to-yellow-50 text-amber-800 hover:border-amber-500 hover:from-amber-100 hover:to-amber-200'
+                    }`}
+                  >
+                    <Store
+                      className={`h-4 w-4 ${businessShowcaseOpen ? '' : 'animate-malosha-business-icon'}`}
+                      aria-hidden="true"
+                    />
+                    {hasUnseenBusinessAds && activeBusinessAds.length > 0 && !businessShowcaseOpen && (
+                      <span
+                        aria-label={tr(
+                          `${unseenBusinessAdsCount || activeBusinessAds.length} matangazo mapya`,
+                          `${unseenBusinessAdsCount || activeBusinessAds.length} new business ads`
+                        )}
+                        className="animate-malosha-business-notify absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-white bg-rose-600 px-1 font-mono text-[9px] font-extrabold leading-none text-white shadow-xs"
+                      >
+                        {(unseenBusinessAdsCount || activeBusinessAds.length) > 9
+                          ? '9+'
+                          : unseenBusinessAdsCount || activeBusinessAds.length}
+                      </span>
+                    )}
+                  </button>
+                )}
                 {canManageTopic && (topic.status === 'open' || topic.status === 'private') && (!isSuspended || isAdmin) && (
                   <button
                     type="button"
@@ -1230,6 +1344,14 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                 )}
               </div>
             </div>
+
+            {businessShowcaseOpen && showBusinessIcon && (
+              <InlineBusinessShowcase
+                ads={activeBusinessAds}
+                isAdmin={isAdmin}
+                onClose={() => setBusinessShowcaseOpen(false)}
+              />
+            )}
           </div>
 
           {isFursa && (topic.company || topic.location || topic.jobType || topic.deadline) && (

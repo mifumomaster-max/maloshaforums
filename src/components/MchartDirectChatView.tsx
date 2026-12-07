@@ -43,6 +43,7 @@ import {
   Send,
   Share2,
   Smile,
+  Store,
   Trash2,
   UserPlus,
   Users,
@@ -81,6 +82,7 @@ import {
 } from '../services/forumService';
 import {
   AuthPromptReason,
+  BusinessAd,
   ChatMessage,
   DirectChatMessage,
   DirectChatThread,
@@ -102,6 +104,7 @@ import {
 } from '../utils/mchatThemes';
 import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { ImageResizeModal } from './ImageResizeModal';
+import { InlineBusinessShowcase } from './InlineBusinessShowcase';
 import { MchartGroupInviteMessageCard, extractGroupInviteCodeFromText } from './MchartGroupInviteCard';
 import { MchartStatusTab } from './MchartStatusView';
 import { EditMessageModal, ForwardMessageModal, MessageInfoModal } from './MchartMessageModals';
@@ -1460,6 +1463,7 @@ interface MchartDirectRoomProps {
   user: User;
   userDisplayName: string;
   userPhoto: string;
+  isAdmin?: boolean;
   isSuspended?: boolean;
   memberCandidates?: MemberDirectoryCandidate[];
   groupSettings?: MchartGroupSettings;
@@ -1476,6 +1480,11 @@ interface MchartDirectRoomProps {
   unreadSlideCount?: number;
   restoreScrollTop?: number | null;
   onClearRestoreScroll?: () => void;
+  businessAds?: BusinessAd[];
+  hideBusinessIconInMchart?: boolean;
+  hasUnseenBusinessAds?: boolean;
+  unseenBusinessAdsCount?: number;
+  onMarkBusinessAdsSeen?: () => void;
   onToast: (message: string, kind?: 'success' | 'error') => void;
   onRequestConfirm?: (opts: {
     title: string;
@@ -1491,6 +1500,7 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
   user,
   userDisplayName,
   userPhoto,
+  isAdmin = false,
   isSuspended = false,
   memberCandidates = [],
   groupSettings = DEFAULT_MCHART_GROUP_SETTINGS,
@@ -1507,6 +1517,11 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
   unreadSlideCount = 0,
   restoreScrollTop = null,
   onClearRestoreScroll,
+  businessAds = [],
+  hideBusinessIconInMchart = false,
+  hasUnseenBusinessAds = false,
+  unseenBusinessAdsCount = 0,
+  onMarkBusinessAdsSeen,
   onToast,
 }) => {
   const { lang, tr } = useLanguage();
@@ -1519,6 +1534,13 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
   const isDmBlocked = blockedByMe || blockedByPartner;
   const isPartnerTyping = !isDmBlocked && getDirectPartnerTyping(partner.uid, thread.chatId);
   const [togglingBlock, setTogglingBlock] = useState(false);
+  const [businessShowcaseOpen, setBusinessShowcaseOpen] = useState(false);
+  const activeBusinessAds = useMemo(() => businessAds.filter((ad) => ad.isActive), [businessAds]);
+  const showBusinessIcon = !hideBusinessIconInMchart;
+
+  useEffect(() => {
+    setBusinessShowcaseOpen(false);
+  }, [thread.chatId]);
 
   const [messages, setMessages] = useState<DirectChatMessage[]>(
     () => dmMessagesCache.get(thread.chatId) ?? []
@@ -2470,6 +2492,43 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              {showBusinessIcon && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !businessShowcaseOpen;
+                    setBusinessShowcaseOpen(next);
+                    if (next) onMarkBusinessAdsSeen?.();
+                  }}
+                  aria-expanded={businessShowcaseOpen}
+                  title={tr('Tazama Biashara Rasmi', 'View Featured Business')}
+                  aria-label={tr('Biashara Rasmi', 'Featured Business')}
+                  className={`relative flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
+                    businessShowcaseOpen
+                      ? 'border-[#0E2640] bg-[#0E2640] text-amber-300 shadow-sm'
+                      : 'animate-malosha-business-btn border-amber-300 bg-gradient-to-br from-amber-50 via-amber-100 to-yellow-50 text-amber-800 hover:border-amber-500 hover:from-amber-100 hover:to-amber-200'
+                  }`}
+                >
+                  <Store
+                    className={`h-4 w-4 ${businessShowcaseOpen ? '' : 'animate-malosha-business-icon'}`}
+                    aria-hidden="true"
+                  />
+                  {hasUnseenBusinessAds && activeBusinessAds.length > 0 && !businessShowcaseOpen && (
+                    <span
+                      aria-label={tr(
+                        `${unseenBusinessAdsCount || activeBusinessAds.length} matangazo mapya`,
+                        `${unseenBusinessAdsCount || activeBusinessAds.length} new business ads`
+                      )}
+                      className="animate-malosha-business-notify absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-white bg-rose-600 px-1 font-mono text-[9px] font-extrabold leading-none text-white shadow-xs"
+                    >
+                      {(unseenBusinessAdsCount || activeBusinessAds.length) > 9
+                        ? '9+'
+                        : unseenBusinessAdsCount || activeBusinessAds.length}
+                    </span>
+                  )}
+                </button>
+              )}
+
               {onOpenSlide && (
                 <button
                   type="button"
@@ -2638,6 +2697,15 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
           </div>
         )}
       </header>
+
+      {businessShowcaseOpen && showBusinessIcon && (
+        <InlineBusinessShowcase
+          ads={activeBusinessAds}
+          isAdmin={isAdmin}
+          onClose={() => setBusinessShowcaseOpen(false)}
+          className="mx-2.5 my-2 max-h-[54vh] shrink-0 overflow-y-auto shadow-md sm:mx-4"
+        />
+      )}
 
       {/* Scrollable Chat Canvas */}
       <div

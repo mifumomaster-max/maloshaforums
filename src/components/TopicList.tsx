@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   AuthPromptReason,
+  BusinessAd,
   FORUM_BOARDS,
   JOB_TYPES,
   KijiweniFontStyle,
@@ -138,6 +139,11 @@ interface TopicListProps {
   kijiweniEntryToken?: number;
   makalaEntryToken?: number;
   initialVisibleCount?: number;
+  businessAds?: BusinessAd[];
+  hideBusinessIcon?: boolean;
+  hasUnseenBusinessAds?: boolean;
+  unseenBusinessAdsCount?: number;
+  onMarkBusinessAdsSeen?: () => void;
 }
 
 function getBoardIconSection(board: PrimaryBoard): NavIconSection {
@@ -200,6 +206,11 @@ export const TopicList: React.FC<TopicListProps> = ({
   kijiweniEntryToken = 0,
   makalaEntryToken = 0,
   initialVisibleCount,
+  businessAds = [],
+  hideBusinessIcon = false,
+  hasUnseenBusinessAds = false,
+  unseenBusinessAdsCount = 0,
+  onMarkBusinessAdsSeen,
 }) => {
   const getBoardUnread = (board: PrimaryBoard): number => {
     if (!unreadCounts) return 0;
@@ -1108,6 +1119,11 @@ export const TopicList: React.FC<TopicListProps> = ({
                   onSignIn={onSignIn}
                   onToast={onToast}
                   onRequestConfirm={onRequestConfirm}
+                  businessAds={businessAds}
+                  hideBusinessIcon={hideBusinessIcon}
+                  hasUnseenBusinessAds={hasUnseenBusinessAds}
+                  unseenBusinessAdsCount={unseenBusinessAdsCount}
+                  onMarkBusinessAdsSeen={onMarkBusinessAdsSeen}
                 />
               ))}
               {canAutoScrollMore && (
@@ -1164,6 +1180,11 @@ export const TopicList: React.FC<TopicListProps> = ({
                   onSignIn={onSignIn}
                   onToast={onToast}
                   onRequestConfirm={onRequestConfirm}
+                  businessAds={businessAds}
+                  hideBusinessIcon={hideBusinessIcon}
+                  hasUnseenBusinessAds={hasUnseenBusinessAds}
+                  unseenBusinessAdsCount={unseenBusinessAdsCount}
+                  onMarkBusinessAdsSeen={onMarkBusinessAdsSeen}
                 />
               ))}
               {canAutoScrollMore && (

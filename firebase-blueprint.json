@@ -1114,6 +1114,43 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["inviteCode", "groupId", "groupName", "approveNewMembers", "updatedAt"]
+    },
+    "BusinessAd": {
+      "title": "BusinessAd",
+      "description": "Owner-published business advertisement card with optional photo, video, promotional copy, and clickable link displayed inline from Kijiweni posts.",
+      "type": "object",
+      "properties": {
+        "adId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "badgeLabel": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "videoUrl": { "type": "string", "maxLength": 500 },
+        "linkUrl": { "type": "string", "maxLength": 500 },
+        "ctaLabel": { "type": "string", "maxLength": 50 },
+        "contactInfo": { "type": "string", "maxLength": 60 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "adId", "ownerUid", "title", "badgeLabel", "description",
+        "imageUrl", "videoUrl", "linkUrl", "ctaLabel", "contactInfo",
+        "isActive", "createdAt", "updatedAt"
+      ]
+    },
+    "BusinessShowcaseSettings": {
+      "title": "BusinessShowcaseSettings",
+      "description": "Owner toggles controlling whether the business showcase icon is hidden or visible on Kijiweni posts and inside Mchart.",
+      "type": "object",
+      "properties": {
+        "hideBusinessIcon": { "type": "boolean" },
+        "hideBusinessIconInMchart": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hideBusinessIcon", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -1255,7 +1292,7 @@
     },
     "/site_settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteNavSettings" },
-      "description": "Platform navigation visibility (navigation), Mchart group config (mchart_group), stats (community_stats), retention schedules (retention), global owner platform lock (platform_lock), custom notification audio (notification_sound), and Owner Header Studio theme (header_theme)."
+      "description": "Platform navigation visibility (navigation), Mchart group config (mchart_group), stats (community_stats), retention schedules (retention), global owner platform lock (platform_lock), custom notification audio (notification_sound), Owner Header Studio theme (header_theme), and Kijiweni business showcase visibility (business_showcase)."
     },
     "/owner_id_cards/{cardId}": {
       "schema": { "$ref": "#/entities/OwnerCustomIdCard" },
@@ -1304,6 +1341,10 @@
     "/chat_files/{fileId}/chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/ChatFileChunk" },
       "description": "Base64 file chunks for reliable signed-in Mchart downloads without HTTP 401 errors."
+    },
+    "/business_ads/{adId}": {
+      "schema": { "$ref": "#/entities/BusinessAd" },
+      "description": "Owner-managed business advertisements shown inline inside Kijiweni posts."
     }
   }
 }

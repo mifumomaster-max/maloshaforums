@@ -2055,3 +2055,25 @@ export interface UserMchatPrefs {
   updatedAt?: Timestamp | null;
 }
 
+export interface BusinessAd {
+  adId: string;
+  ownerUid: string;
+  title: string;
+  badgeLabel: string;
+  description: string;
+  imageUrl: string;
+  videoUrl: string;
+  linkUrl: string;
+  ctaLabel: string;
+  contactInfo: string;
+  isActive: boolean;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface BusinessShowcaseSettings {
+  hideBusinessIcon: boolean;
+  hideBusinessIconInMchart: boolean;
+  updatedBy: string;
+  updatedAt: Timestamp | null;
+}

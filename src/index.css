@@ -654,6 +654,56 @@
   animation: malosha-download-shimmer 3.2s ease-in-out infinite;
 }
 
+@keyframes malosha-business-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    box-shadow: 0 2px 8px rgba(180, 83, 9, 0.22), 0 0 0 0 rgba(245, 158, 11, 0.42);
+  }
+  50% {
+    transform: translate3d(0, -1.5px, 0) scale(1.05);
+    box-shadow: 0 5px 14px rgba(180, 83, 9, 0.34), 0 0 0 5px rgba(245, 158, 11, 0);
+  }
+}
+
+@keyframes malosha-business-tilt {
+  0%, 72%, 100% {
+    transform: rotate(0deg) scale(1);
+  }
+  78% {
+    transform: rotate(-10deg) scale(1.08);
+  }
+  84% {
+    transform: rotate(10deg) scale(1.08);
+  }
+  90% {
+    transform: rotate(-6deg) scale(1.04);
+  }
+  95% {
+    transform: rotate(4deg) scale(1.02);
+  }
+}
+
+@keyframes malosha-business-notify {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.16);
+  }
+}
+
+.animate-malosha-business-btn {
+  animation: malosha-business-float 2.4s ease-in-out infinite;
+}
+
+.animate-malosha-business-icon {
+  animation: malosha-business-tilt 3.4s ease-in-out infinite;
+}
+
+.animate-malosha-business-notify {
+  animation: malosha-business-notify 1.5s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-malosha-spin,
   .animate-malosha-spin-rev,
@@ -696,7 +746,10 @@
   .animate-malosha-hdr-marquee,
   .animate-malosha-download-pulse,
   .animate-malosha-download-arrow,
-  .animate-malosha-download-shimmer {
+  .animate-malosha-download-shimmer,
+  .animate-malosha-business-btn,
+  .animate-malosha-business-icon,
+  .animate-malosha-business-notify {
     animation: none;
   }
 }
