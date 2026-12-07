@@ -41,6 +41,7 @@ import {
   normalizeBoardCategory,
 } from '../types';
 import { Avatar, OnlineStatusPill } from './Avatar';
+import { StudioAccordion } from './StudioUiPrimitives';
 import { VerificationBadge } from './VerificationBadge';
 
 interface MemberProfileModalProps {
@@ -94,10 +95,12 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
   const [togglingVisibility, setTogglingVisibility] = useState(false);
   const [activeModalTab, setActiveModalTab] = useState<'overview' | 'posts'>('overview');
   const [postBoardFilter, setPostBoardFilter] = useState<'all' | 'Kijiweni' | 'Fursa' | 'Makala'>('all');
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setActiveModalTab('overview');
     setPostBoardFilter('all');
+    setOpenSections({});
     if (!memberUid) {
       setProfile(null);
       setFollowing(false);
@@ -549,85 +552,69 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
               )}
             </div>
 
-            {/* Account Owner Quick Toggle to Hide/Publish Profile Details */}
+            {/* Account Owner Quick Toggle to Hide/Publish Profile Details — Collapsed Accordion */}
             {isSelf && profile && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-1.5 text-xs font-bold text-[#0F1419]">
-                    {isDetailsPublic ? (
-                      <Eye className="h-3.5 w-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
-                    ) : (
-                      <EyeOff className="h-3.5 w-3.5 shrink-0 text-[#1D4E89]" aria-hidden="true" />
-                    )}
-                    <span>
-                      {isDetailsPublic
-                        ? tr('Taarifa za Wasifu: Zipo Wazi', 'Profile Details: Public')
-                        : tr('Taarifa za Wasifu: Zimefichwa (Faragha)', 'Profile Details: Private')}
-                    </span>
-                  </p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[#536471]">
-                    {isDetailsPublic
-                      ? tr(
-                          'Wengine wanaona bio, takwimu zako (Wafuasi, Video, Post, Likes, Maoni) na machapisho yako. Taarifa za malipo hubaki siri.',
-                          'Others can view your bio, stats (Followers, Videos, Posts, Likes, Comments), and posts. Payouts stay private.'
-                        )
-                      : tr(
-                          'Wengine wanaona picha ya wasifu na jina lako tu; taarifa za kina na takwimu zimefichwa.',
-                          'Others only see your profile photo and name; detailed stats and bio are hidden.'
-                        )}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={togglingVisibility}
-                  onClick={() => void handleToggleProfileDetailsVisibility()}
-                  className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-60 ${
+              <div className="mt-4">
+                <StudioAccordion
+                  title={
                     isDetailsPublic
-                      ? 'border border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
-                      : 'bg-[#1D4E89] text-white hover:bg-[#163A5F]'
-                  }`}
-                >
-                  {togglingVisibility ? (
-                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                  ) : isDetailsPublic ? (
-                    <EyeOff className="h-3 w-3" aria-hidden="true" />
-                  ) : (
-                    <Eye className="h-3 w-3" aria-hidden="true" />
+                      ? tr('Faragha ya Wasifu: Ipo Wazi', 'Profile Privacy: Public')
+                      : tr('Faragha ya Wasifu: Imefichwa', 'Profile Privacy: Private')
+                  }
+                  subtitle={tr(
+                    'Gusa kufungua au kufunga taarifa zako kwa wengine',
+                    'Tap to manage who sees your stats & details'
                   )}
-                  <span>
-                    {isDetailsPublic
-                      ? tr('Ficha Taarifa', 'Hide Details')
-                      : tr('Weka Wazi', 'Make Public')}
-                  </span>
-                </button>
-              </div>
-            )}
-
-            {/* Centered Inline Counts Bar — Visible only if owner made details public, self, or Admin */}
-            {canViewDetails && !loading && (
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 border-y border-[#D5DCE4] py-2.5 text-[13px] text-[#536471]">
-                <span>
-                  <strong className="font-bold text-[#0F1419] tabular-nums">
-                    {metrics.followersCount.toLocaleString()}
-                  </strong>{' '}
-                  {tr('Wafuasi', 'Followers')}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setActiveModalTab('posts')}
-                  className="hover:text-[#1D4E89] hover:underline"
+                  icon={
+                    isDetailsPublic ? (
+                      <Eye className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                    ) : (
+                      <EyeOff className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
+                    )
+                  }
+                  tone="white"
+                  open={Boolean(openSections.privacy)}
+                  onToggle={(next) => setOpenSections((prev) => ({ ...prev, privacy: next }))}
                 >
-                  <strong className="font-bold text-[#0F1419] tabular-nums">
-                    {(metrics.postsCount + metrics.videosCount).toLocaleString()}
-                  </strong>{' '}
-                  {tr('Jumla ya Post', 'Total Posts')}
-                </button>
-                <span>
-                  <strong className="font-bold text-[#0F1419] tabular-nums">
-                    {metrics.totalLikesReceived.toLocaleString()}
-                  </strong>{' '}
-                  {tr('Jumla ya Likes', 'Total Likes')}
-                </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11.5px] leading-snug text-[#536471]">
+                        {isDetailsPublic
+                          ? tr(
+                              'Wengine wanaona bio, takwimu zako (Wafuasi, Video, Post, Likes, Maoni) na machapisho yako. Taarifa za malipo hubaki siri.',
+                              'Others can view your bio, stats (Followers, Videos, Posts, Likes, Comments), and posts. Payouts stay private.'
+                            )
+                          : tr(
+                              'Wengine wanaona picha ya wasifu na jina lako tu; taarifa za kina na takwimu zimefichwa.',
+                              'Others only see your profile photo and name; detailed stats and bio are hidden.'
+                            )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={togglingVisibility}
+                      onClick={() => void handleToggleProfileDetailsVisibility()}
+                      className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-60 ${
+                        isDetailsPublic
+                          ? 'border border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+                          : 'bg-[#1D4E89] text-white hover:bg-[#163A5F]'
+                      }`}
+                    >
+                      {togglingVisibility ? (
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      ) : isDetailsPublic ? (
+                        <EyeOff className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      <span>
+                        {isDetailsPublic
+                          ? tr('Ficha Taarifa', 'Hide Details')
+                          : tr('Weka Wazi', 'Make Public')}
+                      </span>
+                    </button>
+                  </div>
+                </StudioAccordion>
               </div>
             )}
 
@@ -831,235 +818,247 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
             </div>
           )}
 
-          {/* KPI Summary Cards */}
+          {/* KPI Summary Cards — Collapsed Accordion */}
           {canViewDetails && !loading && activeModalTab === 'overview' && (
-            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-              <div className="rounded-xl border border-[#D5DCE4] bg-white p-3 text-center">
-                <Users className="mx-auto h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
-                <p className="mt-1 font-sans text-lg font-bold text-[#0F1419] tabular-nums">
-                  {metrics.followersCount.toLocaleString()}
-                </p>
-                <p className="text-[11px] font-medium text-[#536471]">
-                  {tr('Wafuasi', 'Followers')}
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-center">
-                <VideoIcon className="mx-auto h-4 w-4 text-purple-600" aria-hidden="true" />
-                <p className="mt-1 font-display text-lg font-bold text-slate-900 tabular-nums">
-                  {metrics.videosCount.toLocaleString()}
-                </p>
-                <p className="text-[11px] font-medium text-slate-600">
-                  {tr('Video', 'Videos')}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setActiveModalTab('posts')}
-                className="rounded-xl border border-[#1D4E89]/30 bg-sky-50/60 p-3 text-center transition-colors hover:border-[#1D4E89] hover:bg-sky-50"
+            <div className="mt-4 space-y-2.5">
+              <StudioAccordion
+                title={tr('Takwimu za Akaunti (Wafuasi, Video, Post, Likes)', 'Account Stats (Followers, Videos, Posts, Likes)')}
+                subtitle={`${metrics.followersCount.toLocaleString()} ${tr('Wafuasi', 'Followers')} · ${allMemberPosts.length.toLocaleString()} ${tr('Post', 'Posts')} · ${metrics.totalLikesReceived.toLocaleString()} ${tr('Likes', 'Likes')}`}
+                icon={<Users className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />}
+                tone="white"
+                open={Boolean(openSections.stats)}
+                onToggle={(next) => setOpenSections((prev) => ({ ...prev, stats: next }))}
               >
-                <Sparkles className="mx-auto h-4 w-4 text-amber-600" aria-hidden="true" />
-                <p className="mt-1 font-display text-lg font-bold text-slate-900 tabular-nums">
-                  {allMemberPosts.length.toLocaleString()}
-                </p>
-                <p className="text-[11px] font-bold text-[#1D4E89]">
-                  {isSelf ? tr('Post Zangu', 'My Posts') : tr('Post', 'Posts')}
-                </p>
-              </button>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                  <div className="rounded-xl border border-[#D5DCE4] bg-white p-3 text-center">
+                    <Users className="mx-auto h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
+                    <p className="mt-1 font-sans text-lg font-bold text-[#0F1419] tabular-nums">
+                      {metrics.followersCount.toLocaleString()}
+                    </p>
+                    <p className="text-[11px] font-medium text-[#536471]">
+                      {tr('Wafuasi', 'Followers')}
+                    </p>
+                  </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-center">
-                <Heart className="mx-auto h-4 w-4 text-rose-600" aria-hidden="true" />
-                <p className="mt-1 font-display text-lg font-bold text-slate-900 tabular-nums">
-                  {metrics.totalLikesReceived.toLocaleString()}
-                </p>
-                <p className="text-[11px] font-medium text-slate-600">
-                  {tr('Likes', 'Likes')}
-                </p>
-              </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-center">
+                    <VideoIcon className="mx-auto h-4 w-4 text-purple-600" aria-hidden="true" />
+                    <p className="mt-1 font-display text-lg font-bold text-slate-900 tabular-nums">
+                      {metrics.videosCount.toLocaleString()}
+                    </p>
+                    <p className="text-[11px] font-medium text-slate-600">
+                      {tr('Video', 'Videos')}
+                    </p>
+                  </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-center col-span-2 sm:col-span-1">
-                <MessageCircle className="mx-auto h-4 w-4 text-emerald-700" aria-hidden="true" />
-                <p className="mt-1 font-display text-lg font-bold text-slate-900 tabular-nums">
-                  {metrics.totalCommentsReceived.toLocaleString()}
-                </p>
-                <p className="text-[11px] font-medium text-slate-600">
-                  {tr('Maoni', 'Comments')}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Creator Monetization Eligibility & Rules — Strictly Private to Profile Owner or Site Owner */}
-          {(isSelf || isAdmin) && activeModalTab === 'overview' && (
-            <div className="mt-5 rounded-xl border border-amber-200 bg-gradient-to-br from-amber-50/80 to-white p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Award className="h-4 w-4 text-amber-700 shrink-0" aria-hidden="true" />
-                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                    {tr('Masharti 12 Magumu ya Kulipwa', '12 Strict Payout Criteria')}
-                  </h3>
-                </div>
-                <span
-                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold tabular-nums ${
-                    metrics.isEligibleForMonetization
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-amber-100 text-amber-900'
-                  }`}
-                >
-                  {metrics.isEligibleForMonetization
-                    ? tr('Amekidhi 12/12!', 'Eligible 12/12!')
-                    : `${metrics.metCriteriaCount}/${metrics.totalCriteriaCount} · ${metrics.progressPercent}%`}
-                </span>
-              </div>
-
-              <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-amber-100">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    metrics.isEligibleForMonetization ? 'bg-emerald-600' : 'bg-amber-500'
-                  }`}
-                  style={{ width: `${metrics.progressPercent}%` }}
-                />
-              </div>
-
-              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {criteriaItems.map((item) => (
-                  <div
-                    key={item.label}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 text-xs"
+                  <button
+                    type="button"
+                    onClick={() => setActiveModalTab('posts')}
+                    className="rounded-xl border border-[#1D4E89]/30 bg-sky-50/60 p-3 text-center transition-colors hover:border-[#1D4E89] hover:bg-sky-50"
                   >
-                    <span className="flex min-w-0 items-center gap-1.5 text-slate-700">
-                      {item.met ? (
-                        <CheckCircle2
-                          className="h-3.5 w-3.5 shrink-0 text-emerald-600"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Circle
-                          className="h-3.5 w-3.5 shrink-0 text-slate-300"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    <span className="shrink-0 font-mono text-[11px] font-bold text-slate-900 tabular-nums">
-                      {item.currentText}/{item.targetText}
-                    </span>
-                  </div>
-                ))}
-              </div>
+                    <Sparkles className="mx-auto h-4 w-4 text-amber-600" aria-hidden="true" />
+                    <p className="mt-1 font-display text-lg font-bold text-slate-900 tabular-nums">
+                      {allMemberPosts.length.toLocaleString()}
+                    </p>
+                    <p className="text-[11px] font-bold text-[#1D4E89]">
+                      {isSelf ? tr('Post Zangu', 'My Posts') : tr('Post', 'Posts')}
+                    </p>
+                  </button>
 
-              {/* Monthly Payout Amount Section: Unlocked only at 12/12 or for Owner */}
-              <div className="mt-3.5 rounded-lg border border-slate-200 bg-white p-3">
-                {isAdmin || metrics.isEligibleForMonetization ? (
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-900 uppercase">
-                        <Banknote className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                        <span>
-                          {isAdmin && !metrics.isEligibleForMonetization
-                            ? tr(
-                                'Muonekano wa Mmiliki — Makadirio ya Malipo (Kabla Hajafuzu)',
-                                'Owner View — Monthly Payout Estimate (Pre-Qualification)'
-                              )
-                            : tr('Malipo ya Mwezi Huu (TZS)', 'Monthly Payout (TZS)')}
-                        </span>
-                      </span>
-                      <span className="font-mono text-xs font-extrabold text-emerald-800 tabular-nums">
-                        TZS{' '}
-                        {(metrics.isEligibleForMonetization
-                          ? metrics.monthlyTotalPayoutTzs
-                          : metrics.projectedMonthlyWithBaseTzs
-                        ).toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 text-[10.5px] text-slate-600 tabular-nums">
-                      <div>
-                        <span className="block text-slate-400">{tr('Shughuli Mwezi Huu', 'This Month')}</span>
-                        <strong className="font-mono text-slate-900">
-                          TZS {metrics.monthlyEngagementPayoutTzs.toLocaleString()}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="block text-slate-400">{tr('Posho ya Mwezi', 'Monthly Base')}</span>
-                        <strong className="font-mono text-slate-900">
-                          TZS {MONETIZATION_PAYOUT_RATES.monthlyBaseAllowanceTzs.toLocaleString()}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="block text-slate-400">{tr('Thamani Yote', 'Lifetime Est.')}</span>
-                        <strong className="font-mono text-[#1D4E89]">
-                          TZS {metrics.lifetimeEstimatedValueTzs.toLocaleString()}
-                        </strong>
-                      </div>
-                    </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-center">
+                    <Heart className="mx-auto h-4 w-4 text-rose-600" aria-hidden="true" />
+                    <p className="mt-1 font-display text-lg font-bold text-slate-900 tabular-nums">
+                      {metrics.totalLikesReceived.toLocaleString()}
+                    </p>
+                    <p className="text-[11px] font-medium text-slate-600">
+                      {tr('Likes', 'Likes')}
+                    </p>
                   </div>
-                ) : (
-                  <div className="flex items-center gap-2 text-[11px] text-slate-600">
-                    <Lock className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
-                    <span>
-                      {tr(
-                        `Malipo ya mwezi (Posho TZS ${MONETIZATION_PAYOUT_RATES.monthlyBaseAllowanceTzs.toLocaleString()}+ na shughuli) yamefungwa mpaka vigezo vyote 12 vitimie.`,
-                        `Monthly payouts (TZS ${MONETIZATION_PAYOUT_RATES.monthlyBaseAllowanceTzs.toLocaleString()}+ base & activity) unlock only after all 12 criteria are met.`
-                      )}
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
 
-          {/* Recent Posts by Member (Preview + Jump to Full Own Posts Tab) */}
-          {canViewDetails && !loading && activeModalTab === 'overview' && recentPosts.length > 0 && (
-            <div className="mt-5">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-bold tracking-wide text-slate-500 uppercase">
-                  {isSelf
-                    ? tr('Machapisho Yangu ya Hivi Karibuni', 'My Recent Posts')
-                    : tr('Machapisho ya Hivi Karibuni', 'Recent Posts')}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setActiveModalTab('posts')}
-                  className="text-[11px] font-bold text-[#1D4E89] hover:underline"
+                  <div className="col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-center sm:col-span-1">
+                    <MessageCircle className="mx-auto h-4 w-4 text-emerald-700" aria-hidden="true" />
+                    <p className="mt-1 font-display text-lg font-bold text-slate-900 tabular-nums">
+                      {metrics.totalCommentsReceived.toLocaleString()}
+                    </p>
+                    <p className="text-[11px] font-medium text-slate-600">
+                      {tr('Maoni', 'Comments')}
+                    </p>
+                  </div>
+                </div>
+              </StudioAccordion>
+
+              {/* Creator Monetization Eligibility & Rules — Collapsed Accordion */}
+              {(isSelf || isAdmin) && (
+                <StudioAccordion
+                  title={tr('Masharti 12 Magumu ya Kulipwa', '12 Strict Payout Criteria')}
+                  subtitle={
+                    metrics.isEligibleForMonetization
+                      ? tr('Amekidhi 12/12!', 'Eligible 12/12!')
+                      : `${metrics.metCriteriaCount}/${metrics.totalCriteriaCount} · ${metrics.progressPercent}%`
+                  }
+                  icon={<Award className="h-4 w-4 text-amber-700" aria-hidden="true" />}
+                  tone="amber"
+                  open={Boolean(openSections.payouts)}
+                  onToggle={(next) => setOpenSections((prev) => ({ ...prev, payouts: next }))}
                 >
-                  {isSelf
-                    ? tr(`Ona Post Zangu Zote (${allMemberPosts.length}) →`, `View All My Posts (${allMemberPosts.length}) →`)
-                    : tr(`Ona Zote (${allMemberPosts.length}) →`, `View All (${allMemberPosts.length}) →`)}
-                </button>
-              </div>
-              <div className="mt-2 divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
-                {recentPosts.map((post) => {
-                  const board = normalizeBoardCategory(post.category);
-                  const label =
-                    post.title.trim() ||
-                    post.body.trim().slice(0, 72) ||
-                    tr('Chapisho la picha', 'Photo post');
-                  return (
-                    <button
-                      key={post.id}
-                      type="button"
-                      onClick={() => {
-                        onOpenTopic?.(post.id);
-                        onClose();
-                      }}
-                      className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-slate-50"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-semibold text-slate-900">
-                          {label}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-slate-500">
-                          {getBoardLabel(board)} · {formatTime(post.createdAt)} ·{' '}
-                          {post.upvotesCount} likes · {post.repliesCount}{' '}
-                          {tr('maoni', 'comments')}
-                        </p>
-                      </div>
-                      <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
-                    </button>
-                  );
-                })}
-              </div>
+                  <div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-amber-100">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          metrics.isEligibleForMonetization ? 'bg-emerald-600' : 'bg-amber-500'
+                        }`}
+                        style={{ width: `${metrics.progressPercent}%` }}
+                      />
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {criteriaItems.map((item) => (
+                        <div
+                          key={item.label}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5 text-slate-700">
+                            {item.met ? (
+                              <CheckCircle2
+                                className="h-3.5 w-3.5 shrink-0 text-emerald-600"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Circle
+                                className="h-3.5 w-3.5 shrink-0 text-slate-300"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          <span className="shrink-0 font-mono text-[11px] font-bold text-slate-900 tabular-nums">
+                            {item.currentText}/{item.targetText}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Monthly Payout Amount Section: Unlocked only at 12/12 or for Owner */}
+                    <div className="mt-3.5 rounded-lg border border-slate-200 bg-white p-3">
+                      {isAdmin || metrics.isEligibleForMonetization ? (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-900 uppercase">
+                              <Banknote className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                              <span>
+                                {isAdmin && !metrics.isEligibleForMonetization
+                                  ? tr(
+                                      'Muonekano wa Mmiliki — Makadirio ya Malipo (Kabla Hajafuzu)',
+                                      'Owner View — Monthly Payout Estimate (Pre-Qualification)'
+                                    )
+                                  : tr('Malipo ya Mwezi Huu (TZS)', 'Monthly Payout (TZS)')}
+                              </span>
+                            </span>
+                            <span className="font-mono text-xs font-extrabold text-emerald-800 tabular-nums">
+                              TZS{' '}
+                              {(metrics.isEligibleForMonetization
+                                ? metrics.monthlyTotalPayoutTzs
+                                : metrics.projectedMonthlyWithBaseTzs
+                              ).toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2 text-[10.5px] text-slate-600 tabular-nums">
+                            <div>
+                              <span className="block text-slate-400">{tr('Shughuli Mwezi Huu', 'This Month')}</span>
+                              <strong className="font-mono text-slate-900">
+                                TZS {metrics.monthlyEngagementPayoutTzs.toLocaleString()}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="block text-slate-400">{tr('Posho ya Mwezi', 'Monthly Base')}</span>
+                              <strong className="font-mono text-slate-900">
+                                TZS {MONETIZATION_PAYOUT_RATES.monthlyBaseAllowanceTzs.toLocaleString()}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="block text-slate-400">{tr('Thamani Yote', 'Lifetime Est.')}</span>
+                              <strong className="font-mono text-[#1D4E89]">
+                                TZS {metrics.lifetimeEstimatedValueTzs.toLocaleString()}
+                              </strong>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 text-[11px] text-slate-600">
+                          <Lock className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+                          <span>
+                            {tr(
+                              `Malipo ya mwezi (Posho TZS ${MONETIZATION_PAYOUT_RATES.monthlyBaseAllowanceTzs.toLocaleString()}+ na shughuli) yamefungwa mpaka vigezo vyote 12 vitimie.`,
+                              `Monthly payouts (TZS ${MONETIZATION_PAYOUT_RATES.monthlyBaseAllowanceTzs.toLocaleString()}+ base & activity) unlock only after all 12 criteria are met.`
+                            )}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </StudioAccordion>
+              )}
+
+              {/* Recent Posts by Member — Collapsed Accordion */}
+              {recentPosts.length > 0 && (
+                <StudioAccordion
+                  title={
+                    isSelf
+                      ? tr(`Machapisho Yangu ya Hivi Karibuni (${allMemberPosts.length})`, `My Recent Posts (${allMemberPosts.length})`)
+                      : tr(`Machapisho ya Hivi Karibuni (${allMemberPosts.length})`, `Recent Posts (${allMemberPosts.length})`)
+                  }
+                  subtitle={tr('Gusa kufungua orodha ya machapisho ya hivi karibuni', 'Tap to expand recent posts')}
+                  icon={<History className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />}
+                  tone="white"
+                  open={Boolean(openSections.recentPosts)}
+                  onToggle={(next) => setOpenSections((prev) => ({ ...prev, recentPosts: next }))}
+                >
+                  <div className="space-y-2">
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setActiveModalTab('posts')}
+                        className="text-[11px] font-bold text-[#1D4E89] hover:underline"
+                      >
+                        {isSelf
+                          ? tr(`Ona Post Zangu Zote (${allMemberPosts.length}) →`, `View All My Posts (${allMemberPosts.length}) →`)
+                          : tr(`Ona Zote (${allMemberPosts.length}) →`, `View All (${allMemberPosts.length}) →`)}
+                      </button>
+                    </div>
+                    <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                      {recentPosts.map((post) => {
+                        const board = normalizeBoardCategory(post.category);
+                        const label =
+                          post.title.trim() ||
+                          post.body.trim().slice(0, 72) ||
+                          tr('Chapisho la picha', 'Photo post');
+                        return (
+                          <button
+                            key={post.id}
+                            type="button"
+                            onClick={() => {
+                              onOpenTopic?.(post.id);
+                              onClose();
+                            }}
+                            className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-slate-50"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-semibold text-slate-900">
+                                {label}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-slate-500">
+                                {getBoardLabel(board)} · {formatTime(post.createdAt)} ·{' '}
+                                {post.upvotesCount} likes · {post.repliesCount}{' '}
+                                {tr('maoni', 'comments')}
+                              </p>
+                            </div>
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </StudioAccordion>
+              )}
             </div>
           )}
           </div>

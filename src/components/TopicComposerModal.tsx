@@ -63,6 +63,7 @@ interface TopicComposerModalProps {
     },
     options?: { silent?: boolean; stayOnFeed?: boolean }
   ) => Promise<void>;
+  onToast?: (message: string, kind?: 'success' | 'error') => void;
 }
 
 export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
@@ -71,6 +72,7 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
   defaultCategory,
   onClose,
   onSubmit,
+  onToast,
 }) => {
   const { tr, getBoardLabel, getJobTypeLabel, getMakalaCoverLabel, getMakalaSectionLabel } = useLanguage();
   const [title, setTitle] = useState('');
@@ -104,6 +106,7 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
   const [makalaPreview, setMakalaPreview] = useState(false);
   const [bodyFontStyle, setBodyFontStyle] = useState<KijiweniFontStyle>('sans');
   const [kijiweniPreview, setKijiweniPreview] = useState(false);
+  const [kijiweniJustFormatted, setKijiweniJustFormatted] = useState(false);
   const [inlineMediaPicker, setInlineMediaPicker] = useState<{
     atIndex: number;
     replaceAt: boolean;
@@ -165,6 +168,7 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
     }
     setMakalaPreview(false);
     setKijiweniPreview(false);
+    setKijiweniJustFormatted(false);
     setInlineMediaPicker(null);
     setSelectedWordCount(0);
     setError('');
@@ -238,6 +242,7 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
       nextVal[cursor - 1] === '@';
 
     setBody(nextVal);
+    setKijiweniJustFormatted(false);
     setSelectedWordCount(0);
     if (wasAtTyped) {
       setInlineMediaPicker({ atIndex: cursor - 1, replaceAt: true });
@@ -264,14 +269,35 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
   };
 
   const handleAutoFormatBody = () => {
-    if (!body.trim()) return;
+    if (!body.trim()) {
+      const msg = tr(
+        'Andika au bandika maelezo kwanza ili yapangwe kisomi.',
+        'Write or paste your description first to format it.'
+      );
+      setError(msg);
+      onToast?.(msg, 'error');
+      bodyTextareaRef.current?.focus();
+      return;
+    }
+    setError('');
     const el = bodyTextareaRef.current;
     const snapshot = captureTextareaScrollSnapshot(el);
     const prevCursor = el?.selectionStart ?? 0;
-    const nextFormatted = autoFormatScholarlyText(body);
+    const nextFormatted = autoFormatScholarlyText(body).slice(0, maxBodyLength);
     setBody(nextFormatted);
+    if (isKijiweni) {
+      setBodyFontStyle((prev) => (prev === 'sans' ? 'scholarly' : prev));
+      setKijiweniJustFormatted(true);
+      setKijiweniPreview(true);
+    }
     const clampedPos = Math.min(prevCursor, nextFormatted.length);
     restoreTextareaSelectionAndScroll(el, clampedPos, clampedPos, snapshot);
+    onToast?.(
+      tr(
+        'Maandishi yamepangwa kisomi! Hakiki hapa au gusa Hariri kurekebisha.',
+        'Formatted in scholarly layout! Review here or tap Edit to adjust.'
+      )
+    );
   };
 
   const handleKijiweniFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1074,6 +1100,7 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
                   selectedWordCount={selectedWordCount}
                   onApplyFormat={handleApplyMakalaFormat}
                   onAutoFormat={handleAutoFormatBody}
+                  justFormatted={kijiweniJustFormatted}
                 />
               </div>
             )}

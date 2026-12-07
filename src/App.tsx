@@ -7732,6 +7732,7 @@ function ForumShell() {
         defaultCategory={composerDefaultCategory}
         onClose={() => setComposerOpen(false)}
         onSubmit={handleSaveTopic}
+        onToast={showToast}
       />
 
       <ReportModal

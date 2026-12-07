@@ -160,9 +160,31 @@ export function applyMakalaFormatAction(
   snapshot: TextareaScrollSnapshot;
 } {
   const snapshot = captureTextareaScrollSnapshot(el);
-  const start = el?.selectionStart ?? body.length;
-  const end = el?.selectionEnd ?? body.length;
-  const hasSelection = end > start;
+  let start = el?.selectionStart ?? body.length;
+  let end = el?.selectionEnd ?? body.length;
+  let hasSelection = end > start;
+
+  const isBlockAction =
+    action === 'h2' ||
+    action === 'h3' ||
+    action === 'quote' ||
+    action === 'bullets' ||
+    action === 'numbered';
+
+  // If no text is selected on a block action and the cursor sits inside a non-empty line,
+  // expand selection to that full line so mobile users can tap once to format any line cleanly.
+  if (!hasSelection && isBlockAction && body.length > 0) {
+    const lineStart = body.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+    const rawLineEnd = body.indexOf('\n', start);
+    const lineEnd = rawLineEnd === -1 ? body.length : rawLineEnd;
+    const currentLine = body.slice(lineStart, lineEnd);
+    if (currentLine.trim().length > 0) {
+      start = lineStart;
+      end = lineEnd;
+      hasSelection = true;
+    }
+  }
+
   const rawSelected = body.slice(start, end);
   const workingText = hasSelection ? rawSelected : fallbackSample;
 
@@ -174,6 +196,17 @@ export function applyMakalaFormatAction(
     s > 0 && body[s - 1] !== '\n' ? '\n' : '';
   const needsBlockSuffixNewline = (e: number) =>
     e < body.length && body[e] !== '\n' ? '\n' : '';
+
+  const wrapSingleOrMultilineTrimmed = (openTag: string, closeTag: string) => {
+    if (!workingText.includes('\n')) {
+      const lead = workingText.match(/^\s*/)?.[0] || '';
+      const trail = workingText.match(/\s*$/)?.[0] || '';
+      const core = workingText.trim();
+      if (!core) return workingText;
+      return `${lead}${wrapLinesWithTag(core, openTag, closeTag)}${trail}`;
+    }
+    return wrapLinesWithTag(workingText, openTag, closeTag);
+  };
 
   if (action === 'h2') {
     leadingNewline = needsBlockPrefixNewline(start);
@@ -271,11 +304,11 @@ export function applyMakalaFormatAction(
       : '';
     transformed = '---';
   } else if (action === 'bold') {
-    transformed = wrapLinesWithTag(workingText, '**', '**');
+    transformed = wrapSingleOrMultilineTrimmed('**', '**');
   } else if (action === 'italic') {
-    transformed = wrapLinesWithTag(workingText, '*', '*');
+    transformed = wrapSingleOrMultilineTrimmed('*', '*');
   } else if (action === 'underline') {
-    transformed = wrapLinesWithTag(workingText, '[u]', '[/u]');
+    transformed = wrapSingleOrMultilineTrimmed('[u]', '[/u]');
   } else if (action === 'upper') {
     transformed = workingText.toUpperCase();
   } else if (action === 'lower') {
@@ -283,11 +316,15 @@ export function applyMakalaFormatAction(
   } else if (action === 'title') {
     transformed = toTitleCase(workingText);
   } else if (typeof action === 'object' && action.type === 'color') {
-    const stripped = workingText.replace(/^\[color=#[0-9a-fA-F]{3,6}\]([\s\S]*)\[\/color\]$/i, '$1');
-    transformed = wrapLinesWithTag(stripped, `[color=${action.hex}]`, '[/color]');
+    const lead = workingText.match(/^\s*/)?.[0] || '';
+    const trail = workingText.match(/\s*$/)?.[0] || '';
+    const core = workingText.trim().replace(/^\[color=#[0-9a-fA-F]{3,6}\]([\s\S]*)\[\/color\]$/i, '$1');
+    transformed = `${lead}${wrapLinesWithTag(core, `[color=${action.hex}]`, '[/color]')}${trail}`;
   } else if (typeof action === 'object' && action.type === 'bg') {
-    const stripped = workingText.replace(/^\[bg=#[0-9a-fA-F]{3,6}\]([\s\S]*)\[\/bg\]$/i, '$1');
-    transformed = wrapLinesWithTag(stripped, `[bg=${action.hex}]`, '[/bg]');
+    const lead = workingText.match(/^\s*/)?.[0] || '';
+    const trail = workingText.match(/\s*$/)?.[0] || '';
+    const core = workingText.trim().replace(/^\[bg=#[0-9a-fA-F]{3,6}\]([\s\S]*)\[\/bg\]$/i, '$1');
+    transformed = `${lead}${wrapLinesWithTag(core, `[bg=${action.hex}]`, '[/bg]')}${trail}`;
   }
 
   const insertion = `${leadingNewline}${transformed}${trailingNewline}`;

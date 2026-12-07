@@ -6246,6 +6246,8 @@ export function subscribeBusinessAds(
       const items: BusinessAd[] = snap.docs
         .map((d) => {
           const data = d.data() as Record<string, unknown>;
+          const rawTheme = String(data.xMaoniTheme || 'dark');
+          const rawVerify = String(data.xMaoniVerify || 'blue');
           return {
             adId: String(data.adId || d.id),
             ownerUid: String(data.ownerUid || ''),
@@ -6253,10 +6255,33 @@ export function subscribeBusinessAds(
             badgeLabel: String(data.badgeLabel || '').slice(0, 40),
             description: String(data.description || '').slice(0, 2000),
             imageUrl: sanitizeBusinessHttpsMediaUrl(String(data.imageUrl || '')),
+            logoImageUrl: sanitizeBusinessHttpsMediaUrl(String(data.logoImageUrl || '')),
+            logoSize: clampBusinessLogoSize(typeof data.logoSize === 'number' ? data.logoSize : undefined),
+            logoOnCanvas: data.logoOnCanvas !== false,
+            logoPosX: clampBusinessPct(typeof data.logoPosX === 'number' ? data.logoPosX : undefined, 14),
+            logoPosY: clampBusinessPct(typeof data.logoPosY === 'number' ? data.logoPosY : undefined, 18),
+            xMaoniEnabled: Boolean(data.xMaoniEnabled),
+            xMaoniText: String(data.xMaoniText || '').slice(0, 280),
+            xMaoniAuthorName: String(data.xMaoniAuthorName || '').slice(0, 60),
+            xMaoniHandle: String(data.xMaoniHandle || '').slice(0, 40),
+            xMaoniTheme: normalizeXMaoniTheme(rawTheme),
+            xMaoniVerify: normalizeXMaoniVerify(rawVerify),
+            xMaoniPosX: clampBusinessPct(
+              typeof data.xMaoniPosX === 'number' ? data.xMaoniPosX : undefined,
+              50
+            ),
+            xMaoniPosY: clampBusinessPct(
+              typeof data.xMaoniPosY === 'number' ? data.xMaoniPosY : undefined,
+              78
+            ),
+            xMaoniWidthPct: clampBusinessWidthPct(
+              typeof data.xMaoniWidthPct === 'number' ? data.xMaoniWidthPct : undefined
+            ),
             videoUrl: sanitizeBusinessHttpsMediaUrl(String(data.videoUrl || '')),
             linkUrl: sanitizeBusinessExternalUrl(String(data.linkUrl || '')),
             ctaLabel: String(data.ctaLabel || '').slice(0, 50),
             contactInfo: String(data.contactInfo || '').slice(0, 60),
+            whatsappNumber: String(data.whatsappNumber || '').slice(0, 40),
             isActive: data.isActive !== false,
             createdAt: (data.createdAt as Timestamp | null) || null,
             updatedAt: (data.updatedAt as Timestamp | null) || null,
@@ -6281,11 +6306,49 @@ export interface BusinessAdInput {
   badgeLabel?: string;
   description?: string;
   imageUrl?: string;
+  logoImageUrl?: string;
+  logoSize?: number;
+  logoOnCanvas?: boolean;
+  logoPosX?: number;
+  logoPosY?: number;
+  xMaoniEnabled?: boolean;
+  xMaoniText?: string;
+  xMaoniAuthorName?: string;
+  xMaoniHandle?: string;
+  xMaoniTheme?: 'light' | 'dim' | 'dark';
+  xMaoniVerify?: 'blue' | 'gold' | 'gray' | 'none';
+  xMaoniPosX?: number;
+  xMaoniPosY?: number;
+  xMaoniWidthPct?: number;
   videoUrl?: string;
   linkUrl?: string;
   ctaLabel?: string;
   contactInfo?: string;
+  whatsappNumber?: string;
   isActive?: boolean;
+}
+
+function clampBusinessLogoSize(raw?: number): number {
+  const num = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 76;
+  return Math.max(48, Math.min(160, num));
+}
+
+function clampBusinessPct(raw: number | undefined, fallback: number): number {
+  const num = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : fallback;
+  return Math.max(0, Math.min(100, num));
+}
+
+function clampBusinessWidthPct(raw?: number): number {
+  const num = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 84;
+  return Math.max(44, Math.min(96, num));
+}
+
+function normalizeXMaoniTheme(raw?: string): 'light' | 'dim' | 'dark' {
+  return raw === 'light' || raw === 'dim' || raw === 'dark' ? raw : 'dark';
+}
+
+function normalizeXMaoniVerify(raw?: string): 'blue' | 'gold' | 'gray' | 'none' {
+  return raw === 'blue' || raw === 'gold' || raw === 'gray' || raw === 'none' ? raw : 'blue';
 }
 
 export async function createBusinessAd(ownerUid: string, input: BusinessAdInput): Promise<string> {
@@ -6302,10 +6365,25 @@ export async function createBusinessAd(ownerUid: string, input: BusinessAdInput)
     badgeLabel: sanitizeTextInput(input.badgeLabel || 'Biashara Rasmi', 40),
     description: sanitizeTextInput(input.description || '', 2000),
     imageUrl: sanitizeBusinessHttpsMediaUrl(input.imageUrl || ''),
+    logoImageUrl: sanitizeBusinessHttpsMediaUrl(input.logoImageUrl || ''),
+    logoSize: clampBusinessLogoSize(input.logoSize),
+    logoOnCanvas: input.logoOnCanvas !== false,
+    logoPosX: clampBusinessPct(input.logoPosX, 14),
+    logoPosY: clampBusinessPct(input.logoPosY, 18),
+    xMaoniEnabled: Boolean(input.xMaoniEnabled),
+    xMaoniText: sanitizeTextInput(input.xMaoniText || '', 280),
+    xMaoniAuthorName: sanitizeTextInput(input.xMaoniAuthorName || '', 60),
+    xMaoniHandle: sanitizeTextInput(input.xMaoniHandle || '', 40),
+    xMaoniTheme: normalizeXMaoniTheme(input.xMaoniTheme),
+    xMaoniVerify: normalizeXMaoniVerify(input.xMaoniVerify),
+    xMaoniPosX: clampBusinessPct(input.xMaoniPosX, 50),
+    xMaoniPosY: clampBusinessPct(input.xMaoniPosY, 78),
+    xMaoniWidthPct: clampBusinessWidthPct(input.xMaoniWidthPct),
     videoUrl: sanitizeBusinessHttpsMediaUrl(input.videoUrl || ''),
     linkUrl: sanitizeBusinessExternalUrl(input.linkUrl || ''),
     ctaLabel: sanitizeTextInput(input.ctaLabel || '', 50),
     contactInfo: sanitizeTextInput(input.contactInfo || '', 60),
+    whatsappNumber: sanitizeTextInput(input.whatsappNumber || '', 40),
     isActive: input.isActive !== false,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -6336,10 +6414,25 @@ export async function updateBusinessAd(
       badgeLabel: sanitizeTextInput(input.badgeLabel || 'Biashara Rasmi', 40),
       description: sanitizeTextInput(input.description || '', 2000),
       imageUrl: sanitizeBusinessHttpsMediaUrl(input.imageUrl || ''),
+      logoImageUrl: sanitizeBusinessHttpsMediaUrl(input.logoImageUrl || ''),
+      logoSize: clampBusinessLogoSize(input.logoSize),
+      logoOnCanvas: input.logoOnCanvas !== false,
+      logoPosX: clampBusinessPct(input.logoPosX, 14),
+      logoPosY: clampBusinessPct(input.logoPosY, 18),
+      xMaoniEnabled: Boolean(input.xMaoniEnabled),
+      xMaoniText: sanitizeTextInput(input.xMaoniText || '', 280),
+      xMaoniAuthorName: sanitizeTextInput(input.xMaoniAuthorName || '', 60),
+      xMaoniHandle: sanitizeTextInput(input.xMaoniHandle || '', 40),
+      xMaoniTheme: normalizeXMaoniTheme(input.xMaoniTheme),
+      xMaoniVerify: normalizeXMaoniVerify(input.xMaoniVerify),
+      xMaoniPosX: clampBusinessPct(input.xMaoniPosX, 50),
+      xMaoniPosY: clampBusinessPct(input.xMaoniPosY, 78),
+      xMaoniWidthPct: clampBusinessWidthPct(input.xMaoniWidthPct),
       videoUrl: sanitizeBusinessHttpsMediaUrl(input.videoUrl || ''),
       linkUrl: sanitizeBusinessExternalUrl(input.linkUrl || ''),
       ctaLabel: sanitizeTextInput(input.ctaLabel || '', 50),
       contactInfo: sanitizeTextInput(input.contactInfo || '', 60),
+      whatsappNumber: sanitizeTextInput(input.whatsappNumber || '', 40),
       isActive: input.isActive !== false,
       updatedAt: serverTimestamp(),
     });

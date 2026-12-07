@@ -2055,6 +2055,9 @@ export interface UserMchatPrefs {
   updatedAt?: Timestamp | null;
 }
 
+export type BusinessXMaoniTheme = 'light' | 'dim' | 'dark';
+export type BusinessXMaoniVerify = 'blue' | 'gold' | 'gray' | 'none';
+
 export interface BusinessAd {
   adId: string;
   ownerUid: string;
@@ -2062,10 +2065,25 @@ export interface BusinessAd {
   badgeLabel: string;
   description: string;
   imageUrl: string;
+  logoImageUrl: string;
+  logoSize: number;
+  logoOnCanvas?: boolean;
+  logoPosX?: number;
+  logoPosY?: number;
+  xMaoniEnabled?: boolean;
+  xMaoniText?: string;
+  xMaoniAuthorName?: string;
+  xMaoniHandle?: string;
+  xMaoniTheme?: BusinessXMaoniTheme;
+  xMaoniVerify?: BusinessXMaoniVerify;
+  xMaoniPosX?: number;
+  xMaoniPosY?: number;
+  xMaoniWidthPct?: number;
   videoUrl: string;
   linkUrl: string;
   ctaLabel: string;
   contactInfo: string;
+  whatsappNumber: string;
   isActive: boolean;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;

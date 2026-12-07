@@ -43,14 +43,35 @@ function slugifyHeading(text: string, index: number): string {
 }
 
 function isBulletLine(trimmed: string): string | null {
-  const match = trimmed.match(/^(?:[-*•▪‣◦●]|–(?=\s))\s+(.+)$/);
-  return match ? match[1].trim() : null;
+  const match = trimmed.match(/^(?:[-*•▪‣◦●]|–(?=\s)|—(?=\s))\s*(.+)$/);
+  if (!match) return null;
+  // Avoid treating markdown bold/italic (**bold**, *italic*) or horizontal rules (---) as bullets
+  if (/^(?:\*{1,2}|-{2,}|_{2,})/.test(trimmed) && !/^[-*]\s+/.test(trimmed)) {
+    return null;
+  }
+  const inner = match[1].trim();
+  return inner || null;
 }
 
 function isNumberedLine(trimmed: string): { num: string; text: string } | null {
+  const parenPrefix = trimmed.match(/^\((\d{1,2})\)\s*(.+)$/);
+  if (parenPrefix) {
+    return { num: parenPrefix[1], text: parenPrefix[2].trim() };
+  }
   const match = trimmed.match(/^(\d{1,2})[.)]\s+(.+)$/);
-  if (!match) return null;
-  return { num: match[1], text: match[2].trim() };
+  if (match) {
+    return { num: match[1], text: match[2].trim() };
+  }
+  // Support tight mobile typing like "1.Kwanza" or "2)Pili" without breaking decimals like "3.5%"
+  const tightDotOrParen = trimmed.match(/^(\d{1,2})[.)]\s*([^\d\s.].*)$/);
+  if (tightDotOrParen) {
+    return { num: tightDotOrParen[1], text: tightDotOrParen[2].trim() };
+  }
+  const colonNumMatch = trimmed.match(/^(\d{1,2}):\s+([^\d].+)$/);
+  if (colonNumMatch) {
+    return { num: colonNumMatch[1], text: colonNumMatch[2].trim() };
+  }
+  return null;
 }
 
 function isAllCapsHeadingCandidate(trimmed: string): boolean {
@@ -65,44 +86,59 @@ function isAllCapsHeadingCandidate(trimmed: string): boolean {
 function isColonSubtitleCandidate(
   trimmed: string,
   prevTrimmed: string,
-  nextTrimmed: string
+  nextNonEmptyTrimmed: string
 ): boolean {
   if (trimmed.length < 4 || trimmed.length > 78) return false;
   if (!trimmed.endsWith(':')) return false;
   if (/https?:\/\//i.test(trimmed)) return false;
-  // Should stand on its own or sit right before bullets/numbered list/paragraph
-  const prevClear = prevTrimmed === '' || isAllCapsHeadingCandidate(prevTrimmed);
+  if (isBulletLine(trimmed) || isNumberedLine(trimmed)) return false;
+  const prevClear =
+    prevTrimmed === '' ||
+    isAllCapsHeadingCandidate(prevTrimmed) ||
+    /[.!?:]$/.test(prevTrimmed);
   const nextIsContent =
-    Boolean(isBulletLine(nextTrimmed)) ||
-    Boolean(isNumberedLine(nextTrimmed)) ||
-    nextTrimmed.length >= 20;
+    Boolean(isBulletLine(nextNonEmptyTrimmed)) ||
+    Boolean(isNumberedLine(nextNonEmptyTrimmed)) ||
+    nextNonEmptyTrimmed.length >= 6;
   return prevClear && nextIsContent;
 }
 
 function isStandaloneShortHeadingCandidate(
   trimmed: string,
   prevTrimmed: string,
-  nextTrimmed: string
+  nextNonEmptyTrimmed: string,
+  hasBlankLineAfter: boolean
 ): boolean {
-  if (trimmed.length < 5 || trimmed.length > 66) return false;
-  if (prevTrimmed !== '' || nextTrimmed === '') return false;
-  if (/[.!?;,]$/.test(trimmed)) return false;
+  if (trimmed.length < 4 || trimmed.length > 68) return false;
+  if (nextNonEmptyTrimmed === '') return false;
+  if (/[.!?;,:]$/.test(trimmed)) return false;
   if (/https?:\/\//i.test(trimmed)) return false;
+  if (/^[#@\[“"']/.test(trimmed)) return false;
   if (isBulletLine(trimmed) || isNumberedLine(trimmed) || trimmed.startsWith('>')) return false;
+
   const wordCount = trimmed.split(/\s+/).length;
-  if (wordCount > 10) return false;
-  // Must be followed by real prose or a list
+  if (wordCount > 9) return false;
+
+  // Must start cleanly (uppercase letter or digit), not a mid-sentence lowercase continuation
+  if (!/^[A-Z\u00C0-\u024F0-9]/.test(trimmed)) return false;
+
+  const prevAllowsHeading =
+    prevTrimmed === '' ||
+    (hasBlankLineAfter && /[.!?]$/.test(prevTrimmed)) ||
+    /[.!?]$/.test(prevTrimmed);
+  if (!prevAllowsHeading) return false;
+
   const nextIsBody =
-    Boolean(isBulletLine(nextTrimmed)) ||
-    Boolean(isNumberedLine(nextTrimmed)) ||
-    nextTrimmed.length > trimmed.length + 12;
+    Boolean(isBulletLine(nextNonEmptyTrimmed)) ||
+    Boolean(isNumberedLine(nextNonEmptyTrimmed)) ||
+    nextNonEmptyTrimmed.length >= (prevTrimmed === '' || hasBlankLineAfter ? 8 : Math.max(16, trimmed.length + 4));
   return nextIsBody;
 }
 
 function isStandaloneBoldHeadingCandidate(
   trimmed: string,
   prevTrimmed: string,
-  nextTrimmed: string
+  nextNonEmptyTrimmed: string
 ): { level: 'h2' | 'h3'; text: string } | null {
   const match = trimmed.match(/^(?:\*\*([^*]{3,84})\*\*|__([^_]{3,84})__)$/);
   if (!match) return null;
@@ -110,93 +146,264 @@ function isStandaloneBoldHeadingCandidate(
   if (!inner || /https?:\/\//i.test(inner) || /[.!?;,]$/.test(inner)) return null;
   const wordCount = inner.split(/\s+/).length;
   if (wordCount > 12) return null;
-  // Promote numbered/section bold headings or headings preceded by blank line to h2/h3
   if (/^\d{1,2}[.)]\s+/.test(inner) || prevTrimmed === '') {
     const isMajor =
-      /^\d{1,2}[.)]\s+/.test(inner) || (wordCount <= 6 && nextTrimmed.length > 0);
+      /^\d{1,2}[.)]\s+/.test(inner) || (wordCount <= 6 && nextNonEmptyTrimmed.length > 0);
     return { level: isMajor ? 'h2' : 'h3', text: inner };
   }
   return { level: 'h3', text: inner };
 }
 
+function matchKeyValuePairLine(trimmed: string): { key: string; value: string } | null {
+  if (/https?:\/\/|www\.|@/i.test(trimmed)) return null;
+  if (isBulletLine(trimmed) || isNumberedLine(trimmed) || trimmed.startsWith('>') || trimmed.startsWith('#')) {
+    return null;
+  }
+  const match = trimmed.match(/^([A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F0-9 /&()-]{1,28}):\s+(.+)$/);
+  if (!match) return null;
+  const key = match[1].trim();
+  const value = match[2].trim();
+  if (!key || !value || value.length > 110) return null;
+  return { key, value };
+}
+
 /**
- * Splits inline bullet characters (e.g. "Mambo muhimu: • Kwanza • Pili") into distinct lines
- * so pasted social/news drafts render as real scholarly bullet points on mobile and desktop.
+ * Splits inline bullet characters (e.g. "Mambo muhimu: • Kwanza • Pili"), semicolon lists
+ * (e.g. "Mahitaji: Elimu; Uzoefu; Leseni"), and inline numbered lists
+ * (e.g. "Hatua: 1. Kwanza 2. Pili" or "1.Kwanza 2.Pili") into distinct lines so pasted drafts
+ * render as real scholarly structures on mobile and desktop.
  */
-function preprocessEditorialLines(rawBody: string): string[] {
+function preprocessEditorialLines(rawBody: string, promoteKeyValues = false): string[] {
   const rawLines = rawBody.replace(/\r\n/g, '\n').split('\n');
   const out: string[] = [];
 
   for (const line of rawLines) {
-    const trimmed = line.trim();
+    let trimmed = line.trim();
     if (!trimmed) {
       out.push('');
       continue;
     }
 
-    // Detect multiple inline bullets (•, ▪, ◦, ●) on a single line outside URLs
-    const inlineBulletMatches = trimmed.match(/\s+[•▪◦●]\s+/g);
+    // Normalize missing space right after bullet symbols like "•Kwanza" or "-Kwanza" (avoid --- and *italic*)
+    if (/^[•▪◦●‣][^\s•▪◦●‣]/.test(trimmed)) {
+      trimmed = `${trimmed[0]} ${trimmed.slice(1).trim()}`;
+    } else if (/^-[^\s\-0-9]/.test(trimmed)) {
+      trimmed = `- ${trimmed.slice(1).trim()}`;
+    }
+
+    // Detect multiple inline bullets (•, ▪, ◦, ●, ‣) on a single line outside URLs
+    const inlineBulletMatches = trimmed.match(/\s+[•▪◦●‣]\s*/g);
     if (inlineBulletMatches && inlineBulletMatches.length >= 1) {
-      const parts = trimmed.split(/\s+(?=[•▪◦●]\s+)/);
+      const parts = trimmed.split(/\s+(?=[•▪◦●‣])/);
       for (const part of parts) {
-        const cleanPart = part.trim();
+        let cleanPart = part.trim();
         if (!cleanPart) continue;
-        // If intro ends with ':' right before bullets, keep as its own line so colon detector promotes it
+        if (/^[•▪◦●‣][^\s]/.test(cleanPart)) {
+          cleanPart = `${cleanPart[0]} ${cleanPart.slice(1).trim()}`;
+        }
         out.push(cleanPart);
       }
       continue;
     }
 
+    // Detect inline dash items after a colon or multiple " - " items on a single line
+    if (!/https?:\/\//i.test(trimmed)) {
+      const colonDashMatch = trimmed.match(/^([^:\n]{3,60}:)\s*(-\s+.+)$/);
+      if (colonDashMatch) {
+        const prefixLabel = colonDashMatch[1].trim();
+        const restItems = colonDashMatch[2]
+          .split(/\s+(?=-\s+\S)/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (restItems.length >= 2) {
+          out.push(prefixLabel);
+          out.push(...restItems);
+          continue;
+        }
+      }
+    }
+
+    // Detect 2+ inline numbered items on a single line (supports both "1. A 2. B" and tight "1.A 2.B")
+    if (!/https?:\/\//i.test(trimmed)) {
+      const inlineNumMatches = trimmed.match(/(?:^|\s)(?:\(\d{1,2}\)|\d{1,2}[.)])\s*[^\d\s.]/g);
+      if (inlineNumMatches && inlineNumMatches.length >= 2) {
+        const parts = trimmed.split(/\s+(?=(?:\(\d{1,2}\)|\d{1,2}[.)])\s*[^\d\s.])/);
+        if (parts.length >= 2) {
+          for (const part of parts) {
+            const cleanPart = part.trim();
+            if (cleanPart) out.push(cleanPart);
+          }
+          continue;
+        }
+      }
+    }
+
+    // Detect semicolon-separated list after a colon header: "Mahitaji: Elimu; Uzoefu; Nidhamu"
+    if (!/https?:\/\//i.test(trimmed) && !isBulletLine(trimmed) && !isNumberedLine(trimmed)) {
+      const colonSemiMatch = trimmed.match(/^([^:\n]{3,56}:)\s+([^;]+(?:;\s*[^;]+){1,12})$/);
+      if (colonSemiMatch) {
+        const label = colonSemiMatch[1].trim();
+        const items = colonSemiMatch[2]
+          .split(';')
+          .map((item) => item.trim().replace(/\.$/, ''))
+          .filter((item) => item.length >= 3 && item.length <= 120);
+        if (items.length >= 2) {
+          out.push(label);
+          for (const item of items) {
+            out.push(`- ${item}`);
+          }
+          continue;
+        }
+      }
+    }
+
     out.push(trimmed);
   }
 
-  return out;
+  if (!promoteKeyValues) {
+    return out;
+  }
+
+  // Promote runs of 2+ consecutive Key: Value specification lines into crisp bullets
+  const promoted: string[] = [];
+  let idx = 0;
+  while (idx < out.length) {
+    const kv = matchKeyValuePairLine(out[idx]);
+    if (!kv) {
+      promoted.push(out[idx]);
+      idx += 1;
+      continue;
+    }
+    const run: { key: string; value: string }[] = [kv];
+    let j = idx + 1;
+    while (j < out.length) {
+      const nextKv = matchKeyValuePairLine(out[j]);
+      if (!nextKv) break;
+      run.push(nextKv);
+      j += 1;
+    }
+    if (run.length >= 2) {
+      for (const entry of run) {
+        promoted.push(`- **${entry.key}:** ${entry.value}`);
+      }
+      idx = j;
+    } else {
+      promoted.push(out[idx]);
+      idx += 1;
+    }
+  }
+
+  return promoted;
 }
 
 /**
- * Breaks huge wall-of-text paragraphs (> 340 chars with 3+ sentences) into readable 2-3 sentence
- * paragraphs so phone readers never face a 20-line unbroken block.
+ * Breaks huge wall-of-text paragraphs into readable 2-sentence paragraphs so phone readers
+ * never face an unbroken dense block.
  */
-function splitOversizedParagraph(text: string): string[] {
-  if (text.length <= 340) return [text];
+function splitOversizedParagraph(
+  text: string,
+  compactThreshold = 250,
+  minSentences = 3
+): string[] {
+  if (text.length <= compactThreshold) return [text];
 
-  // Match sentence endings followed by whitespace and an uppercase letter/quote/digit
   const sentences = text
     .split(/(?<=[.!?]["”’)]?)\s+(?=[A-Z\u00C0-\u024F0-9“"'(])/)
     .map((s) => s.trim())
     .filter(Boolean);
 
-  if (sentences.length < 3) return [text];
+  if (sentences.length >= minSentences) {
+    const chunks: string[] = [];
+    let current = '';
+    let sentenceCount = 0;
+    const perChunkMax = Math.max(180, compactThreshold + 30);
 
-  const chunks: string[] = [];
-  let current = '';
-  let sentenceCount = 0;
+    for (const sentence of sentences) {
+      const candidate = current ? `${current} ${sentence}` : sentence;
+      if (current && (sentenceCount >= 2 || candidate.length > perChunkMax || minSentences <= 2)) {
+        chunks.push(current);
+        current = sentence;
+        sentenceCount = 1;
+      } else {
+        current = candidate;
+        sentenceCount += 1;
+      }
+    }
 
-  for (const sentence of sentences) {
-    const candidate = current ? `${current} ${sentence}` : sentence;
-    if (current && (sentenceCount >= 2 || candidate.length > 290)) {
+    if (current) {
       chunks.push(current);
-      current = sentence;
-      sentenceCount = 1;
-    } else {
-      current = candidate;
-      sentenceCount += 1;
+    }
+
+    if (chunks.length > 0) return chunks;
+  }
+
+  // Fallback for a single ultra-long run-on sentence (> 210 chars) during explicit auto-format
+  if (minSentences <= 2 && text.length > 210 && !/https?:\/\//i.test(text)) {
+    const mid = Math.floor(text.length * 0.5);
+    const semiMatches = Array.from(text.matchAll(/;\s+/g));
+    if (semiMatches.length > 0) {
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      for (const m of semiMatches) {
+        if (m.index === undefined) continue;
+        const dist = Math.abs(m.index - mid);
+        if (m.index > 55 && text.length - m.index > 55 && dist < bestDist) {
+          bestDist = dist;
+          bestIdx = m.index;
+        }
+      }
+      if (bestIdx > 0) {
+        const first = `${text.slice(0, bestIdx).trim()}.`;
+        const restRaw = text.slice(bestIdx + 1).trim();
+        const second = restRaw.charAt(0).toUpperCase() + restRaw.slice(1);
+        return [first, second];
+      }
     }
   }
 
-  if (current) {
-    chunks.push(current);
-  }
+  return [text];
+}
 
-  return chunks.length > 0 ? chunks : [text];
+function polishScholarlySentenceSpacing(text: string): string {
+  // Fix missing space after sentence punctuation or commas between letters while leaving
+  // URLs, emails, numbers (20,000 / 3.5), and markdown formatting intact.
+  if (/https?:\/\/|www\.|@/i.test(text)) {
+    return text.replace(/[ \t]{2,}/g, ' ').trim();
+  }
+  const spaced = text
+    .replace(/([a-z\u00C0-\u024F])([.!?])([A-Z\u00C0-\u024F])/g, '$1$2 $3')
+    .replace(/([a-zA-Z\u00C0-\u024F])([,;])([a-zA-Z\u00C0-\u024F])/g, '$1$2 $3')
+    .replace(/([.!?]\s+)([a-z\u00C0-\u024F])/g, (_, punct, ch) => `${punct}${ch.toUpperCase()}`)
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+  if (/^[a-z\u00C0-\u024F]/.test(spaced)) {
+    return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+  }
+  return spaced;
+}
+
+export interface ParseEditorialOptions {
+  compactThreshold?: number;
+  minSplitSentences?: number;
+  promoteKeyValues?: boolean;
+  promoteStandaloneQuotes?: boolean;
 }
 
 /**
  * Parses both Markdown-formatted articles and plain pasted articles into clean
  * scholarly BBC-editorial blocks (section titles, subtitles, bullets, numbered lists, quotes, paragraphs).
  */
-export function parseEditorialBlocks(rawBody: string): EditorialBlock[] {
-  const lines = preprocessEditorialLines(rawBody);
+export function parseEditorialBlocks(
+  rawBody: string,
+  options: ParseEditorialOptions = {}
+): EditorialBlock[] {
+  const {
+    compactThreshold = 250,
+    minSplitSentences = 3,
+    promoteKeyValues = false,
+    promoteStandaloneQuotes = false,
+  } = options;
+  const lines = preprocessEditorialLines(rawBody, promoteKeyValues);
   const blocks: EditorialBlock[] = [];
 
   let bulletItems: string[] = [];
@@ -235,6 +442,17 @@ export function parseEditorialBlocks(rawBody: string): EditorialBlock[] {
     const trimmed = lines[i].trim();
     const prevTrimmed = i > 0 ? lines[i - 1].trim() : '';
     const nextTrimmed = i + 1 < lines.length ? lines[i + 1].trim() : '';
+    let nextNonEmptyTrimmed = nextTrimmed;
+    if (nextNonEmptyTrimmed === '') {
+      for (let j = i + 1; j < lines.length; j++) {
+        const cand = lines[j].trim();
+        if (cand) {
+          nextNonEmptyTrimmed = cand;
+          break;
+        }
+      }
+    }
+    const hasBlankLineAfter = nextTrimmed === '' && nextNonEmptyTrimmed !== '';
 
     if (!trimmed) {
       flushAllListsAndQuotes();
@@ -327,7 +545,7 @@ export function parseEditorialBlocks(rawBody: string): EditorialBlock[] {
     }
 
     // Standalone bold line (**Utangulizi** / **1. Sababu Kuu**)
-    const boldHeading = isStandaloneBoldHeadingCandidate(trimmed, prevTrimmed, nextTrimmed);
+    const boldHeading = isStandaloneBoldHeadingCandidate(trimmed, prevTrimmed, nextNonEmptyTrimmed);
     if (boldHeading) {
       flushAllListsAndQuotes();
       blocks.push({
@@ -338,6 +556,22 @@ export function parseEditorialBlocks(rawBody: string): EditorialBlock[] {
       continue;
     }
 
+    // Standalone wrapped quote ("..." or “...”) when explicit auto-formatting
+    if (
+      promoteStandaloneQuotes &&
+      trimmed.length >= 18 &&
+      ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+        (trimmed.startsWith('“') && trimmed.endsWith('”')))
+    ) {
+      flushBullets();
+      flushNumbered();
+      const innerQuote = trimmed.slice(1, -1).trim();
+      if (innerQuote) {
+        quoteLines.push(innerQuote);
+        continue;
+      }
+    }
+
     // Natural pasted ALL CAPS heading
     if (isAllCapsHeadingCandidate(trimmed) && (prevTrimmed === '' || i === 0)) {
       flushAllListsAndQuotes();
@@ -346,23 +580,38 @@ export function parseEditorialBlocks(rawBody: string): EditorialBlock[] {
     }
 
     // Natural pasted Subtitle ending in ":"
-    if (isColonSubtitleCandidate(trimmed, prevTrimmed, nextTrimmed)) {
+    if (isColonSubtitleCandidate(trimmed, prevTrimmed, nextNonEmptyTrimmed)) {
       flushAllListsAndQuotes();
       const cleanSub = trimmed.slice(0, -1).trim();
-      blocks.push({ type: 'h3', id: slugifyHeading(cleanSub, headingIdx++), text: cleanSub });
+      blocks.push({
+        type: blocks.length === 0 ? 'h2' : 'h3',
+        id: slugifyHeading(cleanSub, headingIdx++),
+        text: cleanSub,
+      });
       continue;
     }
 
-    // Natural pasted standalone short heading between blank lines
-    if (isStandaloneShortHeadingCandidate(trimmed, prevTrimmed, nextTrimmed)) {
+    // Natural pasted standalone short heading (supports both tight line breaks and blank lines)
+    if (
+      isStandaloneShortHeadingCandidate(
+        trimmed,
+        prevTrimmed,
+        nextNonEmptyTrimmed,
+        hasBlankLineAfter
+      )
+    ) {
       flushAllListsAndQuotes();
-      blocks.push({ type: 'h3', id: slugifyHeading(trimmed, headingIdx++), text: trimmed });
+      blocks.push({
+        type: blocks.length === 0 ? 'h2' : 'h3',
+        id: slugifyHeading(trimmed, headingIdx++),
+        text: trimmed,
+      });
       continue;
     }
 
     // Standard Narrative Paragraph (split oversized dense blocks for comfortable mobile reading)
     flushAllListsAndQuotes();
-    for (const paraChunk of splitOversizedParagraph(trimmed)) {
+    for (const paraChunk of splitOversizedParagraph(trimmed, compactThreshold, minSplitSentences)) {
       blocks.push({ type: 'paragraph', text: paraChunk });
     }
   }
@@ -376,7 +625,17 @@ export function parseEditorialBlocks(rawBody: string): EditorialBlock[] {
  * - Bullets, 1. Lists, and cleanly spaced paragraphs) for the composer's "Panga Kisomi" button.
  */
 export function autoFormatScholarlyText(rawBody: string): string {
-  const blocks = parseEditorialBlocks(rawBody);
+  const preCleaned = rawBody
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => (line.trim() ? polishScholarlySentenceSpacing(line) : ''))
+    .join('\n');
+  const blocks = parseEditorialBlocks(preCleaned, {
+    compactThreshold: 115,
+    minSplitSentences: 2,
+    promoteKeyValues: true,
+    promoteStandaloneQuotes: true,
+  });
   const chunks: string[] = [];
 
   for (const block of blocks) {
@@ -385,11 +644,13 @@ export function autoFormatScholarlyText(rawBody: string): string {
     } else if (block.type === 'h3') {
       chunks.push(`### ${block.text}`);
     } else if (block.type === 'bullets') {
-      chunks.push(block.items.map((item) => `- ${item}`).join('\n'));
+      chunks.push(block.items.map((item) => `- ${polishScholarlySentenceSpacing(item)}`).join('\n'));
     } else if (block.type === 'numbered') {
-      chunks.push(block.items.map((item) => `${item.num}. ${item.text}`).join('\n'));
+      chunks.push(
+        block.items.map((item) => `${item.num}. ${polishScholarlySentenceSpacing(item.text)}`).join('\n')
+      );
     } else if (block.type === 'quote') {
-      chunks.push(block.lines.map((l) => `> ${l}`).join('\n'));
+      chunks.push(block.lines.map((l) => `> ${polishScholarlySentenceSpacing(l)}`).join('\n'));
     } else if (block.type === 'image') {
       chunks.push(`![${block.caption || 'Picha'}](${block.url})`);
     } else if (block.type === 'video') {
@@ -397,11 +658,42 @@ export function autoFormatScholarlyText(rawBody: string): string {
     } else if (block.type === 'divider') {
       chunks.push('---');
     } else {
-      chunks.push(block.text);
+      let polished = polishScholarlySentenceSpacing(block.text);
+      if (
+        polished.length >= 24 &&
+        !/[.!?:"”’)]$/.test(polished) &&
+        !/https?:\/\/|www\.|@/i.test(polished)
+      ) {
+        polished = `${polished}.`;
+      }
+      chunks.push(polished);
     }
   }
 
   return chunks.join('\n\n').trim();
+}
+
+/**
+ * Checks whether a Kijiweni post has explicit scholarly styling (chosen editorial/serif font
+ * or Markdown headings, lists, quotes, or multi-paragraph scholarly structure).
+ */
+export function hasScholarlyFormatting(rawBody: string, fontStyle?: string): boolean {
+  if (
+    fontStyle === 'scholarly' ||
+    fontStyle === 'classic' ||
+    fontStyle === 'editorial'
+  ) {
+    return true;
+  }
+  const trimmed = rawBody.trim();
+  if (!trimmed) return false;
+  if (/^(?:#{1,4}\s+|>\s*|[-*•▪‣◦●]\s+|\d{1,2}[.)]\s+|-{3,}$)/m.test(trimmed)) {
+    return true;
+  }
+  if (/\[(?:color|bg)=#[0-9a-fA-F]{3,6}\]|\[u\]/i.test(trimmed)) {
+    return true;
+  }
+  return /\n\s*\n/.test(trimmed) && trimmed.length >= 80;
 }
 
 /**

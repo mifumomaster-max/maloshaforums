@@ -31,6 +31,7 @@ interface KijiweniDescriptionToolsProps {
   selectedWordCount: number;
   onApplyFormat: (action: MakalaFormatAction, fallbackSample: string) => void;
   onAutoFormat: () => void;
+  justFormatted?: boolean;
 }
 
 export const KijiweniDescriptionTools: React.FC<KijiweniDescriptionToolsProps> = ({
@@ -41,6 +42,7 @@ export const KijiweniDescriptionTools: React.FC<KijiweniDescriptionToolsProps> =
   selectedWordCount,
   onApplyFormat,
   onAutoFormat,
+  justFormatted = false,
 }) => {
   const { tr } = useLanguage();
   const [openMenu, setOpenMenu] = useState<'color' | 'bg' | 'case' | null>(null);
@@ -386,6 +388,39 @@ export const KijiweniDescriptionTools: React.FC<KijiweniDescriptionToolsProps> =
             </button>
           </div>
         </>
+      )}
+
+      {previewMode && (
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#EEF4FB] px-3 py-1.5 text-[11px] text-[#0E2640]">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <Sparkles className="h-3.5 w-3.5 text-[#1D4E89]" aria-hidden="true" />
+            <span>
+              {justFormatted
+                ? tr('Imepangwa Kisomi ✓ — Muonekano uko tayari', 'Scholarly layout applied ✓')
+                : tr('Muonekano wa Kisomi umewashwa', 'Scholarly preview active')}
+            </span>
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onAutoFormat}
+              className="inline-flex items-center gap-1 rounded-md border border-[#1D4E89]/30 bg-white px-2 py-0.5 font-bold text-[#0E2640] hover:border-[#0E2640]"
+            >
+              <Sparkles className="h-3 w-3 text-amber-500" aria-hidden="true" />
+              <span>{tr('Panga Upya', 'Re-Format')}</span>
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onTogglePreview(false)}
+              className="inline-flex items-center gap-1 rounded-md bg-[#0E2640] px-2.5 py-0.5 font-bold text-white hover:bg-[#163A5F]"
+            >
+              <PenLine className="h-3 w-3" aria-hidden="true" />
+              <span>{tr('Hariri Maandishi', 'Back to Edit')}</span>
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

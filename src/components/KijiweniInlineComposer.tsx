@@ -94,6 +94,7 @@ export const KijiweniInlineComposer: React.FC<KijiweniInlineComposerProps> = ({
   const [body, setBody] = useState('');
   const [bodyFontStyle, setBodyFontStyle] = useState<KijiweniFontStyle>('sans');
   const [bodyPreviewMode, setBodyPreviewMode] = useState(false);
+  const [bodyJustFormatted, setBodyJustFormatted] = useState(false);
   const [selectedWordCount, setSelectedWordCount] = useState(0);
   const [tagsRaw, setTagsRaw] = useState('');
   const [queuedImages, setQueuedImages] = useState<QueuedKijiweniImage[]>([]);
@@ -222,6 +223,7 @@ export const KijiweniInlineComposer: React.FC<KijiweniInlineComposerProps> = ({
     setBody('');
     setBodyFontStyle('sans');
     setBodyPreviewMode(false);
+    setBodyJustFormatted(false);
     setSelectedWordCount(0);
     setTagsRaw('');
     setQueuedImages([]);
@@ -277,14 +279,33 @@ export const KijiweniInlineComposer: React.FC<KijiweniInlineComposerProps> = ({
   };
 
   const handleAutoFormatBody = () => {
-    if (!body.trim()) return;
+    if (!body.trim()) {
+      onToast(
+        tr(
+          'Andika au bandika maelezo kwanza ili yapangwe kisomi.',
+          'Write or paste your description first to format it.'
+        ),
+        'error'
+      );
+      bodyTextareaRef.current?.focus();
+      return;
+    }
     const el = bodyTextareaRef.current;
     const snapshot = captureTextareaScrollSnapshot(el);
     const prevCursor = el?.selectionStart ?? 0;
     const nextFormatted = autoFormatScholarlyText(body).slice(0, 8000);
     setBody(nextFormatted);
+    setBodyFontStyle((prev) => (prev === 'sans' ? 'scholarly' : prev));
+    setBodyJustFormatted(true);
+    setBodyPreviewMode(true);
     const clampedPos = Math.min(prevCursor, nextFormatted.length);
     restoreTextareaSelectionAndScroll(el, clampedPos, clampedPos, snapshot);
+    onToast(
+      tr(
+        'Maandishi yamepangwa kisomi! Hakiki hapa au gusa Hariri kurekebisha.',
+        'Formatted in scholarly layout! Review here or tap Edit to adjust.'
+      )
+    );
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -678,6 +699,7 @@ export const KijiweniInlineComposer: React.FC<KijiweniInlineComposerProps> = ({
             selectedWordCount={selectedWordCount}
             onApplyFormat={handleApplyBodyFormat}
             onAutoFormat={handleAutoFormatBody}
+            justFormatted={bodyJustFormatted}
           />
 
           {bodyPreviewMode ? (
@@ -706,6 +728,7 @@ export const KijiweniInlineComposer: React.FC<KijiweniInlineComposerProps> = ({
               value={body}
               onChange={(e) => {
                 setBody(e.target.value);
+                setBodyJustFormatted(false);
                 setSelectedWordCount(0);
               }}
               onSelect={syncSelectionCount}

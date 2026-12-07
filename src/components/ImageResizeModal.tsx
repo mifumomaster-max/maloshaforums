@@ -313,7 +313,7 @@ export const ImageResizeModal: React.FC<ImageResizeModalProps> = ({
     if (!naturalSize.w || !naturalSize.h) return { w: 0, h: 0 };
     const rawW = Math.max(1, Math.round(crop.w * naturalSize.w));
     const rawH = Math.max(1, Math.round(crop.h * naturalSize.h));
-    const maxEdge = Math.round((1600 * qualityScale) / 100);
+    const maxEdge = Math.round((2400 * qualityScale) / 100);
     const scaleFactor = Math.min(1, maxEdge / Math.max(rawW, rawH));
     return {
       w: Math.max(1, Math.round(rawW * scaleFactor)),
@@ -382,7 +382,7 @@ export const ImageResizeModal: React.FC<ImageResizeModalProps> = ({
         canvas.toBlob(
           (b) => (b ? resolve(b) : reject(new Error('Failed to export resized image'))),
           outMime,
-          keepPng ? undefined : 0.92
+          keepPng ? undefined : 0.95
         );
       });
 
@@ -625,7 +625,9 @@ export const ImageResizeModal: React.FC<ImageResizeModalProps> = ({
                 <div className="flex items-center gap-1.5">
                   <canvas
                     ref={livePreviewCanvasRef}
-                    className="h-10 w-10 rounded-lg border border-amber-400/70 bg-slate-900 object-contain"
+                    className={`h-10 w-10 border border-amber-400/70 bg-slate-900 object-contain ${
+                      showCircleGuide ? 'rounded-full' : 'rounded-lg'
+                    }`}
                   />
                   <span className="text-[10px] font-semibold text-amber-300">
                     {tr('Matokeo', 'Output')}

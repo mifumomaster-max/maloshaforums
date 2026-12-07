@@ -342,10 +342,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
     }
     return 'profile';
   });
-  const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>({
-    profile_edit: true,
-    admin_platform_lock: Boolean(platformLock?.isLocked),
-  });
+  const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>({});
   const [openPayoutsSignal, setOpenPayoutsSignal] = useState(0);
   const [platformLockReasonDraft, setPlatformLockReasonDraft] = useState(
     () => platformLock?.reason || ''
@@ -400,6 +397,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
 
   useEffect(() => {
     setPasswordLinkedNow(false);
+    setOpenAccordions({});
   }, [userUid]);
 
   useEffect(() => {

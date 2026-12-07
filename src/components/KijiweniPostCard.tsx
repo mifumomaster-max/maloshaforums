@@ -21,7 +21,7 @@ import { AuthPromptReason, BusinessAd, Topic, formatMemberCode, getDisplayTopicT
 import { incrementTopicViewCount } from '../services/forumService';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserPresence } from '../context/UserPresenceContext';
-import { buildKijiweniExcerpt } from '../utils/editorialFormatter';
+import { buildKijiweniExcerpt, hasScholarlyFormatting } from '../utils/editorialFormatter';
 import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { RichText } from './RichText';
 import { FacebookCommentsThread } from './FacebookCommentsThread';
@@ -168,7 +168,19 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [menuOpen]);
 
-  const excerpt = useMemo(() => buildKijiweniExcerpt(post.body, 145, 2), [post.body]);
+  const isScholarlyPost = useMemo(
+    () => hasScholarlyFormatting(post.body, post.bodyFontStyle),
+    [post.body, post.bodyFontStyle]
+  );
+  const excerpt = useMemo(
+    () =>
+      buildKijiweniExcerpt(
+        post.body,
+        isScholarlyPost ? 240 : 145,
+        isScholarlyPost ? 4 : 2
+      ),
+    [post.body, isScholarlyPost]
+  );
   const displayedBody =
     excerpt.isTruncated && !expandedText ? excerpt.previewText : post.body;
   const readingMinutes = Math.max(1, Math.ceil(excerpt.visibleLength / 900));
@@ -518,8 +530,8 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             <div className={`${post.title.trim() ? 'mt-2' : ''} text-[#0B0F14]`}>
               <RichText
                 content={displayedBody}
-                fontStyle="sans"
-                scholarly={false}
+                fontStyle={post.bodyFontStyle || 'sans'}
+                scholarly={isScholarlyPost}
                 posterCardFrame={isPosterCard}
               />
               {excerpt.isTruncated && (

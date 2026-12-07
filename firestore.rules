@@ -1155,7 +1155,10 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'adId', 'ownerUid', 'title', 'badgeLabel', 'description',
-          'imageUrl', 'videoUrl', 'linkUrl', 'ctaLabel', 'contactInfo',
+          'imageUrl', 'logoImageUrl', 'logoSize', 'logoOnCanvas', 'logoPosX', 'logoPosY',
+          'xMaoniEnabled', 'xMaoniText', 'xMaoniAuthorName', 'xMaoniHandle',
+          'xMaoniTheme', 'xMaoniVerify', 'xMaoniPosX', 'xMaoniPosY', 'xMaoniWidthPct',
+          'videoUrl', 'linkUrl', 'ctaLabel', 'contactInfo', 'whatsappNumber',
           'isActive', 'createdAt', 'updatedAt'
         ])
         && data.adId is string && data.adId.size() >= 1 && data.adId.size() <= 128
@@ -1164,10 +1167,25 @@ service cloud.firestore {
         && data.badgeLabel is string && data.badgeLabel.size() <= 40
         && data.description is string && data.description.size() <= 2000
         && data.imageUrl is string && data.imageUrl.size() <= 500
+        && (!('logoImageUrl' in data) || (data.logoImageUrl is string && data.logoImageUrl.size() <= 500))
+        && (!('logoSize' in data) || (data.logoSize is int && data.logoSize >= 48 && data.logoSize <= 160))
+        && (!('logoOnCanvas' in data) || data.logoOnCanvas is bool)
+        && (!('logoPosX' in data) || (data.logoPosX is int && data.logoPosX >= 0 && data.logoPosX <= 100))
+        && (!('logoPosY' in data) || (data.logoPosY is int && data.logoPosY >= 0 && data.logoPosY <= 100))
+        && (!('xMaoniEnabled' in data) || data.xMaoniEnabled is bool)
+        && (!('xMaoniText' in data) || (data.xMaoniText is string && data.xMaoniText.size() <= 280))
+        && (!('xMaoniAuthorName' in data) || (data.xMaoniAuthorName is string && data.xMaoniAuthorName.size() <= 60))
+        && (!('xMaoniHandle' in data) || (data.xMaoniHandle is string && data.xMaoniHandle.size() <= 40))
+        && (!('xMaoniTheme' in data) || data.xMaoniTheme in ['light', 'dim', 'dark'])
+        && (!('xMaoniVerify' in data) || data.xMaoniVerify in ['blue', 'gold', 'gray', 'none'])
+        && (!('xMaoniPosX' in data) || (data.xMaoniPosX is int && data.xMaoniPosX >= 0 && data.xMaoniPosX <= 100))
+        && (!('xMaoniPosY' in data) || (data.xMaoniPosY is int && data.xMaoniPosY >= 0 && data.xMaoniPosY <= 100))
+        && (!('xMaoniWidthPct' in data) || (data.xMaoniWidthPct is int && data.xMaoniWidthPct >= 44 && data.xMaoniWidthPct <= 96))
         && data.videoUrl is string && data.videoUrl.size() <= 500
         && data.linkUrl is string && data.linkUrl.size() <= 500
         && data.ctaLabel is string && data.ctaLabel.size() <= 50
         && data.contactInfo is string && data.contactInfo.size() <= 60
+        && (!('whatsappNumber' in data) || (data.whatsappNumber is string && data.whatsappNumber.size() <= 40))
         && data.isActive is bool
         && data.updatedAt == request.time;
     }

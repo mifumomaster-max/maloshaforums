@@ -36,6 +36,7 @@ import {
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import { incrementTopicViewCount } from '../services/forumService';
 import { estimateReadMinutes, formatElapsedMinutesLabel } from '../utils/formatters';
+import { hasScholarlyFormatting } from '../utils/editorialFormatter';
 import {
   MakalaReadProgressEntry,
   clearMakalaReadProgress,
@@ -1040,8 +1041,8 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
               <div className={`${topic.title.trim() ? 'mt-3' : 'mt-4'} text-[#0B0F14]`}>
                 <RichText
                   content={topic.body}
-                  fontStyle={isKijiweni ? 'sans' : topic.bodyFontStyle}
-                  scholarly={!isKijiweni}
+                  fontStyle={topic.bodyFontStyle || 'sans'}
+                  scholarly={!isKijiweni || hasScholarlyFormatting(topic.body, topic.bodyFontStyle)}
                   posterCardFrame={isPosterCard}
                 />
               </div>
