@@ -28,6 +28,7 @@ import {
   EyeOff,
   FileSpreadsheet,
   FileText,
+  Flame,
   Forward,
   Image as ImageIcon,
   Info,
@@ -201,6 +202,7 @@ interface MchartDirectInboxProps {
   userDisplayName: string;
   userPhoto: string;
   userUsername?: string;
+  isAdmin?: boolean;
   isSuspended?: boolean;
   threads: DirectChatThread[];
   statuses: MchartStatus[];
@@ -218,6 +220,7 @@ interface MchartDirectInboxProps {
   onOpenGroupChat?: () => void;
   onOpenCustomGroup?: (groupId: string) => void;
   onOpenCreateGroup?: () => void;
+  onOpenOwnerGroups?: () => void;
   onOpenThemePicker?: () => void;
   onOpenSlide?: () => void;
   unreadSlideCount?: number;
@@ -275,6 +278,7 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
   userDisplayName,
   userPhoto,
   userUsername = '',
+  isAdmin = false,
   isSuspended = false,
   threads,
   statuses,
@@ -292,6 +296,7 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
   onOpenGroupChat,
   onOpenCustomGroup,
   onOpenCreateGroup,
+  onOpenOwnerGroups,
   onOpenThemePicker,
   onOpenSlide,
   unreadSlideCount = 0,
@@ -617,6 +622,18 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
               >
                 <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{tr('+ Kundi', '+ Group')}</span>
+              </button>
+            )}
+
+            {isAdmin && onOpenOwnerGroups && (
+              <button
+                type="button"
+                onClick={onOpenOwnerGroups}
+                title={tr('Dhibiti Magroup Yote (Burn ❤️‍🔥)', 'Manage All User Groups (Burn)')}
+                className="snap-start inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-orange-300 bg-gradient-to-r from-orange-50 to-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 whitespace-nowrap shadow-2xs transition-colors hover:from-orange-100 hover:to-rose-100"
+              >
+                <Flame className="h-4 w-4 shrink-0 text-orange-600" aria-hidden="true" />
+                <span>{tr('Magroup · Burn ❤️‍🔥', 'All Groups · Burn')}</span>
               </button>
             )}
 

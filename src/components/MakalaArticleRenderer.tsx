@@ -290,17 +290,17 @@ export const MakalaArticleRenderer: React.FC<MakalaArticleRendererProps> = ({
             return (
               <figure
                 key={`img-${idx}`}
-                className="my-5 overflow-hidden border border-stone-200 bg-[#FAF9F5] sm:my-6"
+                className="-mx-3.5 my-5 overflow-hidden border-y border-stone-200 bg-[#FAF9F5] sm:-mx-8 sm:my-6"
               >
                 <img
                   src={optimizeCloudinaryPhotoUrl(block.url)}
                   alt={block.caption || tr('Picha ya makala', 'Article photo')}
                   loading="lazy"
                   referrerPolicy="no-referrer"
-                  className="block max-h-[540px] w-full bg-stone-100 object-contain"
+                  className="block h-auto w-full"
                 />
                 {showCaption && (
-                  <figcaption className="border-t border-stone-200 px-3.5 py-2 text-xs font-medium text-slate-600">
+                  <figcaption className="border-t border-stone-200 px-3.5 py-2 text-xs font-medium text-slate-600 sm:px-6">
                     {block.caption}
                   </figcaption>
                 )}

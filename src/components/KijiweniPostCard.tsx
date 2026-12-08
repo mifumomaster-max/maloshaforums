@@ -12,6 +12,7 @@ import {
   MessageCircle,
   MoreVertical,
   Pin,
+  PinOff,
   Share2,
   Store,
   Trash2,
@@ -44,6 +45,7 @@ interface KijiweniPostCardProps {
   onEditTopic: (topic: Topic) => void;
   onTogglePrivate?: (topic: Topic) => void;
   onToggleLock?: (topic: Topic) => void;
+  onTogglePin?: (topic: Topic) => void;
   onDeleteTopic: (topic: Topic) => void;
   onOpenReport: (targetType: 'topic' | 'reply', targetId: string, topicId: string) => void;
   onAuthorClick?: (author: { uid: string; displayName: string; photoURL?: string }) => void;
@@ -61,6 +63,7 @@ interface KijiweniPostCardProps {
   hasUnseenBusinessAds?: boolean;
   unseenBusinessAdsCount?: number;
   onMarkBusinessAdsSeen?: () => void;
+  onPostSeenInViewport?: (postId: string) => void;
 }
 
 export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
@@ -78,6 +81,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   onEditTopic,
   onTogglePrivate,
   onToggleLock,
+  onTogglePin,
   onDeleteTopic,
   onOpenReport,
   onAuthorClick,
@@ -89,6 +93,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   hasUnseenBusinessAds = false,
   unseenBusinessAdsCount = 0,
   onMarkBusinessAdsSeen,
+  onPostSeenInViewport,
 }) => {
   const { tr, formatTime, getBoardLabel } = useLanguage();
   const { getTopicCommentTypingUsers } = useUserPresence();
@@ -114,18 +119,19 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   }, [post.id]);
 
   const recordPostView = React.useCallback(() => {
+    onPostSeenInViewport?.(post.id);
     if (!userUid) return;
     void incrementTopicViewCount(post.id).then((counted) => {
       if (counted) {
         setOptimisticMinViews((prev) => Math.max(prev, Number(post.viewsCount || 0) + 1));
       }
     });
-  }, [post.id, post.viewsCount, userUid]);
+  }, [post.id, post.viewsCount, userUid, onPostSeenInViewport]);
 
   // Record Kijiweni post view once per account after visible for ~650ms (count only, no names)
   useEffect(() => {
     const el = cardArticleRef.current;
-    if (!el || !userUid) return;
+    if (!el) return;
     let dwellTimer: number | null = null;
     const observer = new IntersectionObserver(
       (entries) => {
@@ -152,7 +158,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
       observer.disconnect();
       if (dwellTimer !== null) window.clearTimeout(dwellTimer);
     };
-  }, [post.id, userUid, recordPostView]);
+  }, [post.id, recordPostView]);
 
   const displayViews = Math.max(0, Number(post.viewsCount || 0), optimisticMinViews);
 
@@ -188,6 +194,12 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   const isAuthor = userUid !== null && post.authorId === userUid;
   const canManage = isAuthor || isAdmin;
   const isPrivate = post.status === 'private';
+  const canTogglePin =
+    canManage &&
+    Boolean(onTogglePin) &&
+    !isPrivate &&
+    post.status !== 'archived' &&
+    (!isSuspended || isAdmin);
   const isPosterCard = isPosterCardTopic(post);
   const visibleTags = useMemo(() => getDisplayTopicTags(post.tags), [post.tags]);
 
@@ -302,6 +314,21 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                       · <Eye className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
                       <span>{displayViews.toLocaleString()}</span>
                     </button>
+                    {post.isPinned && (
+                      <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-900">
+                        <Pin className="h-3 w-3 text-amber-700" aria-hidden="true" />
+                        <span>{tr('Limebandikwa', 'Pinned')}</span>
+                        {canTogglePin && (
+                          <button
+                            type="button"
+                            onClick={() => onTogglePin?.(post)}
+                            className="ml-1 rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-950 transition-colors hover:bg-amber-300"
+                          >
+                            {tr('Ondoa Pin', 'Unpin')}
+                          </button>
+                        )}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -377,6 +404,30 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                           )}
                         </div>
                       </div>
+
+                      {/* Pin / Unpin Post (Owner or Admin) */}
+                      {canTogglePin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            onTogglePin?.(post);
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-amber-800 hover:bg-amber-50"
+                        >
+                          {post.isPinned ? (
+                            <>
+                              <PinOff className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                              <span>{tr('Ondoa Bandiko (Unpin)', 'Unpin Post')}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Pin className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                              <span>{tr('Bandika Juu (Pin)', 'Pin to Top')}</span>
+                            </>
+                          )}
+                        </button>
+                      )}
 
                       {/* Lock / Unlock Comments Action */}
                       {canManage && onToggleLock && post.status !== 'archived' && (!isSuspended || isAdmin) && (
@@ -559,11 +610,6 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             </div>
           )}
 
-          {visibleTags.length > 0 && (
-            <p className="mt-3 text-xs tracking-wide text-slate-400">
-              {visibleTags.map((t) => `#${t}`).join('  ·  ')}
-            </p>
-          )}
         </div>
       </div>
 
@@ -621,8 +667,17 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
         </div>
       )}
 
-      {/* Facebook-style 3-Button Social Action Row with Counts Directly on Icons */}
-      <div className="mt-3 grid grid-cols-3 border-t border-[#DFE5ED] px-2 py-1 text-xs sm:px-3">
+      {/* Hashtags / Labels at Bottom Near Action Bar */}
+      {visibleTags.length > 0 && (
+        <div className="px-3.5 pt-2.5 sm:px-6">
+          <p className="text-xs font-medium tracking-wide text-[#1D4E89]/80">
+            {visibleTags.map((t) => `#${t}`).join('  ·  ')}
+          </p>
+        </div>
+      )}
+
+      {/* Facebook-style 3-Button Social Action Row with Real Colored Icons */}
+      <div className="mt-2.5 grid grid-cols-3 border-t border-[#DFE5ED] px-2 py-1 text-xs sm:px-3">
         <button
           type="button"
           disabled={Boolean(isSuspended && !isAdmin)}
@@ -635,16 +690,16 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           aria-label={tr(`Penda (${post.upvotesCount})`, `Like (${post.upvotesCount})`)}
           className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
             hasVoted
-              ? 'text-rose-600 hover:bg-rose-50/70'
-              : 'text-[#3B4A59] hover:bg-[#E5EBF2] hover:text-[#0F1419]'
+              ? 'bg-rose-50/80 text-rose-600 hover:bg-rose-100/70'
+              : 'text-rose-600 hover:bg-rose-50/70'
           }`}
         >
           <Heart
-            className={`h-4 w-4 shrink-0 ${hasVoted ? 'fill-rose-600 text-rose-600' : ''}`}
+            className={`h-4 w-4 shrink-0 text-rose-600 ${hasVoted ? 'fill-rose-600' : ''}`}
             aria-hidden="true"
           />
           <span>{tr('Penda', 'Like')}</span>
-          <span className="font-mono text-[11px] font-bold tabular-nums opacity-90">
+          <span className="font-mono text-[11px] font-bold tabular-nums opacity-95">
             {post.upvotesCount}
           </span>
         </button>
@@ -656,13 +711,16 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           aria-label={tr(`Maoni (${post.repliesCount})`, `Comments (${post.repliesCount})`)}
           className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors ${
             commentsOpen
-              ? 'bg-[#DCE6F2] text-[#1D4E89]'
-              : 'text-[#3B4A59] hover:bg-[#E5EBF2] hover:text-[#0F1419]'
+              ? 'bg-blue-50 text-[#1877F2]'
+              : 'text-[#1877F2] hover:bg-blue-50/70'
           }`}
         >
-          <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <MessageCircle
+            className={`h-4 w-4 shrink-0 text-[#1877F2] ${commentsOpen ? 'fill-blue-100' : ''}`}
+            aria-hidden="true"
+          />
           <span>{tr('Maoni', 'Comment')}</span>
-          <span className="font-mono text-[11px] font-bold tabular-nums opacity-90">
+          <span className="font-mono text-[11px] font-bold tabular-nums opacity-95">
             {post.repliesCount}
           </span>
         </button>
@@ -679,11 +737,11 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             `Shiriki (${post.sharesCount ?? 0})`,
             `Share (${post.sharesCount ?? 0})`
           )}
-          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg font-semibold text-[#3B4A59] transition-colors hover:bg-[#E5EBF2] hover:text-[#0F1419] disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg font-semibold text-[#16A34A] transition-colors hover:bg-emerald-50/70 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <Share2 className="h-4 w-4 shrink-0 text-[#16A34A]" aria-hidden="true" />
           <span>{tr('Shiriki', 'Share')}</span>
-          <span className="font-mono text-[11px] font-bold tabular-nums opacity-90">
+          <span className="font-mono text-[11px] font-bold tabular-nums opacity-95">
             {post.sharesCount ?? 0}
           </span>
         </button>

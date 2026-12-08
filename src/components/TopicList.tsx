@@ -116,6 +116,7 @@ interface TopicListProps {
   onTogglePrivate?: (topic: Topic) => void;
   onToggleLock?: (topic: Topic) => void;
   onToggleArchive?: (topic: Topic) => void;
+  onTogglePin?: (topic: Topic) => void;
   onDeleteTopic: (topic: Topic) => void;
   onOpenReport: (targetType: 'topic' | 'reply', targetId: string, topicId: string) => void;
   onAuthorClick?: (author: { uid: string; displayName: string; photoURL?: string }) => void;
@@ -189,6 +190,7 @@ export const TopicList: React.FC<TopicListProps> = ({
   onTogglePrivate,
   onToggleLock,
   onToggleArchive,
+  onTogglePin,
   onDeleteTopic,
   onOpenReport,
   onAuthorClick,
@@ -1116,6 +1118,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                   onShareTopic={onShareTopic}
                   onOpenFullTopic={onOpenTopic}
                   onEditTopic={onEditTopic}
+                  onTogglePin={onTogglePin}
                   onDeleteTopic={onDeleteTopic}
                   onOpenReport={onOpenReport}
                   onAuthorClick={onAuthorClick}
@@ -1177,6 +1180,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                   onEditTopic={onEditTopic}
                   onTogglePrivate={onTogglePrivate}
                   onToggleLock={onToggleLock}
+                  onTogglePin={onTogglePin}
                   onDeleteTopic={onDeleteTopic}
                   onOpenReport={onOpenReport}
                   onAuthorClick={onAuthorClick}

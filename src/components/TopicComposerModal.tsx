@@ -194,7 +194,7 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
   const isFursa = category === 'Fursa';
   const isMakala = category === 'Makala';
   const isKijiweni = category === 'Kijiweni';
-  const maxBodyLength = isMakala ? 16000 : 8000;
+  const maxBodyLength = isMakala ? 900000 : 8000;
   const activeKijiweniFont = getKijiweniFontMeta(bodyFontStyle);
 
   const syncSelectionCount = () => {
@@ -283,7 +283,8 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
     const el = bodyTextareaRef.current;
     const snapshot = captureTextareaScrollSnapshot(el);
     const prevCursor = el?.selectionStart ?? 0;
-    const nextFormatted = autoFormatScholarlyText(body).slice(0, maxBodyLength);
+    const rawFormatted = autoFormatScholarlyText(body);
+    const nextFormatted = isMakala ? rawFormatted : rawFormatted.slice(0, maxBodyLength);
     setBody(nextFormatted);
     if (isKijiweni) {
       setBodyFontStyle((prev) => (prev === 'sans' ? 'scholarly' : prev));
@@ -426,11 +427,15 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
         );
         return;
       }
-      if (cleanBody.length < 10 || cleanBody.length > maxBodyLength) {
+      if (cleanBody.length < 10 || (!isMakala && cleanBody.length > maxBodyLength)) {
         setError(
           tr(
-            `Maelezo lazima yawe na herufi kati ya 10 na ${maxBodyLength}.`,
-            `Content must be between 10 and ${maxBodyLength} characters.`
+            isMakala
+              ? 'Maelezo ya makala lazima yawe na angalau herufi 10.'
+              : `Maelezo lazima yawe na herufi kati ya 10 na ${maxBodyLength}.`,
+            isMakala
+              ? 'Article content must be at least 10 characters.'
+              : `Content must be between 10 and ${maxBodyLength} characters.`
           )
         );
         return;
@@ -586,45 +591,25 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
             />
           )}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="topic-category"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                {tr('Sehemu ya Jukwaa', 'Forum Section')}
-              </label>
-              <select
-                id="topic-category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value as TopicCategory)}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4E89] focus:outline-none"
-              >
-                {FORUM_BOARDS.map((board) => (
-                  <option key={board.id} value={board.id}>
-                    {getBoardLabel(board.id)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="topic-tags" className="block text-xs font-semibold text-slate-700">
-                {tr('Lebo (tenganisha kwa mkato, hadi 5)', 'Tags (comma-separated, up to 5)')}
-              </label>
-              <input
-                id="topic-tags"
-                type="text"
-                value={tagsRaw}
-                onChange={(e) => setTagsRaw(e.target.value)}
-                placeholder={
-                  isFursa
-                    ? tr('ajira, vijana, dar', 'jobs, youth, remote')
-                    : tr('habari, uchambuzi', 'news, analysis')
-                }
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4E89] focus:outline-none"
-              />
-            </div>
+          <div>
+            <label
+              htmlFor="topic-category"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              {tr('Sehemu ya Jukwaa', 'Forum Section')}
+            </label>
+            <select
+              id="topic-category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value as TopicCategory)}
+              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4E89] focus:outline-none"
+            >
+              {FORUM_BOARDS.map((board) => (
+                <option key={board.id} value={board.id}>
+                  {getBoardLabel(board.id)}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
@@ -1123,7 +1108,7 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
                 id="topic-body"
                 ref={bodyTextareaRef}
                 rows={7}
-                maxLength={maxBodyLength}
+                maxLength={isMakala ? undefined : maxBodyLength}
                 value={body}
                 onChange={handleBodyChange}
                 onSelect={isMakala || isKijiweni ? syncSelectionCount : undefined}
@@ -1156,8 +1141,31 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
               />
             )}
             <div className="mt-1 flex justify-end font-mono text-[11px] text-slate-500 tabular-nums">
-              {body.length}/{maxBodyLength}
+              {isMakala
+                ? tr(
+                    `Herufi ${body.length.toLocaleString()} (Bila Kikomo)`,
+                    `${body.length.toLocaleString()} chars (Unlimited)`
+                  )
+                : `${body.length}/${maxBodyLength}`}
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="topic-tags" className="block text-xs font-semibold text-slate-700">
+              {tr('Lebo (tenganisha kwa mkato, hadi 5)', 'Tags (comma-separated, up to 5)')}
+            </label>
+            <input
+              id="topic-tags"
+              type="text"
+              value={tagsRaw}
+              onChange={(e) => setTagsRaw(e.target.value)}
+              placeholder={
+                isFursa
+                  ? tr('ajira, vijana, dar', 'jobs, youth, remote')
+                  : tr('habari, uchambuzi', 'news, analysis')
+              }
+              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4E89] focus:outline-none"
+            />
           </div>
 
           {error && (

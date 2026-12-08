@@ -298,6 +298,32 @@ export const MemberIdVerifier: React.FC<MemberIdVerifierProps> = ({ compact = fa
                 </div>
               </div>
             </div>
+          ) : result.reason === 'banned' && holder ? (
+            <div className="rounded-xl border-2 border-red-600 bg-red-50 p-4">
+              <div className="flex items-start gap-2.5 text-red-950">
+                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-red-600" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-extrabold tracking-wide uppercase">
+                    {tr(
+                      'AKAUNTI IMEBANIWA / IMEFUTWA',
+                      'ID INVALIDATED / ACCOUNT BANNED'
+                    )}
+                  </p>
+                  <p className="mt-1 text-xs text-red-900">
+                    {tr(
+                      `Kitambulisho ${holder.cardNumber} (Serial ${holder.controlSerial}) kilikuwa cha ${holder.displayName}, lakini akaunti yake imebaniwa na kufutwa na mmiliki wa jukwaa.`,
+                      `ID ${holder.cardNumber} (Serial ${holder.controlSerial}) belonged to ${holder.displayName}, whose account has been banned by the platform owner.`
+                    )}
+                  </p>
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <Lock className="h-3.5 w-3.5 text-red-700" aria-hidden="true" />
+                    <span className="text-xs font-bold text-red-800">
+                      {tr('HAIPASWI KUKUBALIWA KAMA UTAMBULISHO HAI', 'NOT VALID FOR ACTIVE MEMBERSHIP')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
           ) : result.reason === 'suspended' && holder ? (
             <div className="rounded-xl border-2 border-amber-500 bg-amber-50 p-4">
               <div className="flex items-start gap-2.5 text-amber-950">

@@ -294,9 +294,101 @@ function parseChatGroupDoc(id: string, d: Record<string, unknown>): ChatGroup {
     lastSenderName: typeof d.lastSenderName === 'string' ? d.lastSenderName : '',
     lastSenderId: typeof d.lastSenderId === 'string' ? d.lastSenderId : '',
     lastMessageAt: (d.lastMessageAt as Timestamp | null) || null,
+    isBurned: Boolean(d.isBurned),
+    burnedReason: typeof d.burnedReason === 'string' ? d.burnedReason : '',
+    burnedAt: (d.burnedAt as Timestamp | null) || null,
+    burnedBy: typeof d.burnedBy === 'string' ? d.burnedBy : '',
     createdAt: (d.createdAt as Timestamp | null) || null,
     updatedAt: (d.updatedAt as Timestamp | null) || null,
   };
+}
+
+export function subscribeAllChatGroupsForOwner(
+  onChange: (groups: ChatGroup[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const path = 'chat_groups';
+  const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onChange(snap.docs.map((d) => parseChatGroupDoc(d.id, d.data())));
+    },
+    (err) => {
+      onError?.(err);
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function burnChatGroup(
+  group: ChatGroup,
+  adminUid: string,
+  reason: string
+): Promise<void> {
+  const cleanReason = sanitizeTextInput(reason, 300);
+  if (!cleanReason || cleanReason.length < 3) {
+    throw new Error('Tafadhali andika sababu ya kufunga (Burn ❤️‍🔥) kundi hili.');
+  }
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'chat_groups', group.groupId), {
+    isBurned: true,
+    burnedReason: cleanReason,
+    burnedAt: serverTimestamp(),
+    burnedBy: adminUid,
+    updatedAt: serverTimestamp(),
+  });
+  if (group.inviteCode && group.inviteCode.toLowerCase() !== 'malosha') {
+    batch.set(
+      doc(db, 'group_invites', group.inviteCode),
+      {
+        inviteCode: group.inviteCode,
+        groupId: group.groupId,
+        groupName: group.name,
+        description: group.description,
+        photoURL: group.photoURL,
+        membersCount: group.membersCount,
+        approveNewMembers: group.permissions.approveNewMembers,
+        creatorName: group.creatorName,
+        isBurned: true,
+        burnedReason: cleanReason,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+  await batch.commit();
+}
+
+export async function unburnChatGroup(group: ChatGroup): Promise<void> {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'chat_groups', group.groupId), {
+    isBurned: false,
+    burnedReason: '',
+    burnedAt: null,
+    burnedBy: '',
+    updatedAt: serverTimestamp(),
+  });
+  if (group.inviteCode && group.inviteCode.toLowerCase() !== 'malosha') {
+    batch.set(
+      doc(db, 'group_invites', group.inviteCode),
+      {
+        inviteCode: group.inviteCode,
+        groupId: group.groupId,
+        groupName: group.name,
+        description: group.description,
+        photoURL: group.photoURL,
+        membersCount: group.membersCount,
+        approveNewMembers: group.permissions.approveNewMembers,
+        creatorName: group.creatorName,
+        isBurned: false,
+        burnedReason: '',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+  await batch.commit();
 }
 
 export async function createChatGroup(
@@ -828,6 +920,11 @@ export async function updateChatGroupDetails(
   },
   actorUid?: string
 ): Promise<void> {
+  if (group.isBurned) {
+    throw new Error(
+      `Kundi hili limefungwa (Burn ❤️‍🔥): ${group.burnedReason || 'Limezimwa na mmiliki.'}`
+    );
+  }
   const nextName =
     patch.name !== undefined ? sanitizeTextInput(patch.name, 100) || group.name : group.name;
   const nextDesc =
@@ -885,6 +982,11 @@ export async function updateChatGroupPermissions(
   group: ChatGroup,
   permissions: ChatGroupPermissions
 ): Promise<void> {
+  if (group.isBurned) {
+    throw new Error(
+      `Kundi hili limefungwa (Burn ❤️‍🔥): ${group.burnedReason || 'Limezimwa na mmiliki.'}`
+    );
+  }
   const cleanPerms: ChatGroupPermissions = {
     editInfo: permissions.editInfo === 'all' ? 'all' : 'admins',
     sendMessages: permissions.sendMessages === 'admins' ? 'admins' : 'all',
@@ -973,6 +1075,11 @@ export async function addMembersToChatGroup(
   group: ChatGroup,
   candidates: MemberDirectoryCandidate[]
 ): Promise<number> {
+  if (group.isBurned) {
+    throw new Error(
+      `Kundi hili limefungwa (Burn ❤️‍🔥): ${group.burnedReason || 'Limezimwa na mmiliki.'}`
+    );
+  }
   const unique = candidates.filter((c) => Boolean(c.uid));
   if (unique.length === 0) return 0;
 
@@ -1074,6 +1181,8 @@ export async function fetchGroupInvitePreview(
       membersCount: Math.max(1, Number(d.membersCount || 1)),
       approveNewMembers: Boolean(d.approveNewMembers),
       creatorName: typeof d.creatorName === 'string' ? d.creatorName : undefined,
+      isBurned: Boolean(d.isBurned),
+      burnedReason: typeof d.burnedReason === 'string' ? d.burnedReason : '',
     };
   } catch {
     return null;
@@ -1115,6 +1224,11 @@ export async function joinChatGroupViaInvite(
     throw new Error('Kundi hili halipo tena.');
   }
   const group = parseChatGroupDoc(groupSnap.id, groupSnap.data());
+  if (group.isBurned) {
+    throw new Error(
+      `Kundi hili limefungwa (Burn ❤️‍🔥) na mmiliki: ${group.burnedReason || 'Haliruhusiwi tena.'}`
+    );
+  }
 
   const memberRef = doc(db, 'chat_groups', group.groupId, 'members', user.uid);
   const memberSnap = await getDoc(memberRef);
@@ -1223,6 +1337,11 @@ export async function approveOrRejectJoinRequest(
   req: ChatGroupJoinRequest,
   approve: boolean
 ): Promise<void> {
+  if (group.isBurned && approve) {
+    throw new Error(
+      `Kundi hili limefungwa (Burn ❤️‍🔥): ${group.burnedReason || 'Limezimwa na mmiliki.'}`
+    );
+  }
   const reqRef = doc(db, 'chat_groups', group.groupId, 'join_requests', req.userId);
   const batch = writeBatch(db);
   batch.update(reqRef, {

@@ -20,6 +20,8 @@ import {
   getFirestore,
   initializeFirestore,
   memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
 } from 'firebase/firestore';
 import {
   Messaging,
@@ -52,13 +54,37 @@ function createFirestoreInstance(): Firestore {
     return initializeFirestore(
       app,
       {
-        localCache: memoryLocalCache(),
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
         experimentalForceLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    try {
+      return initializeFirestore(
+        app,
+        {
+          localCache: persistentLocalCache(),
+          experimentalForceLongPolling: true,
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      try {
+        return initializeFirestore(
+          app,
+          {
+            localCache: memoryLocalCache(),
+            experimentalForceLongPolling: true,
+          },
+          firebaseConfig.firestoreDatabaseId
+        );
+      } catch {
+        return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+      }
+    }
   }
 }
 

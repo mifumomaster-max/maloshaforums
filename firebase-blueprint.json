@@ -22,8 +22,8 @@
         },
         "accountStatus": {
           "type": "string",
-          "enum": ["active", "suspended"],
-          "description": "Account moderation state; suspended accounts cannot perform any actions."
+          "enum": ["active", "suspended", "banned"],
+          "description": "Account moderation state; suspended or banned accounts cannot perform actions, and banned accounts are fully locked out."
         },
         "suspendedReason": {
           "type": "string",
@@ -33,6 +33,16 @@
         "suspendedRuleNumber": {
           "type": "integer",
           "description": "Community rule number (1-13) violated when suspended."
+        },
+        "bannedReason": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Reason shown on the full-screen lock page when an account is banned by the platform owner."
+        },
+        "bannedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when the account was banned by the platform owner."
         },
         "topicsCount": { "type": "integer" },
         "repliesCount": { "type": "integer" },
@@ -73,7 +83,7 @@
       "type": "object",
       "properties": {
         "title": { "type": "string", "minLength": 0, "maxLength": 140, "description": "Required >= 5 chars unless posting an image-only Kijiweni post." },
-        "body": { "type": "string", "minLength": 0, "maxLength": 8000, "description": "Required >= 10 chars unless posting an image-only Kijiweni post." },
+        "body": { "type": "string", "minLength": 0, "maxLength": 900000, "description": "Required >= 10 chars unless posting an image-only Kijiweni post. Unlimited-style length for Makala articles up to Firestore document safety limit." },
         "category": {
           "type": "string",
           "enum": [
@@ -271,7 +281,7 @@
         "photoURL": { "type": "string", "maxLength": 500 },
         "role": { "type": "string", "enum": ["member", "moderator"] },
         "verificationBadge": { "type": "string", "enum": ["none", "individual", "organization", "government", "owner", "journalist", "educator", "creator", "black", "white", "gray", "gold", "silver", "copper"] },
-        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended", "banned"] },
         "issuedAt": { "type": "string", "format": "date-time" },
         "expiresAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -1058,6 +1068,10 @@
         "lastSenderName": { "type": "string", "maxLength": 80 },
         "lastSenderId": { "type": "string", "maxLength": 128 },
         "lastMessageAt": { "type": "string", "format": "date-time" },
+        "isBurned": { "type": "boolean" },
+        "burnedReason": { "type": "string", "maxLength": 300 },
+        "burnedAt": { "type": "string", "format": "date-time" },
+        "burnedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1111,6 +1125,8 @@
         "membersCount": { "type": "integer" },
         "approveNewMembers": { "type": "boolean" },
         "creatorName": { "type": "string", "maxLength": 80 },
+        "isBurned": { "type": "boolean" },
+        "burnedReason": { "type": "string", "maxLength": 300 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["inviteCode", "groupId", "groupName", "approveNewMembers", "updatedAt"]

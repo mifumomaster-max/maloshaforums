@@ -283,7 +283,8 @@ async function runSyncUserProfile(
     );
   } else {
     const existingData = snap.data();
-    isSuspendedAccount = existingData.accountStatus === 'suspended';
+    isSuspendedAccount =
+      existingData.accountStatus === 'suspended' || existingData.accountStatus === 'banned';
     const hasExplicitDisplayName = Boolean(extra?.displayName || pendingMeta?.displayName);
     const hasExplicitPhoto = Boolean(extra?.photoURL || pendingMeta?.photoURL);
     const existingName =
@@ -836,13 +837,28 @@ export async function updateUserAccountStatus(
           300
         )
       : '';
+  const cleanBannedReason =
+    status === 'banned'
+      ? sanitizeTextInput(
+          reason || 'Akaunti imefutwa na kubaniwa na mmiliki wa jukwaa.',
+          300
+        )
+      : '';
   try {
-    await updateDoc(doc(db, 'users', targetUid), {
+    const profilePatch: Record<string, unknown> = {
       accountStatus: status,
       suspendedReason: cleanReason,
       suspendedRuleNumber: cleanRuleNum,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (status === 'banned') {
+      profilePatch.bannedReason = cleanBannedReason;
+      profilePatch.bannedAt = serverTimestamp();
+    } else {
+      profilePatch.bannedReason = '';
+      profilePatch.bannedAt = null;
+    }
+    await updateDoc(doc(db, 'users', targetUid), profilePatch);
     const cardId = formatMemberCode(targetUid);
     const idSnap = await getDoc(doc(db, 'member_ids', cardId)).catch(() => null);
     if (idSnap && idSnap.exists()) {
@@ -855,7 +871,7 @@ export async function updateUserAccountStatus(
     const dirSnap = await getDoc(dirRef).catch(() => null);
     if (dirSnap && dirSnap.exists()) {
       await updateDoc(dirRef, {
-        isActive: status !== 'suspended',
+        isActive: status === 'active',
         updatedAt: serverTimestamp(),
       }).catch(() => {});
     }
@@ -865,18 +881,22 @@ export async function updateUserAccountStatus(
       const notifRef = doc(collection(db, 'users', targetUid, 'notifications'));
       const ruleTitleText = matchedRule
         ? `Kanuni #${matchedRule.number}: ${matchedRule.titleSw}`
-        : status === 'suspended'
-          ? 'Ukiukaji wa Sheria za Jukwaa'
-          : 'Akaunti Imefunguliwa';
+        : status === 'banned'
+          ? 'Akaunti Imebaniwa na Mmiliki'
+          : status === 'suspended'
+            ? 'Ukiukaji wa Sheria za Jukwaa'
+            : 'Akaunti Imefunguliwa';
       const preview =
-        status === 'suspended'
-          ? sanitizeTextInput(
-              matchedRule
-                ? `Akaunti yako imefungwa kwa kukiuka Kanuni #${matchedRule.number} (${matchedRule.titleSw}). ${cleanReason}`
-                : `Akaunti yako imefungwa. Sababu: ${cleanReason || 'Ukiukaji wa kanuni.'}`,
-              200
-            )
-          : 'Hongera! Akaunti yako imefunguliwa tena na sasa unaweza kushiriki kama kawaida.';
+        status === 'banned'
+          ? sanitizeTextInput(`Akaunti yako imebaniwa. Sababu: ${cleanBannedReason}`, 200)
+          : status === 'suspended'
+            ? sanitizeTextInput(
+                matchedRule
+                  ? `Akaunti yako imefungwa kwa kukiuka Kanuni #${matchedRule.number} (${matchedRule.titleSw}). ${cleanReason}`
+                  : `Akaunti yako imefungwa. Sababu: ${cleanReason || 'Ukiukaji wa kanuni.'}`,
+                200
+              )
+            : 'Hongera! Akaunti yako imefunguliwa tena na sasa unaweza kushiriki kama kawaida.';
 
       await setDoc(notifRef, {
         recipientId: targetUid,
@@ -886,7 +906,11 @@ export async function updateUserAccountStatus(
         type: 'account_moderation',
         topicId: targetUid,
         topicTitle: sanitizeTextInput(
-          status === 'suspended' ? 'Akaunti Imefungwa' : 'Akaunti Imefunguliwa',
+          status === 'banned'
+            ? 'Akaunti Imebaniwa'
+            : status === 'suspended'
+              ? 'Akaunti Imefungwa'
+              : 'Akaunti Imefunguliwa',
           140
         ),
         topicCategory: 'Kijiweni',
@@ -954,7 +978,7 @@ export async function createTopic(
   input: CreateTopicInput
 ): Promise<string> {
   const title = sanitizeTextInput(input.title, 140);
-  const body = sanitizeTextInput(input.body, input.category === 'Makala' ? 16000 : 8000);
+  const body = sanitizeTextInput(input.body, input.category === 'Makala' ? 900000 : 8000);
   const cleanImages = Array.isArray(input.images)
     ? input.images
         .map((url) => sanitizeTextInput(url, 2000))
@@ -1057,7 +1081,7 @@ export async function editTopic(
   input: CreateTopicInput
 ): Promise<void> {
   const title = sanitizeTextInput(input.title, 140);
-  const body = sanitizeTextInput(input.body, input.category === 'Makala' ? 16000 : 8000);
+  const body = sanitizeTextInput(input.body, input.category === 'Makala' ? 900000 : 8000);
   const cleanImages = Array.isArray(input.images)
     ? input.images
         .map((url) => sanitizeTextInput(url, 2000))
@@ -3306,7 +3330,7 @@ export async function syncMemberIdRecord(profile: UserProfile): Promise<MemberId
       existing.displayName !== safeName ||
       existing.photoURL !== safePhoto;
 
-    if (needsSync && accountStatus !== 'suspended') {
+    if (needsSync && accountStatus === 'active') {
       await updateDoc(ref, {
         displayName: safeName,
         photoURL: safePhoto,
@@ -3328,8 +3352,8 @@ export async function syncMemberIdRecord(profile: UserProfile): Promise<MemberId
       updatedAt: existing.updatedAt || Timestamp.now(),
     };
   } catch (error) {
-    // Graceful fallback if suspended user tries initial write; read-only view still works
-    if (accountStatus === 'suspended') {
+    // Graceful fallback if suspended or banned user tries initial write; read-only view still works
+    if (accountStatus !== 'active') {
       return {
         cardNumber,
         controlSerial,
@@ -3506,6 +3530,15 @@ export async function verifyMemberIdByInput(
     };
   }
 
+  if (matchedRecord.accountStatus === 'banned') {
+    return {
+      authentic: false,
+      reason: 'banned',
+      record: matchedRecord,
+      source,
+    };
+  }
+
   if (matchedRecord.accountStatus === 'suspended') {
     return {
       authentic: false,
@@ -3619,7 +3652,7 @@ export async function lookupMemberProfileByIdOrCard(
       const cardSnap = await getDoc(doc(db, 'member_ids', cardId));
       if (cardSnap.exists()) {
         const d = cardSnap.data();
-        if (d.accountStatus !== 'suspended') {
+        if (d.accountStatus !== 'suspended' && d.accountStatus !== 'banned') {
           return {
             uid: String(d.uid || ''),
             displayName: String(d.displayName || 'Mwanachama'),
@@ -3637,7 +3670,7 @@ export async function lookupMemberProfileByIdOrCard(
       const userSnap = await getDoc(doc(db, 'users', cleaned));
       if (userSnap.exists()) {
         const d = userSnap.data();
-        if (d.accountStatus !== 'suspended') {
+        if (d.accountStatus !== 'suspended' && d.accountStatus !== 'banned') {
           return {
             uid: String(d.uid || userSnap.id),
             displayName: String(d.displayName || 'Mwanachama'),
@@ -4213,6 +4246,8 @@ export async function fetchMemberPublicProfile(targetUid: string): Promise<UserP
       accountStatus: normalizeAccountStatus(d.accountStatus),
       suspendedReason: typeof d.suspendedReason === 'string' ? d.suspendedReason : '',
       suspendedRuleNumber: Number(d.suspendedRuleNumber || 0),
+      bannedReason: typeof d.bannedReason === 'string' ? d.bannedReason : '',
+      bannedAt: d.bannedAt || null,
       topicsCount: Number(d.topicsCount || 0),
       repliesCount: Number(d.repliesCount || 0),
       followersCount: Number(d.followersCount || 0),
@@ -6041,7 +6076,7 @@ function sanitizeStudioCloudValue(value: unknown, depth = 0): unknown {
     if (value.startsWith('blob:') || value.startsWith('data:')) {
       return '';
     }
-    return value.length > 16000 ? value.slice(0, 16000) : value;
+    return value.length > 200000 ? value.slice(0, 200000) : value;
   }
   if (typeof Blob !== 'undefined' && value instanceof Blob) return undefined;
   if (typeof File !== 'undefined' && value instanceof File) return undefined;

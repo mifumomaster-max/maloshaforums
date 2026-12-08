@@ -119,6 +119,10 @@ import { AuthorName, Avatar } from './Avatar';
 import { ImageResizeModal } from './ImageResizeModal';
 import { PollCommentsThread } from './PollCommentsThread';
 import { AuthorVerificationBadge } from './VerificationBadge';
+import {
+  readCachedPollTournaments,
+  writeCachedPollTournaments,
+} from '../utils/instantCache';
 
 interface VotingPollsViewProps {
   polls: Poll[];
@@ -1400,9 +1404,9 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
   };
 
   return (
-    <div className="space-y-3.5 text-[#0F172A]">
+    <div className="space-y-2 bg-[#E5E9EF] pb-4 text-[#0F172A]">
       {/* Studio Header Bar — Unified Single-Page Poll Creation Workspace */}
-      <div className={`bg-white border ${activePalette.borderClass} rounded-2xl overflow-hidden shadow-xs`}>
+      <div className={`bg-white border-y border-x-0 ${activePalette.borderClass} rounded-none overflow-hidden`}>
         <div className={`h-1.5 w-full ${activePalette.accentBarClass}`} />
         <div className="p-3.5 sm:p-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -1442,7 +1446,7 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
       </div>
 
       {/* Live Mini Preview Strip of How Voters Will See This Card */}
-      <div className={`bg-white rounded-2xl border ${activePalette.borderClass} ${activePalette.cardBgClass} overflow-hidden shadow-xs text-[#0F172A]`}>
+      <div className={`bg-white rounded-none border-y border-x-0 ${activePalette.borderClass} ${activePalette.cardBgClass} overflow-hidden text-[#0F172A]`}>
         <div className={`h-1.5 w-full ${activePalette.accentBarClass}`} />
         <div className="p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1476,7 +1480,7 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
 
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Step 1: Choose Poll Format, Quick Blueprints & Distinct Color Theme */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs text-[#0F172A]">
+        <section className="bg-white border-y border-x-0 border-slate-200 rounded-none p-3.5 sm:px-6 sm:py-5 space-y-4 text-[#0F172A]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-extrabold text-[#0F172A] flex items-center gap-2">
@@ -1613,7 +1617,7 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
         </section>
 
         {/* Step 2: Question, Institution & Type */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs text-[#0F172A]">
+        <section className="bg-white border-y border-x-0 border-slate-200 rounded-none p-3.5 sm:px-6 sm:py-5 space-y-4 text-[#0F172A]">
           <h3 className="text-sm font-bold text-[#0F172A] flex items-center gap-2">
             <Vote size={15} className="text-[#1D4E89]" />
             {tr('2. Swali, Taasisi na Maelezo ya Kura', '2. Question, Institution & Details')}
@@ -1865,7 +1869,7 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
 
         {/* Step 3: Candidates / Options OR Open Opinion Discussion Confirmation */}
         {isOpenOpinion ? (
-          <section className="bg-white bg-gradient-to-b from-sky-50 to-white border border-sky-200 rounded-2xl p-4 sm:p-5 flex items-start gap-3 shadow-xs text-[#0F172A]">
+          <section className="bg-white bg-gradient-to-b from-sky-50 to-white border-y border-x-0 border-sky-200 rounded-none p-3.5 sm:px-6 sm:py-5 flex items-start gap-3 text-[#0F172A]">
             <span className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${activePalette.iconBgClass}`}>
               <MessageSquare size={18} />
             </span>
@@ -1885,7 +1889,7 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
             </div>
           </section>
         ) : (
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs text-[#0F172A]">
+        <section className="bg-white border-y border-x-0 border-slate-200 rounded-none p-3.5 sm:px-6 sm:py-5 space-y-3.5 text-[#0F172A]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-[#0F172A] flex items-center gap-2">
@@ -2221,7 +2225,7 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
         )}
 
         {/* Step 4: Full Security, Visibility, Fairness & Turnout Settings */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs text-[#0F172A]">
+        <section className="bg-white border-y border-x-0 border-slate-200 rounded-none p-3.5 sm:px-6 sm:py-5 space-y-4 text-[#0F172A]">
           <h3 className="text-sm font-extrabold text-[#0F172A] flex items-center gap-2">
             <SlidersHorizontal size={15} style={{ color: activePalette.hex }} />
             {tr('4. Mipangilio Kamili ya Kura, Usalama & Muda', '4. Full Poll Settings, Fairness & Deadlines')}
@@ -2620,7 +2624,7 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
         </section>
 
         {/* Sticky Inline Submit Bar */}
-        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-end gap-2.5 shadow-xs">
+        <div className="bg-white border-y border-x-0 border-slate-200 rounded-none p-3.5 sm:px-6 flex flex-wrap items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onCancel}
@@ -3359,7 +3363,7 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
       </div>
 
       {/* 1. Command Header Bar */}
-      <div className={`bg-white border ${themePalette.borderClass} rounded-2xl overflow-hidden print:hidden`}>
+      <div className={`bg-white border-y border-x-0 ${themePalette.borderClass} rounded-none overflow-hidden print:hidden`}>
         <div className={`h-1.5 w-full ${themePalette.accentBarClass}`} />
         <div className="p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -3518,7 +3522,7 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
 
       {/* 2. Official Winner Declaration & Head-to-Head Hero Desk */}
       <div
-        className={`rounded-2xl border p-4 sm:p-6 overflow-hidden relative ${
+        className={`rounded-none border-y border-x-0 p-3.5 sm:px-6 sm:py-5 overflow-hidden relative ${
           analytics.topCount === 0
             ? 'bg-slate-50 border-slate-200'
             : analytics.isTie
@@ -3763,7 +3767,7 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
 
       {/* 4. In-Depth Written Statistical Commentary (Uchambuzi wa Kina) */}
       {narrativeInsights.length > 0 && (
-        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="bg-white border-y border-x-0 border-slate-200 rounded-none p-3.5 sm:px-6 sm:py-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
             <div>
               <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A]">
@@ -3796,7 +3800,7 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
       )}
 
       {/* 5. 100-Unit Electorate Composition Matrix (100% Scale = 100 Blocks) */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+      <div className="bg-white border-y border-x-0 border-slate-200 rounded-none p-3.5 sm:px-6 sm:py-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A]">
@@ -4503,7 +4507,7 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
 
       {/* 9. Interactive Head-to-Head Comparator + Comparative Matchup Matrix Table */}
       {analytics.rows.length >= 2 && (
-        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-5">
+        <div className="bg-white border-y border-x-0 border-slate-200 rounded-none p-3.5 sm:px-6 sm:py-5 space-y-5">
           <div>
             <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A]">
               {tr('Ulinganisho wa Moja kwa Moja & Jedwali la Mchuano', 'Head-to-Head Comparator & Matchup Matrix')}
@@ -4648,7 +4652,7 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
       )}
 
       {/* 10. Comprehensive Ranked Performance Spreadsheet Table */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
+      <div className="bg-white border-y border-x-0 border-slate-200 rounded-none p-3.5 sm:px-6 sm:py-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A]">
             {tr('Jedwali Kuu la Matokeo Kamili & Mchanganuo wa Nafasi', 'Complete Ranked Results & Margin Table')}
@@ -4781,7 +4785,7 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
 
       {/* 8. OWNER ONLY: Complete Voter Names + Choices Audit Directory */}
       {isAdmin && (
-        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 shadow-xs">
+        <div className="bg-white border-y border-x-0 border-slate-200 rounded-none p-3.5 sm:px-6 sm:py-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-[#0F172A] flex items-center gap-2">
@@ -5139,10 +5143,10 @@ const PollCard: React.FC<PollCardProps> = ({
 
   return (
     <article
-      className={`bg-white text-[#0F172A] border rounded-2xl overflow-hidden transition-all duration-200 ${themePalette.cardBgClass} ${
+      className={`w-full bg-white text-[#0F172A] border-y border-x-0 rounded-none overflow-hidden transition-all duration-200 ${themePalette.cardBgClass} ${
         isHighlighted
-          ? 'border-[#1D4E89] ring-2 ring-[#1D4E89]/20 shadow-md'
-          : `${themePalette.borderClass} shadow-xs hover:shadow-sm`
+          ? 'border-[#1D4E89] ring-1 ring-[#1D4E89]/25'
+          : themePalette.borderClass
       }`}
     >
       {/* Distinct Per-Poll Theme Color Top Ribbon */}
@@ -6532,7 +6536,7 @@ const InlineTournamentBuilder: React.FC<InlineTournamentBuilderProps> = ({
   return (
     <form
       onSubmit={handleLaunchTournament}
-      className="bg-white text-[#0F172A] border border-slate-200 rounded-2xl shadow-sm overflow-hidden"
+      className="w-full bg-white text-[#0F172A] border-y border-x-0 border-slate-200 rounded-none overflow-hidden"
     >
       {/* Header */}
       <div className="bg-gradient-to-r from-[#0A2540] via-[#102D54] to-[#1D4E89] text-white px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
@@ -7226,7 +7230,7 @@ const TournamentTrackerCard: React.FC<TournamentTrackerCardProps> = ({
 
   return (
     <div
-      className={`bg-white text-[#0F172A] border rounded-2xl overflow-hidden shadow-sm transition-all ${
+      className={`w-full bg-white text-[#0F172A] border-y border-x-0 rounded-none overflow-hidden transition-all ${
         isCompleted ? 'border-emerald-300' : 'border-indigo-200'
       }`}
     >
@@ -7553,7 +7557,9 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [deepLinkPoll, setDeepLinkPoll] = useState<Poll | null>(null);
   const [loadingDeepLink, setLoadingDeepLink] = useState(false);
-  const [tournaments, setTournaments] = useState<PollTournament[]>([]);
+  const [tournaments, setTournaments] = useState<PollTournament[]>(() =>
+    readCachedPollTournaments()
+  );
   const [selectedTournamentIdFilter, setSelectedTournamentIdFilter] = useState<string | null>(null);
   const [voteThankYouNotice, setVoteThankYouNotice] = useState<{
     id: number;
@@ -7569,7 +7575,10 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
   }, [voteThankYouNotice]);
 
   useEffect(() => {
-    const unsub = subscribePollTournaments(setTournaments);
+    const unsub = subscribePollTournaments((list) => {
+      setTournaments(list);
+      writeCachedPollTournaments(list);
+    });
     return () => unsub();
   }, []);
 
@@ -7775,7 +7784,7 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
   // SUB-VIEW 1: INLINE MPOLL BUILDER
   if (viewMode === 'builder' && user && (!isSuspended || isAdmin) && (canCreatePolls || Boolean(editingPoll))) {
     return (
-      <div className="max-w-4xl mx-auto px-3 sm:px-5 py-4 sm:py-6">
+      <div className="w-full px-0 py-0">
         <InlinePollBuilder
           editingPoll={editingPoll}
           user={user}
@@ -7804,7 +7813,7 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
   // SUB-VIEW 1B: INLINE DETERMINISTIC MULTI-STAGE TOURNAMENT STUDIO
   if (viewMode === 'tournament' && user && (!isSuspended || isAdmin) && canCreatePolls) {
     return (
-      <div className="max-w-4xl mx-auto px-3 sm:px-5 py-4 sm:py-6">
+      <div className="w-full px-0 py-0">
         <InlineTournamentBuilder
           user={user}
           userDisplayName={userDisplayName}
@@ -7828,7 +7837,7 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
   // SUB-VIEW 2: INLINE RESULTS & PROFESSIONAL ANALYTICS PAGE (ZERO POPUPS)
   if (viewMode === 'results' && activeResultsPoll && user) {
     return (
-      <div className="max-w-5xl mx-auto px-3 sm:px-5 py-4 sm:py-6">
+      <div className="w-full px-0 py-0 space-y-2 pb-4">
         <InlinePollResultsPage
           poll={activeResultsPoll}
           tallies={resultsTallies}
@@ -7849,13 +7858,13 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
 
   // SUB-VIEW 3: MAIN MPOLL FEED
   return (
-    <div className="max-w-4xl mx-auto px-3 sm:px-5 py-4 sm:py-6 space-y-3.5 sm:space-y-4">
+    <div className="w-full px-0 py-0 space-y-2 pb-4">
       {/* Compact Modern Header Banner */}
       <div
-        className={`border rounded-2xl p-3 sm:p-4 space-y-2.5 transition-colors duration-200 ${
+        className={`border-y border-x-0 rounded-none px-3.5 py-3 sm:px-6 sm:py-4 space-y-2.5 transition-colors duration-200 ${
           isDarkBlue
-            ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-white shadow-lg'
-            : 'bg-white border-slate-200 shadow-xs text-[#0F172A]'
+            ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-white'
+            : 'bg-white border-slate-200 text-[#0F172A]'
         }`}
       >
         <div className="flex items-center justify-between gap-2">
@@ -8024,7 +8033,7 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
       {/* Shared Deep-Link Focus Strip */}
       {selectedPollId && (
         <div
-          className={`border rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
+          className={`border-y border-x-0 rounded-none px-3.5 py-3 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs ${
             isDarkBlue
               ? 'bg-[#0B2242]/95 border-[#2B5D9E]/50 text-sky-100'
               : 'bg-sky-50 border-sky-200 text-[#1D4E89]'
@@ -8056,10 +8065,10 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
       {/* Compact Mobile-First Search + Inline Status + Horizontal Category Tabs */}
       {!selectedPollId && (
         <div
-          className={`border rounded-2xl p-2.5 sm:p-3 space-y-2 transition-colors duration-200 ${
+          className={`border-y border-x-0 rounded-none px-3.5 py-2.5 sm:px-6 sm:py-3 space-y-2 transition-colors duration-200 ${
             isDarkBlue
-              ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-white shadow-md'
-              : 'bg-white border-slate-200 shadow-xs text-[#0F172A]'
+              ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-white'
+              : 'bg-white border-slate-200 text-[#0F172A]'
           }`}
         >
           {/* Row 1: Search & Status always side-by-side even on narrow phones */}
@@ -8206,9 +8215,9 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
       )}
 
       {/* Polls Feed */}
-      {loading || loadingDeepLink ? (
+      {(loading && combinedPolls.length === 0) || (loadingDeepLink && !deepLinkPoll) ? (
         <div
-          className={`border rounded-xl p-10 text-center text-xs font-semibold ${
+          className={`border-y border-x-0 rounded-none p-10 text-center text-xs font-semibold ${
             isDarkBlue
               ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-sky-100'
               : 'bg-white border-slate-200 text-slate-500'
@@ -8218,7 +8227,7 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
         </div>
       ) : filteredPolls.length === 0 ? (
         <div
-          className={`border rounded-xl p-10 text-center space-y-3 ${
+          className={`border-y border-x-0 rounded-none p-10 text-center space-y-3 ${
             isDarkBlue
               ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-white'
               : 'bg-white border-slate-200 text-[#0F172A]'

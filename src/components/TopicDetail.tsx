@@ -7,16 +7,20 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Download,
   Edit3,
   ExternalLink,
   Eye,
   EyeOff,
   Flag,
   Heart,
+  Loader2,
   Lock,
   MapPin,
   MessageCircle,
+  Newspaper,
   Pin,
+  PinOff,
   RotateCcw,
   Share2,
   Store,
@@ -43,6 +47,12 @@ import {
   getMakalaTopicReadProgress,
   saveMakalaReadProgress,
 } from '../utils/makalaReadProgress';
+import {
+  GeneratedNewspaperResult,
+  exportMakalaNewspaperPdf,
+  generateMakalaNewspaperPages,
+  triggerNewspaperPageDownload,
+} from '../utils/makalaNewspaperExport';
 import { useLanguage } from '../context/LanguageContext';
 import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { MakalaArticleRenderer } from './MakalaArticleRenderer';
@@ -126,6 +136,8 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [showExactTime, setShowExactTime] = useState(false);
   const [businessShowcaseOpen, setBusinessShowcaseOpen] = useState(false);
+  const [newspaperGenerating, setNewspaperGenerating] = useState(false);
+  const [newspaperResult, setNewspaperResult] = useState<GeneratedNewspaperResult | null>(null);
 
   const activeBusinessAds = React.useMemo(
     () => businessAds.filter((ad) => ad.isActive),
@@ -147,6 +159,8 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
     setCoverFailed(false);
     setShowExactTime(false);
     setBusinessShowcaseOpen(false);
+    setNewspaperGenerating(false);
+    setNewspaperResult(null);
   }, [topic.id, topic.coverImage]);
 
   useEffect(() => {
@@ -179,6 +193,44 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
   const [savedMakalaPos, setSavedMakalaPos] = useState<MakalaReadProgressEntry | null>(null);
   const [showResumeBar, setShowResumeBar] = useState(false);
   const [optimisticMinViews, setOptimisticMinViews] = useState(0);
+
+  const handleGenerateNewspaper = async () => {
+    if (newspaperGenerating) return;
+    setNewspaperGenerating(true);
+    try {
+      const res = await generateMakalaNewspaperPages(topic, lang);
+      setNewspaperResult(res);
+      if (res.pages.length > 0) {
+        exportMakalaNewspaperPdf(res);
+        onToast(
+          tr(
+            `Gazeti lote la makala (kurasa ${res.pages.length}) limepakuliwa kama PDF!`,
+            `Full newspaper edition (${res.pages.length} page${res.pages.length > 1 ? 's' : ''}) downloaded as PDF!`
+          )
+        );
+      }
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : tr('Imeshindwa kutengeneza gazeti la makala.', 'Failed to generate newspaper edition.'),
+        'error'
+      );
+    } finally {
+      setNewspaperGenerating(false);
+    }
+  };
+
+  const handleDownloadAllNewspaperPages = () => {
+    if (!newspaperResult || newspaperResult.pages.length === 0) return;
+    exportMakalaNewspaperPdf(newspaperResult);
+    onToast(
+      tr(
+        `Gazeti lote (kurasa ${newspaperResult.pages.length}) limepakuliwa kama PDF.`,
+        `Full newspaper edition (${newspaperResult.pages.length} pages) downloaded as PDF.`
+      )
+    );
+  };
 
   useEffect(() => {
     setOptimisticMinViews(0);
@@ -276,13 +328,13 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
   }, [isMakala, topic.id, topic.title, topic.coverImage, makalaSection, userUid]);
 
   return (
-    <div className={`mx-auto px-3.5 py-4 sm:px-6 sm:py-6 ${isMakala ? 'max-w-6xl' : 'max-w-4xl'}`}>
+    <div className="w-full px-0 py-0">
       {/* Mobile Back Button + Desktop Breadcrumb */}
-      <div className="mb-3 flex items-center justify-between sm:mb-4">
+      <div className="flex items-center justify-between border-b border-slate-200 bg-white px-3.5 py-2 sm:px-6">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex min-h-[40px] items-center gap-1.5 text-xs font-semibold text-[#1D4E89] hover:underline md:hidden"
+          className="inline-flex min-h-[38px] items-center gap-1.5 text-xs font-semibold text-[#1D4E89] hover:underline md:hidden"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           <span>{tr('Rudi Nyuma', 'Back')}</span>
@@ -315,7 +367,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
       </div>
 
       {topic.status === 'archived' && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-950 sm:px-6">
           <div className="flex items-center gap-2 font-semibold">
             <EyeOff className="h-4 w-4 shrink-0 text-amber-800" aria-hidden="true" />
             <span>
@@ -344,7 +396,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
       )}
 
       {isPrivateTopic && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-xs text-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-300 bg-slate-100 px-3.5 py-3 text-xs text-slate-900 sm:px-6">
           <div className="flex items-center gap-2 font-semibold">
             <EyeOff className="h-4 w-4 shrink-0 text-slate-700" aria-hidden="true" />
             <span>
@@ -369,10 +421,10 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
 
       {/* Main Content Presentation */}
       {isMakala ? (
-        /* ── MAKALA: BBC News Swahili Reader & Latest News Sidebar ─────────────── */
-        <div className="space-y-4 sm:space-y-6">
+        /* ── MAKALA: Full-Page BBC News Swahili Reader & Latest News Sidebar ─────────────── */
+        <div className="w-full space-y-2 bg-[#ECEFF4] pb-4">
           {/* BBC Crimson Top Strip — single sleek row on mobile, full 7-block masthead on sm+ */}
-          <div className="-mx-3.5 flex items-center justify-between gap-2 bg-[#B80000] px-3.5 py-2.5 text-white sm:mx-0 sm:px-6 sm:py-3">
+          <div className="flex items-center justify-between gap-2 bg-[#B80000] px-3.5 py-2.5 text-white sm:px-6 sm:py-3">
             <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <div className="flex shrink-0 items-center gap-0.5 sm:hidden" aria-hidden="true">
                 {['M', 'L', 'S'].map((letter, idx) => (
@@ -410,7 +462,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
           </div>
 
           {showResumeBar && savedMakalaPos && (
-            <div className="-mx-3.5 flex flex-wrap items-center justify-between gap-2 border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-950 shadow-xs sm:mx-0 sm:px-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-y border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-950 sm:px-6">
               <div className="flex items-center gap-2 font-bold">
                 <Clock className="h-4 w-4 shrink-0 text-[#B80000]" aria-hidden="true" />
                 <span>
@@ -445,12 +497,12 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start lg:gap-6">
+          <div className="grid grid-cols-1 gap-2 lg:grid-cols-12 lg:items-start lg:gap-0">
             {/* Main Essay Column (8 cols) */}
-            <div className="min-w-0 space-y-5 lg:col-span-8">
-              <article className="-mx-3.5 overflow-hidden border-y border-slate-200 bg-white sm:mx-0 sm:border">
+            <div className="min-w-0 space-y-2 lg:col-span-8 lg:border-r lg:border-slate-200">
+              <article className="w-full overflow-hidden border-y border-slate-200 bg-white">
                 {/* Top Elapsed-Time Ribbon */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-100 bg-gradient-to-r from-[#FFF5F5] via-rose-50/75 to-white px-4 py-2.5 sm:px-8">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-100 bg-gradient-to-r from-[#FFF5F5] via-rose-50/75 to-white px-3.5 py-2.5 sm:px-6">
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -475,7 +527,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                   </span>
                 </div>
 
-                <div className="min-w-0 px-4 py-4 sm:px-8 sm:py-8">
+                <div className="min-w-0 px-3.5 py-4 sm:px-8 sm:py-8">
                   <h1 className="break-words font-display text-[22px] font-bold leading-[1.24] text-slate-950 sm:text-4xl sm:leading-tight [text-wrap:balance]">
                     {topic.title}
                   </h1>
@@ -571,6 +623,19 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                         <span>{tr('Shiriki', 'Share')}</span>
                         <span className="font-mono tabular-nums">{topic.sharesCount ?? 0}</span>
                       </button>
+                      <button
+                        type="button"
+                        disabled={newspaperGenerating}
+                        onClick={() => void handleGenerateNewspaper()}
+                        className="inline-flex min-h-[32px] items-center gap-1.5 border border-[#B80000]/35 bg-[#FFF5F5] px-2.5 py-1 font-bold text-[#B80000] transition-colors hover:bg-[#B80000] hover:text-white disabled:opacity-60 sm:min-h-[34px]"
+                      >
+                        {newspaperGenerating ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Newspaper className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>{tr('Pata Gazeti la Makala Hii', 'Get Newspaper Edition')}</span>
+                      </button>
                       {canManageTopic && (topic.status === 'open' || topic.status === 'private') && (!isSuspended || isAdmin) && (
                         <button
                           type="button"
@@ -646,7 +711,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                   </div>
 
                   {topic.coverImage && !coverFailed && (
-                    <figure className="-mx-4 my-4 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:my-6 sm:border">
+                    <figure className="-mx-3.5 my-4 overflow-hidden border-y border-slate-200 bg-slate-100 sm:-mx-8 sm:my-6">
                       <img
                         src={optimizeCloudinaryUrl(resolveMakalaCover(topic.coverImage), 1440, { quality: 'ultra' })}
                         alt={topic.title}
@@ -717,6 +782,24 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                         <span>{tr('Shiriki Makala', 'Share Article')}</span>
                         <span className="font-mono tabular-nums">{topic.sharesCount ?? 0}</span>
                       </button>
+
+                      <button
+                        type="button"
+                        disabled={newspaperGenerating}
+                        onClick={() => void handleGenerateNewspaper()}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 border border-[#B80000] bg-[#B80000] px-3.5 py-1.5 font-bold text-white transition-colors hover:bg-[#8C0000] disabled:opacity-60"
+                      >
+                        {newspaperGenerating ? (
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Newspaper className="h-4 w-4" aria-hidden="true" />
+                        )}
+                        <span>
+                          {newspaperGenerating
+                            ? tr('Inaandaa Gazeti...', 'Preparing Newspaper...')
+                            : tr('Pata Gazeti la Makala Hii', 'Get Newspaper Edition')}
+                        </span>
+                      </button>
                     </div>
 
                     {userUid && !isTopicAuthor && !isSuspended && (
@@ -730,6 +813,75 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                       </button>
                     )}
                   </div>
+
+                  {newspaperResult && newspaperResult.pages.length > 0 && (
+                    <div className="mt-4 border border-[#D6CFC0] bg-[#FAF6EE] p-3.5 sm:p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D6CFC0] pb-2.5">
+                        <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                          <Newspaper className="h-4 w-4 text-[#B80000]" aria-hidden="true" />
+                          <span>
+                            {tr(
+                              `Toleo la Gazeti · Kurasa ${newspaperResult.pages.length}`,
+                              `Newspaper Edition · ${newspaperResult.pages.length} page${newspaperResult.pages.length > 1 ? 's' : ''}`
+                            )}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleDownloadAllNewspaperPages}
+                            className="inline-flex min-h-[34px] items-center gap-1.5 bg-[#B80000] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#8C0000]"
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>
+                              {tr(
+                                `Pakua Gazeti Lote PDF (Kurasa ${newspaperResult.pages.length})`,
+                                `Download Full PDF (${newspaperResult.pages.length} pages)`
+                              )}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setNewspaperResult(null)}
+                            className="border border-[#D6CFC0] bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            {tr('Funga', 'Close')}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 grid max-h-[78vh] grid-cols-1 gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
+                        {newspaperResult.pages.map((pg) => (
+                          <div
+                            key={pg.pageNumber}
+                            className="overflow-hidden border border-[#D6CFC0] bg-white"
+                          >
+                            <img
+                              src={pg.dataUrl}
+                              alt={`${newspaperResult.headline} - Page ${pg.pageNumber}`}
+                              className="block h-auto w-full"
+                            />
+                            <div className="flex items-center justify-between border-t border-[#D6CFC0] bg-[#FAF6EE] px-3 py-2 text-[11px]">
+                              <span className="font-bold text-slate-800">
+                                {tr(
+                                  `Ukurasa ${pg.pageNumber} / ${pg.totalPages}`,
+                                  `Page ${pg.pageNumber} / ${pg.totalPages}`
+                                )}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => triggerNewspaperPageDownload(pg)}
+                                className="inline-flex items-center gap-1 bg-[#141414] px-2.5 py-1 font-bold text-white hover:bg-[#B80000]"
+                              >
+                                <Download className="h-3 w-3" aria-hidden="true" />
+                                <span>{tr('Pakua', 'Download')}</span>
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </article>
 
@@ -737,7 +889,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
               <section
                 id="comments-thread"
                 aria-label={tr('Maoni na majibu', 'Comments and replies')}
-                className="scroll-mt-24 -mx-3.5 border-y border-slate-200 bg-white p-4 sm:mx-0 sm:border sm:p-6"
+                className="w-full scroll-mt-24 border-y border-slate-200 bg-white px-3.5 py-4 sm:px-6 sm:py-6"
               >
                 <h2 className="mb-3 font-sans text-sm font-black tracking-wide text-slate-900 uppercase">
                   {tr('Maoni ya Wasomaji', 'Reader Comments')} ({topic.repliesCount})
@@ -760,9 +912,9 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
             </div>
 
             {/* Right Sidebar (4 cols): Makala Mpya Zaidi */}
-            <aside className="space-y-5 lg:col-span-4">
+            <aside className="space-y-2 lg:col-span-4">
               {otherLatestMakala.length > 0 && (
-                <div className="border border-slate-200 bg-white">
+                <div className="border-y border-slate-200 bg-white">
                   <div className="border-b-2 border-[#B80000] bg-[#141414] px-4 py-2.5 text-white">
                     <h2 className="text-xs font-black tracking-wider uppercase">
                       {tr('Makala Mpya Zaidi', 'Latest Articles')}
@@ -799,9 +951,13 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
           </div>
         </div>
       ) : isKijiweni ? (
-        /* ── KIJIWENI: Soft Eye-Friendly Standalone Post Card ───────────────── */
-        <article className="-mx-3.5 overflow-hidden border-y border-[#D5DCE4] bg-[#F3F5F8] sm:mx-0 sm:rounded-lg sm:border">
-          <div className="p-5 sm:p-6">
+        /* ── KIJIWENI: Full-Page Edge-to-Edge Standalone Post ───────────────── */
+        <article
+          className={`w-full overflow-hidden border-y border-[#D5DCE4] ${
+            topic.isPinned ? 'bg-[#F7F9FC]' : 'bg-white'
+          }`}
+        >
+          <div className="px-3.5 py-4 sm:px-6 sm:py-5">
             <div className="flex flex-col gap-3 border-b border-[#DFE5ED] pb-4 sm:flex-row sm:items-start sm:justify-between">
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <button
@@ -971,14 +1127,27 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                     )}
                   </button>
                 )}
-                {isAdmin && !isPrivateTopic && (
+                {(isTopicAuthor || isAdmin) && !isPrivateTopic && (!isSuspended || isAdmin) && (
                   <button
                     type="button"
                     onClick={() => onTogglePin(topic)}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-md border px-2.5 py-1 font-semibold transition-colors ${
+                      topic.isPinned
+                        ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
                   >
-                    <Pin className="h-3 w-3" aria-hidden="true" />
-                    <span>{topic.isPinned ? tr('Ondoa Bandiko', 'Unpin') : tr('Bandika', 'Pin')}</span>
+                    {topic.isPinned ? (
+                      <>
+                        <PinOff className="h-3 w-3" aria-hidden="true" />
+                        <span>{tr('Ondoa Bandiko', 'Unpin')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pin className="h-3 w-3" aria-hidden="true" />
+                        <span>{tr('Bandika Juu', 'Pin')}</span>
+                      </>
+                    )}
                   </button>
                 )}
                 {isAdmin && onToggleArchive && !isPrivateTopic && (
@@ -1049,7 +1218,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
             )}
 
             {albumImages.length > 0 && (
-              <div className="mt-5">
+              <div className="-mx-3.5 mt-4 sm:-mx-6">
                 <OrderedPhotoAlbum
                   images={albumImages}
                   altBase={topic.title.trim() || tr('Picha iliyochapishwa Kijiweni', 'Kijiweni photo post')}
@@ -1067,13 +1236,13 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
             )}
 
             {visibleTags.length > 0 && (
-              <p className="mt-4 text-xs tracking-wide text-slate-400">
+              <p className="mt-3.5 text-xs font-medium tracking-wide text-[#1D4E89]/80">
                 {visibleTags.map((t) => `#${t}`).join('  ·  ')}
               </p>
             )}
           </div>
 
-          <div className="mt-3 grid grid-cols-3 border-t border-slate-100 px-3 py-1 text-xs">
+          <div className="mt-2.5 grid grid-cols-3 border-t border-slate-100 px-3 py-1 text-xs">
             <button
               type="button"
               disabled={isReadOnlySuspended}
@@ -1085,16 +1254,22 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                 isReadOnlySuspended
                   ? 'cursor-not-allowed text-slate-400 opacity-60'
                   : hasVotedTopic
-                  ? 'text-rose-600 hover:bg-rose-50/70'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  ? 'bg-rose-50/80 text-rose-600 hover:bg-rose-100/70'
+                  : 'text-rose-600 hover:bg-rose-50/70'
               }`}
             >
               <Heart
-                className={`h-4 w-4 shrink-0 ${hasVotedTopic && !isReadOnlySuspended ? 'fill-rose-600 text-rose-600' : ''}`}
+                className={`h-4 w-4 shrink-0 ${
+                  isReadOnlySuspended
+                    ? 'text-slate-400'
+                    : hasVotedTopic
+                      ? 'fill-rose-600 text-rose-600'
+                      : 'text-rose-600'
+                }`}
                 aria-hidden="true"
               />
               <span>{tr('Penda', 'Like')}</span>
-              <span className="font-mono text-[11px] font-bold tabular-nums opacity-90">
+              <span className="font-mono text-[11px] font-bold tabular-nums opacity-95">
                 {topic.upvotesCount}
               </span>
             </button>
@@ -1106,11 +1281,11 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                   .getElementById('comments-thread')
                   ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
               }}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg font-semibold text-[#1D4E89] hover:bg-sky-50"
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg font-semibold text-[#1877F2] hover:bg-blue-50/70"
             >
-              <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <MessageCircle className="h-4 w-4 shrink-0 text-[#1877F2]" aria-hidden="true" />
               <span>{tr('Maoni', 'Comments')}</span>
-              <span className="font-mono text-[11px] font-bold tabular-nums opacity-90">
+              <span className="font-mono text-[11px] font-bold tabular-nums opacity-95">
                 {topic.repliesCount}
               </span>
             </button>
@@ -1124,21 +1299,24 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
               className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors ${
                 isReadOnlySuspended
                   ? 'cursor-not-allowed text-slate-400 opacity-60'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  : 'text-[#16A34A] hover:bg-emerald-50/70'
               }`}
             >
-              <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <Share2
+                className={`h-4 w-4 shrink-0 ${isReadOnlySuspended ? 'text-slate-400' : 'text-[#16A34A]'}`}
+                aria-hidden="true"
+              />
               <span>{tr('Shiriki', 'Share')}</span>
-              <span className="font-mono text-[11px] font-bold tabular-nums opacity-90">
+              <span className="font-mono text-[11px] font-bold tabular-nums opacity-95">
                 {topic.sharesCount ?? 0}
               </span>
             </button>
           </div>
         </article>
       ) : (
-        /* ── FURSA (and general board) Presentation ────────────────────────────── */
-        <>
-          <div className="mb-4 rounded-xl border border-slate-200 bg-white px-4 py-4 sm:mb-5 sm:rounded-lg sm:px-6 sm:py-5">
+        /* ── FURSA (and general board) Full-Page Edge-to-Edge Presentation ── */
+        <div className="space-y-2 bg-[#E5E9EF] pb-2">
+          <div className="w-full border-y border-slate-200 bg-white px-3.5 py-4 sm:px-6 sm:py-5">
             {(topic.isPinned || topic.status !== 'open' || topic.acceptedReplyId || isFursa) && (
               <div className="mb-2 flex flex-wrap items-center gap-3 text-xs font-semibold">
                 {isFursa && (
@@ -1304,14 +1482,27 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                     )}
                   </button>
                 )}
-                {isAdmin && !isPrivateTopic && (
+                {(isTopicAuthor || isAdmin) && !isPrivateTopic && (!isSuspended || isAdmin) && (
                   <button
                     type="button"
                     onClick={() => onTogglePin(topic)}
-                    className="inline-flex min-h-[36px] items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+                    className={`inline-flex min-h-[36px] items-center gap-1 rounded-md border px-2.5 py-1 font-semibold transition-colors ${
+                      topic.isPinned
+                        ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
                   >
-                    <Pin className="h-3 w-3" aria-hidden="true" />
-                    <span>{topic.isPinned ? tr('Ondoa Bandiko', 'Unpin') : tr('Bandika', 'Pin')}</span>
+                    {topic.isPinned ? (
+                      <>
+                        <PinOff className="h-3 w-3" aria-hidden="true" />
+                        <span>{tr('Ondoa Bandiko', 'Unpin')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pin className="h-3 w-3" aria-hidden="true" />
+                        <span>{tr('Bandika Juu', 'Pin')}</span>
+                      </>
+                    )}
                   </button>
                 )}
                 {isAdmin && onToggleArchive && !isPrivateTopic && (
@@ -1356,7 +1547,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
           </div>
 
           {isFursa && (topic.company || topic.location || topic.jobType || topic.deadline) && (
-            <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4 sm:mb-5 sm:rounded-lg sm:p-5">
+            <div className="w-full border-y border-slate-200 bg-white px-3.5 py-4 sm:px-6 sm:py-5">
               <h2 className="text-xs font-bold tracking-wide text-slate-500 uppercase">
                 {tr('Maelezo ya Fursa', 'Opportunity Details')}
               </h2>
@@ -1425,15 +1616,11 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
             </div>
           )}
 
-          <article className="-mx-3.5 overflow-hidden border-y border-slate-200 bg-white p-4 sm:mx-0 sm:rounded-lg sm:border sm:p-6">
+          <article className="w-full overflow-hidden border-y border-slate-200 bg-white px-3.5 py-4 sm:px-6 sm:py-5">
             <RichText content={topic.body} posterCardFrame={isPosterCard} />
 
             {topic.coverImage && !coverFailed && (
-              <figure
-                className={`-mx-4 mt-4 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:border ${
-                  isPosterCard ? 'sm:rounded-none' : 'sm:rounded-lg'
-                }`}
-              >
+              <figure className="-mx-3.5 mt-4 overflow-hidden border-y border-slate-200 bg-slate-100 sm:-mx-6">
                 <img
                   src={optimizeCloudinaryUrl(topic.coverImage, 1440, { quality: 'ultra' })}
                   alt={topic.title}
@@ -1503,7 +1690,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
               )}
             </div>
           </article>
-        </>
+        </div>
       )}
 
       {/* Facebook-Style Threadlike Comments Section (for Kijiweni & Fursa; Makala renders inside its 8-col essay) */}
@@ -1511,7 +1698,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
         <section
           id="comments-thread"
           aria-label={tr('Maoni na majibu', 'Comments and replies')}
-          className="scroll-mt-24 mt-4 rounded-xl border border-slate-200 bg-white p-4 sm:mt-5 sm:rounded-lg sm:p-5"
+          className="w-full scroll-mt-24 border-y border-slate-200 bg-white px-3.5 py-4 sm:px-6 sm:py-5"
         >
           <h2 className="mb-3 font-sans text-sm font-bold text-slate-900">
             {tr('Maoni', 'Comments')} ({topic.repliesCount})

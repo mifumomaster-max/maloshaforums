@@ -842,6 +842,19 @@ export const MchartGroupInviteModal: React.FC<MchartGroupInviteModalProps> = ({
             {tr(`Group chat invite · Wanachama ${count}`, `Group chat invite · ${count} members`)}
           </p>
 
+          {customInvite?.isBurned && (
+            <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-left text-xs text-rose-900">
+              <p className="font-extrabold">
+                🔥❤️‍🔥 {tr('Kundi Hili Limefungwa na Mmiliki (Burned)', 'This Group Has Been Burned / Closed')}
+              </p>
+              {customInvite.burnedReason && (
+                <p className="mt-1 text-[11px] font-medium text-rose-800">
+                  {tr('Sababu:', 'Reason:')} {customInvite.burnedReason}
+                </p>
+              )}
+            </div>
+          )}
+
           {desc && (
             <div className="mt-3 rounded-2xl border border-slate-200/80 bg-slate-50/90 px-3.5 py-2.5 text-left text-xs leading-relaxed text-slate-700 whitespace-pre-line">
               {desc}
@@ -861,6 +874,10 @@ export const MchartGroupInviteModal: React.FC<MchartGroupInviteModalProps> = ({
               >
                 {tr('Fungua Kundi (View group)', 'View group')}
               </button>
+            ) : customInvite?.isBurned ? (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-extrabold text-rose-800">
+                {tr('Huwezi kujiunga: Kundi limefungwa (Burn ❤️‍🔥).', 'Cannot join: Group is burned / closed.')}
+              </div>
             ) : isPendingApproval ? (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-800">
                 {tr(

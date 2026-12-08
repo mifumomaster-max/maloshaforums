@@ -15,6 +15,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FileText,
+  Flame,
   Forward,
   Image as ImageIcon,
   Info,
@@ -61,6 +62,7 @@ import {
   toggleChatMessageReaction,
 } from '../services/forumService';
 import {
+  burnChatGroup,
   checkUserMembershipInCustomGroup,
   clearAllCustomGroupMessages,
   deleteGroupChatMessageForMe,
@@ -75,12 +77,14 @@ import {
   sendGroupChatMessage,
   setCommunityGroupLeaveState,
   softDeleteGroupChatMessage,
+  subscribeAllChatGroupsForOwner,
   subscribeChatGroup,
   subscribeChatGroupMembers,
   subscribeChatGroupMessages,
   subscribeUserGroupMemberships,
   subscribeUserMchatPrefs,
   toggleGroupChatReaction,
+  unburnChatGroup,
 } from '../services/chatGroupService';
 import {
   AuthPromptReason,
@@ -124,6 +128,13 @@ import { MchartDiaryView } from './MchartDiaryView';
 import { MchartNotesView } from './MchartNotesView';
 import { LinkedText } from './RichText';
 import { MobilePdfNoteReader } from './MobilePdfNoteReader';
+import {
+  readCachedGroupMemberships,
+  writeCachedGroupMemberships,
+} from '../utils/instantCache';
+
+const customGroupMessagesCache = new Map<string, ChatMessage[]>();
+const customGroupMetaCache = new Map<string, ChatGroup>();
 import { AuthorVerificationBadge } from './VerificationBadge';
 import { VoiceNoteBubble, VoiceRecorderBar, formatAudioSeconds } from './VoiceNoteControls';
 import { WhatsAppMessageRow } from './WhatsAppMessageRow';
@@ -340,10 +351,16 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     leftCommunityGroup: false,
     hideCommunityGroup: false,
   }));
-  const [customGroupMemberships, setCustomGroupMemberships] = useState<UserGroupMembershipIndex[]>([]);
-  const [activeCustomGroup, setActiveCustomGroup] = useState<ChatGroup | null>(null);
+  const [customGroupMemberships, setCustomGroupMemberships] = useState<UserGroupMembershipIndex[]>(
+    () => readCachedGroupMemberships(user?.uid)
+  );
+  const [activeCustomGroup, setActiveCustomGroup] = useState<ChatGroup | null>(() =>
+    effectiveCustomGroupId ? customGroupMetaCache.get(effectiveCustomGroupId) || null : null
+  );
   const [activeCustomGroupMembers, setActiveCustomGroupMembers] = useState<ChatGroupMember[]>([]);
-  const [customGroupMessages, setCustomGroupMessages] = useState<ChatMessage[]>([]);
+  const [customGroupMessages, setCustomGroupMessages] = useState<ChatMessage[]>(() =>
+    effectiveCustomGroupId ? customGroupMessagesCache.get(effectiveCustomGroupId) || [] : []
+  );
   const [loadingCustomGroupMsgs, setLoadingCustomGroupMsgs] = useState(false);
 
   useEffect(() => {
@@ -355,11 +372,16 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       setCustomGroupMemberships([]);
       return;
     }
+    const cachedGroups = readCachedGroupMemberships(user.uid);
+    if (cachedGroups.length > 0) {
+      setCustomGroupMemberships(cachedGroups);
+    }
     const unsubPrefs = subscribeUserMchatPrefs(user.uid, (prefs) => {
       setUserMchatPrefs(prefs);
     });
     const unsubGroups = subscribeUserGroupMemberships(user.uid, (list) => {
       setCustomGroupMemberships(list);
+      writeCachedGroupMemberships(user.uid, list);
     });
     return () => {
       unsubPrefs();
@@ -375,10 +397,26 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       setLoadingCustomGroupMsgs(false);
       return;
     }
-    setLoadingCustomGroupMsgs(true);
-    const unsubGroup = subscribeChatGroup(effectiveCustomGroupId, setActiveCustomGroup);
+    const cachedMeta = customGroupMetaCache.get(effectiveCustomGroupId) || null;
+    const cachedMsgs = customGroupMessagesCache.get(effectiveCustomGroupId) || [];
+    if (cachedMeta) {
+      setActiveCustomGroup(cachedMeta);
+    }
+    if (cachedMsgs.length > 0) {
+      setCustomGroupMessages(cachedMsgs);
+      setLoadingCustomGroupMsgs(false);
+    } else {
+      setLoadingCustomGroupMsgs(true);
+    }
+    const unsubGroup = subscribeChatGroup(effectiveCustomGroupId, (grp) => {
+      setActiveCustomGroup(grp);
+      if (grp) {
+        customGroupMetaCache.set(effectiveCustomGroupId, grp);
+      }
+    });
     const unsubMembers = subscribeChatGroupMembers(effectiveCustomGroupId, setActiveCustomGroupMembers);
     const unsubMsgs = subscribeChatGroupMessages(effectiveCustomGroupId, (msgs) => {
+      customGroupMessagesCache.set(effectiveCustomGroupId, msgs);
       setCustomGroupMessages(msgs);
       setLoadingCustomGroupMsgs(false);
     });
@@ -443,6 +481,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const canSendToCustomGroup = Boolean(
     user &&
       activeCustomGroup &&
+      !activeCustomGroup.isBurned &&
       (!isSuspended || isAdmin) &&
       selfCustomMember?.status === 'active' &&
       (activeCustomGroup.permissions.sendMessages === 'all' || isCustomGroupAdmin)
@@ -602,11 +641,33 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const [roomMenuOpen, setRoomMenuOpen] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [businessShowcaseOpen, setBusinessShowcaseOpen] = useState(false);
+  const [ownerGroupsOpen, setOwnerGroupsOpen] = useState(false);
+  const [ownerAllGroups, setOwnerAllGroups] = useState<ChatGroup[]>([]);
+  const [loadingOwnerGroups, setLoadingOwnerGroups] = useState(false);
+  const [ownerGroupsSearch, setOwnerGroupsSearch] = useState('');
+  const [ownerGroupsFilter, setOwnerGroupsFilter] = useState<'all' | 'active' | 'burned'>('all');
+  const [burnTargetGroupId, setBurnTargetGroupId] = useState<string | null>(null);
+  const [burnReasonDraft, setBurnReasonDraft] = useState('');
+  const [burnBusyId, setBurnBusyId] = useState<string | null>(null);
   const activeBusinessAds = useMemo(() => businessAds.filter((ad) => ad.isActive), [businessAds]);
   const showBusinessIcon = !hideBusinessIconInMchart;
   useEffect(() => {
     setBusinessShowcaseOpen(false);
   }, [effectiveSubTab, effectiveCustomGroupId, activeDirectChatId]);
+  useEffect(() => {
+    if (!user || !isAdmin || !ownerGroupsOpen) return;
+    setLoadingOwnerGroups(true);
+    const unsub = subscribeAllChatGroupsForOwner(
+      (list) => {
+        setOwnerAllGroups(list);
+        setLoadingOwnerGroups(false);
+      },
+      () => {
+        setLoadingOwnerGroups(false);
+      }
+    );
+    return () => unsub();
+  }, [user, isAdmin, ownerGroupsOpen]);
   const [soundMuted, setSoundMuted] = useState(() => isChatSoundMuted());
   const [showOlderHistory, setShowOlderHistory] = useState(false);
   const [slideReturnState, setSlideReturnState] = useState<{
@@ -1195,6 +1256,16 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       onSignIn('chat');
       return;
     }
+    if (insideCustomGroupRoom && activeCustomGroup?.isBurned) {
+      onToast(
+        tr(
+          `Kundi hili limefungwa (Burn ❤️‍🔥) na mmiliki. Sababu: ${activeCustomGroup.burnedReason || 'Ukiukaji wa masharti.'}`,
+          `This group has been burned by the owner. Reason: ${activeCustomGroup.burnedReason || 'Policy violation.'}`
+        ),
+        'error'
+      );
+      return;
+    }
     if (isSuspended && !isAdmin) {
       onToast(
         tr(
@@ -1221,6 +1292,16 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
       return;
     }
     if (insideCustomGroupRoom && activeCustomGroup) {
+      if (activeCustomGroup.isBurned) {
+        onToast(
+          tr(
+            `Kundi hili limefungwa (Burn ❤️‍🔥): ${activeCustomGroup.burnedReason || 'Limefungiwa huduma.'}`,
+            `This group is burned & closed: ${activeCustomGroup.burnedReason || 'Disabled by owner.'}`
+          ),
+          'error'
+        );
+        return;
+      }
       if (isRemovedFromCustomGroup) {
         onToast(tr('Umeondolewa kwenye kundi hili na admin.', 'You were removed from this group.'), 'error');
         return;
@@ -1532,6 +1613,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     resolvedInviteCode ||
       themePickerOpen ||
       createGroupOpen ||
+      ownerGroupsOpen ||
       groupInfoOpen ||
       customGroupInfoOpen ||
       pendingCropImage ||
@@ -1849,9 +1931,13 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                         <h1 className="truncate text-[15px] font-bold text-[#111B21]">
                           {roomTitle}
                         </h1>
-                        {roomIsLocked && (
+                        {insideCustomGroupRoom && activeCustomGroup?.isBurned ? (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-extrabold text-rose-700">
+                            ❤️‍🔥 {tr('Burned', 'Burned')}
+                          </span>
+                        ) : roomIsLocked ? (
                           <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
-                        )}
+                        ) : null}
                       </div>
                       <p className="truncate text-[12px] text-[#667781]">
                         {typingStatusLabel ? (
@@ -2022,6 +2108,36 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                               : tr('Zima Sauti ya Ujumbe', 'Mute Notification Sound')}
                           </span>
                         </button>
+                        {insideCustomGroupRoom && isAdmin && activeCustomGroup && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRoomMenuOpen(false);
+                              setCustomGroupInfoOpen(true);
+                            }}
+                            className="flex min-h-[42px] w-full items-center gap-3 px-4 text-left text-xs font-extrabold text-rose-700 hover:bg-rose-50"
+                          >
+                            <Flame className="h-4 w-4 text-orange-600" />
+                            <span>
+                              {activeCustomGroup.isBurned
+                                ? tr('Rejesha Kundi (Unburn ❤️‍🔥)', 'Unburn / Restore Group')
+                                : tr('Burn Kundi ❤️‍🔥 (Funga)', 'Burn Group ❤️‍🔥')}
+                            </span>
+                          </button>
+                        )}
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRoomMenuOpen(false);
+                              setOwnerGroupsOpen(true);
+                            }}
+                            className="flex min-h-[42px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-orange-700 hover:bg-orange-50"
+                          >
+                            <Flame className="h-4 w-4 text-orange-600" />
+                            <span>{tr('Magroup Yote · Burn ❤️‍🔥', 'All User Groups · Burn')}</span>
+                          </button>
+                        )}
                         {((insideCustomGroupRoom && selfCustomMember?.status === 'active') ||
                           (!insideCustomGroupRoom && !userMchatPrefs.leftCommunityGroup && !isKickedFromGroup)) && (
                           <button
@@ -2151,6 +2267,19 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                   </button>
                 )}
 
+                {user && isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setOwnerGroupsOpen(true)}
+                    title={tr('Magroup Yote ya Watumiaji · Burn ❤️‍🔥', 'All User Groups · Burn')}
+                    aria-label={tr('Magroup Yote · Burn', 'All User Groups')}
+                    className="inline-flex h-9 items-center gap-1 rounded-full border border-orange-300/60 bg-orange-500/20 px-2.5 text-[11px] font-extrabold text-orange-100 transition-colors hover:bg-orange-500/35"
+                  >
+                    <Flame className="h-3.5 w-3.5 text-orange-300" aria-hidden="true" />
+                    <span className="hidden sm:inline">{tr('Magroup', 'Groups')}</span>
+                  </button>
+                )}
+
                 {user && (
                   <div className="relative shrink-0" ref={headerMenuRef}>
                     <button
@@ -2181,6 +2310,20 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                           <UserPlus className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
                           <span>{tr('Unda Kundi Jipya', 'Create New Group')}</span>
                         </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              setOwnerGroupsOpen(true);
+                            }}
+                            className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-extrabold text-rose-700 hover:bg-rose-50"
+                          >
+                            <Flame className="h-4 w-4 shrink-0 text-orange-600" aria-hidden="true" />
+                            <span>{tr('Magroup Yote · Burn ❤️‍🔥', 'All Groups · Burn ❤️‍🔥')}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           role="menuitem"
@@ -2390,6 +2533,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 userDisplayName={userDisplayName}
                 userPhoto={userPhoto}
                 userUsername={userUsername}
+                isAdmin={isAdmin}
                 isSuspended={isSuspended}
                 threads={directChats}
                 memberCandidates={mergedMemberCandidates}
@@ -2406,6 +2550,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 customGroupMemberships={customGroupMemberships}
                 onOpenThemePicker={() => setThemePickerOpen(true)}
                 onOpenCreateGroup={() => setCreateGroupOpen(true)}
+                onOpenOwnerGroups={isAdmin ? () => setOwnerGroupsOpen(true) : undefined}
                 onOpenCustomGroup={(gid) => {
                   setActiveCustomGroupId(gid);
                   onChangeSubTab('messages');
@@ -2473,6 +2618,29 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 onScroll={handleTimelineScroll}
                 className="relative z-10 h-full touch-pan-y overflow-y-auto overscroll-contain px-2.5 py-2 sm:px-5 sm:py-3"
               >
+            {insideCustomGroupRoom && activeCustomGroup?.isBurned && (
+              <div className="mb-2.5 rounded-2xl border border-rose-300 bg-gradient-to-r from-rose-50 via-orange-50 to-amber-50 px-3.5 py-2.5 text-xs text-rose-950 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-extrabold text-rose-800">
+                    ❤️‍🔥 {tr('Kundi Hili Limefungwa (Burned) na Mmiliki', 'Group Burned & Disabled by Owner')}
+                  </p>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomGroupInfoOpen(true)}
+                      className="rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50"
+                    >
+                      {tr('Simamia', 'Manage')}
+                    </button>
+                  )}
+                </div>
+                {activeCustomGroup.burnedReason && (
+                  <p className="mt-1 text-[11px] font-semibold text-rose-800">
+                    {tr('Sababu:', 'Reason:')} {activeCustomGroup.burnedReason}
+                  </p>
+                )}
+              </div>
+            )}
             {roomDisappearSeconds > 0 && (
               <div className="mb-2.5 flex justify-center">
                 <button
@@ -3302,6 +3470,27 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 </button>
               )}
             </div>
+          ) : insideCustomGroupRoom && activeCustomGroup?.isBurned ? (
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-rose-300 bg-gradient-to-r from-rose-50 to-orange-50 px-3.5 py-2.5 text-xs text-rose-900 shadow-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <Flame className="h-4.5 w-4.5 shrink-0 text-rose-600" aria-hidden="true" />
+                <span className="font-bold">
+                  {tr(
+                    `❤️‍🔥 Kundi hili limefungwa (Burned) na mmiliki${activeCustomGroup.burnedReason ? ` · Sababu: ${activeCustomGroup.burnedReason}` : '.'}`,
+                    `❤️‍🔥 This group has been burned by the owner${activeCustomGroup.burnedReason ? ` · Reason: ${activeCustomGroup.burnedReason}` : '.'}`
+                  )}
+                </span>
+              </div>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setCustomGroupInfoOpen(true)}
+                  className="shrink-0 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                >
+                  {tr('Rejesha', 'Unburn')}
+                </button>
+              )}
+            </div>
           ) : roomIsLocked && !(insideCustomGroupRoom ? isCustomGroupAdmin : isAdmin) ? (
             <div className="flex items-center justify-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
               <Lock className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
@@ -3650,6 +3839,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
               isOpen
               onClose={() => setCustomGroupInfoOpen(false)}
               user={user}
+              isAdmin={isAdmin}
               group={activeCustomGroup}
               memberCandidates={mergedMemberCandidates}
               messages={customGroupMessages}
@@ -3675,8 +3865,323 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
             />
           )}
 
+        {/* Inline Owner All-Groups Discovery & Burn Governance Page */}
+        {!resolvedInviteCode &&
+          !themePickerOpen &&
+          !createGroupOpen &&
+          !customGroupInfoOpen &&
+          ownerGroupsOpen &&
+          isAdmin &&
+          user && (
+            <div className="flex h-full min-h-0 flex-1 flex-col bg-slate-50">
+              <header className="flex shrink-0 items-center justify-between gap-2 bg-[#075E54] px-3 py-3 text-white sm:px-5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOwnerGroupsOpen(false);
+                      setBurnTargetGroupId(null);
+                      setBurnReasonDraft('');
+                    }}
+                    aria-label={tr('Rudi', 'Back')}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 hover:bg-white/25"
+                  >
+                    <ArrowLeft className="h-5 w-5" />
+                  </button>
+                  <div className="min-w-0">
+                    <h2 className="truncate text-sm font-extrabold">
+                      ❤️‍🔥 {tr('Magroup Yote ya Watumiaji (Burn Control)', 'All User Groups · Burn Control')}
+                    </h2>
+                    <p className="truncate text-[11px] text-emerald-100">
+                      {tr(
+                        `Jumla magroup ${ownerAllGroups.length} · Yaliyofungwa ${ownerAllGroups.filter((g) => g.isBurned).length}`,
+                        `${ownerAllGroups.length} total groups · ${ownerAllGroups.filter((g) => g.isBurned).length} burned`
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <Flame className="h-5 w-5 shrink-0 text-orange-300" aria-hidden="true" />
+              </header>
+
+              <div className="shrink-0 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-5">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={ownerGroupsSearch}
+                    onChange={(e) => setOwnerGroupsSearch(e.target.value)}
+                    placeholder={tr(
+                      'Tafuta jina la kundi, muundaji au sababu...',
+                      'Search group name, creator, or reason...'
+                    )}
+                    className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-xs text-slate-900 outline-none focus:border-[#075E54]"
+                  />
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: tr(`Zote (${ownerAllGroups.length})`, `All (${ownerAllGroups.length})`) },
+                      {
+                        id: 'active',
+                        label: tr(
+                          `Yanayofanya Kazi (${ownerAllGroups.filter((g) => !g.isBurned).length})`,
+                          `Active (${ownerAllGroups.filter((g) => !g.isBurned).length})`
+                        ),
+                      },
+                      {
+                        id: 'burned',
+                        label: tr(
+                          `Burned ❤️‍🔥 (${ownerAllGroups.filter((g) => g.isBurned).length})`,
+                          `Burned ❤️‍🔥 (${ownerAllGroups.filter((g) => g.isBurned).length})`
+                        ),
+                      },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setOwnerGroupsFilter(f.id)}
+                      className={`rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                        ownerGroupsFilter === f.id
+                          ? 'bg-[#075E54] text-white'
+                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5">
+                {loadingOwnerGroups ? (
+                  <div className="flex items-center justify-center py-12 text-xs font-semibold text-slate-500">
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    {tr('Inapakia magroup yote...', 'Loading all user groups...')}
+                  </div>
+                ) : (() => {
+                  const q = ownerGroupsSearch.trim().toLowerCase();
+                  const filtered = ownerAllGroups.filter((g) => {
+                    if (ownerGroupsFilter === 'active' && g.isBurned) return false;
+                    if (ownerGroupsFilter === 'burned' && !g.isBurned) return false;
+                    if (!q) return true;
+                    return (
+                      g.name.toLowerCase().includes(q) ||
+                      g.creatorName.toLowerCase().includes(q) ||
+                      g.description.toLowerCase().includes(q) ||
+                      (g.burnedReason || '').toLowerCase().includes(q)
+                    );
+                  });
+
+                  if (filtered.length === 0) {
+                    return (
+                      <div className="mx-auto my-8 max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-600">
+                        {tr('Hakuna kundi lililopatikana.', 'No matching groups found.')}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="mx-auto max-w-3xl space-y-3 pb-8">
+                      {filtered.map((g) => {
+                        const isConfirming = burnTargetGroupId === g.groupId;
+                        const isBusy = burnBusyId === g.groupId;
+                        return (
+                          <div
+                            key={g.groupId}
+                            className={`rounded-2xl border p-3.5 shadow-2xs ${
+                              g.isBurned
+                                ? 'border-rose-300 bg-gradient-to-br from-rose-50/90 to-orange-50/70'
+                                : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex min-w-0 items-center gap-3">
+                                {g.photoURL ? (
+                                  <img
+                                    src={g.photoURL}
+                                    alt={g.name}
+                                    referrerPolicy="no-referrer"
+                                    className="h-11 w-11 shrink-0 rounded-full object-cover ring-1 ring-slate-200"
+                                  />
+                                ) : (
+                                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white">
+                                    <Users className="h-5 w-5 text-[#25D366]" />
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <h3 className="truncate text-sm font-extrabold text-slate-900">
+                                      {g.name}
+                                    </h3>
+                                    {g.isBurned ? (
+                                      <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                                        ❤️‍🔥 Burned
+                                      </span>
+                                    ) : (
+                                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                        {tr('Hai', 'Active')}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="mt-0.5 truncate text-[11px] text-slate-600">
+                                    {tr('Muundaji:', 'Creator:')} <span className="font-semibold">{g.creatorName}</span> · {g.membersCount} {tr('wanachama', 'members')}
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+
+                            {g.description && (
+                              <p className="mt-2 line-clamp-2 text-xs text-slate-600">{g.description}</p>
+                            )}
+                            {g.lastMessageText && (
+                              <p className="mt-1 truncate rounded-lg bg-slate-100/80 px-2.5 py-1 text-[11px] text-slate-600">
+                                {tr('Ujumbe wa mwisho:', 'Last msg:')} {g.lastMessageText}
+                              </p>
+                            )}
+
+                            {g.isBurned && g.burnedReason && (
+                              <div className="mt-2 rounded-xl border border-rose-200 bg-white/90 px-3 py-2 text-xs text-rose-900">
+                                <span className="font-bold">{tr('Sababu ya kufunga:', 'Burn reason:')}</span>{' '}
+                                {g.burnedReason}
+                              </div>
+                            )}
+
+                            <div className="mt-3 flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOwnerGroupsOpen(false);
+                                  setActiveCustomGroupId(g.groupId);
+                                  onChangeSubTab('messages');
+                                }}
+                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5 text-[#075E54]" />
+                                <span>{tr('Fungua Kundi', 'Open Group')}</span>
+                              </button>
+
+                              {g.isBurned ? (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setBurnBusyId(g.groupId);
+                                    void unburnChatGroup(g)
+                                      .then(() => {
+                                        onToast(
+                                          tr(
+                                            `Kundi "${g.name}" limerejeshwa tena!`,
+                                            `Group "${g.name}" unburned and restored!`
+                                          )
+                                        );
+                                      })
+                                      .catch((err) => {
+                                        onToast(
+                                          err instanceof Error ? err.message : tr('Imeshindwa kurejesha.', 'Restore failed.'),
+                                          'error'
+                                        );
+                                      })
+                                      .finally(() => setBurnBusyId(null));
+                                  }}
+                                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                  <span>{isBusy ? tr('Inarejesha...', 'Restoring...') : tr('Ondoa Burn · Rejesha', 'Unburn & Restore')}</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isConfirming) {
+                                      setBurnTargetGroupId(null);
+                                      setBurnReasonDraft('');
+                                    } else {
+                                      setBurnTargetGroupId(g.groupId);
+                                      setBurnReasonDraft('');
+                                    }
+                                  }}
+                                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-orange-600 px-3 py-1.5 text-xs font-extrabold text-white shadow-xs hover:from-rose-700 hover:to-orange-700"
+                                >
+                                  <Flame className="h-3.5 w-3.5" />
+                                  <span>{tr('Burn ❤️‍🔥 (Funga Kundi)', 'Burn Group ❤️‍🔥')}</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {isConfirming && !g.isBurned && (
+                              <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/90 p-3">
+                                <label className="block text-[11px] font-bold text-rose-900">
+                                  {tr(
+                                    'Andika sababu ya ku-burn ❤️‍🔥 na kufunga kundi hili:',
+                                    'Enter reason for burning ❤️‍🔥 and disabling this group:'
+                                  )}
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  maxLength={300}
+                                  value={burnReasonDraft}
+                                  onChange={(e) => setBurnReasonDraft(e.target.value)}
+                                  placeholder={tr(
+                                    'Mfano: Ukiukaji wa maadili, utapeli au matusi...',
+                                    'E.g., Harassment, scam links, or policy violations...'
+                                  )}
+                                  className="mt-1.5 w-full rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-rose-500"
+                                />
+                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || burnReasonDraft.trim().length < 3}
+                                    onClick={() => {
+                                      setBurnBusyId(g.groupId);
+                                      void burnChatGroup(g, user.uid, burnReasonDraft)
+                                        .then(() => {
+                                          setBurnTargetGroupId(null);
+                                          setBurnReasonDraft('');
+                                          onToast(
+                                            tr(
+                                              `Kundi "${g.name}" lime-burn ❤️‍🔥 na kufungwa kabisa!`,
+                                              `Group "${g.name}" has been burned ❤️‍🔥!`
+                                            )
+                                          );
+                                        })
+                                        .catch((err) => {
+                                          onToast(
+                                            err instanceof Error ? err.message : tr('Imeshindwa ku-burn kundi.', 'Failed to burn group.'),
+                                            'error'
+                                          );
+                                        })
+                                        .finally(() => setBurnBusyId(null));
+                                    }}
+                                    className="rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-rose-700 disabled:opacity-50"
+                                  >
+                                    {isBusy ? tr('Inafunga...', 'Burning...') : tr('Thibitisha Burn ❤️‍🔥', 'Confirm Burn ❤️‍🔥')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBurnTargetGroupId(null);
+                                      setBurnReasonDraft('');
+                                    }}
+                                    className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                  >
+                                    {tr('Ghairi', 'Cancel')}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+
         {/* Inline Community Group Info, Admin Controls & Invite Share Page */}
-        {!resolvedInviteCode && !themePickerOpen && !createGroupOpen && !customGroupInfoOpen && groupInfoOpen && (
+        {!resolvedInviteCode && !themePickerOpen && !createGroupOpen && !customGroupInfoOpen && !ownerGroupsOpen && groupInfoOpen && (
           <MchartGroupInfoModal
             isOpen
             onClose={() => setGroupInfoOpen(false)}
@@ -3707,6 +4212,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
           !themePickerOpen &&
           !createGroupOpen &&
           !customGroupInfoOpen &&
+          !ownerGroupsOpen &&
           !groupInfoOpen &&
           pendingCropImage && (
           <ImageResizeModal
@@ -3726,6 +4232,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
           !themePickerOpen &&
           !createGroupOpen &&
           !customGroupInfoOpen &&
+          !ownerGroupsOpen &&
           !groupInfoOpen &&
           !pendingCropImage &&
           lightboxImage && (

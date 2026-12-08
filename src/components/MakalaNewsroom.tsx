@@ -111,7 +111,7 @@ const BbcCoverImage: React.FC<{
 
   if (isPosterCard) {
     return (
-      <div className="w-full overflow-hidden bg-white">
+      <div className="w-full overflow-hidden bg-slate-100">
         <img
           src={resolved}
           alt={alt}
@@ -119,7 +119,7 @@ const BbcCoverImage: React.FC<{
           decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
-          className="block h-auto max-h-[540px] w-full bg-white object-contain transition-transform duration-300 group-hover:scale-[1.01]"
+          className="block h-auto w-full transition-transform duration-300 group-hover:scale-[1.01]"
         />
       </div>
     );
@@ -833,7 +833,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
         )}
 
       {/* Main BBC Newsroom Full-Page Content */}
-      {loading ? (
+      {loading && articles.length === 0 ? (
         <div className="grid grid-cols-1 divide-y divide-slate-200 bg-white lg:grid-cols-12 lg:divide-x lg:divide-y-0">
           <div className="p-4 sm:p-6 animate-pulse lg:col-span-8">
             <div className="aspect-[16/9] w-full bg-slate-100" />
@@ -916,7 +916,7 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
                     src={leadArticle.coverImage}
                     alt={leadArticle.title}
                     wrapperClass="w-full bg-slate-100"
-                    imgClass="block h-auto max-h-[540px] w-full object-cover"
+                    imgClass="block h-auto w-full"
                     widthHint={1080}
                     isPosterCard={isPosterCardTopic(leadArticle)}
                   />
@@ -1237,8 +1237,8 @@ export const MakalaNewsroom: React.FC<MakalaNewsroomProps> = ({
                             <BbcCoverImage
                               src={art.coverImage}
                               alt={art.title}
-                              wrapperClass="w-full bg-slate-100"
-                              imgClass="block h-auto w-full"
+                              wrapperClass="w-full sm:h-full bg-slate-100"
+                              imgClass="block h-auto w-full sm:h-full sm:object-cover"
                               widthHint={760}
                               isPosterCard={isPosterCardTopic(art)}
                             />

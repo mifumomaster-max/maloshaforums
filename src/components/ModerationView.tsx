@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
+  Ban,
   Banknote,
   Calendar,
   Check,
@@ -116,7 +117,7 @@ const RETENTION_DURATION_OPTIONS: Array<{
 ];
 
 type AdminSection = 'members' | 'payouts' | 'verify_id' | 'posts' | 'videos' | 'reports';
-type MemberFilter = 'all' | 'active' | 'suspended';
+type MemberFilter = 'all' | 'active' | 'suspended' | 'banned';
 type PayoutFilter = 'all' | 'eligible' | 'locked';
 type PostFilter = 'all' | 'open' | 'locked' | 'archived';
 type VideoFilter = 'all' | 'live' | 'blocked';
@@ -169,6 +170,8 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
   const [lockPromptUid, setLockPromptUid] = useState<string | null>(null);
   const [lockRuleNumber, setLockRuleNumber] = useState<number>(1);
   const [lockReasonDraft, setLockReasonDraft] = useState('');
+  const [banPromptUid, setBanPromptUid] = useState<string | null>(null);
+  const [banReasonDraft, setBanReasonDraft] = useState('');
 
   const [allTopics, setAllTopics] = useState<Topic[]>([]);
   const [loadingTopics, setLoadingTopics] = useState(true);
@@ -214,6 +217,8 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
             suspendedReason:
               typeof data.suspendedReason === 'string' ? data.suspendedReason : '',
             suspendedRuleNumber: Number(data.suspendedRuleNumber || 0),
+            bannedReason: typeof data.bannedReason === 'string' ? data.bannedReason : '',
+            bannedAt: data.bannedAt || null,
             topicsCount: Number(data.topicsCount || 0),
             repliesCount: Number(data.repliesCount || 0),
             followersCount: Number(data.followersCount || 0),
@@ -416,6 +421,10 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
     () => members.filter((m) => m.accountStatus === 'suspended').length,
     [members]
   );
+  const bannedCount = useMemo(
+    () => members.filter((m) => m.accountStatus === 'banned').length,
+    [members]
+  );
   const archivedTopicsCount = useMemo(
     () => allTopics.filter((t) => t.status === 'archived').length,
     [allTopics]
@@ -424,9 +433,10 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
   const filteredMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
     const filtered = members.filter((m) => {
-      const status: AccountStatus = m.accountStatus === 'suspended' ? 'suspended' : 'active';
+      const status: AccountStatus = normalizeAccountStatus(m.accountStatus);
       if (memberFilter === 'active' && status !== 'active') return false;
       if (memberFilter === 'suspended' && status !== 'suspended') return false;
+      if (memberFilter === 'banned' && status !== 'banned') return false;
       if (!q) return true;
       const priv = privateDetails[m.uid];
       return (
@@ -628,6 +638,37 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
         err instanceof Error
           ? err.message
           : tr('Imeshindwa kufunga akaunti.', 'Failed to close account.'),
+        'error'
+      );
+    } finally {
+      setUpdatingUid(null);
+    }
+  };
+
+  const handleBanAccount = async (member: UserProfile, reason: string) => {
+    setUpdatingUid(member.uid);
+    const effectiveReason =
+      reason.trim() ||
+      tr(
+        'Akaunti imefutwa na kubaniwa na mmiliki wa jukwaa.',
+        'Account permanently banned by the platform owner.'
+      );
+    try {
+      await updateUserAccountStatus(member.uid, 'banned', effectiveReason);
+      setBanPromptUid(null);
+      setBanReasonDraft('');
+      setLockPromptUid(null);
+      onToast(
+        tr(
+          `Akaunti ya ${member.displayName} imebaniwa na kufutwa! Hataweza kuona chochote akishaingia.`,
+          `${member.displayName}'s account has been banned! They will see only the ban lock screen.`
+        )
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : tr('Imeshindwa kubani akaunti.', 'Failed to ban account.'),
         'error'
       );
     } finally {
@@ -1838,6 +1879,10 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                   { id: 'all', label: tr('Zote', 'All') },
                   { id: 'active', label: tr('Hai', 'Active') },
                   { id: 'suspended', label: tr('Zimefungwa', 'Closed') },
+                  {
+                    id: 'banned',
+                    label: tr(`Zimebaniwa (${bannedCount})`, `Banned (${bannedCount})`),
+                  },
                 ] as { id: MemberFilter; label: string }[]
               ).map((f) => (
                 <button
@@ -1887,14 +1932,18 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                 const busy = updatingUid === member.uid;
                 const badgeMeta = VERIFICATION_BADGE_META[member.verificationBadge];
                 const isSuspended = member.accountStatus === 'suspended';
+                const isBanned = member.accountStatus === 'banned';
                 const priv = privateDetails[member.uid];
                 const metrics = memberMetricsMap.get(member.uid);
                 const showLockPrompt = lockPromptUid === member.uid;
+                const showBanPrompt = banPromptUid === member.uid;
 
                 return (
                   <div
                     key={member.uid}
-                    className={`p-4 sm:px-5 ${isSuspended ? 'bg-red-50/40' : ''}`}
+                    className={`p-4 sm:px-5 ${
+                      isBanned ? 'bg-rose-50/75' : isSuspended ? 'bg-red-50/40' : ''
+                    }`}
                   >
                     <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
                       <div className="flex min-w-0 items-start gap-3">
@@ -1925,6 +1974,12 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                                 </span>
                               ) : null;
                             })()}
+                            {isBanned && (
+                              <span className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                                <Ban className="h-3 w-3" aria-hidden="true" />
+                                <span>{tr('Akaunti Imebaniwa / Imefutwa', 'Banned')}</span>
+                              </span>
+                            )}
                             {isSuspended && (
                               <span className="inline-flex items-center gap-1 rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-bold text-red-800">
                                 <Lock className="h-3 w-3" aria-hidden="true" />
@@ -2021,6 +2076,16 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                             );
                           })()}
 
+                          {isBanned && (
+                            <div className="rounded-lg border border-rose-200 bg-rose-100/70 px-2.5 py-1.5 text-xs font-semibold text-rose-900">
+                              <span>
+                                {tr('Sababu ya kubaniwa / kufutwa:', 'Ban reason:')}{' '}
+                                {member.bannedReason ||
+                                  tr('Akaunti imebaniwa na mmiliki wa jukwaa.', 'Banned by owner.')}
+                              </span>
+                            </div>
+                          )}
+
                           {(isSuspended && (member.suspendedReason || member.suspendedRuleNumber)) && (
                             <div className="space-y-0.5 text-xs font-medium text-red-800">
                               {Boolean(member.suspendedRuleNumber) && (() => {
@@ -2065,7 +2130,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                         </select>
 
                         {!isSelf &&
-                          (isSuspended ? (
+                          (isBanned || isSuspended ? (
                             <button
                               type="button"
                               disabled={busy}
@@ -2073,7 +2138,11 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-60"
                             >
                               <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>{tr('Fungua Akaunti', 'Reopen Account')}</span>
+                              <span>
+                                {isBanned
+                                  ? tr('Rejesha Akaunti', 'Unban / Restore')
+                                  : tr('Fungua Akaunti', 'Reopen Account')}
+                              </span>
                             </button>
                           ) : (
                             <button
@@ -2082,6 +2151,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                               onClick={() => {
                                 setLockPromptUid(showLockPrompt ? null : member.uid);
                                 setLockReasonDraft('');
+                                setBanPromptUid(null);
                               }}
                               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-50 disabled:opacity-60"
                             >
@@ -2089,11 +2159,74 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                               <span>{tr('Funga Akaunti', 'Close Account')}</span>
                             </button>
                           ))}
+
+                        {!isSelf && !isBanned && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setBanPromptUid(showBanPrompt ? null : member.uid);
+                              setBanReasonDraft('');
+                              setLockPromptUid(null);
+                            }}
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-rose-800 disabled:opacity-60"
+                          >
+                            <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Bani / Futa Akaunti', 'Ban / Delete Account')}</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
+                    {/* Inline Ban Confirmation Box */}
+                    {showBanPrompt && !isBanned && !isSelf && (
+                      <div className="mt-3 space-y-2.5 rounded-lg border border-rose-300 bg-rose-50 p-3">
+                        <p className="text-xs font-extrabold text-rose-950">
+                          {tr(
+                            `Futa na kubani akaunti ya ${member.displayName}? Akiingia kwenye mfumo hataona chochote bali ujumbe kuwa akaunti yake imebaniwa.`,
+                            `Ban & block ${member.displayName}'s account? When signed in, all platform views will be hidden behind the ban lock screen.`
+                          )}
+                        </p>
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                          <input
+                            type="text"
+                            maxLength={250}
+                            value={banReasonDraft}
+                            onChange={(e) => setBanReasonDraft(e.target.value)}
+                            placeholder={tr(
+                              'Sababu ya kubaniwa (mfano: Utapeli, ukiukaji mkubwa wa sheria)...',
+                              'Reason for ban (optional)...'
+                            )}
+                            className="min-h-[38px] flex-1 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:outline-none"
+                          />
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleBanAccount(member, banReasonDraft)}
+                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-800 disabled:opacity-60"
+                            >
+                              <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{tr('Thibitisha Bani / Futa', 'Confirm Ban')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setBanPromptUid(null);
+                                setBanReasonDraft('');
+                              }}
+                              className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              {tr('Ghairi', 'Cancel')}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     {/* Inline Lock Confirmation Box with 13 Rules Selector */}
-                    {showLockPrompt && !isSuspended && !isSelf && (
+                    {showLockPrompt && !isSuspended && !isBanned && !isSelf && (
                       <div className="mt-3 space-y-2.5 rounded-lg border border-red-200 bg-red-50 p-3">
                         <p className="text-xs font-semibold text-red-900">
                           {tr(

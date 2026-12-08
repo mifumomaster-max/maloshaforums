@@ -6308,9 +6308,9 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         );
         return;
       }
-      if (cleanBody.length > 16000) {
+      if (publishBoard !== 'Makala' && cleanBody.length > 8000) {
         onToast(
-          tr('Matini yasizidi herufi 16000.', 'Body cannot exceed 16000 characters.'),
+          tr('Matini yasizidi herufi 8000.', 'Body cannot exceed 8000 characters.'),
           'error'
         );
         return;
@@ -6394,7 +6394,10 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
         const safeCaption = cleanTitle.replace(/[[\]()]/g, '').trim() || 'Video ya Habari';
         const videoMarkdown = `[video:${safeCaption}](${uploadedVideoUrl})`;
-        const finalVideoBody = `${cleanBody}\n\n${videoMarkdown}`.slice(0, 16000);
+        const finalVideoBody =
+          publishBoard === 'Makala'
+            ? `${cleanBody}\n\n${videoMarkdown}`
+            : `${cleanBody}\n\n${videoMarkdown}`.slice(0, 8000);
 
         const createdId = await onPublishToPlatform({
           title: cleanTitle,
@@ -10873,7 +10876,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                       />
                       <textarea
                         rows={3}
-                        maxLength={publishBoard === 'Makala' ? 16000 : 8000}
+                        maxLength={publishBoard === 'Makala' ? undefined : 8000}
                         value={postBody}
                         onChange={(e) => {
                           const val = e.target.value;

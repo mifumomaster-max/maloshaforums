@@ -186,9 +186,11 @@ export const MemberIdCard: React.FC<MemberIdCardProps> = ({
     [holderSigPoints]
   );
 
+  const effectiveCardStatus = normalizeAccountStatus(
+    syncedRecord?.accountStatus || profile.accountStatus
+  );
   const isClosed =
-    !isAdmin &&
-    normalizeAccountStatus(syncedRecord?.accountStatus || profile.accountStatus) === 'suspended';
+    !isAdmin && (effectiveCardStatus === 'suspended' || effectiveCardStatus === 'banned');
 
   const { surname, givenName } = useMemo(
     () => splitDisplayName(profile.displayName),

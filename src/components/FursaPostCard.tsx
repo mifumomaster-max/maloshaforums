@@ -11,6 +11,7 @@ import {
   MapPin,
   MessageCircle,
   Pin,
+  PinOff,
   Share2,
   Store,
   Trash2,
@@ -37,6 +38,7 @@ interface FursaPostCardProps {
   onShareTopic: (topic: Topic) => void;
   onOpenFullTopic: (topicId: string) => void;
   onEditTopic: (topic: Topic) => void;
+  onTogglePin?: (topic: Topic) => void;
   onDeleteTopic: (topic: Topic) => void;
   onOpenReport: (targetType: 'topic' | 'reply', targetId: string, topicId: string) => void;
   onAuthorClick?: (author: { uid: string; displayName: string; photoURL?: string }) => void;
@@ -68,6 +70,7 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
   onShareTopic,
   onOpenFullTopic,
   onEditTopic,
+  onTogglePin,
   onDeleteTopic,
   onOpenReport,
   onAuthorClick,
@@ -127,11 +130,11 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
 
   return (
     <article
-      className={`overflow-hidden rounded-xl border border-slate-200 bg-white sm:rounded-lg ${
-        post.isPinned ? 'bg-amber-50/25' : ''
+      className={`w-full overflow-hidden border-y border-slate-200 ${
+        post.isPinned ? 'bg-amber-50/25' : 'bg-white'
       }`}
     >
-      <div className="px-4 pt-4 sm:px-5 sm:pt-5">
+      <div className="px-3.5 pt-3.5 sm:px-6 sm:pt-4">
         {/* Header Row */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
@@ -218,6 +221,25 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
                       ? '9+'
                       : unseenBusinessAdsCount || activeBusinessAds.length}
                   </span>
+                )}
+              </button>
+            )}
+            {canManage && onTogglePin && post.status !== 'private' && post.status !== 'archived' && (!isSuspended || isAdmin) && (
+              <button
+                type="button"
+                onClick={() => onTogglePin(post)}
+                aria-label={post.isPinned ? tr('Ondoa bandiko', 'Unpin opportunity') : tr('Bandika juu', 'Pin opportunity')}
+                title={post.isPinned ? tr('Ondoa Bandiko (Unpin)', 'Unpin') : tr('Bandika Juu (Pin)', 'Pin to Top')}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                  post.isPinned
+                    ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                    : 'text-slate-500 hover:bg-amber-50 hover:text-amber-700'
+                }`}
+              >
+                {post.isPinned ? (
+                  <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Pin className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
               </button>
             )}
@@ -343,11 +365,7 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
 
         {/* Attached Fursa Image */}
         {post.coverImage && !imageFailed && (
-          <div
-            className={`-mx-4 mt-3 overflow-hidden border-y border-slate-200 bg-slate-100 sm:mx-0 sm:border ${
-              isPosterCard ? 'sm:rounded-none' : 'sm:rounded-lg'
-            }`}
-          >
+          <div className="-mx-3.5 mt-3 overflow-hidden border-y border-slate-200 bg-slate-100 sm:-mx-6">
             <img
               src={optimizeCloudinaryUrl(post.coverImage, 1080)}
               alt={post.title}
@@ -480,7 +498,7 @@ export const FursaPostCard: React.FC<FursaPostCardProps> = ({
 
       {/* Inline Comments Drawer */}
       {commentsOpen && (
-        <div className="border-t border-slate-200 bg-white px-4 pt-3.5 pb-4 sm:px-5">
+        <div className="border-t border-slate-200 bg-white px-3.5 pt-3.5 pb-4 sm:px-6">
           <FacebookCommentsThread
             topic={post}
             userUid={userUid}

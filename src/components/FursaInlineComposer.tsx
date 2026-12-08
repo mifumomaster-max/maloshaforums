@@ -189,7 +189,7 @@ export const FursaInlineComposer: React.FC<FursaInlineComposerProps> = ({
   return (
     <section
       aria-label={tr('Jaza tangazo jipya la fursa', 'Create a new opportunity listing')}
-      className="overflow-hidden rounded-xl border border-[#BFD7F2] bg-white sm:rounded-lg"
+      className="w-full overflow-hidden border-y border-[#BFD7F2] bg-white"
     >
       {/* Inline Header */}
       <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3 sm:px-5">

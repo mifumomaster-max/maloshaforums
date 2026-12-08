@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, Users } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Flame, Users } from 'lucide-react';
 import {
   checkUserMembershipInCustomGroup,
   fetchGroupInvitePreview,
@@ -178,10 +178,24 @@ export const MchartGroupInviteMessageCard: React.FC<MchartGroupInviteMessageCard
             {tr(`Wanachama ${preview.membersCount}`, `${preview.membersCount} members`)}
           </span>
         </p>
-        {preview.description && (
-          <div className="mt-2 rounded-xl border border-slate-200/80 bg-white px-2.5 py-2 text-[11.5px] leading-relaxed text-slate-700 whitespace-pre-line">
-            {preview.description}
+        {preview.isBurned ? (
+          <div className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-semibold text-rose-800">
+            <p className="inline-flex items-center gap-1 font-extrabold text-rose-900">
+              <Flame className="h-3.5 w-3.5 text-orange-600" aria-hidden="true" />
+              <span>{tr('Kundi Hili Limefungwa (Burn ❤️‍🔥)', 'Group Burned / Closed ❤️‍🔥')}</span>
+            </p>
+            {preview.burnedReason && (
+              <p className="mt-0.5 text-[10.5px] font-medium text-rose-700">
+                {tr('Sababu:', 'Reason:')} {preview.burnedReason}
+              </p>
+            )}
           </div>
+        ) : (
+          preview.description && (
+            <div className="mt-2 rounded-xl border border-slate-200/80 bg-white px-2.5 py-2 text-[11.5px] leading-relaxed text-slate-700 whitespace-pre-line">
+              {preview.description}
+            </div>
+          )
         )}
       </div>
 
@@ -204,10 +218,16 @@ export const MchartGroupInviteMessageCard: React.FC<MchartGroupInviteMessageCard
       <button
         type="button"
         data-message-menu-trigger="true"
+        disabled={Boolean(preview.isBurned && !isAlreadyMember)}
         onClick={handleAction}
-        className="flex min-h-[42px] w-full items-center justify-center gap-1.5 border-t border-slate-100 bg-white px-3 py-2 text-xs font-extrabold text-[#008F6F] transition-colors hover:bg-emerald-50"
+        className="flex min-h-[42px] w-full items-center justify-center gap-1.5 border-t border-slate-100 bg-white px-3 py-2 text-xs font-extrabold text-[#008F6F] transition-colors hover:bg-emerald-50 disabled:cursor-not-allowed disabled:bg-rose-50 disabled:text-rose-700"
       >
-        {isAlreadyMember ? (
+        {preview.isBurned && !isAlreadyMember ? (
+          <>
+            <Flame className="h-4 w-4 text-orange-600" aria-hidden="true" />
+            <span>{tr('Kundi Limefungwa (Burn ❤️‍🔥)', 'Group Closed (Burned)')}</span>
+          </>
+        ) : isAlreadyMember ? (
           <>
             <CheckCircle2 className="h-4 w-4 text-[#00A884]" aria-hidden="true" />
             <span>{tr('Fungua Kundi (View group)', 'View group')}</span>

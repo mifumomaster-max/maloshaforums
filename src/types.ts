@@ -452,10 +452,12 @@ export function normalizeVerificationBadge(val: unknown): VerificationBadgeType 
   return 'none';
 }
 
-export type AccountStatus = 'active' | 'suspended';
+export type AccountStatus = 'active' | 'suspended' | 'banned';
 
 export function normalizeAccountStatus(val: unknown): AccountStatus {
-  return val === 'suspended' ? 'suspended' : 'active';
+  if (val === 'banned') return 'banned';
+  if (val === 'suspended') return 'suspended';
+  return 'active';
 }
 
 export type AuthPromptReason = 'comment' | 'like' | 'post' | 'chat' | 'vote';
@@ -480,6 +482,8 @@ export interface UserProfile {
   accountStatus?: AccountStatus;
   suspendedReason?: string;
   suspendedRuleNumber?: number;
+  bannedReason?: string;
+  bannedAt?: Timestamp | null;
   topicsCount: number;
   repliesCount: number;
   followersCount?: number;
@@ -796,7 +800,7 @@ export function computeAuthorMetrics(
   const hasVerificationBadge = Boolean(
     options.verificationBadge && options.verificationBadge !== 'none'
   );
-  const notSuspended = options.accountStatus !== 'suspended';
+  const notSuspended = options.accountStatus !== 'suspended' && options.accountStatus !== 'banned';
   const emailOk = options.emailVerified === undefined ? true : Boolean(options.emailVerified);
   const profileOk =
     (options.hasProfilePhoto === undefined ? true : Boolean(options.hasProfilePhoto)) &&
@@ -899,7 +903,7 @@ export interface MemberIdRecord {
 
 export interface MemberIdVerificationResult {
   authentic: boolean;
-  reason: 'valid' | 'suspended' | 'serial_mismatch' | 'not_found';
+  reason: 'valid' | 'suspended' | 'banned' | 'serial_mismatch' | 'not_found';
   record: MemberIdRecord | null;
   source: 'registry' | 'users_fallback' | 'none';
 }
@@ -1981,6 +1985,10 @@ export interface ChatGroup {
   lastSenderName: string;
   lastSenderId: string;
   lastMessageAt: Timestamp | null;
+  isBurned?: boolean;
+  burnedReason?: string;
+  burnedAt?: Timestamp | null;
+  burnedBy?: string;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -2037,6 +2045,8 @@ export interface GroupInvitePreview {
   membersCount: number;
   approveNewMembers: boolean;
   creatorName?: string;
+  isBurned?: boolean;
+  burnedReason?: string;
 }
 
 export interface UsernameRecord {

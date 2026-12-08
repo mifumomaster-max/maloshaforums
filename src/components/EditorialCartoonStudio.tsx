@@ -4206,7 +4206,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
                 <textarea
                   rows={2}
                   value={postCaption}
-                  maxLength={publishBoard === 'Makala' ? 16000 : 8000}
+                  maxLength={publishBoard === 'Makala' ? undefined : 8000}
                   onChange={(e) => {
                     setPostCaption(e.target.value);
                     setHasCustomCaption(e.target.value.trim().length > 0 && e.target.value.trim() !== autoCartoonTexts.autoCaption);

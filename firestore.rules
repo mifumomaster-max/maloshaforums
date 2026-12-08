@@ -48,7 +48,7 @@ service cloud.firestore {
     }
 
     function isAccountActiveData(userData) {
-      return !('accountStatus' in userData) || userData.accountStatus != 'suspended';
+      return !('accountStatus' in userData) || (userData.accountStatus != 'suspended' && userData.accountStatus != 'banned');
     }
 
     function isNotSuspended() {
@@ -56,6 +56,15 @@ service cloud.firestore {
         isAdmin() ||
         !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
         isAccountActiveData(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+      );
+    }
+
+    function isNotBanned() {
+      return isSignedIn() && (
+        isAdmin() ||
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        !('accountStatus' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus != 'banned'
       );
     }
 
@@ -399,6 +408,7 @@ service cloud.firestore {
     // 5. Forum Topics (Kijiweni, Fursa, Makala) & Subcollections
     match /topics/{topicId} {
       allow get: if isValidId(topicId)
+        && (!isSignedIn() || isNotBanned())
         && (
           isAdmin() ||
           !('status' in existing()) ||
@@ -406,22 +416,43 @@ service cloud.firestore {
           (isSignedIn() && existing().authorId == request.auth.uid)
         );
 
-      allow list: if !('status' in resource.data)
-        || resource.data.status in ['open', 'locked']
-        || (isAdmin() && (!('status' in resource.data) || resource.data.status != 'private'))
-        || (isSignedIn() && resource.data.authorId == request.auth.uid);
+      allow list: if (!isSignedIn() || isNotBanned())
+        && (
+          !('status' in resource.data)
+          || resource.data.status in ['open', 'locked']
+          || (isAdmin() && (!('status' in resource.data) || resource.data.status != 'private'))
+          || (isSignedIn() && resource.data.authorId == request.auth.uid)
+        );
 
       allow create: if isSignedIn()
         && isNotSuspended()
         && isValidId(topicId)
         && incoming().authorId == request.auth.uid
         && (!('title' in incoming()) || (incoming().title is string && incoming().title.size() <= 300))
-        && (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 50000));
+        && (
+          !('body' in incoming()) ||
+          (
+            incoming().body is string &&
+            (
+              (('category' in incoming()) && incoming().category == 'Makala' && incoming().body.size() <= 900000) ||
+              incoming().body.size() <= 50000
+            )
+          )
+        );
 
       allow update: if isSignedIn()
         && isValidId(topicId)
         && (!('title' in incoming()) || (incoming().title is string && incoming().title.size() <= 300))
-        && (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 50000))
+        && (
+          !('body' in incoming()) ||
+          (
+            incoming().body is string &&
+            (
+              (('category' in incoming()) && incoming().category == 'Makala' && incoming().body.size() <= 900000) ||
+              incoming().body.size() <= 50000
+            )
+          )
+        )
         && (
           (isAdmin() && (!('status' in existing()) || existing().status != 'private')) ||
           existing().authorId == request.auth.uid ||
@@ -488,17 +519,17 @@ service cloud.firestore {
       allow update, delete: if isAdmin() && isValidId(reportId);
     }
 
-    // 7. Mchart Community Group Chat & Read Cursors (Simple & Fast for Signed-In Members)
+    // 7. Mchart Community Group Chat & Read Cursors (Simple & Fast for Non-Banned Members)
     match /forum_chat_messages/{messageId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && isValidId(messageId) && incoming().senderId == request.auth.uid;
-      allow update: if isSignedIn() && isValidId(messageId);
-      allow delete: if isSignedIn() && isValidId(messageId) && (isAdmin() || existing().senderId == request.auth.uid);
+      allow read: if isNotBanned();
+      allow create: if isNotBanned() && isValidId(messageId) && incoming().senderId == request.auth.uid;
+      allow update: if isNotBanned() && isValidId(messageId);
+      allow delete: if isNotBanned() && isValidId(messageId) && (isAdmin() || existing().senderId == request.auth.uid);
     }
 
     match /mchart_group_reads/{userId} {
-      allow read: if isSignedIn();
-      allow write: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow read: if isNotBanned();
+      allow write: if isNotBanned() && isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
     // 8. Mchart Notes & Protected Paid Content (Public/Private member slides + full Owner lock/payment/delete control)
@@ -515,7 +546,7 @@ service cloud.firestore {
       );
 
       allow list: if isAdmin() || (
-        isSignedIn() && (
+        isNotBanned() && (
           resource.data.visibility == 'public' ||
           resource.data.authorId == request.auth.uid
         )
@@ -588,58 +619,62 @@ service cloud.firestore {
     }
 
     match /member_directory/{userId} {
-      allow read: if isSignedIn();
-      allow write: if isSignedIn() && isValidId(userId) && (isAdmin() || isOwner(userId));
+      allow read: if isNotBanned();
+      allow write: if isNotBanned() && isValidId(userId) && (isAdmin() || isOwner(userId));
     }
 
     match /user_presence/{userId} {
       allow read: if true;
-      allow write: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow write: if isNotBanned() && isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
     // 10. Private 1-on-1 Direct Chats (Simple Participant-Only Rules — Zero Cross-Doc Friction)
     match /direct_chats/{chatId} {
-      allow get: if isSignedIn() && isValidId(chatId) && (resource == null || request.auth.uid in existing().participants);
-      allow list: if isSignedIn() && request.auth.uid in resource.data.participants;
-      allow create: if isSignedIn() && isValidId(chatId) && request.auth.uid in incoming().participants;
-      allow update: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().participants;
-      allow delete: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().participants;
+      allow get: if isNotBanned() && isValidId(chatId) && (resource == null || request.auth.uid in existing().participants);
+      allow list: if isNotBanned() && request.auth.uid in resource.data.participants;
+      allow create: if isNotBanned() && isValidId(chatId) && request.auth.uid in incoming().participants;
+      allow update: if isNotBanned() && isValidId(chatId) && request.auth.uid in existing().participants;
+      allow delete: if isNotBanned() && isValidId(chatId) && request.auth.uid in existing().participants;
 
       match /messages/{messageId} {
-        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && (resource == null || request.auth.uid in existing().participants);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.participants;
-        allow create: if isSignedIn()
+        allow get: if isNotBanned() && isValidId(chatId) && isValidId(messageId) && (resource == null || request.auth.uid in existing().participants);
+        allow list: if isNotBanned() && request.auth.uid in resource.data.participants;
+        allow create: if isNotBanned()
           && isValidId(chatId)
           && isValidId(messageId)
           && incoming().senderId == request.auth.uid
           && request.auth.uid in incoming().participants;
-        allow update, delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && request.auth.uid in existing().participants;
+        allow update, delete: if isNotBanned() && isValidId(chatId) && isValidId(messageId) && request.auth.uid in existing().participants;
       }
     }
 
     // 11. WhatsApp-Style 24h Photo & Video Statuses (Simple Member Rules)
     match /mchart_statuses/{statusId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && isValidId(statusId) && incoming().authorId == request.auth.uid;
-      allow update: if isSignedIn() && isValidId(statusId);
-      allow delete: if isSignedIn() && isValidId(statusId) && (existing().authorId == request.auth.uid || isAdmin());
+      allow read: if isNotBanned();
+      allow create: if isNotBanned() && isValidId(statusId) && incoming().authorId == request.auth.uid;
+      allow update: if isNotBanned() && isValidId(statusId);
+      allow delete: if isNotBanned() && isValidId(statusId) && (existing().authorId == request.auth.uid || isAdmin());
 
       match /views/{viewerId} {
-        allow read: if isSignedIn();
-        allow create, update: if isSignedIn() && isValidId(statusId) && isValidId(viewerId) && isOwner(viewerId);
-        allow delete: if isSignedIn() && isValidId(statusId) && isValidId(viewerId) && (isOwner(viewerId) || existing().statusAuthorId == request.auth.uid || isAdmin());
+        allow read: if isNotBanned();
+        allow create, update: if isNotBanned() && isValidId(statusId) && isValidId(viewerId) && isOwner(viewerId);
+        allow delete: if isNotBanned() && isValidId(statusId) && isValidId(viewerId) && (isOwner(viewerId) || existing().statusAuthorId == request.auth.uid || isAdmin());
       }
     }
 
     // 12. Videos & Reels (Simple, Frictionless Member Rules for Video & Photo Posts)
     match /videos/{videoId} {
       allow get: if isValidId(videoId)
+        && (!isSignedIn() || isNotBanned())
         && (!('isArchived' in existing()) || existing().isArchived != true || isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
 
-      allow list: if !('isArchived' in resource.data)
-        || resource.data.isArchived != true
-        || isAdmin()
-        || (isSignedIn() && resource.data.authorId == request.auth.uid);
+      allow list: if (!isSignedIn() || isNotBanned())
+        && (
+          !('isArchived' in resource.data)
+          || resource.data.isArchived != true
+          || isAdmin()
+          || (isSignedIn() && resource.data.authorId == request.auth.uid)
+        );
 
       allow create: if isSignedIn() && isNotSuspended() && isValidId(videoId) && incoming().authorId == request.auth.uid;
 
@@ -780,12 +815,16 @@ service cloud.firestore {
     // 15. Community Polls & Voting
     match /polls/{pollId} {
       allow get: if isValidId(pollId)
+        && (!isSignedIn() || isNotBanned())
         && (!('status' in existing()) || existing().status in ['open', 'closed'] || isAdmin() || (isSignedIn() && existing().createdBy == request.auth.uid));
 
-      allow list: if !('status' in resource.data)
-        || resource.data.status in ['open', 'closed']
-        || isAdmin()
-        || (isSignedIn() && resource.data.createdBy == request.auth.uid);
+      allow list: if (!isSignedIn() || isNotBanned())
+        && (
+          !('status' in resource.data)
+          || resource.data.status in ['open', 'closed']
+          || isAdmin()
+          || (isSignedIn() && resource.data.createdBy == request.auth.uid)
+        );
 
       allow create: if isSignedIn() && isNotSuspended() && isValidId(pollId) && incoming().createdBy == request.auth.uid;
 
@@ -850,16 +889,16 @@ service cloud.firestore {
 
     // 17. Mchart & Slide Binary Document Storage (Zero HTTP 401 & Frictionless)
     match /chat_files/{fileId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && isValidId(fileId) && incoming().uploaderId == request.auth.uid;
+      allow read: if isNotBanned();
+      allow create: if isNotBanned() && isValidId(fileId) && incoming().uploaderId == request.auth.uid;
       allow update: if false;
-      allow delete: if isSignedIn() && isValidId(fileId) && (isAdmin() || existing().uploaderId == request.auth.uid);
+      allow delete: if isNotBanned() && isValidId(fileId) && (isAdmin() || existing().uploaderId == request.auth.uid);
 
       match /chunks/{chunkId} {
-        allow read: if isSignedIn();
-        allow create: if isSignedIn() && isValidId(fileId) && isValidId(chunkId) && incoming().uploaderId == request.auth.uid;
+        allow read: if isNotBanned();
+        allow create: if isNotBanned() && isValidId(fileId) && isValidId(chunkId) && incoming().uploaderId == request.auth.uid;
         allow update: if false;
-        allow delete: if isSignedIn() && isValidId(fileId) && isValidId(chunkId) && (isAdmin() || existing().uploaderId == request.auth.uid);
+        allow delete: if isNotBanned() && isValidId(fileId) && isValidId(chunkId) && (isAdmin() || existing().uploaderId == request.auth.uid);
       }
     }
 
@@ -978,9 +1017,13 @@ service cloud.firestore {
         && data.hiddenFromList is bool;
     }
 
+    function chatGroupNotBurned(groupId) {
+      return !chatGroupExists(groupId) || !('isBurned' in chatGroupDoc(groupId)) || chatGroupDoc(groupId).isBurned != true;
+    }
+
     match /chat_groups/{groupId} {
-      allow get: if isSignedIn() && isValidId(groupId);
-      allow list: if false;
+      allow get: if isSignedIn() && isValidId(groupId) && (isAdmin() || isNotBanned());
+      allow list: if isAdmin();
 
       allow create: if isNotSuspended()
         && isValidId(groupId)
@@ -989,39 +1032,63 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isNotSuspended()
-        && isValidId(groupId)
-        && isValidChatGroupPayload(incoming(), groupId)
-        && incoming().creatorId == existing().creatorId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isChatGroupAdmin(groupId) ||
+      allow update: if isValidId(groupId) && (
+        (
+          isAdmin() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isBurned', 'burnedReason', 'burnedAt', 'burnedBy', 'updatedAt']) &&
+          incoming().isBurned is bool &&
+          incoming().burnedReason is string && incoming().burnedReason.size() <= 300 &&
+          incoming().burnedBy is string && incoming().burnedBy.size() <= 128 &&
+          (incoming().burnedAt == null || incoming().burnedAt == request.time) &&
+          incoming().updatedAt == request.time
+        ) ||
+        (
+          isNotSuspended() &&
+          isValidChatGroupPayload(incoming(), groupId) &&
+          incoming().creatorId == existing().creatorId &&
+          incoming().createdAt == existing().createdAt &&
+          !incoming().diff(existing()).affectedKeys().hasAny(['isBurned', 'burnedReason', 'burnedAt', 'burnedBy']) &&
+          incoming().updatedAt == request.time &&
           (
-            isActiveChatGroupMember(groupId) &&
-            existing().permissions.editInfo == 'all' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'photoURL', 'disappearAfterSeconds', 'updatedAt'])
-          ) ||
-          (
-            isActiveChatGroupMember(groupId) &&
-            (existing().permissions.sendMessages == 'all' || isChatGroupAdmin(groupId)) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderName', 'lastSenderId', 'lastMessageAt', 'updatedAt'])
-          ) ||
-          (
-            incoming().diff(existing()).affectedKeys().hasOnly(['membersCount', 'updatedAt']) &&
-            (isActiveChatGroupMember(groupId) || existing().permissions.approveNewMembers == false)
+            (
+              (!('isBurned' in existing()) || existing().isBurned != true) &&
+              (
+                isChatGroupAdmin(groupId) ||
+                (
+                  isActiveChatGroupMember(groupId) &&
+                  existing().permissions.editInfo == 'all' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'photoURL', 'disappearAfterSeconds', 'updatedAt'])
+                ) ||
+                (
+                  isActiveChatGroupMember(groupId) &&
+                  (existing().permissions.sendMessages == 'all' || isChatGroupAdmin(groupId)) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderName', 'lastSenderId', 'lastMessageAt', 'updatedAt'])
+                ) ||
+                (
+                  incoming().diff(existing()).affectedKeys().hasOnly(['membersCount', 'updatedAt']) &&
+                  (isActiveChatGroupMember(groupId) || existing().permissions.approveNewMembers == false)
+                )
+              )
+            ) ||
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['membersCount', 'updatedAt']) &&
+              isActiveChatGroupMember(groupId)
+            )
           )
-        );
+        )
+      );
 
       allow delete: if isSignedIn() && isValidId(groupId) && (existing().creatorId == request.auth.uid || isAdmin());
 
       match /members/{memberId} {
         allow get: if isSignedIn() && isValidId(groupId) && isValidId(memberId) && (
+          isAdmin() ||
           isOwner(memberId) ||
           isActiveChatGroupMember(groupId) ||
           isChatGroupAdmin(groupId)
         );
         allow list: if isSignedIn() && isValidId(groupId) && (
+          isAdmin() ||
           isActiveChatGroupMember(groupId) ||
           isChatGroupAdmin(groupId)
         );
@@ -1040,16 +1107,19 @@ service cloud.firestore {
               incoming().status == 'active'
             ) ||
             (
+              chatGroupNotBurned(groupId) &&
               isChatGroupAdmin(groupId) &&
               incoming().role in ['member', 'admin']
             ) ||
             (
+              chatGroupNotBurned(groupId) &&
               isActiveChatGroupMember(groupId) &&
               chatGroupAllowsAddMembers(groupId) &&
               incoming().role == 'member' &&
               incoming().status == 'active'
             ) ||
             (
+              chatGroupNotBurned(groupId) &&
               isOwner(memberId) &&
               chatGroupExists(groupId) &&
               chatGroupDoc(groupId).permissions.approveNewMembers == false &&
@@ -1067,6 +1137,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             (
+              chatGroupNotBurned(groupId) &&
               isChatGroupAdmin(groupId) &&
               (existing().role != 'owner' || incoming().role == 'owner')
             ) ||
@@ -1077,7 +1148,7 @@ service cloud.firestore {
               (
                 (incoming().status == 'left' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hiddenFromList', 'updatedAt'])) ||
                 (incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['hiddenFromList', 'lastReadAt', 'displayName', 'photoURL', 'username', 'updatedAt'])) ||
-                (existing().status == 'left' && incoming().status == 'active' && chatGroupDoc(groupId).permissions.approveNewMembers == false && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hiddenFromList', 'joinedAt', 'updatedAt']))
+                (chatGroupNotBurned(groupId) && existing().status == 'left' && incoming().status == 'active' && chatGroupDoc(groupId).permissions.approveNewMembers == false && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hiddenFromList', 'joinedAt', 'updatedAt']))
               )
             )
           );
@@ -1086,8 +1157,8 @@ service cloud.firestore {
       }
 
       match /join_requests/{requesterId} {
-        allow get: if isSignedIn() && isValidId(groupId) && isValidId(requesterId) && (isOwner(requesterId) || isChatGroupAdmin(groupId));
-        allow list: if isSignedIn() && isValidId(groupId) && isChatGroupAdmin(groupId);
+        allow get: if isSignedIn() && isValidId(groupId) && isValidId(requesterId) && (isAdmin() || isOwner(requesterId) || isChatGroupAdmin(groupId));
+        allow list: if isSignedIn() && isValidId(groupId) && (isAdmin() || isChatGroupAdmin(groupId));
         allow create, update: if isNotSuspended()
           && isValidId(groupId)
           && isValidId(requesterId)
@@ -1096,17 +1167,21 @@ service cloud.firestore {
           && incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80
           && incoming().updatedAt == request.time
           && (
-            (isOwner(requesterId) && incoming().status == 'pending') ||
-            (isChatGroupAdmin(groupId) && incoming().status in ['approved', 'rejected', 'pending'])
+            (chatGroupNotBurned(groupId) && isOwner(requesterId) && incoming().status == 'pending') ||
+            (isChatGroupAdmin(groupId) && (
+              incoming().status == 'rejected' ||
+              (chatGroupNotBurned(groupId) && incoming().status in ['approved', 'pending'])
+            ))
           );
         allow delete: if isSignedIn() && isValidId(groupId) && isValidId(requesterId) && (isOwner(requesterId) || isChatGroupAdmin(groupId));
       }
 
       match /messages/{messageId} {
-        allow get, list: if isSignedIn() && isValidId(groupId) && isActiveChatGroupMember(groupId);
+        allow get, list: if isSignedIn() && isValidId(groupId) && (isAdmin() || (isNotBanned() && isActiveChatGroupMember(groupId)));
         allow create: if isNotSuspended()
           && isValidId(groupId)
           && isValidId(messageId)
+          && chatGroupNotBurned(groupId)
           && isActiveChatGroupMember(groupId)
           && incoming().senderId == request.auth.uid
           && (chatGroupDoc(groupId).permissions.sendMessages == 'all' || isChatGroupAdmin(groupId));
@@ -1115,12 +1190,18 @@ service cloud.firestore {
           && isValidId(messageId)
           && isActiveChatGroupMember(groupId)
           && (
-            isChatGroupAdmin(groupId) ||
-            existing().senderId == request.auth.uid ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['deletedForUids', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['deletedForUids', 'updatedAt']) ||
+            (
+              chatGroupNotBurned(groupId) &&
+              (
+                isChatGroupAdmin(groupId) ||
+                existing().senderId == request.auth.uid ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
+              )
+            )
           );
         allow delete: if isSignedIn() && isValidId(groupId) && isValidId(messageId) && (
+          isAdmin() ||
           isChatGroupAdmin(groupId) ||
           (isActiveChatGroupMember(groupId) && existing().senderId == request.auth.uid)
         );
@@ -1134,13 +1215,16 @@ service cloud.firestore {
       allow create, update: if isNotSuspended()
         && isValidId(inviteCode)
         && incoming().keys().hasAll(['inviteCode', 'groupId', 'groupName', 'approveNewMembers', 'updatedAt'])
-        && incoming().keys().hasOnly(['inviteCode', 'groupId', 'groupName', 'description', 'photoURL', 'membersCount', 'approveNewMembers', 'creatorName', 'updatedAt'])
+        && incoming().keys().hasOnly(['inviteCode', 'groupId', 'groupName', 'description', 'photoURL', 'membersCount', 'approveNewMembers', 'creatorName', 'isBurned', 'burnedReason', 'updatedAt'])
         && incoming().inviteCode == inviteCode
         && incoming().groupId is string && incoming().groupId.size() >= 1 && incoming().groupId.size() <= 128
         && incoming().groupName is string && incoming().groupName.size() >= 2 && incoming().groupName.size() <= 100
         && incoming().approveNewMembers is bool
+        && (!('isBurned' in incoming()) || incoming().isBurned is bool)
+        && (!('burnedReason' in incoming()) || (incoming().burnedReason is string && incoming().burnedReason.size() <= 300))
         && incoming().updatedAt == request.time
         && (
+          isAdmin() ||
           isChatGroupAdmin(incoming().groupId) ||
           getAfter(/databases/$(database)/documents/chat_groups/$(incoming().groupId)).data.creatorId == request.auth.uid
         );

@@ -7,6 +7,7 @@ import {
   Clock,
   Copy,
   Edit3,
+  Flame,
   Loader2,
   LogOut,
   MessageSquare,
@@ -27,6 +28,7 @@ import {
   addMembersToChatGroup,
   approveOrRejectJoinRequest,
   buildGroupInviteUrl,
+  burnChatGroup,
   clearAllCustomGroupMessages,
   createChatGroup,
   kickGroupMember,
@@ -34,6 +36,7 @@ import {
   setGroupMemberAdminRole,
   subscribeChatGroupJoinRequests,
   subscribeChatGroupMembers,
+  unburnChatGroup,
   updateChatGroupDetails,
   updateChatGroupPermissions,
 } from '../services/chatGroupService';
@@ -537,6 +540,7 @@ interface MchartCustomGroupInfoModalProps {
   isOpen: boolean;
   onClose: () => void;
   user: User;
+  isAdmin?: boolean;
   group: ChatGroup;
   memberCandidates: MemberDirectoryCandidate[];
   messages: ChatMessage[];
@@ -550,6 +554,7 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
   isOpen,
   onClose,
   user,
+  isAdmin = false,
   group,
   memberCandidates,
   messages,
@@ -575,6 +580,9 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
   const [leavingBusy, setLeavingBusy] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [clearingAll, setClearingAll] = useState(false);
+  const [burnPromptOpen, setBurnPromptOpen] = useState(false);
+  const [burnReasonDraft, setBurnReasonDraft] = useState('');
+  const [burnBusy, setBurnBusy] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -593,18 +601,22 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
     [members, user.uid]
   );
 
+  const isGroupBurned = Boolean(group.isBurned);
+
   const isGroupAdmin =
     group.creatorId === user.uid ||
     (selfMember?.status === 'active' &&
       (selfMember.role === 'owner' || selfMember.role === 'admin'));
 
   const canEditInfo =
-    isGroupAdmin ||
-    (selfMember?.status === 'active' && group.permissions.editInfo === 'all');
+    !isGroupBurned &&
+    (isGroupAdmin ||
+      (selfMember?.status === 'active' && group.permissions.editInfo === 'all'));
 
   const canAddMembers =
-    isGroupAdmin ||
-    (selfMember?.status === 'active' && group.permissions.addMembers === 'all');
+    !isGroupBurned &&
+    (isGroupAdmin ||
+      (selfMember?.status === 'active' && group.permissions.addMembers === 'all'));
 
   useEffect(() => {
     if (!isOpen || !group.groupId || !isGroupAdmin) {
@@ -802,6 +814,22 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
         </div>
 
         <div className="mx-auto -mt-12 max-w-2xl space-y-3 px-3 pb-10 sm:px-5">
+          {isGroupBurned && (
+            <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-4 text-rose-950 shadow-sm">
+              <div className="flex items-start gap-2.5">
+                <Flame className="mt-0.5 h-5 w-5 shrink-0 text-orange-600" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-extrabold tracking-wide uppercase">
+                    🔥❤️‍🔥 {tr('Kundi Hili Limefungwa na Mmiliki (Burned)', 'This Group Has Been Burned / Closed')}
+                  </p>
+                  <p className="mt-1 text-xs font-medium text-rose-900">
+                    {tr('Sababu:', 'Reason:')} {group.burnedReason || tr('Limezimwa na mmiliki wa jukwaa.', 'Shut down by platform owner.')}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Top Identity & Formatted Description Card */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-xs">
             <div className="relative mx-auto h-24 w-24">
@@ -920,7 +948,7 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
                   {tr('Kiungo cha Mwaliko wa Kundi (Invite via link)', 'Invite to Group via Link')}
                 </span>
               </div>
-              {onShareInviteToChat && (
+              {onShareInviteToChat && !isGroupBurned && (
                 <button
                   type="button"
                   onClick={() => onShareInviteToChat(inviteUrl, group)}
@@ -1029,7 +1057,7 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
                   </p>
                 </div>
                 <select
-                  disabled={!isGroupAdmin || saving}
+                  disabled={!isGroupAdmin || isGroupBurned || saving}
                   value={group.permissions.editInfo}
                   onChange={(e) =>
                     void handlePermissionChange({
@@ -1054,7 +1082,7 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
                   </p>
                 </div>
                 <select
-                  disabled={!isGroupAdmin || saving}
+                  disabled={!isGroupAdmin || isGroupBurned || saving}
                   value={group.permissions.sendMessages}
                   onChange={(e) =>
                     void handlePermissionChange({
@@ -1079,7 +1107,7 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
                   </p>
                 </div>
                 <select
-                  disabled={!isGroupAdmin || saving}
+                  disabled={!isGroupAdmin || isGroupBurned || saving}
                   value={group.permissions.addMembers}
                   onChange={(e) =>
                     void handlePermissionChange({
@@ -1108,7 +1136,7 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
                 </div>
                 <input
                   type="checkbox"
-                  disabled={!isGroupAdmin || saving}
+                  disabled={!isGroupAdmin || isGroupBurned || saving}
                   checked={group.permissions.approveNewMembers}
                   onChange={(e) =>
                     void handlePermissionChange({ approveNewMembers: e.target.checked })
@@ -1357,6 +1385,100 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
             </div>
           </section>
 
+          {/* Owner Governance: Burn ❤️‍🔥 / Restore Group */}
+          {isAdmin && (
+            <section className="rounded-2xl border border-orange-200 bg-gradient-to-br from-orange-50/80 to-rose-50/80 p-4 shadow-2xs space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Flame className="h-4.5 w-4.5 text-orange-600" aria-hidden="true" />
+                  <h4 className="text-xs font-extrabold tracking-wide text-rose-950 uppercase">
+                    {tr('Udhibiti wa Mmiliki · Burn Kundi ❤️‍🔥', 'Owner Control · Burn Group ❤️‍🔥')}
+                  </h4>
+                </div>
+              </div>
+              {isGroupBurned ? (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-rose-900">
+                    {tr('Kundi hili limechomwa/limefungwa kwa sababu:', 'This group is burned/closed for reason:')}{' '}
+                    <span className="font-bold">{group.burnedReason}</span>
+                  </p>
+                  <button
+                    type="button"
+                    disabled={burnBusy}
+                    onClick={() => {
+                      setBurnBusy(true);
+                      void unburnChatGroup(group)
+                        .then(() => onToast(tr('Kundi limerejeshwa tena hewani!', 'Group restored!')))
+                        .catch((err) =>
+                          onToast(err instanceof Error ? err.message : tr('Imeshindwa.', 'Failed.'), 'error')
+                        )
+                        .finally(() => setBurnBusy(false));
+                    }}
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-800 disabled:opacity-60"
+                  >
+                    <span>{burnBusy ? '...' : tr('Rejesha Kundi (Unburn)', 'Restore Group (Unburn)')}</span>
+                  </button>
+                </div>
+              ) : burnPromptOpen ? (
+                <div className="space-y-2">
+                  <textarea
+                    rows={2}
+                    maxLength={280}
+                    value={burnReasonDraft}
+                    onChange={(e) => setBurnReasonDraft(e.target.value)}
+                    placeholder={tr(
+                      'Andika sababu ya kufunga / ku-Burn kundi hili...',
+                      'Write reason for burning/closing this group...'
+                    )}
+                    className="w-full rounded-xl border border-rose-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-rose-500 focus:outline-none"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={burnBusy || burnReasonDraft.trim().length < 3}
+                      onClick={() => {
+                        setBurnBusy(true);
+                        void burnChatGroup(group, user.uid, burnReasonDraft)
+                          .then(() => {
+                            setBurnPromptOpen(false);
+                            setBurnReasonDraft('');
+                            onToast(tr('Kundi limefungwa (Burn ❤️‍🔥)!', 'Group burned ❤️‍🔥!'));
+                          })
+                          .catch((err) =>
+                            onToast(err instanceof Error ? err.message : tr('Imeshindwa.', 'Failed.'), 'error')
+                          )
+                          .finally(() => setBurnBusy(false));
+                      }}
+                      className="flex-1 rounded-xl bg-gradient-to-r from-orange-600 to-rose-600 px-3 py-2 text-xs font-extrabold text-white hover:brightness-105 disabled:opacity-50"
+                    >
+                      {burnBusy ? '...' : tr('Thibitisha Burn ❤️‍🔥', 'Confirm Burn ❤️‍🔥')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={burnBusy}
+                      onClick={() => {
+                        setBurnPromptOpen(false);
+                        setBurnReasonDraft('');
+                      }}
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+                    >
+                      {tr('Ghairi', 'Cancel')}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setBurnPromptOpen(true)}
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-600 to-rose-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:brightness-105"
+                >
+                  <Flame className="h-4 w-4" aria-hidden="true" />
+                  <span>{tr('Burn Kundi Hili ❤️‍🔥 (Funga Lisifanye Kazi)', 'Burn Group ❤️‍🔥 (Shut Down)')}</span>
+                </button>
+              )}
+            </section>
+          )}
+
           {/* Leave Group / Clear Chat Actions */}
           <section className="space-y-2.5">
             {selfMember?.status === 'active' && (
@@ -1370,7 +1492,7 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
               </button>
             )}
 
-            {isGroupAdmin && (
+            {(isGroupAdmin && !isGroupBurned) && (
               <div className="rounded-2xl border border-red-200 bg-white p-3.5 shadow-2xs">
                 {!confirmClearAll ? (
                   <button

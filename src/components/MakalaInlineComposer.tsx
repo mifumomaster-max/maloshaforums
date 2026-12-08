@@ -256,11 +256,11 @@ export const MakalaInlineComposer: React.FC<MakalaInlineComposerProps> = ({
       );
       return;
     }
-    if (cleanBody.length < 10 || cleanBody.length > 16000) {
+    if (cleanBody.length < 10) {
       setError(
         tr(
-          'Matini ya makala lazima yawe na herufi kati ya 10 na 16000.',
-          'Article body must be between 10 and 16000 characters.'
+          'Matini ya makala lazima yawe na angalau herufi 10.',
+          'Article body must be at least 10 characters.'
         )
       );
       return;
@@ -355,9 +355,9 @@ export const MakalaInlineComposer: React.FC<MakalaInlineComposerProps> = ({
             }
             if (bodyDraft.trim()) {
               if (mode === 'append' && body.trim()) {
-                setBody((prev) => `${prev.trim()}\n\n${bodyDraft.trim()}`.slice(0, 16000));
+                setBody((prev) => `${prev.trim()}\n\n${bodyDraft.trim()}`);
               } else {
-                setBody(bodyDraft.trim().slice(0, 16000));
+                setBody(bodyDraft.trim());
               }
               setBodyPreviewMode(false);
             }
@@ -384,7 +384,7 @@ export const MakalaInlineComposer: React.FC<MakalaInlineComposerProps> = ({
               false,
               { type: 'image', url: coverUrl, caption: caption || '' }
             );
-            setBody(nextText.slice(0, 16000));
+            setBody(nextText);
             setBodyPreviewMode(false);
             restoreTextareaSelectionAndScroll(el, nextCursor, nextCursor, snapshot);
           }}
@@ -604,7 +604,6 @@ export const MakalaInlineComposer: React.FC<MakalaInlineComposerProps> = ({
               id="inline-makala-body"
               ref={bodyTextareaRef}
               rows={8}
-              maxLength={16000}
               value={body}
               onChange={handleBodyChange}
               onSelect={syncSelectionCount}
@@ -618,7 +617,10 @@ export const MakalaInlineComposer: React.FC<MakalaInlineComposerProps> = ({
             />
           )}
           <div className="mt-1 flex justify-end font-mono text-[11px] text-slate-500 tabular-nums">
-            {body.length}/16000
+            {tr(
+              `Maneno ${(body.trim() ? body.trim().split(/\s+/).length : 0).toLocaleString()} · Herufi ${body.length.toLocaleString()} (Bila Kikomo)`,
+              `${(body.trim() ? body.trim().split(/\s+/).length : 0).toLocaleString()} words · ${body.length.toLocaleString()} chars (Unlimited)`
+            )}
           </div>
         </div>
 

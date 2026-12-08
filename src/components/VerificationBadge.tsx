@@ -150,7 +150,15 @@ export const AuthorVerificationBadge: React.FC<AuthorVerificationBadgeProps> = (
         showLabel={showLabel}
         fullLabel={fullLabel}
       />
-      {accountStatus === 'suspended' && (
+      {accountStatus === 'banned' ? (
+        <span
+          title={tr('Akaunti hii imebaniwa na mmiliki', 'This account has been banned')}
+          className="inline-flex items-center gap-0.5 whitespace-nowrap text-[11px] font-bold text-red-700 shrink-0"
+        >
+          <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span>{tr('Akaunti Imebaniwa', 'Account Banned')}</span>
+        </span>
+      ) : accountStatus === 'suspended' ? (
         <span
           title={tr('Akaunti hii imefungwa na msimamizi', 'This account is suspended')}
           className="inline-flex items-center gap-0.5 whitespace-nowrap text-[11px] font-semibold text-red-700 shrink-0"
@@ -158,7 +166,7 @@ export const AuthorVerificationBadge: React.FC<AuthorVerificationBadgeProps> = (
           <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
           <span>{tr('Akaunti Imefungwa', 'Account Closed')}</span>
         </span>
-      )}
+      ) : null}
     </>
   );
 };

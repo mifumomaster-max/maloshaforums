@@ -1,5 +1,5 @@
 import React, { type ComponentType, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Bell, Lock, LogOut, ShieldAlert, Unlock, X } from 'lucide-react';
+import { AlertCircle, Ban, Bell, Lock, LogOut, ShieldAlert, Unlock, X } from 'lucide-react';
 import {
   User,
   onAuthStateChanged,
@@ -136,7 +136,6 @@ import {
   sanitizeHeaderThemeSettings,
 } from './utils/headerThemePresets';
 import { buildMakalaSocialPayload } from './utils/makalaSocialShare';
-import { MakalaSocialShareModal } from './components/MakalaSocialShareModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -154,7 +153,25 @@ import { FloatingScrollButton } from './components/FloatingScrollButton';
 import { ForumChatView, type MchartSubTab } from './components/ForumChatView';
 import { MemberProfileModal } from './components/MemberProfileModal';
 import { NotificationPopStack } from './components/NotificationPopStack';
+import { TopicDetail } from './components/TopicDetail';
+import { VotingPollsView } from './components/VotingPollsView';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  readCachedChatMessages,
+  readCachedDirectChats,
+  readCachedMchartNotes,
+  readCachedMchartStatuses,
+  readCachedMemberDirectory,
+  readCachedPolls,
+  readCachedUserBallots,
+  writeCachedChatMessages,
+  writeCachedDirectChats,
+  writeCachedMchartNotes,
+  writeCachedMchartStatuses,
+  writeCachedMemberDirectory,
+  writeCachedPolls,
+  writeCachedUserBallots,
+} from './utils/instantCache';
 
 const CHUNK_RELOAD_GUARD_KEY = 'malosha_chunk_reload_at_v1';
 
@@ -199,9 +216,6 @@ function lazyWithRetry<T extends ComponentType<any>>(
   });
 }
 
-const TopicDetail = lazyWithRetry(() =>
-  import('./components/TopicDetail').then((m) => ({ default: m.TopicDetail }))
-);
 const SafetyGuidelinesView = lazyWithRetry(() =>
   import('./components/SafetyGuidelinesView').then((m) => ({ default: m.SafetyGuidelinesView }))
 );
@@ -210,9 +224,6 @@ const AuthView = lazyWithRetry(() =>
 );
 const VideosFeedView = lazyWithRetry(() =>
   import('./components/VideosFeedView').then((m) => ({ default: m.VideosFeedView }))
-);
-const VotingPollsView = lazyWithRetry(() =>
-  import('./components/VotingPollsView').then((m) => ({ default: m.VotingPollsView }))
 );
 import {
   fetchUserBallotsForPolls,
@@ -398,6 +409,7 @@ function readCachedUserProfile(uid?: string | null): UserProfile | null {
       accountStatus: normalizeAccountStatus(d.accountStatus),
       suspendedReason: typeof d.suspendedReason === 'string' ? d.suspendedReason : '',
       suspendedRuleNumber: Number(d.suspendedRuleNumber || 0),
+      bannedReason: typeof d.bannedReason === 'string' ? d.bannedReason : '',
       topicsCount: Number(d.topicsCount || 0),
       repliesCount: Number(d.repliesCount || 0),
       followersCount: Number(d.followersCount || 0),
@@ -426,6 +438,7 @@ function writeCachedUserProfile(profile: UserProfile) {
       accountStatus: profile.accountStatus,
       suspendedReason: profile.suspendedReason,
       suspendedRuleNumber: profile.suspendedRuleNumber,
+      bannedReason: profile.bannedReason || '',
       topicsCount: profile.topicsCount,
       repliesCount: profile.repliesCount,
       followersCount: profile.followersCount,
@@ -525,40 +538,65 @@ function readCachedTopics(): Topic[] {
 
 function writeCachedTopics(topics: Topic[]): void {
   if (typeof window === 'undefined') return;
+  const publicList = topics.filter((t) => t.status === 'open' || t.status === 'locked');
+  const kijiweniItems = publicList
+    .filter((t) => normalizeBoardCategory(t.category) === 'Kijiweni')
+    .slice(0, 25);
+  const makalaItems = publicList
+    .filter((t) => normalizeBoardCategory(t.category) === 'Makala')
+    .slice(0, 20);
+  const fursaItems = publicList
+    .filter((t) => normalizeBoardCategory(t.category) === 'Fursa')
+    .slice(0, 12);
+
+  const combinedMap = new Map<string, Topic>();
+  [...kijiweniItems, ...makalaItems, ...fursaItems].forEach((t) => {
+    combinedMap.set(t.id, t);
+  });
+
+  const toCachedRecord = (t: Topic, compactBody = false): CachedTopicRecord => ({
+    id: t.id,
+    title: t.title || '',
+    body: compactBody && typeof t.body === 'string' ? t.body.slice(0, 1200) : t.body || '',
+    category: t.category,
+    tags: Array.isArray(t.tags) ? t.tags : [],
+    authorId: t.authorId || '',
+    authorName: t.authorName || 'Mwanachama',
+    authorPhoto: t.authorPhoto || '',
+    status: t.status,
+    isPinned: Boolean(t.isPinned),
+    repliesCount: Number(t.repliesCount || 0),
+    upvotesCount: Number(t.upvotesCount || 0),
+    sharesCount: Number(t.sharesCount || 0),
+    acceptedReplyId: t.acceptedReplyId || '',
+    company: t.company || '',
+    location: t.location || '',
+    jobType: t.jobType || '',
+    deadline: t.deadline || '',
+    applyInfo: t.applyInfo || '',
+    coverImage: t.coverImage || '',
+    images: Array.isArray(t.images) ? t.images : [],
+    bodyFontStyle: normalizeKijiweniFontStyle(t.bodyFontStyle),
+    createdAtMs: t.createdAt ? t.createdAt.toMillis() : 0,
+    updatedAtMs: t.updatedAt ? t.updatedAt.toMillis() : 0,
+    lastActivityAtMs: t.lastActivityAt ? t.lastActivityAt.toMillis() : 0,
+  });
+
+  const ordered = Array.from(combinedMap.values());
   try {
-    const serializable: CachedTopicRecord[] = topics
-      .filter((t) => t.status === 'open' || t.status === 'locked')
-      .slice(0, 20)
-      .map((t) => ({
-        id: t.id,
-        title: t.title || '',
-        body: t.body || '',
-        category: t.category,
-        tags: Array.isArray(t.tags) ? t.tags : [],
-        authorId: t.authorId || '',
-        authorName: t.authorName || 'Mwanachama',
-        authorPhoto: t.authorPhoto || '',
-        status: t.status,
-        isPinned: Boolean(t.isPinned),
-        repliesCount: Number(t.repliesCount || 0),
-        upvotesCount: Number(t.upvotesCount || 0),
-        sharesCount: Number(t.sharesCount || 0),
-        acceptedReplyId: t.acceptedReplyId || '',
-        company: t.company || '',
-        location: t.location || '',
-        jobType: t.jobType || '',
-        deadline: t.deadline || '',
-        applyInfo: t.applyInfo || '',
-        coverImage: t.coverImage || '',
-        images: Array.isArray(t.images) ? t.images : [],
-        bodyFontStyle: normalizeKijiweniFontStyle(t.bodyFontStyle),
-        createdAtMs: t.createdAt ? t.createdAt.toMillis() : 0,
-        updatedAtMs: t.updatedAt ? t.updatedAt.toMillis() : 0,
-        lastActivityAtMs: t.lastActivityAt ? t.lastActivityAt.toMillis() : 0,
-      }));
-    window.localStorage.setItem(MALOSHA_TOPICS_CACHE_KEY, JSON.stringify(serializable));
+    window.localStorage.setItem(
+      MALOSHA_TOPICS_CACHE_KEY,
+      JSON.stringify(ordered.map((t) => toCachedRecord(t, false)))
+    );
   } catch {
-    // Ignore storage quota errors
+    try {
+      window.localStorage.setItem(
+        MALOSHA_TOPICS_CACHE_KEY,
+        JSON.stringify(ordered.slice(0, 32).map((t) => toCachedRecord(t, true)))
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
   }
 }
 
@@ -758,7 +796,7 @@ function ForumShell() {
   const [baseTopics, setBaseTopics] = useState<Topic[]>(() => initialCachedTopicsRef.current || []);
   const [olderArchiveTopics, setOlderArchiveTopics] = useState<Topic[]>([]);
   const [popularArchiveTopics, setPopularArchiveTopics] = useState<Topic[]>([]);
-  const [topicsFetchLimit, setTopicsFetchLimit] = useState(24);
+  const [topicsFetchLimit, setTopicsFetchLimit] = useState(100);
   const [hasMoreCloudTopics, setHasMoreCloudTopics] = useState(false);
   const [loadingMoreCloudTopics, setLoadingMoreCloudTopics] = useState(false);
   const [loadingTopics, setLoadingTopics] = useState(
@@ -811,6 +849,12 @@ function ForumShell() {
 
   useEffect(() => {
     initChatAudioUnlock();
+    const timer = window.setTimeout(() => {
+      void import('./components/SafetyGuidelinesView');
+      void import('./components/VideosFeedView');
+      void import('./components/AuthView');
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, []);
   const [reports, setReports] = useState<Report[]>([]);
   const [userNotifications, setUserNotifications] = useState<UserNotification[]>([]);
@@ -894,8 +938,13 @@ function ForumShell() {
   const [totalUsersCount, setTotalUsersCount] = useState<number | null>(null);
   const [loadingUsersCount, setLoadingUsersCount] = useState(false);
 
-  const [rawChatMessages, setRawChatMessages] = useState<ChatMessage[]>([]);
-  const [loadingChat, setLoadingChat] = useState(true);
+  const initialCachedChatMsgs = useMemo(
+    () => readCachedChatMessages(initialHydratedUid),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const [rawChatMessages, setRawChatMessages] = useState<ChatMessage[]>(initialCachedChatMsgs);
+  const [loadingChat, setLoadingChat] = useState(() => initialCachedChatMsgs.length === 0);
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
   const todayStartMs = useMemo(() => getStartOfTodayLocalMs(nowTickMs), [nowTickMs]);
   const [mchartGroupSettings, setMchartGroupSettings] = useState<MchartGroupSettings>(() => ({
@@ -956,18 +1005,33 @@ function ForumShell() {
     readStoredStringSet(scopedStorageKey(READ_TOPIC_IDS_KEY, initialHydratedUid))
   );
 
-  const [mchartNotes, setMchartNotes] = useState<MchartNote[]>([]);
-  const [loadingNotes, setLoadingNotes] = useState(true);
-  const [directChats, setDirectChats] = useState<DirectChatThread[]>([]);
-  const [memberDirectoryList, setMemberDirectoryList] = useState<MemberDirectoryCandidate[]>([]);
+  const initialCachedNotes = useMemo(
+    () => readCachedMchartNotes(initialHydratedUid),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const initialCachedStatuses = useMemo(
+    () => readCachedMchartStatuses(initialHydratedUid),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const initialCachedPolls = useMemo(() => readCachedPolls(), []);
+  const [mchartNotes, setMchartNotes] = useState<MchartNote[]>(initialCachedNotes);
+  const [loadingNotes, setLoadingNotes] = useState(() => initialCachedNotes.length === 0);
+  const [directChats, setDirectChats] = useState<DirectChatThread[]>(() =>
+    readCachedDirectChats(initialHydratedUid)
+  );
+  const [memberDirectoryList, setMemberDirectoryList] = useState<MemberDirectoryCandidate[]>(() =>
+    readCachedMemberDirectory(initialHydratedUid)
+  );
   const [activeDirectChatId, setActiveDirectChatId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const raw = new URLSearchParams(window.location.search).get('chat');
     if (raw && raw.trim()) return raw.trim();
     return initialResumeRef.current?.activeDirectChatId || null;
   });
-  const [mchartStatuses, setMchartStatuses] = useState<MchartStatus[]>([]);
-  const [loadingStatuses, setLoadingStatuses] = useState(true);
+  const [mchartStatuses, setMchartStatuses] = useState<MchartStatus[]>(initialCachedStatuses);
+  const [loadingStatuses, setLoadingStatuses] = useState(() => initialCachedStatuses.length === 0);
   const [sharedKijiweniPayload, setSharedKijiweniPayload] =
     useState<SharedMediaPayload | null>(null);
 
@@ -981,9 +1045,11 @@ function ForumShell() {
     readStoredStringSet(scopedStorageKey(READ_NOTE_IDS_KEY, initialHydratedUid))
   );
 
-  const [polls, setPolls] = useState<Poll[]>([]);
-  const [loadingPolls, setLoadingPolls] = useState(true);
-  const [userPollBallots, setUserPollBallots] = useState<Record<string, PollBallot>>({});
+  const [polls, setPolls] = useState<Poll[]>(initialCachedPolls);
+  const [loadingPolls, setLoadingPolls] = useState(() => initialCachedPolls.length === 0);
+  const [userPollBallots, setUserPollBallots] = useState<Record<string, PollBallot>>(() =>
+    readCachedUserBallots(initialHydratedUid)
+  );
   const [selectedPollId, setSelectedPollId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
@@ -1113,7 +1179,6 @@ function ForumShell() {
   const [inlineExpandRequest, setInlineExpandRequest] = useState(0);
   const [sharedTopicFallback, setSharedTopicFallback] = useState<Topic | null>(null);
   const [loadingSharedTopic, setLoadingSharedTopic] = useState(false);
-  const [shareModalTopic, setShareModalTopic] = useState<Topic | null>(null);
 
   const [reportTarget, setReportTarget] = useState<{
     targetType: 'topic' | 'reply';
@@ -1583,6 +1648,11 @@ function ForumShell() {
     return userProfile?.accountStatus === 'suspended';
   }, [user, authReady, cachedSession, isAdmin, userProfile]);
 
+  const isBanned = useMemo(() => {
+    if ((!user && !(!authReady && cachedSession)) || isAdmin) return false;
+    return userProfile?.accountStatus === 'banned';
+  }, [user, authReady, cachedSession, isAdmin, userProfile]);
+
   useEffect(() => {
     if (!authReady) return;
     if (!user) {
@@ -1617,6 +1687,8 @@ function ForumShell() {
           accountStatus: status,
           suspendedReason: typeof d.suspendedReason === 'string' ? d.suspendedReason : '',
           suspendedRuleNumber: Number(d.suspendedRuleNumber || 0),
+          bannedReason: typeof d.bannedReason === 'string' ? d.bannedReason : '',
+          bannedAt: d.bannedAt || null,
           topicsCount: Number(d.topicsCount || 0),
           repliesCount: Number(d.repliesCount || 0),
           followersCount: Number(d.followersCount || 0),
@@ -1713,7 +1785,9 @@ function ForumShell() {
   ]);
 
   const topics = useMemo(() => {
-    const includeOlder = (sortMode === 'oldest' || sortMode === 'mixed') && olderArchiveTopics.length > 0;
+    const includeOlder =
+      (activeTab === 'kijiweni' || activeTab === 'all' || sortMode === 'oldest' || sortMode === 'mixed') &&
+      olderArchiveTopics.length > 0;
     const includePopular = sortMode === 'votes' && popularArchiveTopics.length > 0;
     const rawList =
       !includeOlder && !includePopular
@@ -1746,13 +1820,20 @@ function ForumShell() {
             });
           })();
 
+    if (isBanned) return [];
     if (isSuspended) {
       return rawList.filter((item) => normalizeBoardCategory(item.category) === 'Kijiweni');
     }
     return rawList;
-  }, [baseTopics, olderArchiveTopics, popularArchiveTopics, sortMode, isSuspended]);
+  }, [baseTopics, olderArchiveTopics, popularArchiveTopics, activeTab, sortMode, isSuspended, isBanned]);
 
   useEffect(() => {
+    if (isBanned) {
+      setBaseTopics([]);
+      setLoadingTopics(false);
+      setLoadingMoreCloudTopics(false);
+      return;
+    }
     if (!hasLoadedInitialTopicsRef.current) {
       setLoadingTopics(true);
     }
@@ -1960,11 +2041,18 @@ function ForumShell() {
       if (unsubOwn) unsubOwn();
       if (unsubAdminArchived) unsubAdminArchived();
     };
-  }, [user?.uid, isAdmin, topicsFetchLimit]);
+  }, [user?.uid, isAdmin, topicsFetchLimit, isBanned]);
 
   useEffect(() => {
-    if (!authReady) return;
-    if (sortMode !== 'oldest' && sortMode !== 'mixed') return;
+    if (!authReady || isBanned) return;
+    if (
+      activeTab !== 'kijiweni' &&
+      activeTab !== 'all' &&
+      sortMode !== 'oldest' &&
+      sortMode !== 'mixed'
+    ) {
+      return;
+    }
     if (olderArchiveTopics.length > 0) return;
 
     let cancelled = false;
@@ -1975,7 +2063,7 @@ function ForumShell() {
             collection(db, 'topics'),
             where('status', 'in', ['open', 'locked']),
             orderBy('createdAt', 'asc'),
-            limit(150)
+            limit(250)
           )
         );
         if (cancelled) return;
@@ -1983,7 +2071,7 @@ function ForumShell() {
       } catch {
         try {
           const fallbackSnap = await getDocs(
-            query(collection(db, 'topics'), where('status', 'in', ['open', 'locked']), limit(500))
+            query(collection(db, 'topics'), where('status', 'in', ['open', 'locked']), limit(600))
           );
           if (cancelled) return;
           const oldestSorted = fallbackSnap.docs
@@ -1993,7 +2081,7 @@ function ForumShell() {
               const bm = b.createdAt ? b.createdAt.toMillis() : Date.now();
               return am - bm;
             })
-            .slice(0, 150);
+            .slice(0, 250);
           setOlderArchiveTopics(oldestSorted);
         } catch {
           // Non-fatal
@@ -2004,10 +2092,10 @@ function ForumShell() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, sortMode, olderArchiveTopics.length]);
+  }, [authReady, activeTab, sortMode, olderArchiveTopics.length, isBanned]);
 
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || isBanned) return;
     if (sortMode !== 'votes') return;
     if (popularArchiveTopics.length > 0) return;
 
@@ -2050,12 +2138,12 @@ function ForumShell() {
     if (loadingMoreCloudTopics || !hasMoreCloudTopics) return;
     suppressNextTopicsAlertRef.current = true;
     setLoadingMoreCloudTopics(true);
-    setTopicsFetchLimit((prev) => prev + 24);
+    setTopicsFetchLimit((prev) => prev + 100);
   }, [loadingMoreCloudTopics, hasMoreCloudTopics]);
 
   // Real-time Malosha Reels short videos & photo-music feed listener (plus signed-in author's private posts)
   useEffect(() => {
-    if (!authReady || isSuspended) {
+    if (!authReady || isSuspended || isBanned) {
       setVideos([]);
       setLoadingVideos(false);
       return;
@@ -2155,11 +2243,11 @@ function ForumShell() {
       unsubPublic();
       if (unsubOwn) unsubOwn();
     };
-  }, [authReady, user?.uid, isSuspended]);
+  }, [authReady, user?.uid, isSuspended, isBanned]);
 
   // Sync user's liked videos
   useEffect(() => {
-    if (!authReady || !user || videos.length === 0) {
+    if (!authReady || !user || isBanned || videos.length === 0) {
       setLikedVideoIds(new Set());
       return;
     }
@@ -2178,21 +2266,24 @@ function ForumShell() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user, videos]);
+  }, [authReady, user, videos, isBanned]);
 
   // Real-time community polls listener (open & closed public polls + own drafts)
   useEffect(() => {
-    if (!authReady || isSuspended) {
+    if (isSuspended || isBanned) {
       setPolls([]);
       setLoadingPolls(false);
       return;
     }
-    setLoadingPolls(true);
+    if (!authReady) {
+      return;
+    }
     const unsub = subscribePolls(
       isAdmin,
       user?.uid || null,
       (list) => {
         setPolls(list);
+        writeCachedPolls(list);
         setLoadingPolls(false);
       },
       () => {
@@ -2200,11 +2291,11 @@ function ForumShell() {
       }
     );
     return () => unsub();
-  }, [authReady, isAdmin, user?.uid, isSuspended]);
+  }, [authReady, isAdmin, user?.uid, isSuspended, isBanned]);
 
   // Real-time Facebook-style pop, sound & phone notification when a new Mpoll is published today
   useEffect(() => {
-    if (loadingPolls || isSuspended) return;
+    if (loadingPolls || isSuspended || isBanned) return;
     if (!initialPollsLoadedRef.current) {
       knownPollIdsRef.current = new Set(polls.map((p) => p.id));
       initialPollsLoadedRef.current = true;
@@ -2262,10 +2353,16 @@ function ForumShell() {
 
   // Sync current user's ballots across loaded polls
   useEffect(() => {
-    if (!authReady || !user || polls.length === 0) {
+    if (!authReady) {
+      if (cachedSession?.uid) return;
       setUserPollBallots({});
       return;
     }
+    if (!user) {
+      setUserPollBallots({});
+      return;
+    }
+    if (polls.length === 0) return;
     let cancelled = false;
     void fetchUserBallotsForPolls(
       polls.map((p) => p.id),
@@ -2273,12 +2370,13 @@ function ForumShell() {
     ).then((res) => {
       if (!cancelled) {
         setUserPollBallots(res);
+        writeCachedUserBallots(user.uid, res);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [authReady, user, polls]);
+  }, [authReady, cachedSession?.uid, user, polls]);
 
   // Reset cached vote checks when user changes
   useEffect(() => {
@@ -2378,7 +2476,7 @@ function ForumShell() {
 
   // Subscribe Mchart Group Read Cursors (true gray vs blue ticks across group members)
   useEffect(() => {
-    if (!authReady || !user) {
+    if (!authReady || !user || isBanned) {
       setGroupReadCursors([]);
       return;
     }
@@ -2386,15 +2484,31 @@ function ForumShell() {
       setGroupReadCursors(cursors);
     });
     return () => unsub();
-  }, [authReady, user]);
+  }, [authReady, user, isBanned]);
 
   // Real-time community group chat listener (auto-reconnect + server catch-up sync so long sessions never stall)
   useEffect(() => {
-    const uid = user?.uid;
-    if (!authReady || !uid || isSuspended) {
+    if (isSuspended || isBanned) {
       setRawChatMessages([]);
       setLoadingChat(false);
       return;
+    }
+    if (!authReady) {
+      if (cachedSession?.uid) return;
+      setRawChatMessages([]);
+      setLoadingChat(false);
+      return;
+    }
+    const uid = user?.uid;
+    if (!uid) {
+      setRawChatMessages([]);
+      setLoadingChat(false);
+      return;
+    }
+    const cachedForUid = readCachedChatMessages(uid);
+    if (cachedForUid.length > 0) {
+      setRawChatMessages((prev) => (prev.length > 0 ? prev : cachedForUid));
+      setLoadingChat(false);
     }
     const path = 'forum_chat_messages';
     const q = query(
@@ -2459,6 +2573,7 @@ function ForumShell() {
       });
 
       setRawChatMessages(list);
+      writeCachedChatMessages(uid, list);
       setLoadingChat(false);
 
       if (!initialChatLoadedRef.current) {
@@ -2620,10 +2735,26 @@ function ForumShell() {
   // Real-time Mchart Notes listener (signed-in members: public notes + own private notes; owner sees all)
   const backfilledNoteVisibilityRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (!authReady || !user || isSuspended) {
+    if (isSuspended || isBanned) {
       setMchartNotes([]);
       setLoadingNotes(false);
       return;
+    }
+    if (!authReady) {
+      if (cachedSession?.uid) return;
+      setMchartNotes([]);
+      setLoadingNotes(false);
+      return;
+    }
+    if (!user) {
+      setMchartNotes([]);
+      setLoadingNotes(false);
+      return;
+    }
+    const cachedForUid = readCachedMchartNotes(user.uid);
+    if (cachedForUid.length > 0) {
+      setMchartNotes((prev) => (prev.length > 0 ? prev : cachedForUid));
+      setLoadingNotes(false);
     }
     const path = 'mchart_notes';
 
@@ -2670,6 +2801,7 @@ function ForumShell() {
 
     const handleNotesListUpdate = (list: MchartNote[]) => {
       setMchartNotes(list);
+      writeCachedMchartNotes(user.uid, list);
       setLoadingNotes(false);
 
       if (!initialNotesLoadedRef.current) {
@@ -2848,7 +2980,7 @@ function ForumShell() {
       unsubPublicFallback?.();
       unsubOwn();
     };
-  }, [authReady, user?.uid, isAdmin, isSuspended]);
+  }, [authReady, user?.uid, isAdmin, isSuspended, isBanned]);
 
   const isKickedFromGroup = useMemo(
     () => Boolean(user?.uid && !isAdmin && mchartGroupSettings.kickedUids.includes(user.uid)),
@@ -3135,11 +3267,26 @@ function ForumShell() {
 
   // Real-time Private 1-on-1 Direct Chat threads listener (auto-reconnect + server catch-up + instant notifications)
   useEffect(() => {
-    const uid = user?.uid;
-    if (!authReady || !uid || isSuspended) {
+    if (isSuspended || isBanned) {
       setDirectChats([]);
       setActiveDirectChatId(null);
       return;
+    }
+    if (!authReady) {
+      if (cachedSession?.uid) return;
+      setDirectChats([]);
+      setActiveDirectChatId(null);
+      return;
+    }
+    const uid = user?.uid;
+    if (!uid) {
+      setDirectChats([]);
+      setActiveDirectChatId(null);
+      return;
+    }
+    const cachedThreads = readCachedDirectChats(uid);
+    if (cachedThreads.length > 0) {
+      setDirectChats((prev) => (prev.length > 0 ? prev : cachedThreads));
     }
 
     const path = 'direct_chats';
@@ -3194,6 +3341,7 @@ function ForumShell() {
       });
 
       setDirectChats(list);
+      writeCachedDirectChats(uid, list);
 
       if (!initialDmLoadedRef.current) {
         const map: Record<
@@ -3375,18 +3523,32 @@ function ForumShell() {
       window.removeEventListener('focus', handleResume);
       window.removeEventListener('online', handleResume);
     };
-  }, [authReady, user?.uid, isSuspended]);
+  }, [authReady, user?.uid, isSuspended, isBanned]);
 
   // Real-time 24h Mchart Photo Statuses (Members + Personal audience + Author's own statuses)
   useEffect(() => {
-    const uid = user?.uid;
-    if (!authReady || !uid || isSuspended) {
+    if (isSuspended || isBanned) {
       setMchartStatuses([]);
       setLoadingStatuses(false);
       return;
     }
-
-    setLoadingStatuses(true);
+    if (!authReady) {
+      if (cachedSession?.uid) return;
+      setMchartStatuses([]);
+      setLoadingStatuses(false);
+      return;
+    }
+    const uid = user?.uid;
+    if (!uid) {
+      setMchartStatuses([]);
+      setLoadingStatuses(false);
+      return;
+    }
+    const cachedSt = readCachedMchartStatuses(uid);
+    if (cachedSt.length > 0) {
+      setMchartStatuses((prev) => (prev.length > 0 ? prev : cachedSt));
+      setLoadingStatuses(false);
+    }
     const path = 'mchart_statuses';
     let membersList: MchartStatus[] = [];
     let targetedList: MchartStatus[] = [];
@@ -3428,7 +3590,9 @@ function ForumShell() {
           byId.set(s.id, s);
         }
       });
-      setMchartStatuses(Array.from(byId.values()));
+      const mergedStatuses = Array.from(byId.values());
+      setMchartStatuses(mergedStatuses);
+      writeCachedMchartStatuses(uid, mergedStatuses);
       setLoadingStatuses(false);
     };
 
@@ -3495,7 +3659,7 @@ function ForumShell() {
       unsubTargeted();
       unsubOwn();
     };
-  }, [authReady, user?.uid, isSuspended]);
+  }, [authReady, user?.uid, isSuspended, isBanned]);
 
   // Read shared photo from OS Share Sheet (Service Worker Cache) on launch or focus
   useEffect(() => {
@@ -3587,9 +3751,22 @@ function ForumShell() {
 
   // Real-time Active Platform Member Directory listener (for Private Chat A-Z listing & search)
   useEffect(() => {
-    if (!authReady || !user) {
+    if (isBanned) {
       setMemberDirectoryList([]);
       return;
+    }
+    if (!authReady) {
+      if (cachedSession?.uid) return;
+      setMemberDirectoryList([]);
+      return;
+    }
+    if (!user) {
+      setMemberDirectoryList([]);
+      return;
+    }
+    const cachedDir = readCachedMemberDirectory(user.uid);
+    if (cachedDir.length > 0) {
+      setMemberDirectoryList((prev) => (prev.length > 0 ? prev : cachedDir));
     }
 
     const path = 'member_directory';
@@ -3612,6 +3789,7 @@ function ForumShell() {
           };
         });
         setMemberDirectoryList(list);
+        writeCachedMemberDirectory(user.uid, list);
       },
       (error) => {
         if ((error as { code?: string })?.code === 'permission-denied') {
@@ -3621,7 +3799,7 @@ function ForumShell() {
     );
 
     return () => unsub();
-  }, [authReady, user?.uid]);
+  }, [authReady, cachedSession?.uid, user?.uid, isBanned]);
 
   const memberDirectoryCandidates = useMemo<MemberDirectoryCandidate[]>(() => {
     const map = new Map<string, MemberDirectoryCandidate>();
@@ -4761,7 +4939,7 @@ function ForumShell() {
     initialUserNotifsLoadedRef.current = false;
     knownUserNotifIdsRef.current.clear();
 
-    if (!authReady || !user) {
+    if (!authReady || !user || isBanned) {
       setUserNotifications([]);
       return;
     }
@@ -4971,15 +5149,13 @@ function ForumShell() {
     ? 'confirm'
     : reportTarget
       ? 'report'
-      : shareModalTopic
-        ? 'share'
-        : composerOpen
-          ? 'composer'
-          : profileModalTarget
-            ? 'profile'
-            : installGuideOpen
-              ? 'install'
-              : null;
+      : composerOpen
+        ? 'composer'
+        : profileModalTarget
+          ? 'profile'
+          : installGuideOpen
+            ? 'install'
+            : null;
 
   const navHistoryInitializedRef = useRef(false);
   const lastNavSnapshotRef = useRef<NavHistorySnapshot | null>(null);
@@ -5102,7 +5278,6 @@ function ForumShell() {
         if (!targetSnap.overlay) {
           setConfirmState(null);
           setReportTarget(null);
-          setShareModalTopic(null);
           setComposerOpen(false);
           setProfileModalTarget(null);
           setInstallGuideOpen(false);
@@ -5138,7 +5313,6 @@ function ForumShell() {
         pendingPopStateKeyRef.current = homeKey;
         setConfirmState(null);
         setReportTarget(null);
-        setShareModalTopic(null);
         setComposerOpen(false);
         setProfileModalTarget(null);
         setInstallGuideOpen(false);
@@ -5323,7 +5497,7 @@ function ForumShell() {
   }, [authReady, selectedTopicId, topics, isAdmin, user?.uid, isSuspended]);
 
   useEffect(() => {
-    if (!authReady || !user) {
+    if (!authReady || !user || isBanned) {
       setReports([]);
       return;
     }
@@ -5363,7 +5537,7 @@ function ForumShell() {
     );
 
     return () => unsub();
-  }, [authReady, user, isAdmin]);
+  }, [authReady, user, isAdmin, isBanned]);
 
   const selectedTopic = useMemo(
     () =>
@@ -5374,10 +5548,6 @@ function ForumShell() {
 
   const handleShareTopicAction = useCallback(
     (t: Topic) => {
-      if (normalizeBoardCategory(t.category) === 'Makala') {
-        setShareModalTopic(t);
-        return;
-      }
       void shareTopic(t, (msg) => showToast(msg), lang).then((sharedOk) => {
         if (sharedOk) {
           void incrementTopicShareCount(t.id);
@@ -6767,12 +6937,19 @@ function ForumShell() {
 
   const handleTogglePin = async (topic: Topic) => {
     if (blockIfSuspended()) return;
-    await toggleTopicPin(topic.id, !topic.isPinned);
-    showToast(
-      !topic.isPinned
-        ? tr('Mada imebandikwa juu.', 'Post pinned to top.')
-        : tr('Bandiko limeondolewa.', 'Post unpinned.')
-    );
+    try {
+      await toggleTopicPin(topic.id, !topic.isPinned);
+      showToast(
+        !topic.isPinned
+          ? tr('Mada imebandikwa juu.', 'Post pinned to top.')
+          : tr('Bandiko limeondolewa.', 'Post unpinned.')
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : tr('Imeshindwa kubadili bandiko.', 'Failed to toggle pin.'),
+        'error'
+      );
+    }
   };
 
   const handleDeleteTopic = (topic: Topic) => {
@@ -6943,6 +7120,75 @@ function ForumShell() {
       body.style.overscrollBehavior = prevBodyOverscroll;
     };
   }, [lockViewportToScreen]);
+
+  if (isBanned) {
+    const activeDisplayName =
+      userProfile?.displayName || user?.displayName || cachedSession?.displayName || '';
+    const activeEmail = user?.email || cachedSession?.email || '';
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-[#1A050A] via-[#2B0912] to-[#0F172A] px-4 py-10 flex items-center justify-center text-slate-900">
+        <div className="w-full max-w-lg rounded-2xl border border-rose-500/30 bg-white p-6 sm:p-8 shadow-2xl">
+          <div className="flex items-center gap-3.5">
+            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-700 ring-1 ring-rose-300">
+              <Ban className="h-7 w-7" aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-[11px] font-extrabold tracking-widest text-rose-700 uppercase">
+                Malosha Forums
+              </p>
+              <h1 className="font-display text-xl font-extrabold text-slate-900 sm:text-2xl">
+                {tr('Akaunti Yako Imebaniwa', 'Your Account Has Been Banned')}
+              </h1>
+            </div>
+          </div>
+
+          <p className="mt-4 text-sm leading-relaxed text-slate-700">
+            {tr(
+              'Akaunti yako imebaniwa na kufutwa matumizi yake na mmiliki wa mfumo. Huwezi kuona chapisho, mazungumzo (Mchat), video wala kipengele chochote kwenye jukwaa hili.',
+              'Your account has been banned by the platform owner. You cannot view posts, Mchat messages, videos, or any sections of this platform.'
+            )}
+          </p>
+
+          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50/90 p-4">
+            <p className="text-[11px] font-extrabold tracking-wide text-rose-800 uppercase">
+              {tr('Sababu ya Kubaniwa', 'Ban Reason')}
+            </p>
+            <p className="mt-1.5 text-sm font-semibold whitespace-pre-wrap text-slate-900">
+              {userProfile?.bannedReason ||
+                tr(
+                  'Ukiukaji mkubwa wa masharti ya Malosha Forums.',
+                  'Serious violation of platform terms.'
+                )}
+            </p>
+          </div>
+
+          {(activeDisplayName || activeEmail) && (
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+              <span className="text-slate-500">{tr('Akaunti:', 'Account:')}</span>{' '}
+              <strong className="text-slate-900">
+                {activeDisplayName || activeEmail}
+                {activeDisplayName && activeEmail ? ` (${activeEmail})` : ''}
+              </strong>
+            </div>
+          )}
+
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+            <span className="text-xs text-slate-500">
+              {tr('Wasiliana na mmiliki wa jukwaa kwa msaada.', 'Contact the platform owner for assistance.')}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-rose-800"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span>{tr('Ondoka / Badili Akaunti', 'Sign Out')}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (platformLock.isLocked && !isAdmin) {
     if (activeTab === 'auth' && authReady && !user) {
@@ -7577,6 +7823,7 @@ function ForumShell() {
             onTogglePrivate={handleTogglePrivateTopic}
             onToggleLock={handleToggleLock}
             onToggleArchive={handleToggleArchive}
+            onTogglePin={handleTogglePin}
             onDeleteTopic={handleDeleteTopic}
             onOpenReport={(targetType, targetId, topicId) => {
               if (blockIfSuspended()) return;
@@ -7719,12 +7966,6 @@ function ForumShell() {
       )}
 
       {/* Modals */}
-      <MakalaSocialShareModal
-        topic={shareModalTopic}
-        onClose={() => setShareModalTopic(null)}
-        onToast={(msg, kind) => showToast(msg, kind)}
-        onShared={(t) => void incrementTopicShareCount(t.id)}
-      />
 
       <TopicComposerModal
         isOpen={composerOpen}
