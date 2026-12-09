@@ -5871,6 +5871,36 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     videoExportAbortRef.current?.abort();
   };
 
+  const normalizePosterComparable = useCallback((raw: string) => {
+    return raw
+      .replace(/[“”"'`]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }, []);
+
+  const deduplicateStudioBody = useCallback(
+    (titleText: string, bodyText: string): string => {
+      const cleanT = titleText.trim();
+      const cleanB = bodyText.trim();
+      if (!cleanT || !cleanB) return cleanB;
+      const normT = normalizePosterComparable(cleanT);
+      const normB = normalizePosterComparable(cleanB);
+      if (!normT || !normB) return cleanB;
+      if (normB === normT) return '';
+      if (cleanB.toLowerCase().startsWith(cleanT.toLowerCase())) {
+        const rest = cleanB
+          .slice(cleanT.length)
+          .replace(/^[\s:;\-–—.|•]+/, '')
+          .trim();
+        if (!rest || normalizePosterComparable(rest) === normT) return '';
+        return rest;
+      }
+      return cleanB;
+    },
+    [normalizePosterComparable]
+  );
+
   const buildAutoTopTitle = useCallback(() => {
     if (isDocumentLetterTemplate(posterTemplate)) {
       return (docConfig.subject || headline || docConfig.headerLine1)
@@ -5883,29 +5913,32 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
   const buildAutoTopBody = useCallback(
     (forMakala: boolean) => {
+      const autoTitleNorm = normalizePosterComparable(buildAutoTopTitle());
       if (isDocumentLetterTemplate(posterTemplate)) {
         const blocks = [
           docConfig.headerLine1.trim(),
           [docConfig.metaLeft.trim(), docConfig.metaRight.trim()].filter(Boolean).join(' · '),
-          docConfig.subject.trim(),
+          forMakala || normalizePosterComparable(docConfig.subject) !== autoTitleNorm
+            ? docConfig.subject.trim()
+            : '',
           docConfig.bodyText.trim(),
           [docConfig.closingPhrase.trim(), docConfig.signerName.trim(), docConfig.signerTitle.trim()]
             .filter(Boolean)
             .join('\n'),
         ].filter(Boolean);
-        return blocks.join('\n\n') || headline.trim();
+        return blocks.join('\n\n') || (forMakala ? headline.trim() : '');
       }
       if (posterTemplate === 'quote_editorial') {
         const speaker = (bylineText.trim() || docConfig.signerName.trim()).trim();
         const role = (subheadline.trim() || docConfig.signerTitle.trim()).trim();
         const parts = [
-          headline.trim() ? `“${headline.trim()}”` : '',
+          forMakala && headline.trim() ? `“${headline.trim()}”` : '',
           [speaker, role].filter(Boolean).join(' — '),
           xCard.enabled && xCard.body.trim()
             ? `${xCard.body.trim()} — ${xCard.displayName}`
             : '',
-        ].filter(Boolean);
-        return parts.join('\n\n') || headline.trim();
+        ].filter((p) => Boolean(p) && (forMakala || normalizePosterComparable(p) !== autoTitleNorm));
+        return parts.join('\n\n') || (forMakala ? headline.trim() : '');
       }
       if (forMakala) {
         return buildStudioMakalaBody({
@@ -5923,8 +5956,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         xCard.enabled && xCard.body.trim()
           ? `${xCard.body.trim()} — ${xCard.displayName}`
           : '',
-      ].filter(Boolean);
-      return parts.join('\n\n') || headline.trim();
+      ].filter((p) => Boolean(p) && normalizePosterComparable(p) !== autoTitleNorm);
+      return parts.join('\n\n');
     },
     [
       posterTemplate,
@@ -5938,6 +5971,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       showRibbon,
       ribbonText,
       locationTag,
+      buildAutoTopTitle,
+      normalizePosterComparable,
     ]
   );
 
@@ -6089,22 +6124,26 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     }
   };
 
-  const buildSocialShareCaption = (): string => {
+  const buildSocialShareCaption = (includeUrl = true): string => {
     const chosenTitle = postTitle.trim() || headline.trim();
-    const chosenBody = postBody.trim() || buildAutoTopBody(false);
+    const rawBody = postBody.trim() || buildAutoTopBody(false);
+    const chosenBody = deduplicateStudioBody(chosenTitle, rawBody);
     const prefix = showRibbon ? `${ribbonText.trim().toUpperCase() || 'BREAKING NEWS'}: ` : '';
     const headlineLine = `${prefix}${chosenTitle}`.trim();
+    const linkUrl = footerLink.trim() || 'https://maloshaforums.web.app';
+    const hasLinkAlready =
+      chosenBody.includes(linkUrl) || headlineLine.includes(linkUrl);
     const parts = [
       headlineLine,
-      chosenBody && chosenBody !== chosenTitle ? chosenBody : '',
-      footerLink.trim() || 'https://maloshaforums.web.app',
+      chosenBody,
+      includeUrl && !hasLinkAlready ? linkUrl : '',
     ].filter(Boolean);
     return parts.join('\n\n');
   };
 
   const handleCopyShareCaption = async () => {
     try {
-      await navigator.clipboard.writeText(buildSocialShareCaption());
+      await navigator.clipboard.writeText(buildSocialShareCaption(true));
       setCopiedCaption(true);
       window.setTimeout(() => setCopiedCaption(false), 2000);
       onToast(tr('Maelezo ya kushare yamenakiliwa.', 'Share caption copied.'));
@@ -6151,7 +6190,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
   };
 
   const handleShareToPlatformIntent = async (platform: 'whatsapp' | 'x' | 'facebook') => {
-    const caption = buildSocialShareCaption();
+    const caption = buildSocialShareCaption(true);
+    const captionNoUrl = buildSocialShareCaption(false);
     const linkUrl = footerLink.trim() || 'https://maloshaforums.web.app';
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(caption).catch(() => {});
@@ -6160,8 +6200,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       platform === 'whatsapp'
         ? `https://wa.me/?text=${encodeURIComponent(caption)}`
         : platform === 'x'
-          ? `https://twitter.com/intent/tweet?text=${encodeURIComponent(caption.slice(0, 260))}`
-          : `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(linkUrl)}&quote=${encodeURIComponent(caption)}`;
+          ? `https://twitter.com/intent/tweet?text=${encodeURIComponent(captionNoUrl.slice(0, 240))}&url=${encodeURIComponent(linkUrl)}`
+          : `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(linkUrl)}&quote=${encodeURIComponent(captionNoUrl)}`;
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
     onToast(
       tr(
@@ -6177,7 +6217,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       const blob = await exportPosterBlob(exportScale);
       const fileName = makeSafeFileName('png');
       const posterFile = new File([blob], fileName, { type: 'image/png' });
-      const caption = buildSocialShareCaption();
+      const caption = buildSocialShareCaption(true);
 
       await saveStudioMakalaSnapshot(
         {
@@ -6203,7 +6243,6 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       ) {
         await navigator.share({
           files: [posterFile],
-          title: postTitle.trim() || headline.trim() || 'Malosha Forums',
           text: caption,
         });
         onToast(tr('Poster imeshirikiwa kikamilifu!', 'Poster shared successfully!'));
@@ -6445,7 +6484,11 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       const finalTitle = isKijiweniImageOnly
         ? ''
         : cleanTitle || headline.trim().slice(0, 140);
-      const finalBody = isKijiweniImageOnly ? '' : cleanBody;
+      const rawPublishBody = isKijiweniImageOnly ? '' : cleanBody;
+      const finalBody =
+        publishBoard === 'Kijiweni' && !isKijiweniImageOnly
+          ? deduplicateStudioBody(finalTitle, rawPublishBody)
+          : rawPublishBody;
 
       const createdId = await onPublishToPlatform({
         title: finalTitle,

@@ -2791,12 +2791,23 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
       tr('Katuni Iliyochorwa kwa Mkono · Malosha Forums', 'Hand-Drawn Cartoon · Malosha Forums')
     ).slice(0, 140);
     const bubbleLines = cleanTexts.map((b) => b.text);
+    const normAutoTitle = autoTitle.replace(/\s+/g, ' ').trim().toLowerCase();
+    let skippedTitleOnce = false;
+    const secondaryBubbleLines = bubbleLines.filter((line) => {
+      if (!skippedTitleOnce && line.replace(/\s+/g, ' ').trim().toLowerCase() === normAutoTitle) {
+        skippedTitleOnce = true;
+        return false;
+      }
+      return true;
+    });
     const autoCaption =
-      bubbleLines.join('\n\n') ||
-      tr(
-        'Mchoro halisi wa katuni uliotengenezwa kwa mkono ndani ya Studio ya Malosha.',
-        'Original hand-drawn cartoon created in Malosha Cartoon Studio.'
-      );
+      secondaryBubbleLines.join('\n\n') ||
+      (bubbleLines.length > 0
+        ? ''
+        : tr(
+            'Mchoro halisi wa katuni uliotengenezwa kwa mkono ndani ya Studio ya Malosha.',
+            'Original hand-drawn cartoon created in Malosha Cartoon Studio.'
+          ));
     return { autoTitle, autoCaption, bubbleLines };
   }, [bubbles, tr]);
 
@@ -2937,8 +2948,19 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
       await syncCartoonToMakalaBridge({ saveHistory: true, existingBlob: blob });
       const file = new File([blob], `malosha-katuni-${Date.now()}.png`, { type: 'image/png' });
       const chosenTitle = postTitle.trim() || autoCartoonTexts.autoTitle;
-      const chosenCaption = postCaption.trim() || autoCartoonTexts.autoCaption;
-      const shareText = [chosenTitle, chosenCaption !== chosenTitle ? chosenCaption : '', 'https://maloshaforums.web.app']
+      const rawCaption = postCaption.trim() || autoCartoonTexts.autoCaption;
+      const normTitle = chosenTitle.replace(/\s+/g, ' ').trim().toLowerCase();
+      const normCap = rawCaption.replace(/\s+/g, ' ').trim().toLowerCase();
+      const dedupedCaption =
+        !normCap || normCap === normTitle
+          ? ''
+          : rawCaption.toLowerCase().startsWith(chosenTitle.toLowerCase())
+            ? rawCaption
+                .slice(chosenTitle.length)
+                .replace(/^[\s:;\-–—.|•]+/, '')
+                .trim()
+            : rawCaption;
+      const shareText = [chosenTitle, dedupedCaption, 'https://maloshaforums.web.app']
         .filter(Boolean)
         .join('\n\n');
 
@@ -2947,7 +2969,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
         typeof navigator.share === 'function' &&
         (!navigator.canShare || navigator.canShare({ files: [file] }))
       ) {
-        await navigator.share({ files: [file], title: chosenTitle, text: shareText });
+        await navigator.share({ files: [file], text: shareText });
         onToast(tr('Katuni imeshirikiwa kikamilifu!', 'Cartoon shared successfully!'));
         return;
       }
@@ -2990,7 +3012,22 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
       const coverUrl = await uploadImageToCloudinary(file);
       const tags = parseTagsInput(postTagsRaw);
       const chosenTitle = postTitle.trim() || autoCartoonTexts.autoTitle;
-      const chosenBody = postCaption.trim() || autoCartoonTexts.autoCaption;
+      const rawBody = postCaption.trim() || autoCartoonTexts.autoCaption;
+      const normTitle = chosenTitle.replace(/\s+/g, ' ').trim().toLowerCase();
+      const normBody = rawBody.replace(/\s+/g, ' ').trim().toLowerCase();
+      let chosenBody = rawBody;
+      if (publishBoard === 'Kijiweni') {
+        if (normBody === normTitle) {
+          chosenBody = '';
+        } else if (rawBody.toLowerCase().startsWith(chosenTitle.toLowerCase())) {
+          chosenBody = rawBody
+            .slice(chosenTitle.length)
+            .replace(/^[\s:;\-–—.|•]+/, '')
+            .trim();
+        }
+      } else if (!chosenBody) {
+        chosenBody = chosenTitle;
+      }
       const createdId = await onPublishToPlatform({
         title: chosenTitle,
         body: chosenBody,

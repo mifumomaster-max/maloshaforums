@@ -119,6 +119,7 @@ interface HeaderProps {
   loadingUsersCount?: boolean;
   onRefreshTotalUsersCount?: () => void;
   headerTheme?: HeaderThemeSettings;
+  moveMobileNavUnderHeader?: boolean;
 }
 
 const NOTIF_READ_IDS_KEY = 'malosha_notif_read_ids_v1';
@@ -194,6 +195,7 @@ export const Header: React.FC<HeaderProps> = ({
   loadingUsersCount = false,
   onRefreshTotalUsersCount,
   headerTheme,
+  moveMobileNavUnderHeader = false,
 }) => {
   const { lang, setLang, tr, formatTime, getMakalaSectionLabel, getBoardLabel } = useLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -246,7 +248,7 @@ export const Header: React.FC<HeaderProps> = ({
 
     window.addEventListener('resize', updateHeaderHeightVar);
     return () => window.removeEventListener('resize', updateHeaderHeightVar);
-  }, [headerTheme, notifBannerDismissed, lang, menuOpen]);
+  }, [headerTheme, notifBannerDismissed, lang, menuOpen, moveMobileNavUnderHeader]);
 
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -2251,6 +2253,88 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {/* Mobile Button Icons Moved Directly Under Header (Owner Studio Switch) */}
+      {moveMobileNavUnderHeader && (
+        <nav
+          aria-label={tr('Urambazaji wa simu juu', 'Mobile top navigation')}
+          className="relative z-10 border-t border-white/15 bg-black/25 backdrop-blur-xs md:hidden"
+        >
+          <div
+            className={`grid h-[50px] items-center ${
+              navItems.length <= 1
+                ? 'grid-cols-1'
+                : navItems.length === 2
+                  ? 'grid-cols-2'
+                  : navItems.length === 3
+                    ? 'grid-cols-3'
+                    : navItems.length === 4
+                      ? 'grid-cols-4'
+                      : navItems.length === 5
+                        ? 'grid-cols-5'
+                        : 'grid-cols-6'
+            }`}
+          >
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              const showBadge = item.unread > 0;
+              return (
+                <button
+                  key={`top-mobile-${item.id}`}
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                  style={
+                    isCustomHeaderActive
+                      ? { color: activeTheme.textColor || '#FFFFFF', opacity: active ? 1 : 0.72 }
+                      : undefined
+                  }
+                  className={`relative flex min-h-[44px] flex-col items-center justify-center px-0.5 py-1 transition-all ${
+                    active
+                      ? 'bg-white/12 font-bold text-white'
+                      : 'text-slate-200/85 hover:bg-white/8 hover:text-white'
+                  }`}
+                >
+                  <span
+                    className={`relative inline-flex items-center justify-center transition-transform duration-150 ${
+                      active ? 'scale-105' : ''
+                    }`}
+                  >
+                    <NavSectionIcon section={item.iconSection} className="h-[19px] w-[19px]" />
+                    {showBadge && (
+                      <span
+                        className={`absolute -top-1.5 -right-2.5 flex h-[16px] min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-extrabold leading-none ring-1 ring-[#0E2640] shadow-xs tabular-nums ${
+                          item.badgeTone === 'green'
+                            ? 'bg-[#25D366] text-[#052e27]'
+                            : 'bg-[#FE2C55] text-white'
+                        }`}
+                      >
+                        {item.unread > 99 ? '99+' : item.unread}
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 truncate max-w-full text-[9.5px] leading-none tracking-tight">
+                    {item.label}
+                  </span>
+                  {active && (
+                    <span
+                      style={
+                        isCustomHeaderActive
+                          ? { backgroundColor: activeTheme.accentColor || '#F59E0B' }
+                          : undefined
+                      }
+                      className={`absolute right-2 bottom-0 left-2 h-[2.5px] rounded-t-full ${
+                        isCustomHeaderActive ? '' : 'bg-amber-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
       )}
 
       {/* Slim 1-tap Prompt for Malosha Forums Top-of-Screen & App Badge Alerts */}

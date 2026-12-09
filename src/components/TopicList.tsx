@@ -11,12 +11,14 @@ import {
   Search,
   Share2,
   Sparkles,
+  User as UserIcon,
 } from 'lucide-react';
 import {
   AuthPromptReason,
   BusinessAd,
   FORUM_BOARDS,
   JOB_TYPES,
+  KijiweniAppearanceSettings,
   KijiweniFontStyle,
   NavTab,
   NavUnreadCounts,
@@ -37,6 +39,10 @@ import { MakalaNewsroom } from './MakalaNewsroom';
 import { NavIconSection, NavSectionIcon } from './NavIcons';
 import { AuthorVerificationBadge } from './VerificationBadge';
 import { hasPendingStudioMakalaImport } from '../utils/studioMakalaBridge';
+import {
+  DEFAULT_KIJIWENI_APPEARANCE,
+  getKijiweniFeedContainerClasses,
+} from '../utils/kijiweniAppearance';
 import { sortTopicsList } from '../utils/topicSort';
 
 const INITIAL_VISIBLE_POSTS = 3;
@@ -145,6 +151,10 @@ interface TopicListProps {
   hasUnseenBusinessAds?: boolean;
   unseenBusinessAdsCount?: number;
   onMarkBusinessAdsSeen?: () => void;
+  kijiweniAppearance?: KijiweniAppearanceSettings;
+  hideVideoTab?: boolean;
+  userSignedIn?: boolean;
+  onOpenProfile?: () => void;
 }
 
 function getBoardIconSection(board: PrimaryBoard): NavIconSection {
@@ -213,7 +223,12 @@ export const TopicList: React.FC<TopicListProps> = ({
   hasUnseenBusinessAds = false,
   unseenBusinessAdsCount = 0,
   onMarkBusinessAdsSeen,
+  kijiweniAppearance,
+  hideVideoTab = false,
+  userSignedIn = false,
+  onOpenProfile,
 }) => {
+  const activeAppearance = kijiweniAppearance || DEFAULT_KIJIWENI_APPEARANCE;
   const getBoardUnread = (board: PrimaryBoard): number => {
     if (!unreadCounts) return 0;
     if (board === 'Kijiweni') return unreadCounts.kijiweni;
@@ -402,7 +417,16 @@ export const TopicList: React.FC<TopicListProps> = ({
       effectiveCategory === 'Kijiweni' && sortMode === 'newest'
         ? previousTopIdRef.current
         : undefined,
+      effectiveCategory === 'Kijiweni',
+      undefined,
       effectiveCategory === 'Kijiweni'
+        ? {
+            customEnabled: Boolean(activeAppearance.customFeedMixingEnabled),
+            freshWindowMinutes: activeAppearance.freshPostPinMinutes ?? 30,
+            strategy: activeAppearance.feedMixStrategy || 'default_zigzag',
+            batchSize: activeAppearance.feedMixBatchSize ?? 3,
+          }
+        : undefined
     );
   }, [
     topics,
@@ -415,6 +439,10 @@ export const TopicList: React.FC<TopicListProps> = ({
     onlyMine,
     onlyPrivate,
     userUid,
+    activeAppearance.customFeedMixingEnabled,
+    activeAppearance.freshPostPinMinutes,
+    activeAppearance.feedMixStrategy,
+    activeAppearance.feedMixBatchSize,
   ]);
 
   useEffect(() => {
@@ -598,14 +626,268 @@ export const TopicList: React.FC<TopicListProps> = ({
     );
   }
 
+  const isKijiweniFullScreen =
+    effectiveCategory === 'Kijiweni' && Boolean(activeAppearance.fullScreenFeed);
+  const kijiweniFeedClasses = getKijiweniFeedContainerClasses(activeAppearance);
+
+  const fullScreenNavItems: {
+    id: NavTab;
+    iconSection: NavIconSection;
+    label: string;
+    unread: number;
+    badgeTone: 'crimson' | 'green';
+  }[] = (
+    [
+      {
+        id: 'kijiweni' as NavTab,
+        iconSection: 'kijiweni' as NavIconSection,
+        label: 'Kijiweni',
+        unread: unreadCounts?.kijiweni || 0,
+        badgeTone: 'crimson' as const,
+      },
+      {
+        id: 'video' as NavTab,
+        iconSection: 'video' as NavIconSection,
+        label: 'Video',
+        unread: unreadCounts?.video || 0,
+        badgeTone: 'crimson' as const,
+      },
+      {
+        id: 'fursa' as NavTab,
+        iconSection: 'fursa' as NavIconSection,
+        label: tr('Fursa', 'Jobs'),
+        unread: unreadCounts?.fursa || 0,
+        badgeTone: 'crimson' as const,
+      },
+      {
+        id: 'makala' as NavTab,
+        iconSection: 'makala' as NavIconSection,
+        label: tr('Makala', 'News'),
+        unread: unreadCounts?.makala || 0,
+        badgeTone: 'crimson' as const,
+      },
+      {
+        id: 'chat' as NavTab,
+        iconSection: 'chat' as NavIconSection,
+        label: 'Mchat',
+        unread: unreadCounts?.chat || 0,
+        badgeTone: 'green' as const,
+      },
+      {
+        id: 'votes' as NavTab,
+        iconSection: 'votes' as NavIconSection,
+        label: 'Mpoll',
+        unread: unreadCounts?.votes || 0,
+        badgeTone: 'crimson' as const,
+      },
+    ] as {
+      id: NavTab;
+      iconSection: NavIconSection;
+      label: string;
+      unread: number;
+      badgeTone: 'crimson' | 'green';
+    }[]
+  ).filter((item) => {
+    if (isRestrictedSuspended) return item.id === 'kijiweni';
+    if (hideVideoTab && item.id === 'video') return false;
+    if (hideMpollTab && item.id === 'votes') return false;
+    return true;
+  });
+
   return (
     <div className="w-full px-0 py-0">
+      {/* Compact Mchat-Style Headerless Top Bar when Kijiweni Full-Screen Mode is Enabled */}
+      {isKijiweniFullScreen && (
+        <header className="sticky top-0 z-30 border-b border-white/15 bg-gradient-to-r from-[#0A1E33] via-[#0E2640] to-[#123050] text-white shadow-md">
+          <div className="mx-auto flex h-[50px] max-w-6xl items-center justify-between gap-2 px-3 sm:px-5">
+            <div className="flex items-center gap-2 min-w-0 shrink-0">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white shadow-sm ring-1 ring-white/20 shrink-0">
+                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M4 6.5C4 5.12 5.12 4 6.5 4h11C18.88 4 20 5.12 20 6.5v7.5c0 1.38-1.12 2.5-2.5 2.5H10l-4.5 3.5V16.5H6.5C5.12 16.5 4 15.38 4 14V6.5Z"
+                    fill="currentColor"
+                  />
+                  <circle cx="9" cy="10.25" r="1.25" fill="#0E2640" />
+                  <circle cx="12" cy="10.25" r="1.25" fill="#0E2640" />
+                  <circle cx="15" cy="10.25" r="1.25" fill="#0E2640" />
+                </svg>
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-extrabold tracking-tight leading-tight text-white">
+                  Kijiweni
+                </p>
+                <p className="truncate text-[10px] font-medium text-amber-300/90 leading-none">
+                  Malosha Forums
+                </p>
+              </div>
+            </div>
+
+            <nav
+              aria-label={tr('Urambazaji wa Kijiweni', 'Kijiweni navigation')}
+              className="hidden md:flex items-center gap-1.5 text-xs font-medium"
+            >
+              {fullScreenNavItems.map((item) => {
+                const active = activeTab === item.id;
+                const showBadge = item.unread > 0;
+                return (
+                  <button
+                    key={`fs-desktop-${item.id}`}
+                    type="button"
+                    onClick={() => onSelectTab(item.id)}
+                    className={`relative inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                      active
+                        ? 'bg-white/15 font-bold text-white'
+                        : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <NavSectionIcon section={item.iconSection} className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                    {showBadge && (
+                      <span
+                        className={`flex h-[16px] min-w-[16px] items-center justify-center rounded-full px-1 text-[9.5px] font-extrabold leading-none tabular-nums ${
+                          item.badgeTone === 'green'
+                            ? 'bg-[#25D366] text-[#052e27]'
+                            : 'bg-[#E11D48] text-white'
+                        }`}
+                      >
+                        {item.unread > 99 ? '99+' : item.unread}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {!isRestrictedSuspended && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!userUid) {
+                      onSignIn('post');
+                      return;
+                    }
+                    setInlineComposerOpen(true);
+                    window.setTimeout(() => {
+                      inlineComposerAnchorRef.current?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start',
+                      });
+                    }, 60);
+                  }}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-[#0A1E33] shadow-xs transition-colors hover:bg-amber-300 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Chapisha', 'Post')}</span>
+                </button>
+              )}
+
+              {userSignedIn && userUid ? (
+                <button
+                  type="button"
+                  onClick={() => (onOpenProfile ? onOpenProfile() : onSelectTab('safety'))}
+                  aria-label={tr('Wasifu na Mipangilio', 'Profile & Settings')}
+                  className="flex h-8 w-8 items-center justify-center rounded-full ring-2 ring-white/25 transition-all hover:ring-amber-400"
+                >
+                  <Avatar
+                    name={userDisplayName}
+                    photoURL={userPhoto}
+                    size="sm"
+                    uid={userUid}
+                  />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onSignIn()}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-white/25 whitespace-nowrap shrink-0"
+                >
+                  <UserIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Ingia', 'Sign In')}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {activeAppearance.moveMobileNavUnderHeader && (
+            <nav
+              aria-label={tr('Urambazaji wa simu juu', 'Mobile top navigation')}
+              className="border-t border-white/15 bg-black/25 md:hidden"
+            >
+              <div
+                className={`grid h-[48px] items-center ${
+                  fullScreenNavItems.length <= 1
+                    ? 'grid-cols-1'
+                    : fullScreenNavItems.length === 2
+                      ? 'grid-cols-2'
+                      : fullScreenNavItems.length === 3
+                        ? 'grid-cols-3'
+                        : fullScreenNavItems.length === 4
+                          ? 'grid-cols-4'
+                          : fullScreenNavItems.length === 5
+                            ? 'grid-cols-5'
+                            : 'grid-cols-6'
+                }`}
+              >
+                {fullScreenNavItems.map((item) => {
+                  const active = activeTab === item.id;
+                  const showBadge = item.unread > 0;
+                  return (
+                    <button
+                      key={`fs-mobile-${item.id}`}
+                      type="button"
+                      onClick={() => onSelectTab(item.id)}
+                      aria-current={active ? 'page' : undefined}
+                      className={`relative flex min-h-[44px] flex-col items-center justify-center px-0.5 py-1 transition-all ${
+                        active
+                          ? 'bg-white/15 font-bold text-white'
+                          : 'text-slate-200/85 hover:bg-white/8 hover:text-white'
+                      }`}
+                    >
+                      <span className="relative inline-flex items-center justify-center">
+                        <NavSectionIcon section={item.iconSection} className="h-[18px] w-[18px]" />
+                        {showBadge && (
+                          <span
+                            className={`absolute -top-1.5 -right-2.5 flex h-[15px] min-w-[15px] items-center justify-center rounded-full px-1 text-[8.5px] font-extrabold leading-none ring-1 ring-[#0E2640] tabular-nums ${
+                              item.badgeTone === 'green'
+                                ? 'bg-[#25D366] text-[#052e27]'
+                                : 'bg-[#FE2C55] text-white'
+                            }`}
+                          >
+                            {item.unread > 99 ? '99+' : item.unread}
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-0.5 truncate max-w-full text-[9.5px] leading-none tracking-tight">
+                        {item.label}
+                      </span>
+                      {active && (
+                        <span
+                          className="absolute right-2 bottom-0 left-2 h-[2.5px] rounded-t-full bg-amber-400"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </nav>
+          )}
+        </header>
+      )}
+
       {/* Main Full-Page Split Layout */}
       <div className="flex w-full flex-col lg:flex-row lg:items-start">
         {/* Left/Primary Full-Width Feed */}
         <div className="min-w-0 flex-1">
           {/* Top Full-Width Header & Toolbar Band */}
-          <div className="border-b border-[#DFE5ED] bg-white px-3.5 py-3 sm:px-6 sm:py-4">
+          <div
+            className={`border-b border-[#DFE5ED] bg-white ${
+              effectiveCategory === 'Kijiweni' && activeAppearance.postDensity === 'compact'
+                ? 'px-3 py-2.5 sm:px-5 sm:py-3'
+                : 'px-3.5 py-3 sm:px-6 sm:py-4'
+            }`}
+          >
             {/* Breadcrumb Bar when inside a specific section (hidden in Kijiweni to avoid wasted header space) */}
             {effectiveCategory !== 'all' && effectiveCategory !== 'Kijiweni' && (
               <div className="mb-2.5 flex items-center gap-1.5 text-xs text-slate-600 sm:mb-3">
@@ -689,7 +971,11 @@ export const TopicList: React.FC<TopicListProps> = ({
             {effectiveCategory === 'Kijiweni' && (
               <div
                 ref={inlineComposerAnchorRef}
-                className="mb-3 scroll-mt-[calc(var(--malosha-header-h,106px)+14px)]"
+                className={`mb-3 ${
+                  isKijiweniFullScreen
+                    ? 'scroll-mt-16'
+                    : 'scroll-mt-[calc(var(--malosha-header-h,106px)+14px)]'
+                }`}
               >
               {isRestrictedSuspended ? (
                 <div className="rounded-xl border border-red-200 bg-red-50/90 px-3.5 py-2.5 text-xs font-medium text-red-900">
@@ -1161,8 +1447,10 @@ export const TopicList: React.FC<TopicListProps> = ({
               )}
             </div>
           ) : effectiveCategory === 'Kijiweni' ? (
-            /* ── KIJIWENI: Full-Page Edge-to-Edge Facebook-Style Feed ────────── */
-            <div className="space-y-2 bg-[#DCE2EA] pb-4">
+            /* ── KIJIWENI: Studio-Configured Modern Feed ────────── */
+            <div
+              className={`${kijiweniFeedClasses.feedBgClass} ${kijiweniFeedClasses.outerMarginClass} ${kijiweniFeedClasses.gapClass} py-2 pb-4`}
+            >
               {paginatedTopics.map((post, idx) => (
                 <KijiweniPostCard
                   key={post.id}
@@ -1192,6 +1480,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                   hasUnseenBusinessAds={hasUnseenBusinessAds}
                   unseenBusinessAdsCount={unseenBusinessAdsCount}
                   onMarkBusinessAdsSeen={onMarkBusinessAdsSeen}
+                  appearance={activeAppearance}
                 />
               ))}
               {canAutoScrollMore && (

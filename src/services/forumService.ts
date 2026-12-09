@@ -7,6 +7,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  enableNetwork,
   getCountFromServer,
   getDoc,
   getDocs,
@@ -39,6 +40,7 @@ import {
   ContentRetentionSettings,
   DirectChatThread,
   HeaderThemeSettings,
+  KijiweniAppearanceSettings,
   KijiweniFontStyle,
   MAKALA_COVERS,
   MchartGroupReadCursor,
@@ -78,6 +80,11 @@ import {
   DEFAULT_HEADER_THEME_SETTINGS,
   sanitizeHeaderThemeSettings,
 } from '../utils/headerThemePresets';
+import {
+  DEFAULT_KIJIWENI_APPEARANCE,
+  sanitizeKijiweniAppearance,
+  writeCachedKijiweniAppearance,
+} from '../utils/kijiweniAppearance';
 import { sanitizeTextInput } from '../utils/formatters';
 import { dispatchBackgroundPush } from './fcmService';
 
@@ -1168,10 +1175,34 @@ export async function toggleTopicPin(
   }
 }
 
-export async function deleteTopic(topicId: string): Promise<void> {
+export async function deleteTopic(
+  topicId: string,
+  options?: { isAdmin?: boolean }
+): Promise<void> {
   const path = `topics/${topicId}`;
   try {
-    await deleteDoc(doc(db, 'topics', topicId));
+    if (options?.isAdmin) {
+      try {
+        const subRefs: ReturnType<typeof doc>[] = [];
+        const repliesSnap = await getDocs(collection(db, 'topics', topicId, 'replies'));
+        for (const replyDoc of repliesSnap.docs) {
+          const replyVotesSnap = await getDocs(
+            collection(db, 'topics', topicId, 'replies', replyDoc.id, 'votes')
+          );
+          replyVotesSnap.docs.forEach((v) => subRefs.push(v.ref));
+          subRefs.push(replyDoc.ref);
+        }
+        const topicVotesSnap = await getDocs(collection(db, 'topics', topicId, 'votes'));
+        topicVotesSnap.docs.forEach((v) => subRefs.push(v.ref));
+        if (subRefs.length > 0) {
+          await deleteDocRefsInBatches(subRefs);
+        }
+      } catch {
+        // Best-effort subcollection cleanup; never block deleting the parent topic
+      }
+    }
+
+    await commitWithRetry(() => deleteDoc(doc(db, 'topics', topicId)));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -6501,3 +6532,98 @@ export async function deleteBusinessAd(adId: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export function subscribeKijiweniAppearanceSettings(
+  onUpdate: (settings: KijiweniAppearanceSettings) => void
+): () => void {
+  const ref = doc(db, 'site_settings', 'kijiweni_appearance');
+  let unsubscribed = false;
+
+  const unsub = onSnapshot(
+    ref,
+    (snap) => {
+      if (unsubscribed) return;
+      if (!snap.exists()) {
+        // Never overwrite locally cached settings on cold IndexedDB cache miss before server responds;
+        // onSnapshot will deliver the server snapshot once connected.
+        if (snap.metadata.fromCache) {
+          return;
+        }
+        const def = { ...DEFAULT_KIJIWENI_APPEARANCE };
+        writeCachedKijiweniAppearance(def);
+        onUpdate(def);
+        return;
+      }
+      const sanitized = sanitizeKijiweniAppearance(snap.data());
+      writeCachedKijiweniAppearance(sanitized);
+      onUpdate(sanitized);
+    },
+    () => {
+      // Keep the user's existing / cached Kijiweni settings intact on transient errors instead of reverting to defaults
+    }
+  );
+
+  return () => {
+    unsubscribed = true;
+    unsub();
+  };
+}
+
+export async function saveKijiweniAppearanceSettings(
+  ownerUid: string,
+  settings: KijiweniAppearanceSettings
+): Promise<KijiweniAppearanceSettings> {
+  const path = 'site_settings/kijiweni_appearance';
+  const effectiveUid = auth.currentUser?.uid || ownerUid;
+  const clean = sanitizeKijiweniAppearance(settings);
+  const payload = {
+    enabled: clean.enabled,
+    presetId: clean.presetId,
+    moveMobileNavUnderHeader: clean.moveMobileNavUnderHeader,
+    fullScreenFeed: clean.fullScreenFeed,
+    imageHeightPreset: clean.imageHeightPreset,
+    imageBackdropStyle: clean.imageBackdropStyle,
+    imageCornerStyle: clean.imageCornerStyle,
+    imageFitPresentation: clean.imageFitPresentation,
+    albumDefaultMode: clean.albumDefaultMode,
+    albumAutoSlide: clean.albumAutoSlide,
+    feedHorizontalMargin: clean.feedHorizontalMargin,
+    postGapSize: clean.postGapSize,
+    postCardRadius: clean.postCardRadius,
+    cardSurfaceTheme: clean.cardSurfaceTheme,
+    accentBorderStyle: clean.accentBorderStyle,
+    postDensity: clean.postDensity,
+    actionBarStyle: clean.actionBarStyle,
+    showReadingBadge: clean.showReadingBadge,
+    showCategoryPill: clean.showCategoryPill,
+    customFeedMixingEnabled: Boolean(clean.customFeedMixingEnabled),
+    freshPostPinMinutes: clean.freshPostPinMinutes ?? 30,
+    feedMixStrategy: clean.feedMixStrategy || 'default_zigzag',
+    feedMixBatchSize: clean.feedMixBatchSize ?? 3,
+    updatedBy: effectiveUid,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      await enableNetwork(db).catch(() => {});
+    }
+    await commitWithRetry(
+      () => setDoc(doc(db, 'site_settings', 'kijiweni_appearance'), payload),
+      2
+    );
+    const saved = { ...clean, updatedBy: effectiveUid };
+    writeCachedKijiweniAppearance(saved);
+    return saved;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function resetKijiweniAppearanceSettings(
+  ownerUid: string
+): Promise<KijiweniAppearanceSettings> {
+  return saveKijiweniAppearanceSettings(ownerUid, { ...DEFAULT_KIJIWENI_APPEARANCE });
+}
+

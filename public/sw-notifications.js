@@ -136,9 +136,9 @@ self.addEventListener('fetch', function (event) {
             await cache.put(SHARE_IMAGE_KEY, new Response(buf, { headers: headers }));
           }
 
-          var title = String(formData.get('title') || '').slice(0, 140);
-          var text = String(formData.get('text') || '').slice(0, 2000);
-          var sharedUrl = String(formData.get('url') || '').slice(0, 500);
+          var title = String(formData.get('title') || '').slice(0, 200);
+          var text = String(formData.get('text') || '').slice(0, 6000);
+          var sharedUrl = String(formData.get('url') || '').slice(0, 1500);
           await cache.put(
             SHARE_META_KEY,
             new Response(JSON.stringify({ title: title, text: text, url: sharedUrl }), {
@@ -156,7 +156,14 @@ self.addEventListener('fetch', function (event) {
   }
 
   if (request.method === 'GET') {
-    event.respondWith(Response.redirect('/?tab=kijiweni&share_target=1', 303));
+    var redirectUrl = new URL('/?tab=kijiweni&share_target=1', self.location.origin);
+    ['title', 'text', 'url'].forEach(function (key) {
+      var val = url.searchParams.get(key);
+      if (val && val.trim()) {
+        redirectUrl.searchParams.set(key, val.slice(0, key === 'title' ? 200 : 2000));
+      }
+    });
+    event.respondWith(Response.redirect(redirectUrl.toString(), 303));
   }
 });
 

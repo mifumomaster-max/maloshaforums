@@ -14,7 +14,11 @@ import {
 } from 'lucide-react';
 import { Topic } from '../types';
 import { useLanguage } from '../context/LanguageContext';
-import { buildMakalaSocialPayload, fetchShareImageFile } from '../utils/makalaSocialShare';
+import {
+  buildMakalaSocialPayload,
+  fetchShareImageFile,
+  stripShareUrlFromCaption,
+} from '../utils/makalaSocialShare';
 
 interface MakalaSocialShareModalProps {
   topic: Topic | null;
@@ -65,6 +69,8 @@ export const MakalaSocialShareModal: React.FC<MakalaSocialShareModalProps> = ({
   if (!topic || !payload) return null;
 
   const activeCaption = captionText.trim() || payload.fullCaption;
+  const activeCaptionWithoutUrl =
+    stripShareUrlFromCaption(activeCaption, payload.shareUrl) || payload.captionWithoutUrl;
 
   const recordSharedOnce = () => {
     if (countedShareRef.current) return;
@@ -114,9 +120,7 @@ export const MakalaSocialShareModal: React.FC<MakalaSocialShareModalProps> = ({
         ) {
           await navigator.share({
             files: [imageFile],
-            title: payload.title,
             text: activeCaption,
-            url: payload.shareUrl,
           });
           recordSharedOnce();
           onToast(
@@ -129,8 +133,7 @@ export const MakalaSocialShareModal: React.FC<MakalaSocialShareModalProps> = ({
         }
 
         await navigator.share({
-          title: payload.title,
-          text: activeCaption,
+          text: activeCaptionWithoutUrl,
           url: payload.shareUrl,
         });
         recordSharedOnce();
@@ -199,14 +202,21 @@ export const MakalaSocialShareModal: React.FC<MakalaSocialShareModalProps> = ({
 
   const facebookHref = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
     payload.shareUrl
-  )}&quote=${encodeURIComponent(activeCaption)}`;
+  )}&quote=${encodeURIComponent(activeCaptionWithoutUrl)}`;
   const whatsappHref = `https://wa.me/?text=${encodeURIComponent(activeCaption)}`;
   const xHref = `https://twitter.com/intent/tweet?text=${encodeURIComponent(
     payload.shortTweetCaption
   )}&url=${encodeURIComponent(payload.shareUrl)}`;
+  const telegramText = [
+    `📰 ${payload.title}`,
+    payload.excerpt || '',
+    payload.hashtags.join(' '),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   const telegramHref = `https://t.me/share/url?url=${encodeURIComponent(
     payload.shareUrl
-  )}&text=${encodeURIComponent(`📰 ${payload.title}\n\n${payload.excerpt}\n\n${payload.hashtags.join(' ')}`)}`;
+  )}&text=${encodeURIComponent(telegramText)}`;
   const linkedinHref = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(
     payload.shareUrl
   )}`;

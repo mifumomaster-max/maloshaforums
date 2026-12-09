@@ -134,17 +134,30 @@ export const KijiweniInlineComposer: React.FC<KijiweniInlineComposerProps> = ({
     }
   }, [expanded, userUid]);
 
-  // Apply incoming shared image + text from phone Share Sheet cleanly
+  // Apply incoming shared image + text/link from phone Share Sheet cleanly
   useEffect(() => {
     if (!sharedPayload || sharedPayload.id === lastHandledShareIdRef.current) return;
     lastHandledShareIdRef.current = sharedPayload.id;
 
+    const incomingTitle = (sharedPayload.title || '').trim().slice(0, 140);
+    const incomingText = (sharedPayload.text || '').trim().slice(0, 8000);
+    const hasTextOrLink = Boolean(incomingTitle || incomingText);
+
     setError('');
-    if (sharedPayload.title && !title) {
-      setTitle(sharedPayload.title.slice(0, 140));
+    if (incomingTitle) {
+      setTitle((prev) => (prev.trim() ? prev : incomingTitle));
     }
-    if (sharedPayload.text && !body) {
-      setBody(sharedPayload.text.slice(0, 8000));
+    if (incomingText) {
+      setBody((prev) => {
+        const cur = prev.trim();
+        if (!cur) return incomingText;
+        if (cur.includes(incomingText)) return prev;
+        return `${cur}\n\n${incomingText}`.slice(0, 8000);
+      });
+    }
+
+    if (sharedPayload.file || hasTextOrLink) {
+      onExpandedChange(true);
     }
 
     if (sharedPayload.file) {
@@ -154,9 +167,15 @@ export const KijiweniInlineComposer: React.FC<KijiweniInlineComposerProps> = ({
         return objUrl;
       });
       setPendingSharedFile(sharedPayload.file);
-      onExpandedChange(true);
+    } else if (hasTextOrLink) {
+      onToast(
+        tr(
+          'Maneno na kiungo ulichoshare vimejazwa Kijiweni — bonyeza Chapisha!',
+          'Your shared text & link are filled in Kijiweni — ready to post!'
+        )
+      );
     }
-  }, [sharedPayload, title, body, onExpandedChange]);
+  }, [sharedPayload, onExpandedChange, onToast, tr]);
 
   // Upload buffered shared photo automatically once signed in
   useEffect(() => {

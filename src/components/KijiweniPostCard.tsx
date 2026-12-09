@@ -18,11 +18,23 @@ import {
   Trash2,
   Unlock,
 } from 'lucide-react';
-import { AuthPromptReason, BusinessAd, Topic, formatMemberCode, getDisplayTopicTags, isPosterCardTopic } from '../types';
+import {
+  AuthPromptReason,
+  BusinessAd,
+  KijiweniAppearanceSettings,
+  Topic,
+  formatMemberCode,
+  getDisplayTopicTags,
+  isPosterCardTopic,
+} from '../types';
 import { incrementTopicViewCount } from '../services/forumService';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserPresence } from '../context/UserPresenceContext';
 import { buildKijiweniExcerpt, hasScholarlyFormatting } from '../utils/editorialFormatter';
+import {
+  DEFAULT_KIJIWENI_APPEARANCE,
+  getKijiweniCardChromeClasses,
+} from '../utils/kijiweniAppearance';
 import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { RichText } from './RichText';
 import { FacebookCommentsThread } from './FacebookCommentsThread';
@@ -64,6 +76,7 @@ interface KijiweniPostCardProps {
   unseenBusinessAdsCount?: number;
   onMarkBusinessAdsSeen?: () => void;
   onPostSeenInViewport?: (postId: string) => void;
+  appearance?: KijiweniAppearanceSettings;
 }
 
 export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
@@ -94,7 +107,9 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   unseenBusinessAdsCount = 0,
   onMarkBusinessAdsSeen,
   onPostSeenInViewport,
+  appearance,
 }) => {
+  const activeAppearance = appearance || DEFAULT_KIJIWENI_APPEARANCE;
   const { tr, formatTime, getBoardLabel } = useLanguage();
   const { getTopicCommentTypingUsers } = useUserPresence();
   const [commentsOpen, setCommentsOpen] = useState(false);
@@ -178,14 +193,33 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
     () => hasScholarlyFormatting(post.body, post.bodyFontStyle),
     [post.body, post.bodyFontStyle]
   );
+  const excerptLimits = useMemo(() => {
+    if (activeAppearance.postDensity === 'compact') {
+      return {
+        maxChars: isScholarlyPost ? 150 : 95,
+        maxLines: isScholarlyPost ? 3 : 2,
+      };
+    }
+    if (activeAppearance.postDensity === 'spacious') {
+      return {
+        maxChars: isScholarlyPost ? 280 : 210,
+        maxLines: isScholarlyPost ? 4 : 3,
+      };
+    }
+    return {
+      maxChars: isScholarlyPost ? 200 : 140,
+      maxLines: isScholarlyPost ? 3 : 2,
+    };
+  }, [activeAppearance.postDensity, isScholarlyPost]);
+
   const excerpt = useMemo(
     () =>
       buildKijiweniExcerpt(
         post.body,
-        isScholarlyPost ? 240 : 145,
-        isScholarlyPost ? 4 : 2
+        excerptLimits.maxChars,
+        excerptLimits.maxLines
       ),
-    [post.body, isScholarlyPost]
+    [post.body, excerptLimits.maxChars, excerptLimits.maxLines]
   );
   const displayedBody =
     excerpt.isTruncated && !expandedText ? excerpt.previewText : post.body;
@@ -233,20 +267,37 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
     });
   };
 
+  const cardChromeClass = getKijiweniCardChromeClasses(activeAppearance, {
+    isPrivate,
+    isPinned: post.isPinned,
+  });
+  const densityPaddingClass =
+    activeAppearance.postDensity === 'compact'
+      ? 'px-3 pt-2.5 sm:px-5 sm:pt-3'
+      : activeAppearance.postDensity === 'spacious'
+        ? 'px-4 pt-4 sm:px-6 sm:pt-5'
+        : 'px-3.5 pt-3 sm:px-5 sm:pt-3.5';
+  const headerBottomPadClass =
+    activeAppearance.postDensity === 'compact'
+      ? 'pb-2'
+      : activeAppearance.postDensity === 'spacious'
+        ? 'pb-3'
+        : 'pb-2.5';
+  const bodyTopMarginClass =
+    activeAppearance.postDensity === 'compact'
+      ? 'mt-2'
+      : activeAppearance.postDensity === 'spacious'
+        ? 'mt-3.5'
+        : 'mt-2.5';
+
   return (
     <article
       ref={cardArticleRef}
-      className={`w-full overflow-hidden border-y ${
-        isPrivate
-          ? 'border-amber-300 bg-[#FAF7EE]'
-          : post.isPinned
-            ? 'border-[#D5DCE4] bg-[#F7F9FC]'
-            : 'border-[#D5DCE4] bg-white'
-      }`}
+      className={`w-full overflow-visible transition-colors ${menuOpen ? 'relative z-20' : 'relative'} ${cardChromeClass}`}
     >
-      {/* Post Header — Crisp Facebook-Style Edge-to-Edge Author Line */}
-      <div className="px-3.5 pt-3.5 sm:px-6 sm:pt-4">
-        <div className="border-b border-[#DFE5ED] pb-3">
+      {/* Post Header — Studio Configurable Author Line */}
+      <div className={densityPaddingClass}>
+        <div className={`border-b border-[#DFE5ED] ${headerBottomPadClass}`}>
           <div className="flex items-start gap-2.5">
             <button
               type="button"
@@ -314,6 +365,17 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                       · <Eye className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
                       <span>{displayViews.toLocaleString()}</span>
                     </button>
+                    {activeAppearance.showCategoryPill && (
+                      <span className="font-semibold text-[#1D4E89]">
+                        · {getBoardLabel('Kijiweni')}
+                      </span>
+                    )}
+                    {activeAppearance.showReadingBadge &&
+                      (post.body.trim().length > 180 || post.title.trim().length > 50) && (
+                        <span className="tabular-nums text-slate-500">
+                          · {readingMinutes}m {tr('kusoma', 'read')}
+                        </span>
+                      )}
                     {post.isPinned && (
                       <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-900">
                         <Pin className="h-3 w-3 text-amber-700" aria-hidden="true" />
@@ -379,7 +441,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                     </button>
 
                   {menuOpen && (
-                    <div className="absolute right-0 top-9 z-30 w-56 rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl">
+                    <div className="absolute right-0 top-9 z-40 w-56 rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl">
                       {/* Post Info & Timestamp Header */}
                       <div className="border-b border-slate-100 px-3 py-1.5 text-[11px] text-slate-500">
                         <div className="font-extrabold text-[#0E2640] truncate">
@@ -566,12 +628,18 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
         )}
 
         {/* Compact Attractive Title & Crisp Ink Description */}
-        <div className="mt-3.5">
+        <div className={bodyTopMarginClass}>
           {post.title.trim() && (
             <button
               type="button"
               onClick={() => handleToggleComments(false)}
-              className="block w-full text-left font-sans text-[15.5px] font-bold leading-[1.35] tracking-[-0.01em] text-[#0F1419] hover:text-[#1D4E89] sm:text-[17px]"
+              className={`block w-full text-left font-sans font-bold leading-[1.35] tracking-[-0.01em] text-[#0F1419] hover:text-[#1D4E89] ${
+                activeAppearance.postDensity === 'compact'
+                  ? 'text-[14.5px] sm:text-[16px] line-clamp-2'
+                  : activeAppearance.postDensity === 'spacious'
+                    ? 'text-[16px] sm:text-[18px]'
+                    : 'text-[15.5px] sm:text-[17px]'
+              }`}
             >
               {post.title}
             </button>
@@ -613,7 +681,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
         </div>
       </div>
 
-      {/* Edge-to-Edge Facebook-Style Photo/Album Stage */}
+      {/* Studio-Moderated Photo/Album Stage */}
       {albumImages.length > 0 && (
         <OrderedPhotoAlbum
           images={albumImages}
@@ -621,7 +689,14 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           initialPreviewLimit={6}
           priorityLoad={priorityLoad}
           variant={isPosterCard ? 'poster_card' : 'default'}
-          className={post.title.trim() || post.body.trim() ? 'mt-3' : 'mt-2'}
+          kijiweniAppearance={activeAppearance}
+          className={
+            post.title.trim() || post.body.trim()
+              ? activeAppearance.postDensity === 'compact'
+                ? 'mt-2'
+                : 'mt-3'
+              : 'mt-2'
+          }
           enableDoubleTapLike={!(isSuspended && !isAdmin)}
           enableWatermarkedDownload
           onToast={onToast}
@@ -676,8 +751,16 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
         </div>
       )}
 
-      {/* Facebook-style 3-Button Social Action Row with Real Colored Icons */}
-      <div className="mt-2.5 grid grid-cols-3 border-t border-[#DFE5ED] px-2 py-1 text-xs sm:px-3">
+      {/* Studio-Styled 3-Button Social Action Row with Real Colored Icons */}
+      <div
+        className={`mt-2 grid grid-cols-3 border-t border-[#DFE5ED] text-xs ${
+          activeAppearance.actionBarStyle === 'tinted_pills'
+            ? 'gap-1.5 px-2.5 py-2 sm:px-4'
+            : activeAppearance.actionBarStyle === 'minimal_split'
+              ? 'divide-x divide-slate-200/80 px-1 py-0.5'
+              : 'px-2 py-1 sm:px-3'
+        }`}
+      >
         <button
           type="button"
           disabled={Boolean(isSuspended && !isAdmin)}
@@ -688,10 +771,16 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           }}
           aria-pressed={hasVoted}
           aria-label={tr(`Penda (${post.upvotesCount})`, `Like (${post.upvotesCount})`)}
-          className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-            hasVoted
-              ? 'bg-rose-50/80 text-rose-600 hover:bg-rose-100/70'
-              : 'text-rose-600 hover:bg-rose-50/70'
+          className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+            activeAppearance.actionBarStyle === 'minimal_split' ? 'rounded-none' : 'rounded-lg'
+          } ${
+            activeAppearance.actionBarStyle === 'tinted_pills'
+              ? hasVoted
+                ? 'bg-rose-100/90 text-rose-700 ring-1 ring-rose-200'
+                : 'bg-rose-50/75 text-rose-600 hover:bg-rose-100/70'
+              : hasVoted
+                ? 'bg-rose-50/80 text-rose-600 hover:bg-rose-100/70'
+                : 'text-rose-600 hover:bg-rose-50/70'
           }`}
         >
           <Heart
@@ -709,10 +798,16 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           onClick={() => handleToggleComments(true)}
           aria-expanded={commentsOpen}
           aria-label={tr(`Maoni (${post.repliesCount})`, `Comments (${post.repliesCount})`)}
-          className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors ${
-            commentsOpen
-              ? 'bg-blue-50 text-[#1877F2]'
-              : 'text-[#1877F2] hover:bg-blue-50/70'
+          className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 font-semibold transition-colors ${
+            activeAppearance.actionBarStyle === 'minimal_split' ? 'rounded-none' : 'rounded-lg'
+          } ${
+            activeAppearance.actionBarStyle === 'tinted_pills'
+              ? commentsOpen
+                ? 'bg-blue-100 text-[#1877F2] ring-1 ring-blue-200'
+                : 'bg-blue-50/75 text-[#1877F2] hover:bg-blue-100/75'
+              : commentsOpen
+                ? 'bg-blue-50 text-[#1877F2]'
+                : 'text-[#1877F2] hover:bg-blue-50/70'
           }`}
         >
           <MessageCircle
@@ -737,7 +832,13 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             `Shiriki (${post.sharesCount ?? 0})`,
             `Share (${post.sharesCount ?? 0})`
           )}
-          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg font-semibold text-[#16A34A] transition-colors hover:bg-emerald-50/70 disabled:cursor-not-allowed disabled:opacity-50"
+          className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 font-semibold text-[#16A34A] transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+            activeAppearance.actionBarStyle === 'minimal_split' ? 'rounded-none' : 'rounded-lg'
+          } ${
+            activeAppearance.actionBarStyle === 'tinted_pills'
+              ? 'bg-emerald-50/75 hover:bg-emerald-100/75'
+              : 'hover:bg-emerald-50/70'
+          }`}
         >
           <Share2 className="h-4 w-4 shrink-0 text-[#16A34A]" aria-hidden="true" />
           <span>{tr('Shiriki', 'Share')}</span>

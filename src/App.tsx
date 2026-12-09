@@ -26,6 +26,7 @@ import {
   auth,
   db,
   handleFirestoreError,
+  isTransientFirestoreError,
 } from './firebase';
 import {
   AuthPromptReason,
@@ -36,6 +37,7 @@ import {
   ContentRetentionSettings,
   DirectChatThread,
   HeaderThemeSettings,
+  KijiweniAppearanceSettings,
   KijiweniFontStyle,
   MchartGroupReadCursor,
   MchartGroupSettings,
@@ -96,15 +98,18 @@ import {
   markUserNotificationRead,
   propagateUserIdentityAcrossAccount,
   resetHeaderThemeSettings,
+  resetKijiweniAppearanceSettings,
   runKijiweniRetentionCleanup,
   runVideoRetentionCleanup,
   saveHeaderThemeSettings,
+  saveKijiweniAppearanceSettings,
   seedStarterTopics,
   submitReport,
   subscribeBusinessAds,
   subscribeBusinessShowcaseSettings,
   subscribeContentRetentionSettings,
   subscribeHeaderThemeSettings,
+  subscribeKijiweniAppearanceSettings,
   subscribeMchartGroupReadCursors,
   subscribeMchartGroupSettings,
   subscribeNotificationSoundSettings,
@@ -135,6 +140,10 @@ import {
   DEFAULT_HEADER_THEME_SETTINGS,
   sanitizeHeaderThemeSettings,
 } from './utils/headerThemePresets';
+import {
+  DEFAULT_KIJIWENI_APPEARANCE,
+  readCachedKijiweniAppearance,
+} from './utils/kijiweniAppearance';
 import { buildMakalaSocialPayload } from './utils/makalaSocialShare';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Header } from './components/Header';
@@ -796,6 +805,9 @@ function ForumShell() {
   const [baseTopics, setBaseTopics] = useState<Topic[]>(() => initialCachedTopicsRef.current || []);
   const [olderArchiveTopics, setOlderArchiveTopics] = useState<Topic[]>([]);
   const [popularArchiveTopics, setPopularArchiveTopics] = useState<Topic[]>([]);
+  const [deletedTopicIds, setDeletedTopicIds] = useState<Set<string>>(() => new Set());
+  const deletedTopicIdsRef = useRef<Set<string>>(new Set());
+  deletedTopicIdsRef.current = deletedTopicIds;
   const [topicsFetchLimit, setTopicsFetchLimit] = useState(100);
   const [hasMoreCloudTopics, setHasMoreCloudTopics] = useState(false);
   const [loadingMoreCloudTopics, setLoadingMoreCloudTopics] = useState(false);
@@ -888,6 +900,9 @@ function ForumShell() {
     useState<BusinessShowcaseSettings>(() => ({
       ...DEFAULT_BUSINESS_SHOWCASE_SETTINGS,
     }));
+  const [kijiweniAppearance, setKijiweniAppearance] = useState<KijiweniAppearanceSettings>(() =>
+    readCachedKijiweniAppearance()
+  );
   const [businessAds, setBusinessAds] = useState<BusinessAd[]>([]);
   const [seenBusinessAdIds, setSeenBusinessAdIds] = useState<Set<string>>(() =>
     readStoredStringSet(scopedStorageKey(SEEN_BUSINESS_AD_IDS_KEY, initialHydratedUid))
@@ -1543,10 +1558,20 @@ function ForumShell() {
     selectedPollId,
   ]);
 
-  // Restore scroll position once upon reopening app into a scrollable feed/topic view
+  // Restore scroll position once upon reopening app into a scrollable feed/topic view (skip for Kijiweni feed so users always land at the start of the first post)
   const didRestoreScrollRef = useRef(false);
   useEffect(() => {
     if (didRestoreScrollRef.current || typeof window === 'undefined') return;
+    const isInitialKijiweniFeed =
+      !initialResumeRef.current?.selectedTopicId &&
+      (initialResumeRef.current?.activeTab === 'kijiweni' ||
+        activeTab === 'kijiweni' ||
+        (activeTab === 'all' && selectedCategory === 'Kijiweni'));
+    if (isInitialKijiweniFeed) {
+      didRestoreScrollRef.current = true;
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
     const targetY = initialResumeRef.current?.scrollY || 0;
     if (targetY <= 24) {
       didRestoreScrollRef.current = true;
@@ -1565,7 +1590,7 @@ function ForumShell() {
       window.cancelAnimationFrame(raf);
       window.clearTimeout(timer);
     };
-  }, [loadingTopics, baseTopics.length]);
+  }, [loadingTopics, baseTopics.length, activeTab, selectedCategory]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -1706,7 +1731,9 @@ function ForumShell() {
         });
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, path);
+        if (!isTransientFirestoreError(error)) {
+          handleFirestoreError(error, OperationType.GET, path);
+        }
       }
     );
 
@@ -1791,14 +1818,17 @@ function ForumShell() {
     const includePopular = sortMode === 'votes' && popularArchiveTopics.length > 0;
     const rawList =
       !includeOlder && !includePopular
-        ? baseTopics
+        ? baseTopics.filter((item) => !deletedTopicIds.has(item.id))
         : (() => {
             const byId = new Map<string, Topic>();
             for (const item of baseTopics) {
-              byId.set(item.id, item);
+              if (!deletedTopicIds.has(item.id)) {
+                byId.set(item.id, item);
+              }
             }
             if (includeOlder) {
               for (const item of olderArchiveTopics) {
+                if (deletedTopicIds.has(item.id)) continue;
                 if (item.status === 'archived' || item.status === 'private') continue;
                 if (!byId.has(item.id)) {
                   byId.set(item.id, item);
@@ -1807,6 +1837,7 @@ function ForumShell() {
             }
             if (includePopular) {
               for (const item of popularArchiveTopics) {
+                if (deletedTopicIds.has(item.id)) continue;
                 if (item.status === 'archived' || item.status === 'private') continue;
                 if (!byId.has(item.id)) {
                   byId.set(item.id, item);
@@ -1825,7 +1856,7 @@ function ForumShell() {
       return rawList.filter((item) => normalizeBoardCategory(item.category) === 'Kijiweni');
     }
     return rawList;
-  }, [baseTopics, olderArchiveTopics, popularArchiveTopics, activeTab, sortMode, isSuspended, isBanned]);
+  }, [baseTopics, olderArchiveTopics, popularArchiveTopics, deletedTopicIds, activeTab, sortMode, isSuspended, isBanned]);
 
   useEffect(() => {
     if (isBanned) {
@@ -1846,29 +1877,30 @@ function ForumShell() {
     let adminArchivedMakala: Topic[] = [];
 
     const mergeTopicLists = () => {
+      const hiddenDeleted = deletedTopicIdsRef.current;
       const byId = new Map<string, Topic>();
       for (const item of publicTopics) {
-        if (item.status !== 'archived' && item.status !== 'private') {
+        if (!hiddenDeleted.has(item.id) && item.status !== 'archived' && item.status !== 'private') {
           byId.set(item.id, item);
         }
       }
       for (const item of makalaPublicTopics) {
-        if (item.status !== 'archived' && item.status !== 'private') {
+        if (!hiddenDeleted.has(item.id) && item.status !== 'archived' && item.status !== 'private') {
           byId.set(item.id, item);
         }
       }
       for (const item of fursaPublicTopics) {
-        if (item.status !== 'archived' && item.status !== 'private') {
+        if (!hiddenDeleted.has(item.id) && item.status !== 'archived' && item.status !== 'private') {
           byId.set(item.id, item);
         }
       }
       for (const item of ownTopics) {
-        if (item.status !== 'archived' || normalizeBoardCategory(item.category) === 'Makala') {
+        if (!hiddenDeleted.has(item.id) && (item.status !== 'archived' || normalizeBoardCategory(item.category) === 'Makala')) {
           byId.set(item.id, item);
         }
       }
       for (const item of adminArchivedMakala) {
-        if (normalizeBoardCategory(item.category) === 'Makala') {
+        if (!hiddenDeleted.has(item.id) && normalizeBoardCategory(item.category) === 'Makala') {
           byId.set(item.id, item);
         }
       }
@@ -1914,14 +1946,18 @@ function ForumShell() {
             (fallbackErr) => {
               setLoadingTopics(false);
               setLoadingMoreCloudTopics(false);
-              handleFirestoreError(fallbackErr, OperationType.LIST, path);
+              if (!isTransientFirestoreError(fallbackErr)) {
+                handleFirestoreError(fallbackErr, OperationType.LIST, path);
+              }
             }
           );
           return;
         }
         setLoadingTopics(false);
         setLoadingMoreCloudTopics(false);
-        handleFirestoreError(error, OperationType.LIST, path);
+        if (!isTransientFirestoreError(error)) {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
       }
     );
 
@@ -2216,7 +2252,9 @@ function ForumShell() {
       },
       (error) => {
         setLoadingVideos(false);
-        handleFirestoreError(error, OperationType.LIST, path);
+        if (!isTransientFirestoreError(error)) {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
       }
     );
 
@@ -2447,11 +2485,13 @@ function ForumShell() {
         });
       },
       (error) => {
-        handleFirestoreError(
-          error,
-          OperationType.GET,
-          `topics/${selectedTopicId}/votes/${user.uid}`
-        );
+        if (!isTransientFirestoreError(error)) {
+          handleFirestoreError(
+            error,
+            OperationType.GET,
+            `topics/${selectedTopicId}/votes/${user.uid}`
+          );
+        }
       }
     );
     return () => unsub();
@@ -3661,19 +3701,31 @@ function ForumShell() {
     };
   }, [authReady, user?.uid, isSuspended, isBanned]);
 
-  // Read shared photo from OS Share Sheet (Service Worker Cache) on launch or focus
+  // Read shared photo + link/text from OS Share Sheet (Service Worker Cache or URL params) on launch or focus
   useEffect(() => {
-    if (typeof window === 'undefined' || !('caches' in window)) return;
+    if (typeof window === 'undefined') return;
 
     const consumeShareTargetCache = async () => {
       try {
         const url = new URL(window.location.href);
         const hasFlag = url.searchParams.get('share_target') === '1';
-        const cache = await window.caches.open('malosha-share-target-v1');
-        const imgRes = await cache.match('/_malosha_shared_image');
-        const metaRes = await cache.match('/_malosha_shared_meta');
+        const paramTitle = url.searchParams.get('title') || '';
+        const paramText = url.searchParams.get('text') || '';
+        const paramUrl = url.searchParams.get('url') || '';
+        const hasUrlShareParams = Boolean(
+          hasFlag && (paramTitle.trim() || paramText.trim() || paramUrl.trim())
+        );
 
-        if (!imgRes && !metaRes) {
+        let imgRes: Response | undefined;
+        let metaRes: Response | undefined;
+        let cache: Cache | null = null;
+        if ('caches' in window) {
+          cache = await window.caches.open('malosha-share-target-v1');
+          imgRes = await cache.match('/_malosha_shared_image');
+          metaRes = await cache.match('/_malosha_shared_meta');
+        }
+
+        if (!imgRes && !metaRes && !hasUrlShareParams) {
           if (hasFlag) {
             url.searchParams.delete('share_target');
             window.history.replaceState({}, '', url.toString());
@@ -3690,11 +3742,12 @@ function ForumShell() {
             const mimeType = imgRes.headers.get('Content-Type') || blob.type || 'image/jpeg';
             sharedFile = new File([blob], fileName, { type: mimeType });
           }
-          await cache.delete('/_malosha_shared_image');
+          await cache?.delete('/_malosha_shared_image');
         }
 
-        let sharedTitle = '';
-        let sharedText = '';
+        let metaTitle = hasUrlShareParams ? paramTitle : '';
+        let metaText = hasUrlShareParams ? paramText : '';
+        let metaUrl = hasUrlShareParams ? paramUrl : '';
         if (metaRes) {
           try {
             const meta = (await metaRes.json()) as {
@@ -3702,31 +3755,49 @@ function ForumShell() {
               text?: string;
               url?: string;
             };
-            sharedTitle = typeof meta.title === 'string' ? meta.title : '';
-            const textParts = [meta.text, meta.url].filter(
-              (x): x is string => typeof x === 'string' && x.trim().length > 0
-            );
-            sharedText = textParts.join('\n').trim();
+            if (typeof meta.title === 'string' && meta.title.trim()) metaTitle = meta.title;
+            if (typeof meta.text === 'string' && meta.text.trim()) metaText = meta.text;
+            if (typeof meta.url === 'string' && meta.url.trim()) metaUrl = meta.url;
           } catch {
             // Ignore malformed meta
           }
-          await cache.delete('/_malosha_shared_meta');
+          await cache?.delete('/_malosha_shared_meta');
         }
 
-        if (hasFlag) {
+        const cleanTitleRaw = metaTitle.trim();
+        const cleanUrlRaw = metaUrl.trim();
+        const cleanTextRaw = metaText.trim();
+
+        const titleIsJustUrl = /^https?:\/\/\S+$/i.test(cleanTitleRaw);
+        const resolvedTitle = titleIsJustUrl ? '' : cleanTitleRaw.slice(0, 140);
+        const resolvedUrl = cleanUrlRaw || (titleIsJustUrl ? cleanTitleRaw : '');
+
+        const bodyParts: string[] = [];
+        if (cleanTextRaw) {
+          bodyParts.push(cleanTextRaw);
+        }
+        if (resolvedUrl && !cleanTextRaw.includes(resolvedUrl)) {
+          bodyParts.push(resolvedUrl);
+        }
+        const resolvedText = bodyParts.join('\n\n').trim();
+
+        if (hasFlag || paramTitle || paramText || paramUrl) {
           url.searchParams.delete('share_target');
+          url.searchParams.delete('title');
+          url.searchParams.delete('text');
+          url.searchParams.delete('url');
           window.history.replaceState({}, '', url.toString());
         }
 
-        if (sharedFile || sharedTitle || sharedText) {
+        if (sharedFile || resolvedTitle || resolvedText) {
           setSelectedTopicId(null);
           setActiveTab('kijiweni');
           setSelectedCategory('Kijiweni');
           setSharedKijiweniPayload({
             id: Date.now(),
             file: sharedFile,
-            title: sharedTitle,
-            text: sharedText,
+            title: resolvedTitle,
+            text: resolvedText,
           });
         }
       } catch {
@@ -4049,6 +4120,29 @@ function ForumShell() {
     });
     return () => unsub();
   }, []);
+
+  // Real-time global Kijiweni Appearance Studio settings (applies to all user accounts)
+  useEffect(() => {
+    const unsub = subscribeKijiweniAppearanceSettings((settings) => {
+      setKijiweniAppearance(settings);
+    });
+    return () => unsub();
+  }, []);
+
+  const handleSaveKijiweniAppearance = useCallback(
+    async (settings: KijiweniAppearanceSettings) => {
+      if (!user?.uid || !isAdmin) return;
+      const saved = await saveKijiweniAppearanceSettings(user.uid, settings);
+      setKijiweniAppearance(saved);
+    },
+    [user?.uid, isAdmin]
+  );
+
+  const handleResetKijiweniAppearance = useCallback(async () => {
+    if (!user?.uid || !isAdmin) return;
+    const reset = await resetKijiweniAppearanceSettings(user.uid);
+    setKijiweniAppearance(reset || { ...DEFAULT_KIJIWENI_APPEARANCE });
+  }, [user?.uid, isAdmin]);
 
   // Real-time Owner Business Ads subscription (admins see all, members/guests see active ads immediately)
   useEffect(() => {
@@ -5113,7 +5207,9 @@ function ForumShell() {
         }
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        if (!isTransientFirestoreError(error)) {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
       }
     );
 
@@ -5532,7 +5628,9 @@ function ForumShell() {
         setReports(list);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, path);
+        if (!isTransientFirestoreError(error)) {
+          handleFirestoreError(error, OperationType.LIST, path);
+        }
       }
     );
 
@@ -5542,8 +5640,10 @@ function ForumShell() {
   const selectedTopic = useMemo(
     () =>
       topics.find((t) => t.id === selectedTopicId) ||
-      (sharedTopicFallback?.id === selectedTopicId ? sharedTopicFallback : null),
-    [topics, selectedTopicId, sharedTopicFallback]
+      (sharedTopicFallback?.id === selectedTopicId && !deletedTopicIds.has(sharedTopicFallback.id)
+        ? sharedTopicFallback
+        : null),
+    [topics, selectedTopicId, sharedTopicFallback, deletedTopicIds]
   );
 
   const handleShareTopicAction = useCallback(
@@ -5916,6 +6016,9 @@ function ForumShell() {
     }
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'auto' });
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      });
     }
   };
 
@@ -5949,6 +6052,9 @@ function ForumShell() {
     }
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'auto' });
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      });
     }
   };
 
@@ -6954,6 +7060,21 @@ function ForumShell() {
 
   const handleDeleteTopic = (topic: Topic) => {
     if (blockIfSuspended()) return;
+    const activeUid = user?.uid || auth.currentUser?.uid || null;
+    if (!activeUid) {
+      handleSignIn('post');
+      return;
+    }
+    if (!isAdmin && topic.authorId !== activeUid) {
+      showToast(
+        tr(
+          'Huna ruhusa ya kufuta chapisho la mtu mwingine.',
+          'You can only delete your own posts.'
+        ),
+        'error'
+      );
+      return;
+    }
     setConfirmState({
       title: tr('Futa Mada Hii?', 'Delete This Post?'),
       message: tr(
@@ -6963,9 +7084,54 @@ function ForumShell() {
       confirmLabel: tr('Ndiyo, Futa Mada', 'Yes, Delete Post'),
       destructive: true,
       action: async () => {
-        await deleteTopic(topic.id);
-        setSelectedTopicId(null);
-        showToast(tr('Mada imefutwa.', 'Post deleted.'));
+        const targetId = topic.id;
+        deletedTopicIdsRef.current.add(targetId);
+        setDeletedTopicIds((prev) => {
+          const next = new Set(prev);
+          next.add(targetId);
+          return next;
+        });
+        setBaseTopics((prev) => {
+          const next = prev.filter((item) => item.id !== targetId);
+          writeCachedTopics(next);
+          return next;
+        });
+        setOlderArchiveTopics((prev) => prev.filter((item) => item.id !== targetId));
+        setPopularArchiveTopics((prev) => prev.filter((item) => item.id !== targetId));
+        setSharedTopicFallback((prev) => (prev?.id === targetId ? null : prev));
+
+        try {
+          await deleteTopic(targetId, { isAdmin });
+          setSelectedTopicId((prev) => (prev === targetId ? null : prev));
+          showToast(tr('Mada imefutwa kabisa.', 'Post permanently deleted.'));
+        } catch (err) {
+          deletedTopicIdsRef.current.delete(targetId);
+          setDeletedTopicIds((prev) => {
+            const next = new Set(prev);
+            next.delete(targetId);
+            return next;
+          });
+          setBaseTopics((prev) => {
+            if (prev.some((item) => item.id === targetId)) return prev;
+            const restored = [topic, ...prev].sort((a, b) => {
+              const msA = a.createdAt ? a.createdAt.toMillis() : Date.now();
+              const msB = b.createdAt ? b.createdAt.toMillis() : Date.now();
+              return msB - msA;
+            });
+            writeCachedTopics(restored);
+            return restored;
+          });
+          const rawMsg = err instanceof Error ? err.message : '';
+          showToast(
+            rawMsg && !rawMsg.startsWith('{')
+              ? rawMsg
+              : tr(
+                  'Imeshindwa kufuta chapisho hili. Tafadhali hakikisha umeingia na akaunti yako kisha jaribu tena.',
+                  'Failed to delete this post. Please make sure you are signed in and try again.'
+                ),
+            'error'
+          );
+        }
       },
     });
   };
@@ -7088,6 +7254,14 @@ function ForumShell() {
       ? normalizeBoardCategory(selectedTopic.category) === 'Kijiweni'
       : activeTab === 'kijiweni' ||
         (activeTab === 'all' && selectedCategory === 'Kijiweni'));
+  const isKijiweniFeedRoot =
+    isKijiweniView && !selectedTopic && !selectedTopicId;
+  const isKijiweniFullScreen = Boolean(
+    isKijiweniFeedRoot && kijiweniAppearance.fullScreenFeed
+  );
+  const moveMobileNavUnderHeader = Boolean(
+    kijiweniAppearance.moveMobileNavUnderHeader
+  );
   const isMakalaView =
     !isFullStageView &&
     !isAuthView &&
@@ -7097,6 +7271,22 @@ function ForumShell() {
         (activeTab === 'all' && selectedCategory === 'Makala'));
   const lockViewportToScreen = isFullStageView || isAuthView;
   const { isKeyboardOpen: mobileKeyboardOpen, keyboardHeight } = useMobileKeyboardState();
+
+  // Always land at the exact top of Kijiweni feed whenever entering Kijiweni (without affecting feed mixing)
+  useEffect(() => {
+    if (!isKijiweniFeedRoot || typeof window === 'undefined') return;
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    const raf = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    });
+    const timer = window.setTimeout(() => {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }, 60);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [kijiweniEntryToken, isKijiweniFeedRoot]);
 
   useEffect(() => {
     if (!lockViewportToScreen || typeof window === 'undefined') {
@@ -7335,7 +7525,15 @@ function ForumShell() {
       <OfflineIndicator />
 
       {!isAuthView && (
-        <div className={isMchartView ? 'hidden' : isVideoView ? 'hidden md:block' : ''}>
+        <div
+          className={
+            isMchartView || isKijiweniFullScreen
+              ? 'hidden'
+              : isVideoView
+                ? 'hidden md:block'
+                : ''
+          }
+        >
           <Header
             activeTab={activeTab}
             onSelectTab={handleSelectTab}
@@ -7390,6 +7588,7 @@ function ForumShell() {
             loadingUsersCount={loadingUsersCount}
             onRefreshTotalUsersCount={() => void refreshPlatformUsersCount()}
             headerTheme={headerTheme}
+            moveMobileNavUnderHeader={moveMobileNavUnderHeader}
           />
         </div>
       )}
@@ -7403,11 +7602,13 @@ function ForumShell() {
         className={`flex-1 ${
           isAuthView
             ? 'min-h-[100dvh]'
-            : isMchartView
-              ? 'pt-0'
+            : isMchartView || isKijiweniFullScreen
+              ? `pt-0 ${moveMobileNavUnderHeader || isMchartView ? '' : 'pb-16 md:pb-0'}`
               : isVideoView
                 ? 'pt-0 md:pt-[var(--malosha-header-h,118px)]'
-                : `pt-[var(--malosha-header-h,118px)] ${isFullStageView ? '' : 'pb-16 md:pb-0'}`
+                : `pt-[var(--malosha-header-h,118px)] ${
+                    isFullStageView || moveMobileNavUnderHeader ? '' : 'pb-16 md:pb-0'
+                  }`
         }`}
       >
         {platformLock.isLocked && isAdmin && !isFullStageView && !isAuthView && (
@@ -7685,6 +7886,9 @@ function ForumShell() {
             onUpdateBusinessAd={isAdmin ? handleUpdateBusinessAd : undefined}
             onToggleBusinessAdActive={isAdmin ? handleToggleBusinessAdActive : undefined}
             onDeleteBusinessAd={isAdmin ? handleDeleteBusinessAd : undefined}
+            kijiweniAppearance={kijiweniAppearance}
+            onSaveKijiweniAppearance={isAdmin ? handleSaveKijiweniAppearance : undefined}
+            onResetKijiweniAppearance={isAdmin ? handleResetKijiweniAppearance : undefined}
           />
         ) : activeTab === 'chat' && !isSuspended ? (
           <ForumChatView
@@ -7848,23 +8052,29 @@ function ForumShell() {
             kijiweniEntryToken={kijiweniEntryToken}
             makalaEntryToken={makalaEntryToken}
             initialVisibleCount={
-              initialResumeRef.current?.scrollY
-                ? Math.min(20, Math.max(3, Math.ceil(initialResumeRef.current.scrollY / 420)))
-                : 3
+              isKijiweniFeedRoot
+                ? 3
+                : initialResumeRef.current?.scrollY
+                  ? Math.min(20, Math.max(3, Math.ceil(initialResumeRef.current.scrollY / 420)))
+                  : 3
             }
             businessAds={activeBusinessAds}
             hideBusinessIcon={businessShowcaseSettings.hideBusinessIcon}
             hasUnseenBusinessAds={hasUnseenBusinessAds}
             unseenBusinessAdsCount={unseenBusinessAdsCount}
             onMarkBusinessAdsSeen={handleMarkBusinessAdsSeen}
+            kijiweniAppearance={kijiweniAppearance}
+            hideVideoTab={hideVideoTabForCurrentUser}
+            userSignedIn={Boolean(user || cachedSession)}
+            onOpenProfile={() => handleSelectTab('safety')}
           />
         )}
         </Suspense>
       </main>
 
-      {!isFullStageView && !isAuthView && !mobileKeyboardOpen && (
+      {!isFullStageView && !isAuthView && !isKijiweniFullScreen && !mobileKeyboardOpen && (
         <footer
-          className={`border-t py-6 pb-20 md:pb-6 transition-colors duration-300 ${
+          className={`border-t py-6 ${moveMobileNavUnderHeader ? 'pb-6' : 'pb-20'} md:pb-6 transition-colors duration-300 ${
             isMpollDarkBlue
               ? 'border-[#1D4E89]/40 bg-[#041226] text-slate-300'
               : isKijiweniView
@@ -7949,7 +8159,7 @@ function ForumShell() {
           activeTab={activeTab}
           onSelectTab={handleSelectTab}
           unreadCounts={unreadCounts}
-          hidden={mobileKeyboardOpen}
+          hidden={mobileKeyboardOpen || (moveMobileNavUnderHeader && !isVideoView)}
           darkTheme={isVideoView}
           hideVideoTab={hideVideoTabForCurrentUser}
           hideMpollTab={false}
@@ -7962,6 +8172,7 @@ function ForumShell() {
         <FloatingScrollButton
           resetKey={`${activeTab}:${selectedTopicId || ''}`}
           hasBottomRightFab={false}
+          bottomNavHidden={moveMobileNavUnderHeader}
         />
       )}
 
@@ -7994,7 +8205,17 @@ function ForumShell() {
           if (confirmState) {
             const fn = confirmState.action;
             setConfirmState(null);
-            await fn();
+            try {
+              await fn();
+            } catch (err) {
+              const rawMsg = err instanceof Error ? err.message : '';
+              showToast(
+                rawMsg && !rawMsg.startsWith('{')
+                  ? rawMsg
+                  : tr('Hatua imeshindwa. Tafadhali jaribu tena.', 'Action failed. Please try again.'),
+                'error'
+              );
+            }
           }
         }}
       />

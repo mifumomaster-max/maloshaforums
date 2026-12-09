@@ -17,6 +17,7 @@ export interface MakalaSocialSharePayload {
   imageUrl: string;
   hasArticleImage: boolean;
   hashtags: string[];
+  captionWithoutUrl: string;
   fullCaption: string;
   shortTweetCaption: string;
 }
@@ -100,28 +101,99 @@ function toCleanHashtag(raw: string): string {
   return cleaned ? `#${cleaned}` : '';
 }
 
+function normalizeComparableShareText(raw: string): string {
+  return raw
+    .replace(/[“”"'`📰✍️👉]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function deduplicateExcerptFromTitle(rawTitle: string, rawExcerpt: string): string {
+  const titleClean = rawTitle.trim();
+  const excerptClean = rawExcerpt.trim();
+  if (!titleClean || !excerptClean) return excerptClean;
+
+  const normTitle = normalizeComparableShareText(titleClean);
+  const normExcerpt = normalizeComparableShareText(excerptClean);
+  if (!normTitle || !normExcerpt) return excerptClean;
+
+  if (normExcerpt === normTitle || normTitle.includes(normExcerpt)) {
+    return '';
+  }
+
+  if (excerptClean.toLowerCase().startsWith(titleClean.toLowerCase())) {
+    const stripped = excerptClean
+      .slice(titleClean.length)
+      .replace(/^[\s:;\-–—.|•]+/, '')
+      .trim();
+    if (!stripped || normalizeComparableShareText(stripped) === normTitle) {
+      return '';
+    }
+    return stripped;
+  }
+
+  return excerptClean;
+}
+
+export function stripShareUrlFromCaption(caption: string, shareUrl: string): string {
+  const trimmedUrl = shareUrl.trim();
+  if (!trimmedUrl) return caption.trim();
+  const lines = caption.split(/\r?\n/);
+  const filtered: string[] = [];
+  for (const line of lines) {
+    if (!line.includes(trimmedUrl)) {
+      filtered.push(line);
+      continue;
+    }
+    const stripped = line
+      .replace(trimmedUrl, '')
+      .replace(/^👉\s*(Soma makala kamili|Soma zaidi|Read full article|Read more)\s*:?\s*$/i, '')
+      .trim();
+    if (stripped) {
+      filtered.push(stripped);
+    }
+  }
+  return filtered
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export function buildMakalaSocialPayload(
   topic: Topic,
   origin: string,
   lang: 'sw' | 'en' = 'sw'
 ): MakalaSocialSharePayload {
-  const isMakala = normalizeBoardCategory(topic.category) === 'Makala';
+  const board = normalizeBoardCategory(topic.category);
+  const isMakala = board === 'Makala';
   const shareUrl = isMakala
     ? `${origin}/m/${topic.id}`
     : `${origin}/?mada=${topic.id}`;
 
+  const rawTitle = topic.title.trim();
+  const preview = extractEditorialPreview(topic.body || '');
+  let rawExcerpt = stripShareUrlFromCaption(preview.leadText.trim(), shareUrl);
+  if (rawExcerpt.length > 220) {
+    const cut = rawExcerpt.slice(0, 217);
+    const spaceIdx = cut.lastIndexOf(' ');
+    rawExcerpt = `${(spaceIdx > 120 ? cut.slice(0, spaceIdx) : cut).trim()}…`;
+  }
+
   const title =
-    topic.title.trim() ||
-    (lang === 'en' ? 'Featured Article on Malosha Forums' : 'Makala Kwenye Malosha Forums');
+    rawTitle ||
+    (rawExcerpt
+      ? rawExcerpt.slice(0, 120)
+      : lang === 'en'
+        ? 'Malosha Forums'
+        : 'Malosha Forums');
 
   const section = isMakala ? getMakalaSection(topic.tags || [], title) : topic.category;
-  const preview = extractEditorialPreview(topic.body || '');
-  let excerpt = preview.leadText.trim();
-  if (excerpt.length > 220) {
-    const cut = excerpt.slice(0, 217);
-    const spaceIdx = cut.lastIndexOf(' ');
-    excerpt = `${(spaceIdx > 120 ? cut.slice(0, spaceIdx) : cut).trim()}…`;
-  }
+  const excerpt = rawTitle
+    ? deduplicateExcerptFromTitle(rawTitle, rawExcerpt)
+    : rawExcerpt && normalizeComparableShareText(rawExcerpt) !== normalizeComparableShareText(title)
+      ? rawExcerpt
+      : '';
 
   const authorName = (topic.authorName || 'Malosha Forums').trim();
   const { imageUrl, hasArticleImage } = resolveTopicShareImageUrl(topic, origin);
@@ -136,23 +208,42 @@ export function buildMakalaSocialPayload(
   }
   const hashtags = Array.from(tagSet);
 
-  const lines: string[] = [`📰 ${title}`];
-  if (excerpt) {
-    lines.push('', excerpt);
+  const linesWithoutUrl: string[] = [];
+  if (rawTitle) {
+    linesWithoutUrl.push(`📰 ${rawTitle}`);
+    if (excerpt) {
+      linesWithoutUrl.push('', excerpt);
+    }
+  } else if (rawExcerpt) {
+    linesWithoutUrl.push(rawExcerpt);
+  } else {
+    linesWithoutUrl.push(`📰 ${title}`);
   }
-  lines.push(
+
+  linesWithoutUrl.push(
     '',
     lang === 'en'
       ? `✍️ By ${authorName} · ${section} | Malosha Forums`
       : `✍️ Na ${authorName} · ${section} | Malosha Forums`,
-    lang === 'en' ? `👉 Read full article: ${shareUrl}` : `👉 Soma makala kamili: ${shareUrl}`,
     '',
     hashtags.join(' ')
   );
 
-  const fullCaption = lines.join('\n');
+  const captionWithoutUrl = linesWithoutUrl.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 
-  const tweetPrefix = `📰 ${title}`;
+  const linkLine = isMakala
+    ? lang === 'en'
+      ? `👉 Read full article: ${shareUrl}`
+      : `👉 Soma makala kamili: ${shareUrl}`
+    : lang === 'en'
+      ? `👉 Read more: ${shareUrl}`
+      : `👉 Soma zaidi: ${shareUrl}`;
+
+  const fullLines = [...linesWithoutUrl];
+  fullLines.splice(fullLines.length - 2, 0, linkLine);
+  const fullCaption = fullLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+
+  const tweetPrefix = rawTitle ? `📰 ${rawTitle}` : rawExcerpt || title;
   const tweetRoom = 230 - tweetPrefix.length;
   const tweetExcerpt =
     excerpt && tweetRoom > 45
@@ -169,6 +260,7 @@ export function buildMakalaSocialPayload(
     imageUrl,
     hasArticleImage,
     hashtags,
+    captionWithoutUrl,
     fullCaption,
     shortTweetCaption,
   };

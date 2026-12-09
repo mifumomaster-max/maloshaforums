@@ -57,7 +57,7 @@ function createFirestoreInstance(): Firestore {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -67,7 +67,7 @@ function createFirestoreInstance(): Firestore {
         app,
         {
           localCache: persistentLocalCache(),
-          experimentalForceLongPolling: true,
+          experimentalAutoDetectLongPolling: true,
         },
         firebaseConfig.firestoreDatabaseId
       );
@@ -77,7 +77,7 @@ function createFirestoreInstance(): Firestore {
           app,
           {
             localCache: memoryLocalCache(),
-            experimentalForceLongPolling: true,
+            experimentalAutoDetectLongPolling: true,
           },
           firebaseConfig.firestoreDatabaseId
         );
@@ -284,8 +284,7 @@ async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes('the client is offline') || msg.includes('unavailable')) {
+    if (isTransientFirestoreError(error)) {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         wasBrowserOffline = true;
         resolveFirestoreConnected?.();
@@ -293,16 +292,18 @@ async function testConnection() {
       }
       const endpointOk = await verifyFirestoreEndpointReachable();
       if (endpointOk) {
+        void enableNetwork(db).catch(() => {});
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 1500));
       try {
         await getDocFromServer(doc(db, 'test', 'connection'));
       } catch (retryError) {
-        const retryMsg = retryError instanceof Error ? retryError.message : String(retryError);
-        if (retryMsg.includes('the client is offline')) {
+        if (isTransientFirestoreError(retryError)) {
           const retryEndpointOk = await verifyFirestoreEndpointReachable();
-          if (!retryEndpointOk) {
+          if (retryEndpointOk) {
+            void enableNetwork(db).catch(() => {});
+          } else {
             console.error('Please check your Firebase configuration.');
           }
         }

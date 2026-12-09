@@ -131,9 +131,7 @@ export async function shareTopic(
         ) {
           await navigator.share({
             files: [imgFile],
-            title: payload.title,
             text: payload.fullCaption,
-            url: payload.shareUrl,
           });
           onResult(lang === 'en' ? 'Shared with photo!' : 'Umeshiriki pamoja na picha!');
           return true;
@@ -141,8 +139,7 @@ export async function shareTopic(
       }
 
       await navigator.share({
-        title: payload.title,
-        text: payload.fullCaption,
+        text: payload.captionWithoutUrl,
         url: payload.shareUrl,
       });
       onResult(lang === 'en' ? 'Shared successfully!' : 'Umeshiriki chapisho hili!');

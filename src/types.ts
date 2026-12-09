@@ -2105,3 +2105,72 @@ export interface BusinessShowcaseSettings {
   updatedBy: string;
   updatedAt: Timestamp | null;
 }
+
+export type KijiweniImageHeightPreset = 'compact' | 'medium' | 'tall' | 'natural';
+export type KijiweniImageBackdropStyle =
+  | 'blur_ambience'
+  | 'soft_slate'
+  | 'clean_white'
+  | 'dark_cinema';
+export type KijiweniImageCornerStyle = 'none' | 'sm' | 'lg' | 'xl';
+export type KijiweniImageFitPresentation =
+  | 'full_width_balanced'
+  | 'full_width_natural'
+  | 'contain_full'
+  | 'framed_card'
+  | 'gallery_padding';
+export type KijiweniAlbumDefaultMode = 'respect_post' | 'slide' | 'grid';
+export type KijiweniFeedMarginSize = 'none' | 'micro' | 'slim' | 'comfortable';
+export type KijiweniPostGapSize = 'tight' | 'balanced' | 'airy';
+export type KijiweniPostCardRadius = 'none' | 'md' | 'lg' | '2xl';
+export type KijiweniCardSurfaceTheme =
+  | 'pure_white'
+  | 'warm_paper'
+  | 'soft_sky'
+  | 'modern_glass';
+export type KijiweniAccentBorderStyle =
+  | 'subtle'
+  | 'top_stripe'
+  | 'left_rail'
+  | 'shadow_float';
+export type KijiweniPostDensity = 'compact' | 'medium' | 'spacious';
+export type KijiweniActionBarStyle =
+  | 'colored_modern'
+  | 'tinted_pills'
+  | 'minimal_split';
+export type KijiweniFeedMixStrategy =
+  | 'default_zigzag'
+  | 'batch_rotation'
+  | 'alternate_new_old'
+  | 'oldest_comeback_first'
+  | 'engagement_interleave'
+  | 'newest_only';
+
+export interface KijiweniAppearanceSettings {
+  enabled: boolean;
+  presetId: string;
+  moveMobileNavUnderHeader: boolean;
+  fullScreenFeed: boolean;
+  imageHeightPreset: KijiweniImageHeightPreset;
+  imageBackdropStyle: KijiweniImageBackdropStyle;
+  imageCornerStyle: KijiweniImageCornerStyle;
+  imageFitPresentation: KijiweniImageFitPresentation;
+  albumDefaultMode: KijiweniAlbumDefaultMode;
+  albumAutoSlide: boolean;
+  feedHorizontalMargin: KijiweniFeedMarginSize;
+  postGapSize: KijiweniPostGapSize;
+  postCardRadius: KijiweniPostCardRadius;
+  cardSurfaceTheme: KijiweniCardSurfaceTheme;
+  accentBorderStyle: KijiweniAccentBorderStyle;
+  postDensity: KijiweniPostDensity;
+  actionBarStyle: KijiweniActionBarStyle;
+  showReadingBadge: boolean;
+  showCategoryPill: boolean;
+  customFeedMixingEnabled?: boolean;
+  freshPostPinMinutes?: number;
+  feedMixStrategy?: KijiweniFeedMixStrategy;
+  feedMixBatchSize?: number;
+  updatedBy?: string;
+  updatedAt?: Timestamp | null;
+}
+

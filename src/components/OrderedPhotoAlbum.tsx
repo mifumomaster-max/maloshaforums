@@ -14,6 +14,13 @@ import {
 } from 'lucide-react';
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import { useLanguage } from '../context/LanguageContext';
+import { KijiweniAppearanceSettings } from '../types';
+import {
+  getKijiweniImageBackdropClass,
+  getKijiweniImageFrameClasses,
+  getKijiweniImageFullWidthBalancedClass,
+  getKijiweniImageMaxHeightClass,
+} from '../utils/kijiweniAppearance';
 import { isImagePreloaded } from '../utils/imagePreloader';
 import { downloadPhotoWithMaloshaWatermark } from '../utils/watermarkedDownload';
 
@@ -28,6 +35,7 @@ interface OrderedPhotoAlbumProps {
   eagerLoad?: boolean;
   priorityLoad?: boolean;
   variant?: 'default' | 'poster_card';
+  kijiweniAppearance?: KijiweniAppearanceSettings;
   onToast?: (message: string, kind?: 'success' | 'error') => void;
 }
 
@@ -54,6 +62,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   eagerLoad = false,
   priorityLoad = false,
   variant = 'default',
+  kijiweniAppearance,
   onToast,
 }) => {
   const { tr } = useLanguage();
@@ -62,6 +71,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [downloadingIdx, setDownloadingIdx] = useState<number | null>(null);
   const [failedUrls, setFailedUrls] = useState<Set<number>>(() => new Set());
+  const [naturalRatioByIdx, setNaturalRatioByIdx] = useState<Record<number, number>>({});
   const [viewMode, setViewMode] = useState<'slide' | 'grid'>('slide');
   const [activeSlide, setActiveSlide] = useState(0);
   const [autoPlay, setAutoPlay] = useState(() => {
@@ -141,8 +151,31 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     setExpandedLimit(30);
     setLightboxIdx(null);
     setFailedUrls(new Set());
+    setNaturalRatioByIdx({});
     setActiveSlide(0);
   }, [imagesSignature]);
+
+  useEffect(() => {
+    if (!kijiweniAppearance) return;
+    if (kijiweniAppearance.albumDefaultMode === 'grid') {
+      setViewMode('grid');
+    } else if (kijiweniAppearance.albumDefaultMode === 'slide') {
+      setViewMode('slide');
+    }
+  }, [kijiweniAppearance?.albumDefaultMode]);
+
+  useEffect(() => {
+    if (!kijiweniAppearance) return;
+    const reduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      setAutoPlay(false);
+    } else {
+      setAutoPlay(kijiweniAppearance.albumAutoSlide);
+    }
+  }, [kijiweniAppearance?.albumAutoSlide]);
 
   useEffect(() => {
     if (
@@ -325,32 +358,110 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
 
   if (total === 0) return null;
 
-  // Single photo preserves full-width edge-to-edge broadcast display
+  const studioFrame = kijiweniAppearance
+    ? getKijiweniImageFrameClasses(kijiweniAppearance)
+    : null;
+  const studioMaxHeightCls = kijiweniAppearance
+    ? getKijiweniImageMaxHeightClass(kijiweniAppearance.imageHeightPreset)
+    : '';
+  const studioBackdropCls = kijiweniAppearance
+    ? getKijiweniImageBackdropClass(kijiweniAppearance.imageBackdropStyle)
+    : 'bg-black';
+  const fitPresentation = kijiweniAppearance?.imageFitPresentation;
+  const isFullWidthMode =
+    fitPresentation === 'full_width_balanced' || fitPresentation === 'full_width_natural';
+  const useStudioBlurAmbience =
+    !isFullWidthMode && kijiweniAppearance?.imageBackdropStyle === 'blur_ambience';
+
+  const recordNaturalRatio = (idx: number, imgEl: HTMLImageElement) => {
+    if (!imgEl.naturalWidth || !imgEl.naturalHeight) return;
+    const ratio = imgEl.naturalWidth / imgEl.naturalHeight;
+    setNaturalRatioByIdx((prev) =>
+      prev[idx] === ratio ? prev : { ...prev, [idx]: ratio }
+    );
+  };
+
+  const getStageImgClass = (idx: number, isMultiSlide = false): string => {
+    const ratio = naturalRatioByIdx[idx];
+    const isLandscapeOrSquare = typeof ratio === 'number' && ratio >= 0.92;
+    if (fitPresentation === 'full_width_natural') {
+      return 'mx-auto block h-auto w-full object-contain select-none';
+    }
+    if (fitPresentation === 'full_width_balanced' && kijiweniAppearance) {
+      if (isLandscapeOrSquare) {
+        return `mx-auto block h-auto w-full object-contain select-none ${studioMaxHeightCls}`;
+      }
+      return `mx-auto block w-full select-none ${getKijiweniImageFullWidthBalancedClass(
+        kijiweniAppearance.imageHeightPreset
+      )}`;
+    }
+    if (isMultiSlide) {
+      return `mx-auto block h-auto w-full object-contain select-none ${
+        studioMaxHeightCls || 'max-h-[82vh]'
+      }`;
+    }
+    return `mx-auto block w-full select-none ${
+      studioMaxHeightCls
+        ? `h-auto ${studioMaxHeightCls} object-contain`
+        : 'h-auto object-contain'
+    }`;
+  };
+
+  // Single photo preserves uncropped aspect ratio with optional studio height moderation & backdrop
   if (total === 1) {
     if (failedUrls.has(0)) return null;
+    const singleImgSrc = optimizeCloudinaryUrl(images[0], 900, { quality: 'ultra' });
+    const singleBlurSrc = optimizeCloudinaryUrl(images[0], 240, { quality: 'eco' });
     return (
       <>
         <div
           ref={albumRootRef}
-          className={`${className} relative w-full overflow-hidden border-y border-slate-200 bg-black`}
+          className={`${className} relative w-full ${studioFrame ? studioFrame.outerWrapClass : ''}`}
         >
-          <div className="relative">
+          <div
+            className={`relative overflow-hidden ${
+              studioFrame
+                ? `${studioFrame.innerCornerClass} ${
+                    (fitPresentation === 'contain_full' || isFullWidthMode) &&
+                    (kijiweniAppearance?.imageCornerStyle === 'none' || isFullWidthMode)
+                      ? 'border-y border-slate-200/80'
+                      : 'border border-slate-200/80 shadow-xs'
+                  } ${isFullWidthMode ? 'bg-white' : studioBackdropCls}`
+                : 'border-y border-slate-200 bg-black'
+            }`}
+          >
+            {useStudioBlurAmbience && hasEnteredViewport && (
+              <>
+                <img
+                  src={singleBlurSrc}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-55 blur-xl saturate-150 select-none"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-slate-950/25"
+                />
+              </>
+            )}
             <button
               type="button"
               onClick={(e) => handleMediaTap(e, 0)}
               aria-label={tr('Fungua picha kwa ukubwa kamili', 'Open full-size photo')}
-              className="relative block w-full cursor-zoom-in touch-manipulation focus-visible:outline-2 focus-visible:outline-[#1D4E89]"
+              className="relative z-[1] block w-full cursor-zoom-in touch-manipulation focus-visible:outline-2 focus-visible:outline-[#1D4E89]"
             >
               {hasEnteredViewport ? (
                 <img
-                  src={optimizeCloudinaryUrl(images[0], 900, { quality: 'ultra' })}
+                  src={singleImgSrc}
                   alt={altBase}
                   loading={priorityLoad || eagerLoad ? 'eager' : 'lazy'}
                   fetchPriority={priorityLoad ? 'high' : 'auto'}
                   decoding="async"
                   referrerPolicy="no-referrer"
+                  onLoad={(e) => recordNaturalRatio(0, e.currentTarget)}
                   onError={() => setFailedUrls((prev) => new Set(prev).add(0))}
-                  className="block h-auto w-full select-none"
+                  className={getStageImgClass(0, false)}
                 />
               ) : (
                 <div className="aspect-[4/3] w-full bg-slate-100" />
@@ -496,18 +607,37 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                 }
               }}
               className={
-                variant === 'poster_card'
+                variant === 'poster_card' && !isFullWidthMode
                   ? 'relative w-full overflow-hidden bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/80 p-3 sm:p-4'
-                  : 'relative w-full overflow-hidden bg-slate-100'
+                  : `relative w-full overflow-hidden ${studioFrame ? studioFrame.outerWrapClass : ''}`
               }
             >
               <div
                 className={
-                  variant === 'poster_card'
+                  variant === 'poster_card' && !isFullWidthMode
                     ? 'relative overflow-hidden rounded-xl bg-white shadow-[0_12px_28px_-10px_rgba(15,23,42,0.22)] ring-1 ring-slate-900/10'
-                    : 'relative'
+                    : studioFrame
+                      ? `relative overflow-hidden ${studioFrame.innerCornerClass} ${
+                          isFullWidthMode ? 'bg-white' : studioBackdropCls
+                        }`
+                      : 'relative bg-slate-100'
                 }
               >
+              {variant !== 'poster_card' && useStudioBlurAmbience && hasEnteredViewport && currentSlideUrl && !slideFailed && (
+                <>
+                  <img
+                    src={optimizeCloudinaryUrl(currentSlideUrl, 240, { quality: 'eco' })}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-55 blur-xl saturate-150 select-none"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-slate-950/25"
+                  />
+                </>
+              )}
               {!slideFailed ? (
                 <button
                   type="button"
@@ -516,7 +646,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                     `Fungua picha #${safeSlideIndex + 1} kwa ukubwa kamili`,
                     `Open photo #${safeSlideIndex + 1} fullscreen`
                   )}
-                  className="relative block w-full cursor-zoom-in touch-manipulation focus-visible:outline-2 focus-visible:outline-[#1D4E89]"
+                  className="relative z-[1] block w-full cursor-zoom-in touch-manipulation focus-visible:outline-2 focus-visible:outline-[#1D4E89]"
                 >
                   {hasEnteredViewport ? (
                     <img
@@ -528,8 +658,11 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                       fetchPriority={priorityLoad ? 'high' : 'auto'}
                       decoding="async"
                       referrerPolicy="no-referrer"
+                      onLoad={(e) => recordNaturalRatio(safeSlideIndex, e.currentTarget)}
                       onError={() => setFailedUrls((prev) => new Set(prev).add(safeSlideIndex))}
-                      className="block h-auto max-h-[82vh] w-full bg-slate-100 object-contain select-none"
+                      className={`${getStageImgClass(safeSlideIndex, true)} ${
+                        variant !== 'poster_card' && studioFrame ? '' : 'bg-slate-100'
+                      }`}
                     />
                   ) : (
                     <div className="aspect-[4/3] w-full bg-slate-100" />

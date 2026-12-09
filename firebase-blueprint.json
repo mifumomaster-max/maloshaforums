@@ -1182,6 +1182,39 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["hideBusinessIcon", "updatedBy", "updatedAt"]
+    },
+    "KijiweniAppearanceSettings": {
+      "title": "KijiweniAppearanceSettings",
+      "description": "Owner-configured global Kijiweni feed layout, post size moderation, full-width or uncropped image presentation, mobile navigation placement, full-screen Mchat-style feed toggles, and optional custom post mixing controls stored in site_settings/kijiweni_appearance.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "presetId": { "type": "string", "maxLength": 60 },
+        "moveMobileNavUnderHeader": { "type": "boolean" },
+        "fullScreenFeed": { "type": "boolean" },
+        "imageHeightPreset": { "type": "string", "enum": ["compact", "medium", "tall", "natural"] },
+        "imageBackdropStyle": { "type": "string", "enum": ["blur_ambience", "soft_slate", "clean_white", "dark_cinema"] },
+        "imageCornerStyle": { "type": "string", "enum": ["none", "sm", "lg", "xl"] },
+        "imageFitPresentation": { "type": "string", "enum": ["full_width_balanced", "full_width_natural", "contain_full", "framed_card", "gallery_padding"] },
+        "albumDefaultMode": { "type": "string", "enum": ["respect_post", "slide", "grid"] },
+        "albumAutoSlide": { "type": "boolean" },
+        "feedHorizontalMargin": { "type": "string", "enum": ["none", "micro", "slim", "comfortable"] },
+        "postGapSize": { "type": "string", "enum": ["tight", "balanced", "airy"] },
+        "postCardRadius": { "type": "string", "enum": ["none", "md", "lg", "2xl"] },
+        "cardSurfaceTheme": { "type": "string", "enum": ["pure_white", "warm_paper", "soft_sky", "modern_glass"] },
+        "accentBorderStyle": { "type": "string", "enum": ["subtle", "top_stripe", "left_rail", "shadow_float"] },
+        "postDensity": { "type": "string", "enum": ["compact", "medium", "spacious"] },
+        "actionBarStyle": { "type": "string", "enum": ["colored_modern", "tinted_pills", "minimal_split"] },
+        "showReadingBadge": { "type": "boolean" },
+        "showCategoryPill": { "type": "boolean" },
+        "customFeedMixingEnabled": { "type": "boolean" },
+        "freshPostPinMinutes": { "type": "integer" },
+        "feedMixStrategy": { "type": "string", "enum": ["default_zigzag", "batch_rotation", "alternate_new_old", "oldest_comeback_first", "engagement_interleave", "newest_only"] },
+        "feedMixBatchSize": { "type": "integer" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -1323,7 +1356,7 @@
     },
     "/site_settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteNavSettings" },
-      "description": "Platform navigation visibility (navigation), Mchart group config (mchart_group), stats (community_stats), retention schedules (retention), global owner platform lock (platform_lock), custom notification audio (notification_sound), Owner Header Studio theme (header_theme), and Kijiweni business showcase visibility (business_showcase)."
+      "description": "Platform navigation visibility (navigation), Mchart group config (mchart_group), stats (community_stats), retention schedules (retention), global owner platform lock (platform_lock), custom notification audio (notification_sound), Owner Header Studio theme (header_theme), Kijiweni business showcase visibility (business_showcase), and global Kijiweni Appearance Studio config (kijiweni_appearance)."
     },
     "/owner_id_cards/{cardId}": {
       "schema": { "$ref": "#/entities/OwnerCustomIdCard" },

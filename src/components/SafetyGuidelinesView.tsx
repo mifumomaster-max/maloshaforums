@@ -86,6 +86,7 @@ import {
   ContentRetentionPeriod,
   ContentRetentionSettings,
   HeaderThemeSettings,
+  KijiweniAppearanceSettings,
   MONETIZATION_PAYOUT_RATES,
   MONETIZATION_REQUIREMENTS,
   NotificationSoundSettings,
@@ -108,6 +109,7 @@ import {
 } from '../types';
 import type { BusinessAdInput } from '../services/forumService';
 import { DEFAULT_HEADER_THEME_SETTINGS } from '../utils/headerThemePresets';
+import { DEFAULT_KIJIWENI_APPEARANCE } from '../utils/kijiweniAppearance';
 import {
   isChatSoundMuted,
   playIncomingMessageSound,
@@ -138,6 +140,9 @@ const TrainingCertificateStudio = lazy(() =>
 );
 const OwnerBusinessAdsManager = lazy(() =>
   import('./OwnerBusinessAdsManager').then((m) => ({ default: m.OwnerBusinessAdsManager }))
+);
+const KijiweniAppearanceStudio = lazy(() =>
+  import('./KijiweniAppearanceStudio').then((m) => ({ default: m.KijiweniAppearanceStudio }))
 );
 
 interface SafetyGuidelinesViewProps {
@@ -218,6 +223,9 @@ interface SafetyGuidelinesViewProps {
   onUpdateBusinessAd?: (adId: string, input: BusinessAdInput) => Promise<void>;
   onToggleBusinessAdActive?: (adId: string, nextActive: boolean) => Promise<void>;
   onDeleteBusinessAd?: (adId: string) => Promise<void>;
+  kijiweniAppearance?: KijiweniAppearanceSettings;
+  onSaveKijiweniAppearance?: (settings: KijiweniAppearanceSettings) => Promise<void>;
+  onResetKijiweniAppearance?: () => Promise<void>;
 }
 
 const BADGE_LEGEND_ORDER: VerificationBadgeType[] = [
@@ -291,6 +299,9 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   onUpdateBusinessAd,
   onToggleBusinessAdActive,
   onDeleteBusinessAd,
+  kijiweniAppearance,
+  onSaveKijiweniAppearance,
+  onResetKijiweniAppearance,
 }) => {
   const { lang, setLang, tr, formatTime, getReportReasonLabel, getBadgeLabel, getBadgeDescription } =
     useLanguage();
@@ -3066,6 +3077,73 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                 )}
               </section>
             )}
+
+          {/* Accordion 7A-KIJ (Owner): Kijiweni Appearance Studio */}
+          {userUid && isAdmin && onSaveKijiweniAppearance && onResetKijiweniAppearance && (
+            <section className="overflow-hidden rounded-xl border border-sky-300 bg-white">
+              <button
+                type="button"
+                aria-expanded={Boolean(openAccordions.admin_kijiweni_studio)}
+                onClick={() => toggleAccordion('admin_kijiweni_studio')}
+                className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-sky-50/60 sm:px-5"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-[#1D4E89] ring-1 ring-sky-300">
+                    <LayoutTemplate className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="truncate font-display text-sm font-bold text-slate-900 sm:text-base">
+                        {tr(
+                          'Studio ya Muonekano wa Kijiweni (Mmiliki)',
+                          'Kijiweni Appearance Studio (Owner)'
+                        )}
+                      </h2>
+                      <span className="rounded-md bg-sky-100 px-2 py-0.5 text-[10.5px] font-extrabold text-[#163A5F] uppercase">
+                        {kijiweniAppearance?.fullScreenFeed
+                          ? tr('Full Screen', 'Fullscreen')
+                          : kijiweniAppearance?.moveMobileNavUnderHeader
+                            ? tr('Icons Juu', 'Top Nav')
+                            : tr('Kisasa', 'Modern')}
+                      </span>
+                    </div>
+                    <p className="truncate text-xs text-slate-500">
+                      {tr(
+                        'Hamisha button icons chini ya header, weka Kijiweni full screen, na moderate size ya post & picha za watumiaji wote',
+                        'Move nav icons under header, enable Mchat-style full screen, and customize Kijiweni post & photo sizes globally'
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-5 w-5 shrink-0 text-slate-500 transition-transform duration-200 ${
+                    openAccordions.admin_kijiweni_studio ? 'rotate-180 text-[#0E2640]' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {openAccordions.admin_kijiweni_studio && (
+                <div className="border-t border-slate-100 p-4 sm:p-5">
+                  <Suspense
+                    fallback={
+                      <div className="flex items-center justify-center gap-2 py-6 text-xs font-semibold text-slate-500">
+                        <Loader2 className="h-4 w-4 animate-spin text-[#1D4E89]" />
+                        <span>{tr('Inapakia Studio ya Kijiweni...', 'Loading Kijiweni studio...')}</span>
+                      </div>
+                    }
+                  >
+                    <KijiweniAppearanceStudio
+                      currentSettings={kijiweniAppearance || DEFAULT_KIJIWENI_APPEARANCE}
+                      onSaveSettings={onSaveKijiweniAppearance}
+                      onResetSettings={onResetKijiweniAppearance}
+                      onToast={onToast}
+                    />
+                  </Suspense>
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Accordion 7A-0 (Owner): Global Notification Sound (Mchart & Notification Bell) */}
           {userUid && isAdmin && onUpdateNotificationSound && (

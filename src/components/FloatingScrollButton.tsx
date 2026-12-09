@@ -5,6 +5,7 @@ import { useLanguage } from '../context/LanguageContext';
 interface FloatingScrollButtonProps {
   resetKey?: string;
   hasBottomRightFab?: boolean;
+  bottomNavHidden?: boolean;
 }
 
 const SCROLL_SHOW_TOP_THRESHOLD = 180;
@@ -39,6 +40,7 @@ function hasActiveCommentDraft(): boolean {
 export const FloatingScrollButton: React.FC<FloatingScrollButtonProps> = ({
   resetKey = '',
   hasBottomRightFab = false,
+  bottomNavHidden = false,
 }) => {
   const { tr } = useLanguage();
   const [scrollY, setScrollY] = useState(0);
@@ -66,7 +68,13 @@ export const FloatingScrollButton: React.FC<FloatingScrollButtonProps> = ({
     const winW = window.innerWidth || 0;
     const winH = window.innerHeight || 0;
     const isDesktop = winW >= 768;
-    const defaultBottom = hasBottomRightFab ? (isDesktop ? 92 : 154) : isDesktop ? 24 : 86;
+    const defaultBottom = hasBottomRightFab
+      ? isDesktop || bottomNavHidden
+        ? 92
+        : 154
+      : isDesktop || bottomNavHidden
+        ? 24
+        : 86;
     const btnTop = winH - defaultBottom - 44;
     const btnBottom = winH - defaultBottom;
     const btnLeft = winW - (isDesktop ? 24 : 16) - 120;
@@ -94,7 +102,7 @@ export const FloatingScrollButton: React.FC<FloatingScrollButtonProps> = ({
     }
 
     setAvoidBottomPx(dodgeToBottom);
-  }, [hasBottomRightFab]);
+  }, [hasBottomRightFab, bottomNavHidden]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -169,8 +177,12 @@ export const FloatingScrollButton: React.FC<FloatingScrollButtonProps> = ({
   };
 
   const defaultPositionClass = hasBottomRightFab
-    ? 'bottom-[calc(154px+env(safe-area-inset-bottom,0px))] md:bottom-[92px]'
-    : 'bottom-[calc(86px+env(safe-area-inset-bottom,0px))] md:bottom-6';
+    ? bottomNavHidden
+      ? 'bottom-[calc(92px+env(safe-area-inset-bottom,0px))] md:bottom-[92px]'
+      : 'bottom-[calc(154px+env(safe-area-inset-bottom,0px))] md:bottom-[92px]'
+    : bottomNavHidden
+      ? 'bottom-[calc(24px+env(safe-area-inset-bottom,0px))] md:bottom-6'
+      : 'bottom-[calc(86px+env(safe-area-inset-bottom,0px))] md:bottom-6';
 
   return (
     <button

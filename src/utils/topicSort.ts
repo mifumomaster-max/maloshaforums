@@ -1,4 +1,11 @@
-import { SortMode, Topic } from '../types';
+import { KijiweniFeedMixStrategy, SortMode, Topic } from '../types';
+
+export interface KijiweniSortMixOptions {
+  customEnabled?: boolean;
+  freshWindowMinutes?: number;
+  strategy?: KijiweniFeedMixStrategy;
+  batchSize?: number;
+}
 
 const KIJIWENI_SEEN_STORAGE_PREFIX = 'malosha_kijiweni_seen_ids_v1:';
 const KIJIWENI_SEEN_MAX_IDS = 1500;
@@ -100,7 +107,8 @@ function spreadAdjacentAuthors(list: Topic[]): Topic[] {
 function zigzagArrangeBandPool(
   pool: Topic[],
   mixSeed: number,
-  avoidTopId?: string
+  avoidTopId?: string,
+  batchSize = 1
 ): Topic[] {
   if (pool.length <= 1) return [...pool];
 
@@ -143,21 +151,145 @@ function zigzagArrangeBandPool(
       shuffleBand(midOldBand),
     ].filter((b) => b.length > 0);
 
+    const chunk = Math.max(1, Math.min(100, Math.round(batchSize)));
     mixed = [];
-    let round = 0;
+    const offsets = buckets.map(() => 0);
     while (mixed.length < n) {
       let added = false;
-      for (const bucket of buckets) {
-        if (round < bucket.length) {
-          mixed.push(bucket[round]);
+      for (let bIdx = 0; bIdx < buckets.length; bIdx += 1) {
+        const bucket = buckets[bIdx];
+        const start = offsets[bIdx];
+        if (start < bucket.length) {
+          const end = Math.min(bucket.length, start + chunk);
+          for (let k = start; k < end; k += 1) {
+            mixed.push(bucket[k]);
+          }
+          offsets[bIdx] = end;
           added = true;
         }
       }
       if (!added) break;
-      round += 1;
     }
     mixed = spreadAdjacentAuthors(mixed);
   }
+
+  if (avoidTopId && mixed.length > 1 && mixed[0].id === avoidTopId) {
+    const swapIdx = mixed.findIndex((item, idx) => idx > 0 && item.id !== avoidTopId);
+    if (swapIdx > 0) {
+      const first = mixed[0];
+      mixed[0] = mixed[swapIdx];
+      mixed[swapIdx] = first;
+    }
+  }
+
+  return mixed;
+}
+
+function arrangeCustomKijiweniPool(
+  pool: Topic[],
+  mixSeed: number,
+  strategy: KijiweniFeedMixStrategy,
+  batchSize: number,
+  avoidTopId?: string
+): Topic[] {
+  if (pool.length <= 1) return [...pool];
+  const chunk = Math.max(1, Math.min(100, Math.round(batchSize)));
+
+  const newestFirst = [...pool].sort((a, b) => {
+    const diff = getCreatedMillis(b) - getCreatedMillis(a);
+    if (diff !== 0) return diff;
+    const actDiff = getActivityMillis(b) - getActivityMillis(a);
+    return actDiff !== 0 ? actDiff : b.id.localeCompare(a.id);
+  });
+
+  if (strategy === 'newest_only') {
+    return newestFirst;
+  }
+
+  if (strategy === 'default_zigzag') {
+    return zigzagArrangeBandPool(newestFirst, mixSeed, avoidTopId, chunk);
+  }
+
+  let mixed: Topic[] = [];
+
+  if (strategy === 'alternate_new_old' || strategy === 'oldest_comeback_first') {
+    const splitIdx = Math.ceil(newestFirst.length / 2);
+    const newerHalf = newestFirst.slice(0, splitIdx);
+    const olderHalf = newestFirst.slice(splitIdx).reverse();
+    const firstPool = strategy === 'oldest_comeback_first' ? olderHalf : newerHalf;
+    const secondPool = strategy === 'oldest_comeback_first' ? newerHalf : olderHalf;
+
+    let i = 0;
+    let j = 0;
+    while (i < firstPool.length || j < secondPool.length) {
+      for (let c = 0; c < chunk && i < firstPool.length; c += 1) {
+        mixed.push(firstPool[i++]);
+      }
+      for (let c = 0; c < chunk && j < secondPool.length; c += 1) {
+        mixed.push(secondPool[j++]);
+      }
+    }
+  } else if (strategy === 'engagement_interleave') {
+    const usedIds = new Set<string>();
+    const byEngagement = [...newestFirst].sort((a, b) => {
+      const scoreA = (a.upvotesCount || 0) * 2 + (a.repliesCount || 0) * 3;
+      const scoreB = (b.upvotesCount || 0) * 2 + (b.repliesCount || 0) * 3;
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      return getCreatedMillis(b) - getCreatedMillis(a);
+    });
+    let newsIdx = 0;
+    let engIdx = 0;
+    while (mixed.length < newestFirst.length) {
+      let taken = 0;
+      while (newsIdx < newestFirst.length && taken < chunk) {
+        const candidate = newestFirst[newsIdx++];
+        if (!usedIds.has(candidate.id)) {
+          usedIds.add(candidate.id);
+          mixed.push(candidate);
+          taken += 1;
+        }
+      }
+      while (engIdx < byEngagement.length) {
+        const hot = byEngagement[engIdx++];
+        if (!usedIds.has(hot.id)) {
+          usedIds.add(hot.id);
+          mixed.push(hot);
+          break;
+        }
+      }
+    }
+  } else {
+    // batch_rotation: rotate chunks across newest/mid/oldest bands shifted by mixSeed
+    const bands = [
+      newestFirst.slice(0, Math.max(1, Math.ceil(newestFirst.length / 3))),
+      newestFirst.slice(
+        Math.max(1, Math.ceil(newestFirst.length / 3)),
+        Math.max(2, Math.ceil((newestFirst.length * 2) / 3))
+      ),
+      newestFirst.slice(Math.max(2, Math.ceil((newestFirst.length * 2) / 3))).reverse(),
+    ].filter((b) => b.length > 0);
+    const startBand = bands.length > 0 ? mixSeed % bands.length : 0;
+    const rotated = [
+      ...bands.slice(startBand),
+      ...bands.slice(0, startBand),
+    ].map((b) =>
+      [...b].sort((a, b2) => stableHash(`${a.id}:${mixSeed}`) - stableHash(`${b2.id}:${mixSeed}`))
+    );
+    const ptrs = rotated.map(() => 0);
+    while (mixed.length < newestFirst.length) {
+      let progress = false;
+      for (let bIdx = 0; bIdx < rotated.length; bIdx += 1) {
+        const band = rotated[bIdx];
+        for (let k = 0; k < chunk && ptrs[bIdx] < band.length; k += 1) {
+          mixed.push(band[ptrs[bIdx]++]);
+          progress = true;
+        }
+      }
+      if (!progress) break;
+    }
+  }
+
+  mixed = spreadAdjacentAuthors(mixed);
 
   if (avoidTopId && mixed.length > 1 && mixed[0].id === avoidTopId) {
     const swapIdx = mixed.findIndex((item, idx) => idx > 0 && item.id !== avoidTopId);
@@ -177,7 +309,8 @@ function sortTopicsCore(
   mixSeed = 1,
   previousTopId?: string,
   isKijiweni = false,
-  seenIds?: Set<string>
+  seenIds?: Set<string>,
+  mixOptions?: KijiweniSortMixOptions
 ): Topic[] {
   if (sortMode === 'votes') {
     return [...list].sort((a, b) => {
@@ -204,14 +337,24 @@ function sortTopicsCore(
 
   if (isKijiweni) {
     const now = Date.now();
-    const freshUnder30Min: Topic[] = [];
+    const useCustomMix = Boolean(mixOptions?.customEnabled);
+    const configuredMinutes =
+      typeof mixOptions?.freshWindowMinutes === 'number'
+        ? Math.max(0, Math.min(1440, Math.round(mixOptions.freshWindowMinutes)))
+        : 30;
+    const freshWindowMs =
+      useCustomMix || configuredMinutes !== 30
+        ? configuredMinutes * 60 * 1000
+        : THIRTY_MINUTES_MS;
+
+    const freshUnderWindow: Topic[] = [];
     const unseenOlder: Topic[] = [];
     const seenOlder: Topic[] = [];
 
     for (const t of list) {
       const created = getCreatedMillis(t);
-      if (now - created <= THIRTY_MINUTES_MS) {
-        freshUnder30Min.push(t);
+      if (freshWindowMs > 0 && now - created <= freshWindowMs) {
+        freshUnderWindow.push(t);
       } else if (seenIds && seenIds.has(t.id)) {
         seenOlder.push(t);
       } else {
@@ -219,16 +362,35 @@ function sortTopicsCore(
       }
     }
 
-    // Fresh posts within 30 minutes stay pinned at top newest-first
-    freshUnder30Min.sort((a, b) => {
+    // Fresh posts within the top window stay pinned at top newest-first
+    freshUnderWindow.sort((a, b) => {
       const diff = getCreatedMillis(b) - getCreatedMillis(a);
       return diff !== 0 ? diff : b.id.localeCompare(a.id);
     });
 
-    const arrangedUnseen = zigzagArrangeBandPool(unseenOlder, mixSeed, previousTopId);
-    const arrangedSeen = zigzagArrangeBandPool(seenOlder, mixSeed + 17, previousTopId);
+    if (!useCustomMix) {
+      const arrangedUnseen = zigzagArrangeBandPool(unseenOlder, mixSeed, previousTopId);
+      const arrangedSeen = zigzagArrangeBandPool(seenOlder, mixSeed + 17, previousTopId);
+      return [...freshUnderWindow, ...arrangedUnseen, ...arrangedSeen];
+    }
 
-    return [...freshUnder30Min, ...arrangedUnseen, ...arrangedSeen];
+    const strategy = mixOptions?.strategy || 'default_zigzag';
+    const batchSize = Math.max(1, Math.min(100, Math.round(mixOptions?.batchSize ?? 3)));
+    const arrangedUnseen = arrangeCustomKijiweniPool(
+      unseenOlder,
+      mixSeed,
+      strategy,
+      batchSize,
+      previousTopId
+    );
+    const arrangedSeen = arrangeCustomKijiweniPool(
+      seenOlder,
+      mixSeed + 17,
+      strategy,
+      batchSize,
+      previousTopId
+    );
+    return [...freshUnderWindow, ...arrangedUnseen, ...arrangedSeen];
   }
 
   const newestFirst = [...list].sort((a, b) => {
@@ -251,7 +413,8 @@ export function sortTopicsList(
   mixSeed = 1,
   previousTopId?: string,
   isKijiweni = false,
-  seenIds?: Set<string>
+  seenIds?: Set<string>,
+  mixOptions?: KijiweniSortMixOptions
 ): Topic[] {
   const pinned: Topic[] = [];
   const regular: Topic[] = [];
@@ -263,7 +426,15 @@ export function sortTopicsList(
     }
   }
   if (pinned.length === 0) {
-    return sortTopicsCore(list, sortMode, mixSeed, previousTopId, isKijiweni, seenIds);
+    return sortTopicsCore(
+      list,
+      sortMode,
+      mixSeed,
+      previousTopId,
+      isKijiweni,
+      seenIds,
+      mixOptions
+    );
   }
   const sortedPinned = [...pinned].sort((a, b) => {
     const diff = getCreatedMillis(b) - getCreatedMillis(a);
@@ -275,7 +446,8 @@ export function sortTopicsList(
     mixSeed,
     previousTopId,
     isKijiweni,
-    seenIds
+    seenIds,
+    mixOptions
   );
   return [...sortedPinned, ...sortedRegular];
 }
