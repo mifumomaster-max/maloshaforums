@@ -32,6 +32,7 @@ import {
   PollStyle,
   PollThemeColor,
   PollTournament,
+  PollVisibility,
   TournamentCandidate,
   TournamentStageGroup,
   TournamentStageRecord,
@@ -52,6 +53,8 @@ export interface CreateOrUpdatePollInput {
   options: PollOption[];
   maxChoices: number;
   status: PollStatus;
+  visibility: PollVisibility;
+  allowPublicAfterExpiry?: boolean;
   resultsVisibility: PollResultsVisibility;
   allowVoteChange: boolean;
   anonymousMode: boolean;
@@ -122,10 +125,17 @@ function normalizePollStyle(raw: unknown): PollStyle {
 }
 
 function normalizeStatus(raw: unknown): PollStatus {
-  if (raw === 'open' || raw === 'closed' || raw === 'draft') {
+  if (raw === 'open' || raw === 'closed' || raw === 'draft' || raw === 'private') {
     return raw;
   }
   return 'open';
+}
+
+function normalizeVisibility(raw: unknown, status: PollStatus): PollVisibility {
+  if (status === 'private' || raw === 'private') {
+    return 'private';
+  }
+  return 'public';
 }
 
 function normalizeResultsVisibility(raw: unknown): PollResultsVisibility {
@@ -181,6 +191,14 @@ export function mapPollDoc(id: string, data: Record<string, unknown>): Poll {
     : options.map((o) => o.id);
 
   const pollStyle = normalizePollStyle(data.pollStyle);
+  const status = normalizeStatus(data.status);
+  const visibility = normalizeVisibility(data.visibility, status);
+  const publicStatusBeforeHide: 'open' | 'closed' | undefined =
+    data.publicStatusBeforeHide === 'closed'
+      ? 'closed'
+      : data.publicStatusBeforeHide === 'open'
+        ? 'open'
+        : undefined;
 
   return {
     id,
@@ -196,7 +214,10 @@ export function mapPollDoc(id: string, data: Record<string, unknown>): Poll {
     options,
     optionIds,
     maxChoices: Math.max(1, Math.min(12, Number(data.maxChoices || 1))),
-    status: normalizeStatus(data.status),
+    status,
+    visibility,
+    publicStatusBeforeHide,
+    allowPublicAfterExpiry: Boolean(data.allowPublicAfterExpiry),
     resultsVisibility: normalizeResultsVisibility(data.resultsVisibility),
     allowVoteChange: Boolean(data.allowVoteChange),
     anonymousMode: Boolean(data.anonymousMode),
@@ -234,6 +255,20 @@ export function isPollExpired(poll: Poll, nowMs = Date.now()): boolean {
   return poll.endsAt.toMillis() <= nowMs;
 }
 
+export function isPollHiddenFromPublic(poll: Poll, nowMs = Date.now()): boolean {
+  if (poll.status === 'draft' || poll.status === 'private' || poll.visibility === 'private') {
+    return true;
+  }
+  if (isPollExpired(poll, nowMs) && !poll.allowPublicAfterExpiry) {
+    return true;
+  }
+  return false;
+}
+
+export function isPollAutoArchivedExpired(poll: Poll, nowMs = Date.now()): boolean {
+  return isPollExpired(poll, nowMs) && !poll.allowPublicAfterExpiry;
+}
+
 export function isPollEffectivelyOpen(poll: Poll, nowMs = Date.now()): boolean {
   return poll.status === 'open' && !isPollExpired(poll, nowMs);
 }
@@ -248,11 +283,13 @@ export function canViewPollResults(
 ): boolean {
   const signedIn =
     isAuthenticated !== undefined ? isAuthenticated : Boolean(auth.currentUser);
-  if (isAdmin) return true;
-  if (!signedIn) return false;
   const uid = currentUserUid !== undefined ? currentUserUid : auth.currentUser?.uid;
   if (uid && poll.createdBy === uid) return true;
-  if (poll.status === 'draft') return false;
+  if (isPollHiddenFromPublic(poll, nowMs) && (!uid || poll.createdBy !== uid)) {
+    return false;
+  }
+  if (isAdmin) return true;
+  if (!signedIn) return false;
   if (poll.resultsVisibility === 'owner_only') return false;
   if (poll.resultsVisibility === 'always') return true;
   const closedOrExpired = poll.status === 'closed' || isPollExpired(poll, nowMs);
@@ -278,34 +315,24 @@ function sortPollsList(list: Poll[]): Poll[] {
 }
 
 export function subscribePolls(
-  isAdmin: boolean,
+  _isAdmin: boolean,
   currentUserUid: string | null,
   onUpdate: (polls: Poll[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
   const path = 'polls';
-  if (isAdmin) {
-    const q = query(collection(db, path), limit(100));
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const list = sortPollsList(snapshot.docs.map((d) => mapPollDoc(d.id, d.data())));
-        onUpdate(list);
-      },
-      (error) => {
-        if (onError) onError(error);
-        handleFirestoreError(error, OperationType.LIST, path);
-      }
-    );
-  }
-
   let publicPolls: Poll[] = [];
   let ownPolls: Poll[] = [];
 
   const emitMerged = () => {
     const merged = new Map<string, Poll>();
-    for (const p of publicPolls) merged.set(p.id, p);
-    for (const p of ownPolls) merged.set(p.id, p);
+    for (const p of publicPolls) {
+      if (p.visibility === 'private' || p.status === 'private' || p.status === 'draft') continue;
+      merged.set(p.id, p);
+    }
+    for (const p of ownPolls) {
+      merged.set(p.id, p);
+    }
     onUpdate(sortPollsList(Array.from(merged.values())));
   };
 
@@ -331,7 +358,7 @@ export function subscribePolls(
     const ownQuery = query(
       collection(db, path),
       where('createdBy', '==', currentUserUid),
-      limit(50)
+      limit(250)
     );
     unsubOwn = onSnapshot(
       ownQuery,
@@ -340,7 +367,7 @@ export function subscribePolls(
         emitMerged();
       },
       () => {
-        // Non-fatal fallback for own drafts listener
+        // Non-fatal fallback for own private/archived listener
       }
     );
   }
@@ -599,6 +626,19 @@ export async function createPoll(
 
   const safeQuorum = Math.max(0, Math.min(10000000, Math.round(Number(input.quorumTarget || 0))));
 
+  const effectiveVisibility: PollVisibility =
+    input.visibility === 'private' || input.status === 'private' ? 'private' : 'public';
+  const effectiveStatus: PollStatus =
+    effectiveVisibility === 'private'
+      ? input.status === 'draft'
+        ? 'draft'
+        : 'private'
+      : input.status === 'private'
+        ? 'open'
+        : input.status;
+  const publicStatusBeforeHide: 'open' | 'closed' =
+    input.status === 'closed' ? 'closed' : 'open';
+
   const pollDocPayload: Record<string, unknown> = {
     pollId,
     question: cleanQuestion,
@@ -611,7 +651,10 @@ export async function createPoll(
     options,
     optionIds: options.map((o) => o.id),
     maxChoices,
-    status: input.status,
+    status: effectiveStatus,
+    visibility: effectiveVisibility,
+    publicStatusBeforeHide,
+    allowPublicAfterExpiry: Boolean(input.allowPublicAfterExpiry),
     resultsVisibility: input.resultsVisibility,
     allowVoteChange: Boolean(input.allowVoteChange),
     anonymousMode: Boolean(input.anonymousMode),
@@ -621,7 +664,7 @@ export async function createPoll(
     allowComments: Boolean(input.allowComments),
     quorumTarget: safeQuorum,
     allowShare: Boolean(input.allowShare),
-    isPinned: Boolean(input.isPinned),
+    isPinned: effectiveVisibility === 'private' ? false : Boolean(input.isPinned),
     hasDeadline: Boolean(input.hasDeadline),
     endsAt: endsAtTs,
     totalBallots: 0,
@@ -671,7 +714,7 @@ export async function createPoll(
   try {
     await commitBatchWithTokenRefreshRetry(buildBatch);
 
-    if (input.status === 'open') {
+    if (effectiveStatus === 'open' && effectiveVisibility === 'public') {
       void dispatchBackgroundPush({
         eventId: `poll:${pollId}`,
         scope: 'broadcast',
@@ -731,6 +774,23 @@ export async function updatePoll(
   const existingIds = new Set(existingPoll.optionIds);
   const nextIds = new Set(options.map((o) => o.id));
 
+  const effectiveVisibility: PollVisibility =
+    input.visibility === 'private' || input.status === 'private' ? 'private' : 'public';
+  const effectiveStatus: PollStatus =
+    effectiveVisibility === 'private'
+      ? input.status === 'draft'
+        ? 'draft'
+        : 'private'
+      : input.status === 'private'
+        ? existingPoll.publicStatusBeforeHide || 'open'
+        : input.status;
+  const nextPublicStatusBeforeHide: 'open' | 'closed' =
+    input.status === 'closed'
+      ? 'closed'
+      : input.status === 'open'
+        ? 'open'
+        : existingPoll.publicStatusBeforeHide || 'open';
+
   const buildUpdateBatch = () => {
     const batch = writeBatch(db);
     batch.update(pollRef, {
@@ -746,7 +806,17 @@ export async function updatePoll(
       options,
       optionIds: options.map((o) => o.id),
       maxChoices,
-      status: input.status,
+      status: effectiveStatus,
+      visibility: effectiveVisibility,
+      publicStatusBeforeHide: nextPublicStatusBeforeHide,
+      allowPublicAfterExpiry:
+        effectiveVisibility === 'private'
+          ? false
+          : input.hasDeadline && input.endsAtDate && input.endsAtDate.getTime() > Date.now()
+            ? false
+            : typeof input.allowPublicAfterExpiry === 'boolean'
+              ? input.allowPublicAfterExpiry
+              : Boolean(existingPoll.allowPublicAfterExpiry),
       resultsVisibility: input.resultsVisibility,
       allowVoteChange: Boolean(input.allowVoteChange),
       anonymousMode: Boolean(input.anonymousMode),
@@ -756,7 +826,7 @@ export async function updatePoll(
       allowComments: Boolean(input.allowComments),
       quorumTarget: safeQuorum,
       allowShare: Boolean(input.allowShare),
-      isPinned: Boolean(input.isPinned),
+      isPinned: effectiveVisibility === 'private' ? false : Boolean(input.isPinned),
       hasDeadline: Boolean(input.hasDeadline),
       endsAt: endsAtTs,
       updatedAt: serverTimestamp(),
@@ -814,12 +884,62 @@ async function updateDocWithTokenRefreshRetry(
 export async function updatePollStatus(pollId: string, status: PollStatus): Promise<void> {
   const path = `polls/${pollId}`;
   try {
-    await updateDocWithTokenRefreshRetry(() =>
-      updateDoc(doc(db, 'polls', pollId), {
-        status,
-        updatedAt: serverTimestamp(),
-      })
-    );
+    const patch: Record<string, unknown> = {
+      status,
+      updatedAt: serverTimestamp(),
+    };
+    if (status === 'private') {
+      patch.visibility = 'private';
+      patch.allowPublicAfterExpiry = false;
+      patch.isPinned = false;
+    } else if (status === 'open' || status === 'closed') {
+      patch.visibility = 'public';
+      patch.publicStatusBeforeHide = status;
+    }
+    await updateDocWithTokenRefreshRetry(() => updateDoc(doc(db, 'polls', pollId), patch));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export async function updatePollVisibility(poll: Poll, makePublic: boolean): Promise<void> {
+  const path = `polls/${poll.id}`;
+  const expiredNow = isPollExpired(poll);
+  try {
+    if (makePublic) {
+      const nextStatus: 'open' | 'closed' = expiredNow
+        ? 'closed'
+        : poll.status === 'closed' || poll.publicStatusBeforeHide === 'closed'
+          ? 'closed'
+          : 'open';
+      await updateDocWithTokenRefreshRetry(() =>
+        updateDoc(doc(db, 'polls', poll.id), {
+          visibility: 'public',
+          status: nextStatus,
+          publicStatusBeforeHide: nextStatus,
+          allowPublicAfterExpiry: expiredNow ? true : Boolean(poll.allowPublicAfterExpiry),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      const rememberedStatus: 'open' | 'closed' =
+        poll.status === 'closed' || expiredNow
+          ? 'closed'
+          : poll.status === 'open'
+            ? 'open'
+            : poll.publicStatusBeforeHide || 'open';
+      await updateDocWithTokenRefreshRetry(() =>
+        updateDoc(doc(db, 'polls', poll.id), {
+          visibility: 'private',
+          status: 'private',
+          publicStatusBeforeHide: rememberedStatus,
+          allowPublicAfterExpiry: false,
+          isPinned: false,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
     throw error;

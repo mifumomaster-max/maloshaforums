@@ -30,6 +30,27 @@ export type AnatomyJointKey =
   | 'rKnee'
   | 'rAnkle';
 
+export type HatStylePreset =
+  | 'none'
+  | 'crown'
+  | 'cap'
+  | 'hard_hat'
+  | 'grad_cap'
+  | 'kofia'
+  | 'doctor_mirror'
+  | 'headscarf'
+  | 'chef_hat'
+  | 'helmet';
+
+export type FacialExtraPreset =
+  | 'none'
+  | 'beard'
+  | 'mustache'
+  | 'monocle'
+  | 'shades'
+  | 'grin_teeth'
+  | 'sweat_drop';
+
 export interface AnatomyRig {
   id: string;
   visible: boolean;
@@ -49,6 +70,13 @@ export interface AnatomyRig {
   mouthOffset: number;
   mouthExpr: MouthExpression;
   hairStyle: HairStylePreset;
+  hatStyle?: HatStylePreset;
+  facialExtra?: FacialExtraPreset;
+  outfitStyle?: 'casual' | 'suit_tie' | 'coat' | 'apron' | 'vest' | 'robe';
+  noseStyle?: 'round' | 'hook' | 'wide' | 'button';
+  browMood?: 'normal' | 'angry' | 'surprised' | 'worried';
+  handDrawnWobble?: number;
+  nameLabel?: string;
   glasses?: boolean;
 
   shoulderWidth: number;
@@ -716,6 +744,7 @@ function drawCapsuleBone(
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+  // Comic ink outer contour
   ctx.beginPath();
   ctx.moveTo(a.x, a.y);
   ctx.lineTo(b.x, b.y);
@@ -723,11 +752,25 @@ function drawCapsuleBone(
   ctx.lineWidth = width + outlineW * 2;
   ctx.stroke();
 
+  // Base fill
   ctx.beginPath();
   ctx.moveTo(a.x, a.y);
   ctx.lineTo(b.x, b.y);
   ctx.strokeStyle = fill;
   ctx.lineWidth = width;
+  ctx.stroke();
+
+  // Subtle hand-drawn highlight crease along one side for 3D comic volume
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  ctx.beginPath();
+  ctx.moveTo(a.x + nx * (width * 0.22), a.y + ny * (width * 0.22));
+  ctx.lineTo(b.x + nx * (width * 0.22), b.y + ny * (width * 0.22));
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = Math.max(2, width * 0.22);
   ctx.stroke();
   ctx.restore();
 }
@@ -827,6 +870,46 @@ export function hitTestRigJoint(
   return null;
 }
 
+function pointToSegDist(px: number, py: number, a: StrokePoint, b: StrokePoint): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const l2 = dx * dx + dy * dy;
+  if (l2 <= 0.001) return Math.hypot(px - a.x, py - a.y);
+  const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2));
+  return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+}
+
+/** Hit-test anywhere on head, torso, or limbs so user can freely drag or delete any character */
+export function hitTestRigBody(rig: AnatomyRig, x: number, y: number): boolean {
+  if (!rig.visible) return false;
+  const headDist = Math.hypot((x - rig.headCx) / Math.max(18, rig.headRx * 1.15), (y - rig.headCy) / Math.max(18, rig.headRy * 1.2));
+  if (headDist <= 1.0) return true;
+
+  const torsoTop = Math.min(rig.lShoulder.y, rig.rShoulder.y) - 12;
+  const torsoBot = rig.pelvis.y + 18;
+  const halfW = Math.max(rig.shoulderWidth, rig.waistWidth) * 0.56;
+  const torsoCx = (rig.neck.x + rig.pelvis.x) * 0.5;
+  if (x >= torsoCx - halfW && x <= torsoCx + halfW && y >= torsoTop && y <= torsoBot) {
+    return true;
+  }
+
+  const limbPairs: [StrokePoint, StrokePoint][] = [
+    [rig.lShoulder, rig.lElbow],
+    [rig.lElbow, rig.lWrist],
+    [rig.rShoulder, rig.rElbow],
+    [rig.rElbow, rig.rWrist],
+    [rig.lHip, rig.lKnee],
+    [rig.lKnee, rig.lAnkle],
+    [rig.rHip, rig.rKnee],
+    [rig.rKnee, rig.rAnkle],
+  ];
+  const hitR = Math.max(22, rig.headRx * 0.42);
+  for (const [a, b] of limbPairs) {
+    if (pointToSegDist(x, y, a, b) <= hitR) return true;
+  }
+  return false;
+}
+
 /** Render the editable Smart Anatomy Cartoon Character onto Canvas */
 export function renderAnatomyRig(
   ctx: CanvasRenderingContext2D,
@@ -847,34 +930,127 @@ export function renderAnatomyRig(
   drawCapsuleBone(ctx, rig.lKnee, rig.lAnkle, legW * 0.88, rig.pantsColor, rig.outlineColor, ow);
   drawCapsuleBone(ctx, rig.rKnee, rig.rAnkle, legW * 0.88, rig.pantsColor, rig.outlineColor, ow);
 
-  // Shoes
+  // Comic Shoes with soles & highlights
   for (const [ank, dir] of [
     [rig.lAnkle, -1],
     [rig.rAnkle, 1],
   ] as const) {
+    const sx = ank.x + dir * (legW * 0.38);
+    const sy = ank.y + legW * 0.34;
     ctx.fillStyle = rig.shoeColor;
     ctx.strokeStyle = rig.outlineColor;
     ctx.lineWidth = ow;
     ctx.beginPath();
-    ctx.ellipse(ank.x + dir * (legW * 0.35), ank.y + legW * 0.35, legW * 0.78, legW * 0.42, 0, 0, Math.PI * 2);
+    ctx.ellipse(sx, sy, legW * 0.85, legW * 0.45, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    // Sole line
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + legW * 0.32, legW * 0.82, legW * 0.14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Shoe toe shine
+    ctx.fillStyle = 'rgba(255,255,255,0.32)';
+    ctx.beginPath();
+    ctx.ellipse(sx + dir * legW * 0.32, sy - legW * 0.12, legW * 0.24, legW * 0.1, dir * 0.2, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // 2. Torso Shirt Polygon (ShoulderWidth -> WaistWidth)
+  // 2. Torso Shirt / Suit Polygon (ShoulderWidth -> WaistWidth with Hand-Drawn Tailoring!)
   const shHalf = Math.hypot(rig.rShoulder.x - rig.lShoulder.x, rig.rShoulder.y - rig.lShoulder.y) * 0.54;
   const waHalf = rig.waistWidth * 0.5;
+  const shMidX = (rig.lShoulder.x + rig.rShoulder.x) * 0.5;
+  const shMidY = (rig.lShoulder.y + rig.rShoulder.y) * 0.5;
+  const outfit = rig.outfitStyle || (rig.hatStyle === 'crown' ? 'suit_tie' : 'casual');
+
   ctx.fillStyle = rig.shirtColor;
   ctx.strokeStyle = rig.outlineColor;
   ctx.lineWidth = ow;
+  ctx.lineJoin = 'round';
   ctx.beginPath();
-  ctx.moveTo(rig.lShoulder.x - 4, rig.lShoulder.y - 6);
-  ctx.lineTo(rig.rShoulder.x + 4, rig.rShoulder.y - 6);
-  ctx.lineTo(rig.pelvis.x + waHalf, rig.pelvis.y + 8);
-  ctx.lineTo(rig.pelvis.x - waHalf, rig.pelvis.y + 8);
+  ctx.moveTo(rig.lShoulder.x - 5, rig.lShoulder.y - 6);
+  ctx.quadraticCurveTo(shMidX, shMidY - 10, rig.rShoulder.x + 5, rig.rShoulder.y - 6);
+  ctx.quadraticCurveTo(rig.rShoulder.x + 6, (rig.rShoulder.y + rig.pelvis.y) * 0.5, rig.pelvis.x + waHalf, rig.pelvis.y + 10);
+  ctx.quadraticCurveTo(rig.pelvis.x, rig.pelvis.y + 14, rig.pelvis.x - waHalf, rig.pelvis.y + 10);
+  ctx.quadraticCurveTo(rig.lShoulder.x - 6, (rig.lShoulder.y + rig.pelvis.y) * 0.5, rig.lShoulder.x - 5, rig.lShoulder.y - 6);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
+
+  // Outfit Tailoring Details (Suit + Tie, Lab/Judge Coat, Apron, Vest, Belt)
+  if (outfit === 'suit_tie' || outfit === 'coat') {
+    // Crisp white inner shirt V + lapel lines
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.moveTo(shMidX - shHalf * 0.28, shMidY - 5);
+    ctx.lineTo(shMidX + shHalf * 0.28, shMidY - 5);
+    ctx.lineTo(shMidX, shMidY + rig.torsoLen * 0.45);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = rig.outlineColor;
+    ctx.lineWidth = Math.max(2, ow * 0.65);
+    ctx.stroke();
+
+    if (outfit === 'suit_tie') {
+      ctx.fillStyle = '#DC2626';
+      ctx.beginPath();
+      ctx.moveTo(shMidX - 6, shMidY + 2);
+      ctx.lineTo(shMidX + 6, shMidY + 2);
+      ctx.lineTo(shMidX + 9, rig.pelvis.y - 16);
+      ctx.lineTo(shMidX, rig.pelvis.y - 2);
+      ctx.lineTo(shMidX - 9, rig.pelvis.y - 16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    // Pocket & coat buttons
+    ctx.fillStyle = '#0F172A';
+    for (let b = 0; b < 2; b += 1) {
+      ctx.beginPath();
+      ctx.arc(shMidX + 10, shMidY + rig.torsoLen * (0.52 + b * 0.16), 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (outfit === 'apron') {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = rig.outlineColor;
+    ctx.lineWidth = Math.max(2, ow * 0.65);
+    ctx.beginPath();
+    ctx.roundRect(rig.pelvis.x - waHalf * 0.72, shMidY + rig.torsoLen * 0.16, waHalf * 1.44, rig.torsoLen * 0.75, 8);
+    ctx.fill();
+    ctx.stroke();
+  } else if (outfit === 'vest') {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    ctx.fillRect(rig.pelvis.x - waHalf * 0.8, shMidY + 8, waHalf * 1.6, rig.torsoLen * 0.65);
+  } else {
+    // Classic comic collar & shirt pocket
+    ctx.strokeStyle = rig.outlineColor;
+    ctx.lineWidth = Math.max(2, ow * 0.65);
+    ctx.beginPath();
+    ctx.arc(shMidX, shMidY - 2, Math.max(12, shHalf * 0.24), 0.1 * Math.PI, 0.9 * Math.PI);
+    ctx.stroke();
+  }
+
+  // Belt strip with brass buckle
+  ctx.fillStyle = '#1E293B';
+  ctx.fillRect(rig.pelvis.x - waHalf * 0.96, rig.pelvis.y - 2, waHalf * 1.92, 9);
+  ctx.fillStyle = '#FACC15';
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 1.6;
+  ctx.fillRect(rig.pelvis.x - 8, rig.pelvis.y - 3, 16, 11);
+  ctx.strokeRect(rig.pelvis.x - 8, rig.pelvis.y - 3, 16, 11);
+
+  // Subtle side ink crosshatching on torso for hand-drawn editorial character feel
+  if ((rig.handDrawnWobble ?? 1) > 0) {
+    ctx.strokeStyle = 'rgba(15,23,42,0.28)';
+    ctx.lineWidth = 1.6;
+    for (let h = 0; h < 6; h += 1) {
+      const hy = shMidY + 18 + h * (rig.torsoLen * 0.11);
+      ctx.beginPath();
+      ctx.moveTo(rig.pelvis.x - waHalf * 0.85, hy);
+      ctx.lineTo(rig.pelvis.x - waHalf * 0.48, hy - 7);
+      ctx.stroke();
+    }
+  }
 
   // Collar + Neck
   drawCapsuleBone(
@@ -921,23 +1097,34 @@ export function renderAnatomyRig(
   ctx.translate(rig.headCx, rig.headCy);
   ctx.rotate((rig.headTiltDeg * Math.PI) / 180);
 
-  // Ears
+  // Ears with inner hand-drawn curve
   ctx.fillStyle = rig.skinColor;
   ctx.strokeStyle = rig.outlineColor;
   ctx.lineWidth = ow;
   for (const s of [-1, 1]) {
     ctx.beginPath();
-    ctx.ellipse(s * (rig.headRx * 0.98), 4, rig.headRx * 0.18, rig.headRy * 0.24, 0, 0, Math.PI * 2);
+    ctx.ellipse(s * (rig.headRx * 0.98), 4, rig.headRx * 0.19, rig.headRy * 0.26, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(s * (rig.headRx * 0.96), 4, rig.headRx * 0.08, 0, Math.PI);
     ctx.stroke();
   }
 
-  // Head Oval
+  // Head Oval + subtle jaw shading
   ctx.fillStyle = rig.skinColor;
   ctx.beginPath();
   ctx.ellipse(0, 0, rig.headRx, rig.headRy, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
+
+  // Warm comic cheek blush/contour lines
+  ctx.fillStyle = 'rgba(220, 38, 38, 0.12)';
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(s * rig.headRx * 0.56, rig.headRy * 0.22, rig.headRx * 0.16, rig.headRy * 0.09, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // Hair Preset
   ctx.fillStyle = rig.hairColor;
@@ -960,7 +1147,6 @@ export function renderAnatomyRig(
     ctx.ellipse(0, -rig.headRy * 0.22, rig.headRx * 1.18, rig.headRy * 0.96, 0, Math.PI * 0.88, Math.PI * 2.12);
     ctx.fill();
     ctx.stroke();
-    // Re-draw lower face cleanly in front
     ctx.fillStyle = rig.skinColor;
     ctx.beginPath();
     ctx.ellipse(0, rig.headRy * 0.08, rig.headRx * 0.96, rig.headRy * 0.88, 0, 0, Math.PI);
@@ -999,16 +1185,26 @@ export function renderAnatomyRig(
   // Facial Feature Coordinates based on Head Proportions
   const eyeY = rig.headRy * rig.eyeYOffset;
   const eyeX = rig.headRx * rig.eyeSpacing;
-  const eyeR = Math.max(5, rig.headRx * 0.16 * rig.eyeScale);
+  const eyeR = Math.max(5, rig.headRx * 0.175 * rig.eyeScale);
+  const browMood =
+    rig.browMood ||
+    (rig.mouthExpr === 'frown' ? 'angry' : rig.mouthExpr === 'o_shape' ? 'surprised' : 'normal');
 
-  // Eyebrows
-  ctx.strokeStyle = rig.hairColor === '#CBD5E1' ? '#64748B' : '#0F172A';
-  ctx.lineWidth = Math.max(3, ow * 0.8);
+  // Expressive Eyebrows (varied tilt by mood)
+  ctx.strokeStyle = rig.hairColor === '#CBD5E1' ? '#475569' : '#0F172A';
+  ctx.lineWidth = Math.max(3.2, ow * 0.88);
   ctx.lineCap = 'round';
   for (const s of [-1, 1]) {
+    const innerDip = browMood === 'angry' ? 7 : browMood === 'surprised' ? -8 : browMood === 'worried' ? -5 : 0;
+    const outerLift = browMood === 'angry' ? -5 : browMood === 'worried' ? 5 : 0;
     ctx.beginPath();
-    ctx.moveTo(s * eyeX - eyeR * 0.9, eyeY - eyeR * 1.35);
-    ctx.quadraticCurveTo(s * eyeX, eyeY - eyeR * 1.7, s * eyeX + eyeR * 0.9, eyeY - eyeR * 1.35);
+    ctx.moveTo(s * (eyeX - eyeR * 0.95), eyeY - eyeR * 1.38 + (s === -1 ? outerLift : innerDip));
+    ctx.quadraticCurveTo(
+      s * eyeX,
+      eyeY - eyeR * (browMood === 'surprised' ? 2.05 : 1.72),
+      s * (eyeX + eyeR * 0.95),
+      eyeY - eyeR * 1.38 + (s === -1 ? innerDip : outerLift)
+    );
     ctx.stroke();
   }
 
@@ -1036,51 +1232,118 @@ export function renderAnatomyRig(
     } else {
       ctx.fillStyle = '#FFFFFF';
       ctx.strokeStyle = rig.outlineColor;
-      ctx.lineWidth = Math.max(2, ow * 0.65);
+      ctx.lineWidth = Math.max(2.2, ow * 0.7);
       ctx.beginPath();
-      ctx.ellipse(ex, eyeY, eyeR, eyeR * 1.12, 0, 0, Math.PI * 2);
+      ctx.ellipse(ex, eyeY, eyeR, eyeR * 1.16, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#0F172A';
       ctx.beginPath();
-      ctx.arc(ex, eyeY, eyeR * 0.48, 0, Math.PI * 2);
+      ctx.arc(ex, eyeY + 1, eyeR * 0.48, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
-      ctx.arc(ex - eyeR * 0.16, eyeY - eyeR * 0.2, eyeR * 0.16, 0, Math.PI * 2);
+      ctx.arc(ex - eyeR * 0.16, eyeY - eyeR * 0.22, eyeR * 0.17, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  // Elder Glasses
-  if (rig.glasses) {
-    ctx.strokeStyle = '#1E293B';
+  // Beard
+  if (rig.facialExtra === 'beard') {
+    ctx.fillStyle = rig.hairColor;
+    ctx.strokeStyle = rig.outlineColor;
+    ctx.lineWidth = Math.max(2, ow * 0.7);
+    ctx.beginPath();
+    ctx.ellipse(0, rig.headRy * 0.52, rig.headRx * 0.86, rig.headRy * 0.46, 0, 0, Math.PI);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Elder Glasses / Shades / Monocle
+  if (rig.glasses || rig.facialExtra === 'shades') {
+    const darkShades = rig.facialExtra === 'shades';
+    ctx.fillStyle = darkShades ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255,255,255,0.12)';
+    ctx.strokeStyle = '#0F172A';
     ctx.lineWidth = 2.8;
-    ctx.strokeRect(-eyeX - eyeR * 1.25, eyeY - eyeR * 1.05, eyeR * 2.5, eyeR * 2.1);
-    ctx.strokeRect(eyeX - eyeR * 1.25, eyeY - eyeR * 1.05, eyeR * 2.5, eyeR * 2.1);
+    ctx.fillRect(-eyeX - eyeR * 1.28, eyeY - eyeR * 1.05, eyeR * 2.55, eyeR * 2.1);
+    ctx.strokeRect(-eyeX - eyeR * 1.28, eyeY - eyeR * 1.05, eyeR * 2.55, eyeR * 2.1);
+    ctx.fillRect(eyeX - eyeR * 1.28, eyeY - eyeR * 1.05, eyeR * 2.55, eyeR * 2.1);
+    ctx.strokeRect(eyeX - eyeR * 1.28, eyeY - eyeR * 1.05, eyeR * 2.55, eyeR * 2.1);
     ctx.beginPath();
     ctx.moveTo(-eyeX + eyeR * 1.25, eyeY);
     ctx.lineTo(eyeX - eyeR * 1.25, eyeY);
     ctx.stroke();
+  } else if (rig.facialExtra === 'monocle') {
+    ctx.strokeStyle = '#D97706';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(eyeX, eyeY, eyeR * 1.38, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(eyeX + eyeR * 1.35, eyeY + 4);
+    ctx.lineTo(eyeX + eyeR * 1.55, rig.headRy * 0.82);
+    ctx.stroke();
   }
 
-  // Nose
+  // Expressive Varied Comic Noses
   const noseY = rig.headRy * rig.noseOffset;
+  const noseW = Math.max(7, rig.headRx * 0.14 * rig.noseSize);
+  const noseStyle = rig.noseStyle || 'round';
+  ctx.fillStyle = rig.skinColor;
   ctx.strokeStyle = rig.outlineColor;
-  ctx.lineWidth = Math.max(2.2, ow * 0.65);
+  ctx.lineWidth = Math.max(2.4, ow * 0.68);
   ctx.beginPath();
-  ctx.arc(0, noseY, rig.headRx * 0.09 * rig.noseSize, 0.15 * Math.PI, 0.9 * Math.PI);
-  ctx.stroke();
+  if (noseStyle === 'hook') {
+    ctx.moveTo(0, noseY - noseW * 0.8);
+    ctx.quadraticCurveTo(noseW * 1.35, noseY + noseW * 0.25, -noseW * 0.2, noseY + noseW * 0.65);
+    ctx.stroke();
+  } else if (noseStyle === 'wide') {
+    ctx.ellipse(0, noseY + 2, noseW * 1.2, noseW * 0.72, 0, -0.2 * Math.PI, 1.2 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
+  } else if (noseStyle === 'button') {
+    ctx.arc(0, noseY, noseW * 0.65, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    ctx.arc(0, noseY, noseW * 0.82, -0.1 * Math.PI, 1.1 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
+  }
 
-  // Mouth (5 expressions for Talking & Emotion Animation!)
+  if (rig.facialExtra === 'mustache') {
+    ctx.fillStyle = rig.hairColor;
+    ctx.strokeStyle = rig.outlineColor;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(-rig.headRx * 0.22, noseY + rig.headRy * 0.14, rig.headRx * 0.24, rig.headRy * 0.08, -0.15, 0, Math.PI * 2);
+    ctx.ellipse(rig.headRx * 0.22, noseY + rig.headRy * 0.14, rig.headRx * 0.24, rig.headRy * 0.08, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Mouth (5 expressions + Grin Teeth for Political/Editorial Cartooning!)
   const mouthY = rig.headRy * rig.mouthOffset;
   const mouthHalf = rig.headRx * rig.mouthWidth;
   ctx.strokeStyle = rig.outlineColor;
-  ctx.lineWidth = Math.max(2.5, ow * 0.72);
-  if (rig.mouthExpr === 'smile') {
+  ctx.lineWidth = Math.max(2.5, ow * 0.75);
+  if (rig.facialExtra === 'grin_teeth') {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY + 2, mouthHalf * 1.12, rig.headRy * 0.17, 0, 0, Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    for (let t = -2; t <= 2; t += 1) {
+      ctx.beginPath();
+      ctx.moveTo((t * mouthHalf) / 3, mouthY + 2);
+      ctx.lineTo((t * mouthHalf) / 3, mouthY + rig.headRy * 0.18);
+      ctx.stroke();
+    }
+  } else if (rig.mouthExpr === 'smile') {
     ctx.beginPath();
     ctx.moveTo(-mouthHalf, mouthY);
-    ctx.quadraticCurveTo(0, mouthY + rig.headRy * 0.22, mouthHalf, mouthY);
+    ctx.quadraticCurveTo(0, mouthY + rig.headRy * 0.24, mouthHalf, mouthY);
     ctx.stroke();
   } else if (rig.mouthExpr === 'frown') {
     ctx.beginPath();
@@ -1090,13 +1353,20 @@ export function renderAnatomyRig(
   } else if (rig.mouthExpr === 'open_talk') {
     ctx.fillStyle = '#991B1B';
     ctx.beginPath();
-    ctx.ellipse(0, mouthY + 4, mouthHalf * 0.85, rig.headRy * 0.16, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, mouthY + 4, mouthHalf * 0.88, rig.headRy * 0.18, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    // Upper white teeth strip & pink tongue inside open mouth
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(-mouthHalf * 0.55, mouthY - rig.headRy * 0.08, mouthHalf * 1.1, rig.headRy * 0.08);
+    ctx.fillStyle = '#F43F5E';
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY + rig.headRy * 0.12, mouthHalf * 0.42, rig.headRy * 0.06, 0, 0, Math.PI * 2);
+    ctx.fill();
   } else if (rig.mouthExpr === 'o_shape') {
     ctx.fillStyle = '#991B1B';
     ctx.beginPath();
-    ctx.arc(0, mouthY + 5, Math.max(6, mouthHalf * 0.42), 0, Math.PI * 2);
+    ctx.arc(0, mouthY + 5, Math.max(6, mouthHalf * 0.44), 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   } else {
@@ -1104,6 +1374,113 @@ export function renderAnatomyRig(
     ctx.moveTo(-mouthHalf * 0.8, mouthY + 3);
     ctx.lineTo(mouthHalf * 0.8, mouthY + 3);
     ctx.stroke();
+  }
+
+  if (rig.facialExtra === 'sweat_drop') {
+    ctx.fillStyle = '#38BDF8';
+    ctx.strokeStyle = '#0369A1';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(rig.headRx * 0.85, -rig.headRy * 0.45);
+    ctx.quadraticCurveTo(rig.headRx * 1.04, -rig.headRy * 0.15, rig.headRx * 0.85, -rig.headRy * 0.08);
+    ctx.quadraticCurveTo(rig.headRx * 0.66, -rig.headRy * 0.15, rig.headRx * 0.85, -rig.headRy * 0.45);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Hand-Drawn Ink Crosshatch Accent & Hats/Headwear
+  if ((rig.handDrawnWobble ?? 1) > 0) {
+    ctx.strokeStyle = rig.outlineColor;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 1.6;
+    for (let h = -2; h <= 2; h += 1) {
+      ctx.beginPath();
+      ctx.moveTo(rig.headRx * 0.56, rig.headRy * (0.28 + h * 0.08));
+      ctx.lineTo(rig.headRx * 0.86, rig.headRy * (0.18 + h * 0.08));
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  const hat = rig.hatStyle || 'none';
+  if (hat !== 'none') {
+    ctx.strokeStyle = rig.outlineColor;
+    ctx.lineWidth = Math.max(2.5, ow * 0.85);
+    if (hat === 'crown') {
+      ctx.fillStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.moveTo(-rig.headRx * 0.68, -rig.headRy * 0.8);
+      ctx.lineTo(-rig.headRx * 0.78, -rig.headRy * 1.48);
+      ctx.lineTo(-rig.headRx * 0.32, -rig.headRy * 1.05);
+      ctx.lineTo(0, -rig.headRy * 1.62);
+      ctx.lineTo(rig.headRx * 0.32, -rig.headRy * 1.05);
+      ctx.lineTo(rig.headRx * 0.78, -rig.headRy * 1.48);
+      ctx.lineTo(rig.headRx * 0.68, -rig.headRy * 0.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (hat === 'hard_hat') {
+      ctx.fillStyle = '#F59E0B';
+      ctx.beginPath();
+      ctx.ellipse(0, -rig.headRy * 0.55, rig.headRx * 1.12, rig.headRy * 0.65, 0, Math.PI, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(0, -rig.headRy * 0.5, rig.headRx * 1.24, rig.headRy * 0.16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (hat === 'grad_cap') {
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.moveTo(0, -rig.headRy * 1.48);
+      ctx.lineTo(rig.headRx * 1.25, -rig.headRy * 1.05);
+      ctx.lineTo(0, -rig.headRy * 0.7);
+      ctx.lineTo(-rig.headRx * 1.25, -rig.headRy * 1.05);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.moveTo(rig.headRx * 0.95, -rig.headRy * 1.02);
+      ctx.lineTo(rig.headRx * 0.98, -rig.headRy * 0.35);
+      ctx.stroke();
+    } else if (hat === 'kofia') {
+      ctx.fillStyle = '#F8FAFC';
+      ctx.beginPath();
+      ctx.roundRect(-rig.headRx * 0.76, -rig.headRy * 1.26, rig.headRx * 1.52, rig.headRy * 0.58, 10);
+      ctx.fill();
+      ctx.stroke();
+    } else if (hat === 'doctor_mirror') {
+      ctx.fillStyle = '#CBD5E1';
+      ctx.beginPath();
+      ctx.arc(0, -rig.headRy * 0.72, rig.headRx * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (hat === 'chef_hat') {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(-rig.headRx * 0.72, -rig.headRy * 1.25, rig.headRx * 1.44, rig.headRy * 0.62, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-rig.headRx * 0.42, -rig.headRy * 1.4, rig.headRx * 0.38, 0, Math.PI * 2);
+      ctx.arc(0, -rig.headRy * 1.52, rig.headRx * 0.44, 0, Math.PI * 2);
+      ctx.arc(rig.headRx * 0.42, -rig.headRy * 1.4, rig.headRx * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (hat === 'headscarf') {
+      ctx.fillStyle = rig.shirtColor || '#0E7490';
+      ctx.beginPath();
+      ctx.ellipse(0, -rig.headRy * 0.15, rig.headRx * 1.2, rig.headRy * 1.08, 0, Math.PI * 0.85, Math.PI * 2.15);
+      ctx.fill();
+      ctx.stroke();
+    } else if (hat === 'helmet' || hat === 'cap') {
+      ctx.fillStyle = hat === 'helmet' ? '#1D4ED8' : '#0E2640';
+      ctx.beginPath();
+      ctx.ellipse(0, -rig.headRy * 0.5, rig.headRx * 1.08, rig.headRy * 0.6, 0, Math.PI, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
   ctx.restore();
@@ -1419,3 +1796,57 @@ export function buildNonHumanTemplateStrokes(
     },
   ];
 }
+
+/**
+ * Render an AnatomyRig onto its own tightly-cropped transparent PNG canvas
+ * so 2D -> 3D preserves the exact hand-drawn cartoon look, outfit, hat & face!
+ */
+export function renderAnatomyRigStandaloneCanvas(rig: AnatomyRig): {
+  dataUrl: string;
+  minX: number;
+  minY: number;
+  w: number;
+  h: number;
+} {
+  const pts = [
+    { x: rig.headCx - rig.headRx * 1.5, y: rig.headCy - rig.headRy * 1.8 },
+    { x: rig.headCx + rig.headRx * 1.5, y: rig.headCy + rig.headRy * 1.2 },
+    rig.lShoulder,
+    rig.rShoulder,
+    rig.lElbow,
+    rig.rElbow,
+    rig.lWrist,
+    rig.rWrist,
+    rig.pelvis,
+    rig.lKnee,
+    rig.rKnee,
+    rig.lAnkle,
+    rig.rAnkle,
+  ];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const pad = 42;
+  minX = Math.floor(minX - pad);
+  minY = Math.floor(minY - pad);
+  const w = Math.max(120, Math.ceil(maxX + pad - minX));
+  const h = Math.max(180, Math.ceil(maxY + pad - minY));
+
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.translate(-minX, -minY);
+    renderAnatomyRig(ctx, rig, { forExport: true });
+  }
+  return { dataUrl: c.toDataURL('image/png'), minX, minY, w, h };
+}
+

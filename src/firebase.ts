@@ -14,14 +14,13 @@ import {
 } from 'firebase/auth';
 import {
   Firestore,
+  FirestoreSettings,
   doc,
   enableNetwork,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
   memoryLocalCache,
-  persistentLocalCache,
-  persistentMultipleTabManager,
 } from 'firebase/firestore';
 import {
   Messaging,
@@ -49,46 +48,63 @@ export function getFirebaseMessaging(): Promise<Messaging | null> {
   return messagingPromise;
 }
 
-function createFirestoreInstance(): Firestore {
+async function clearStaleFirestoreIndexedDb(): Promise<void> {
+  if (typeof window === 'undefined') return;
   try {
-    return initializeFirestore(
-      app,
-      {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
-        experimentalAutoDetectLongPolling: true,
-      },
-      firebaseConfig.firestoreDatabaseId
-    );
-  } catch {
-    try {
-      return initializeFirestore(
-        app,
-        {
-          localCache: persistentLocalCache(),
-          experimentalAutoDetectLongPolling: true,
-        },
-        firebaseConfig.firestoreDatabaseId
+    if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
+      const dbs = await indexedDB.databases();
+      await Promise.all(
+        dbs
+          .filter((entry) => typeof entry.name === 'string' && entry.name.toLowerCase().includes('firestore'))
+          .map(
+            (entry) =>
+              new Promise<void>((resolve) => {
+                try {
+                  const req = indexedDB.deleteDatabase(entry.name!);
+                  req.onsuccess = () => resolve();
+                  req.onerror = () => resolve();
+                  req.onblocked = () => resolve();
+                } catch {
+                  resolve();
+                }
+              })
+          )
       );
-    } catch {
-      try {
-        return initializeFirestore(
-          app,
-          {
-            localCache: memoryLocalCache(),
-            experimentalAutoDetectLongPolling: true,
-          },
-          firebaseConfig.firestoreDatabaseId
-        );
-      } catch {
-        return getFirestore(app, firebaseConfig.firestoreDatabaseId);
-      }
     }
+  } catch {
+    // Ignore IndexedDB enumeration/deletion restrictions
   }
 }
 
+function createFirestoreInstance(): Firestore {
+  const settings: FirestoreSettings & { useFetchStreams?: boolean } = {
+    localCache: memoryLocalCache(),
+    experimentalForceLongPolling: true,
+    useFetchStreams: false,
+  };
+
+  try {
+    return initializeFirestore(app, settings, firebaseConfig.firestoreDatabaseId);
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+if (typeof window !== 'undefined') {
+  void clearStaleFirestoreIndexedDb();
+}
+
 export const db = createFirestoreInstance();
+
+let recoveryPromise: Promise<void> | null = null;
+
+export async function recoverFromFirestoreAssertion(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (recoveryPromise) return recoveryPromise;
+
+  recoveryPromise = clearStaleFirestoreIndexedDb();
+  return recoveryPromise;
+}
 
 function createPersistentAuth(): Auth {
   try {
@@ -231,7 +247,7 @@ let resolveFirestoreConnected: (() => void) | null = null;
 export const whenFirestoreConnected: Promise<void> = new Promise((resolve) => {
   resolveFirestoreConnected = resolve;
   if (typeof window !== 'undefined') {
-    window.setTimeout(resolve, 2500);
+    window.setTimeout(resolve, 3500);
   } else {
     resolve();
   }
@@ -281,6 +297,14 @@ async function testConnection() {
     return;
   }
 
+  // Wait briefly for Firebase Auth to finish hydrating stored credentials before starting Watch streams
+  await Promise.race([
+    auth.authStateReady().catch(() => {}),
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, 1500);
+    }),
+  ]);
+
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -292,7 +316,6 @@ async function testConnection() {
       }
       const endpointOk = await verifyFirestoreEndpointReachable();
       if (endpointOk) {
-        void enableNetwork(db).catch(() => {});
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -301,9 +324,7 @@ async function testConnection() {
       } catch (retryError) {
         if (isTransientFirestoreError(retryError)) {
           const retryEndpointOk = await verifyFirestoreEndpointReachable();
-          if (retryEndpointOk) {
-            void enableNetwork(db).catch(() => {});
-          } else {
+          if (!retryEndpointOk) {
             console.error('Please check your Firebase configuration.');
           }
         }

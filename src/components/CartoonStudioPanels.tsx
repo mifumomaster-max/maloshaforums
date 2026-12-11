@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   Film,
@@ -7,6 +9,7 @@ import {
   Pause,
   Play,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   UserCheck,
@@ -31,6 +34,13 @@ import {
 } from '../utils/cartoonStrokeEngine';
 import { ThreeDAnatomyGuide } from './ThreeDAnatomyGuide';
 import { SafeRangeSlider } from './StudioUiPrimitives';
+import {
+  CARTOON_SECTORS,
+  CartoonCatalogEntry,
+  CartoonSectorId,
+  renderCatalogEntrySvg,
+  searchCartoonCatalog,
+} from '../utils/studio/cartoonCatalog1000';
 
 interface AnatomyPanelProps {
   rig: AnatomyRig | null;
@@ -41,6 +51,7 @@ interface AnatomyPanelProps {
   onToggleRigVisible: () => void;
   onAutoCorrectHandStrokes: () => void;
   onCapture3DPoseBlob: (blob: Blob) => void;
+  onInsertCatalogEntry?: (entry: CartoonCatalogEntry, addAsExtra: boolean) => void;
   onToast: (msg: string) => void;
   activeSubMode: 'anatomy' | 'templates' | '3d';
   onChangeSubMode: (m: 'anatomy' | 'templates' | '3d') => void;
@@ -55,11 +66,21 @@ export const CartoonAnatomyAnd3DPanel: React.FC<AnatomyPanelProps> = ({
   onToggleRigVisible,
   onAutoCorrectHandStrokes,
   onCapture3DPoseBlob,
+  onInsertCatalogEntry,
   onToast,
   activeSubMode,
   onChangeSubMode,
 }) => {
   const { tr } = useLanguage();
+  const [catQuery, setCatQuery] = useState('');
+  const [catSector, setCatSector] = useState<CartoonSectorId>('all');
+  const [catPage, setCatPage] = useState(0);
+  const [addAsExtraChar, setAddAsExtraChar] = useState(true);
+
+  const catalogResult = useMemo(
+    () => searchCartoonCatalog(catQuery, catSector, catPage, 12),
+    [catQuery, catSector, catPage]
+  );
 
   return (
     <div className="space-y-2.5">
@@ -68,7 +89,7 @@ export const CartoonAnatomyAnd3DPanel: React.FC<AnatomyPanelProps> = ({
         {(
           [
             { id: 'anatomy', label: tr('Rekebisha Mwili', 'Anatomy') },
-            { id: 'templates', label: tr('Violezo (8)', 'Templates') },
+            { id: 'templates', label: tr('Katuni (1,080+)', '1,080+ Cartoons') },
             { id: '3d', label: tr('Mwongozo 3D', '3D Guide') },
           ] as const
         ).map((tab) => (
@@ -91,19 +112,14 @@ export const CartoonAnatomyAnd3DPanel: React.FC<AnatomyPanelProps> = ({
 
       {activeSubMode === 'templates' && (
         <div className="space-y-2.5">
-          <p className="text-[11px] text-slate-600">
-            {tr(
-              'Chagua kiolezo uanze kukihariri kwa mkono: vuta viungo, badili rangi, au chora juu yake.',
-              'Pick a template to customize by hand: drag joints, recolor, and draw over it.'
-            )}
-          </p>
+          {/* Quick 8 Starter Templates */}
           <div className="grid grid-cols-2 gap-1.5">
             {CARTOON_TEMPLATE_LIST.map((tpl) => (
               <button
                 key={tpl.id}
                 type="button"
                 onClick={() => onCreateOrResetRig(tpl.id)}
-                className="flex min-h-[42px] items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 text-left text-xs font-bold text-slate-800 hover:border-[#0E2640] hover:bg-sky-50"
+                className="flex min-h-[36px] items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-left text-[11px] font-bold text-slate-800 hover:border-[#0E2640] hover:bg-sky-50"
               >
                 <span>{tr(tpl.labelSw, tpl.labelEn)}</span>
                 <span className="text-[10px] font-semibold uppercase text-slate-500">
@@ -111,6 +127,124 @@ export const CartoonAnatomyAnd3DPanel: React.FC<AnatomyPanelProps> = ({
                 </span>
               </button>
             ))}
+          </div>
+
+          {/* 1,080+ Distinct Sector Editorial Cartoon Catalog */}
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-extrabold text-[#0E2640]">
+                {tr(`Katuni Tofauti (${catalogResult.total})`, `Unique Cartoons (${catalogResult.total})`)}
+              </span>
+              <label className="flex cursor-pointer items-center gap-1 text-[10px] font-bold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={addAsExtraChar}
+                  onChange={(e) => setAddAsExtraChar(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-[#0E2640]"
+                />
+                <span>{tr('Ongeza Kando (Multi)', 'Add Alongside')}</span>
+              </label>
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={catQuery}
+                onChange={(e) => {
+                  setCatQuery(e.target.value);
+                  setCatPage(0);
+                }}
+                placeholder={tr('Tafuta: mkosoaji, chawa, daktari, mkulima...', 'Search 1,080+ cartoons...')}
+                className="h-8 w-full rounded-lg border border-slate-300 bg-white pl-7 pr-2 text-xs font-medium"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setCatSector('all');
+                  setCatPage(0);
+                }}
+                className={`rounded border px-2 py-1 text-[10px] font-extrabold ${
+                  catSector === 'all'
+                    ? 'border-[#0E2640] bg-[#0E2640] text-white'
+                    : 'border-slate-300 bg-white text-slate-700'
+                }`}
+              >
+                {tr('Zote (1,080)', 'All (1,080)')}
+              </button>
+              {CARTOON_SECTORS.map((sec) => (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => {
+                    setCatSector(sec.id);
+                    setCatPage(0);
+                  }}
+                  className={`rounded border px-2 py-1 text-[10px] font-extrabold ${
+                    catSector === sec.id
+                      ? 'border-[#0E2640] bg-[#0E2640] text-white'
+                      : 'border-slate-300 bg-white text-slate-700'
+                  }`}
+                >
+                  {tr(sec.labelSw.split('&')[0].trim(), sec.labelEn.split('&')[0].trim())}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {catalogResult.items.map((entry) => {
+                const svgUri = `data:image/svg+xml;utf8,${encodeURIComponent(renderCatalogEntrySvg(entry))}`;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => onInsertCatalogEntry?.(entry, addAsExtraChar)}
+                    className="flex flex-col items-center rounded-lg border border-slate-200 bg-white p-1.5 text-center transition hover:border-[#0E2640] hover:bg-sky-50"
+                  >
+                    <img
+                      src={svgUri}
+                      alt={tr(entry.titleSw, entry.titleEn)}
+                      className="h-24 w-20 object-contain"
+                      loading="lazy"
+                    />
+                    <span className="mt-1 line-clamp-2 text-[10px] font-extrabold leading-tight text-slate-900">
+                      {tr(entry.titleSw, entry.titleEn)}
+                    </span>
+                    <span className="mt-0.5 text-[9px] font-semibold text-slate-500">
+                      #{entry.index + 1} · {tr(entry.sectorLabelSw, entry.sectorLabelEn)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Pagination */}
+            <div className="flex items-center justify-between pt-1 text-[11px] font-bold">
+              <button
+                type="button"
+                disabled={catPage <= 0}
+                onClick={() => setCatPage((p) => Math.max(0, p - 1))}
+                className="inline-flex min-h-[30px] items-center gap-0.5 rounded border border-slate-300 bg-white px-2 disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span>{tr('Nyuma', 'Prev')}</span>
+              </button>
+              <span className="tabular-nums text-slate-700">
+                {catPage + 1} / {catalogResult.totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={catPage >= catalogResult.totalPages - 1}
+                onClick={() => setCatPage((p) => Math.min(catalogResult.totalPages - 1, p + 1))}
+                className="inline-flex min-h-[30px] items-center gap-0.5 rounded border border-slate-300 bg-white px-2 disabled:opacity-40"
+              >
+                <span>{tr('Mbele', 'Next')}</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       )}

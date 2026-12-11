@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { User } from 'firebase/auth';
 import {
   Activity,
+  Archive,
   ArrowLeft,
   ArrowRight,
   Award,
@@ -26,6 +27,8 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  Folder,
+  FolderOpen,
   GitBranch,
   Globe,
   Image as ImageIcon,
@@ -83,6 +86,7 @@ import {
   PollStyle,
   PollThemeColor,
   PollTournament,
+  PollVisibility,
   TournamentCandidate,
 } from '../types';
 import {
@@ -99,8 +103,10 @@ import {
   exportPollResultsCsv,
   fetchPollBallotsForOwner,
   fetchPollById,
+  isPollAutoArchivedExpired,
   isPollEffectivelyOpen,
   isPollExpired,
+  isPollHiddenFromPublic,
   parseBulkCandidatesText,
   resolveAndAdvanceTournament,
   sharePoll,
@@ -109,6 +115,7 @@ import {
   togglePollPin,
   updatePoll,
   updatePollStatus,
+  updatePollVisibility,
 } from '../services/pollService';
 import {
   optimizeCloudinaryUrl,
@@ -1047,7 +1054,14 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
       : getDefaultOptionsForStyleAndType('local_govt', 'single', tr)
   );
   const [maxChoices, setMaxChoices] = useState<number>(editingPoll?.maxChoices || 2);
-  const [status, setStatus] = useState<PollStatus>(editingPoll?.status || 'open');
+  const [status, setStatus] = useState<PollStatus>(
+    editingPoll?.status === 'private'
+      ? editingPoll.publicStatusBeforeHide || 'open'
+      : editingPoll?.status || 'open'
+  );
+  const [visibility, setVisibility] = useState<PollVisibility>(
+    editingPoll?.visibility || (editingPoll?.status === 'private' ? 'private' : 'public')
+  );
   const [resultsVisibility, setResultsVisibility] = useState<PollResultsVisibility>(
     editingPoll?.resultsVisibility || 'always'
   );
@@ -1370,6 +1384,8 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
         maxChoices:
           questionType === 'multiple' ? Math.min(cleanOptions.length, Math.max(1, maxChoices)) : 1,
         status,
+        visibility,
+        allowPublicAfterExpiry: editingPoll?.allowPublicAfterExpiry,
         resultsVisibility,
         allowVoteChange,
         anonymousMode,
@@ -2231,6 +2247,86 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
             {tr('4. Mipangilio Kamili ya Kura, Usalama & Muda', '4. Full Poll Settings, Fairness & Deadlines')}
           </h3>
 
+          <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-extrabold text-[#0F172A]">
+                  {tr('Mwonekano wa Kura (Public au Akaunti Yako Tu)', 'Poll Visibility (Public or Your Account Only)')}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {tr(
+                    'Chagua kama kura ionekane kwa umma au ibaki kwenye akaunti yako tu (Mafaili Yangu). Kura za umma zenye muda wa mwisho zikimaliza muda zinatoweka public moja kwa moja na kuhifadhiwa kwako.',
+                    'Choose whether this poll is visible publicly or kept strictly in your account vault. Public polls with a deadline automatically move to your private vault once expired.'
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setVisibility('public')}
+                className={`text-left p-3 rounded-xl border transition-all flex items-start gap-2.5 min-h-[44px] ${
+                  visibility === 'public'
+                    ? 'border-[#1D4E89] bg-[#1D4E89]/8 ring-1 ring-[#1D4E89]/30'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <span
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                    visibility === 'public'
+                      ? 'bg-[#1D4E89] text-white'
+                      : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  <Globe size={14} />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-[#0F172A]">
+                    {tr('Public (Kila Mtu Aone)', 'Public (Visible to Everyone)')}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {tr(
+                      'Inaonekana kwenye orodha ya umma mpaka muda wake uishe.',
+                      'Shown on the public feed until its deadline ends.'
+                    )}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setVisibility('private')}
+                className={`text-left p-3 rounded-xl border transition-all flex items-start gap-2.5 min-h-[44px] ${
+                  visibility === 'private'
+                    ? 'border-amber-600 bg-amber-50/90 ring-1 ring-amber-500/35'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <span
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                    visibility === 'private'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  <EyeOff size={14} />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-[#0F172A]">
+                    {tr('Siri (Akaunti Yangu Tu)', 'Private (My Account Only)')}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {tr(
+                      'Haionekani public. Inahifadhiwa kwenye Mafaili Yangu pekee hadi utakapoiruhusu.',
+                      'Hidden from public feed. Saved only in your Poll Files until you allow it.'
+                    )}
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+
           <div className={`grid grid-cols-1 ${isOpenOpinion ? '' : 'sm:grid-cols-3'} gap-3`}>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -2717,7 +2813,10 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
   onToast,
 }) => {
   const { tr, lang, formatTime } = useLanguage();
-  const canManagePoll = Boolean(userUid && (isAdmin || poll.createdBy === userUid));
+  const isCreator = Boolean(userUid && poll.createdBy === userUid);
+  const canManagePoll = Boolean(userUid && (isAdmin || isCreator));
+  const canViewAuditBallots = Boolean(isAdmin || (isCreator && !poll.anonymousMode));
+  const hiddenFromPublic = isPollHiddenFromPublic(poll);
   const [ballots, setBallots] = useState<PollBallot[]>([]);
   const [loadingBallots, setLoadingBallots] = useState(false);
   const [voterSearch, setVoterSearch] = useState('');
@@ -2725,13 +2824,33 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
   const [hoveredOptId, setHoveredOptId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [togglingVisibility, setTogglingVisibility] = useState(false);
   const [copiedShortUrl, setCopiedShortUrl] = useState(false);
   const [copiedBulletin, setCopiedBulletin] = useState(false);
   const [compareLeftId, setCompareLeftId] = useState<string>('');
   const [compareRightId, setCompareRightId] = useState<string>('');
 
+  const handleTogglePublicVisibility = async () => {
+    if (!isCreator || togglingVisibility) return;
+    setTogglingVisibility(true);
+    try {
+      const makePublic = hiddenFromPublic;
+      await updatePollVisibility(poll, makePublic);
+      onToast(
+        makePublic
+          ? tr('Kura imeruhusiwa kuonekana Public!', 'Poll is now visible to Public!')
+          : tr('Kura imefichwa kutoka Public na kuhifadhiwa kwako.', 'Poll hidden from Public and saved to your Files.'),
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : tr('Imeshindwa kubadili mwonekano.', 'Failed to update visibility.'), 'error');
+    } finally {
+      setTogglingVisibility(false);
+    }
+  };
+
   const loadBallots = async () => {
-    if (!isAdmin) return;
+    if (!canViewAuditBallots) return;
     setLoadingBallots(true);
     try {
       const list = await fetchPollBallotsForOwner(poll.id);
@@ -2744,11 +2863,11 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
   };
 
   useEffect(() => {
-    if (isAdmin) {
+    if (canViewAuditBallots) {
       void loadBallots();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [poll.id, isAdmin]);
+  }, [poll.id, canViewAuditBallots]);
 
   const analytics = useMemo(() => buildRankedOptions(poll, tallies), [poll, tallies]);
   const waffleData = useMemo(
@@ -2760,8 +2879,8 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
     [analytics.rows, analytics.totalSelections, poll]
   );
   const cumulativeSeries = useMemo(
-    () => (isAdmin && ballots.length >= 2 ? buildCumulativeRaceSeries(analytics.rows, ballots) : null),
-    [analytics.rows, ballots, isAdmin]
+    () => (canViewAuditBallots && ballots.length >= 2 ? buildCumulativeRaceSeries(analytics.rows, ballots) : null),
+    [analytics.rows, ballots, canViewAuditBallots]
   );
 
   useEffect(() => {
@@ -2815,7 +2934,7 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
 
   // Hourly Voting Momentum Buckets (from owner ballots)
   const momentumBuckets = useMemo(() => {
-    if (!isAdmin || ballots.length === 0) return [];
+    if (!canViewAuditBallots || ballots.length === 0) return [];
     const buckets = new Map<string, { label: string; count: number; sortMs: number }>();
     for (const b of ballots) {
       const d = (b.createdAt || b.updatedAt)?.toDate();
@@ -2833,7 +2952,7 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
     return Array.from(buckets.values())
       .sort((a, b) => a.sortMs - b.sortMs)
       .slice(-14);
-  }, [ballots, isAdmin]);
+  }, [ballots, canViewAuditBallots]);
 
   const peakSurgeBucket = useMemo(() => {
     if (momentumBuckets.length === 0) return null;
@@ -3437,7 +3556,7 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
                 ? tr('Tangazo Limenakiliwa', 'Bulletin Copied')
                 : tr('Nakili Tangazo', 'Copy Bulletin')}
             </button>
-            {poll.allowShare && (
+            {poll.allowShare && !hiddenFromPublic && (
               <button
                 type="button"
                 onClick={handleCopyShort}
@@ -3447,14 +3566,38 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
                 {copiedShortUrl ? tr('Link Imenakiliwa', 'Link Copied') : tr('Link Fupi', 'Short Link')}
               </button>
             )}
-            {isAdmin && (
+            {(canViewAuditBallots || canManagePoll) && (
               <button
                 type="button"
-                onClick={() => exportPollResultsCsv(poll, tallies, ballots, lang)}
+                onClick={() =>
+                  exportPollResultsCsv(
+                    poll,
+                    tallies,
+                    canViewAuditBallots ? ballots : [],
+                    lang
+                  )
+                }
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold transition-colors whitespace-nowrap shrink-0"
               >
                 <FileSpreadsheet size={14} />
                 {tr('CSV', 'CSV')}
+              </button>
+            )}
+            {isCreator && (
+              <button
+                type="button"
+                disabled={togglingVisibility}
+                onClick={handleTogglePublicVisibility}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                  hiddenFromPublic
+                    ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                    : 'border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                }`}
+              >
+                {hiddenFromPublic ? <Globe size={14} /> : <EyeOff size={14} />}
+                {hiddenFromPublic
+                  ? tr('Ruhusu Ionekane Public', 'Allow Public')
+                  : tr('Ficha Kutoka Public', 'Hide From Public')}
               </button>
             )}
             {canManagePoll && (
@@ -4783,22 +4926,22 @@ const InlinePollResultsPage: React.FC<InlinePollResultsPageProps> = ({
         </div>
       </div>
 
-      {/* 8. OWNER ONLY: Complete Voter Names + Choices Audit Directory */}
-      {isAdmin && (
+      {/* 8. CREATOR / OWNER AUDIT: Complete Voter Names + Choices Audit Directory */}
+      {canViewAuditBallots && (
         <div className="bg-white border-y border-x-0 border-slate-200 rounded-none p-3.5 sm:px-6 sm:py-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-[#0F172A] flex items-center gap-2">
                 <ShieldCheck size={16} className="text-emerald-700" />
                 {tr(
-                  'Ukaguzi wa Mmiliki: Majina Kamili ya Wapiga Kura & Chaguo Lao',
-                  'Owner Audit: Full Voter Names & Ballot Choices'
+                  'Ukaguzi wa Muundaji: Majina Kamili ya Wapiga Kura & Chaguo Lao',
+                  'Creator Audit: Full Voter Names & Ballot Choices'
                 )}
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 {tr(
-                  'Kama mmiliki wa Mpoll, unaona majina halisi ya kila akaunti iliyopiga kura, chaguo lake, na muda alipopiga.',
-                  'As Mpoll owner, you see the verified name, chosen candidate/option, and timestamp for every ballot.'
+                  'Kama muundaji wa Mpoll hii, unaona majina halisi ya kila akaunti iliyopiga kura, chaguo lake, na muda alipopiga.',
+                  'As creator of this Mpoll, you see the verified name, chosen candidate/option, and timestamp for every ballot.'
                 )}
               </p>
             </div>
@@ -4936,6 +5079,8 @@ interface PollCardProps {
   onEdit: (poll: Poll) => void;
   onOpenResults: (pollId: string, tallies: Record<string, number>) => void;
   onDeleteInline: (poll: Poll) => Promise<void>;
+  onTogglePublicVisibility?: (poll: Poll, makePublic: boolean) => Promise<void>;
+  nowMs?: number;
   onVoteSuccessNotice?: (isUpdate: boolean) => void;
   isHighlighted?: boolean;
 }
@@ -4955,6 +5100,8 @@ const PollCard: React.FC<PollCardProps> = ({
   onEdit,
   onOpenResults,
   onDeleteInline,
+  onTogglePublicVisibility,
+  nowMs,
   onVoteSuccessNotice,
   isHighlighted = false,
 }) => {
@@ -4968,20 +5115,25 @@ const PollCard: React.FC<PollCardProps> = ({
   const [guestAttemptedVote, setGuestAttemptedVote] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [togglingVisibility, setTogglingVisibility] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showComments, setShowComments] = useState(false);
   const [, setCountdownTick] = useState(0);
 
+  const effectiveNow = nowMs || Date.now();
   const isOpenOpinion = poll.questionType === 'open_opinion';
-  const canManagePoll = Boolean(user && !isSuspended && (isAdmin || poll.createdBy === user.uid));
+  const isCreator = Boolean(user && poll.createdBy === user.uid);
+  const canManagePoll = Boolean(user && !isSuspended && (isAdmin || isCreator));
   const hasVoted = Boolean(userBallot && userBallot.selectedOptionIds.length > 0);
   const canSeeResults =
     !isOpenOpinion &&
     Boolean(user) &&
-    canViewPollResults(poll, hasVoted, isAdmin, Date.now(), Boolean(user), user?.uid || null);
+    canViewPollResults(poll, hasVoted, isAdmin, effectiveNow, Boolean(user), user?.uid || null);
   const showPercentages = canManagePoll || poll.showLivePercentages !== false;
-  const isOpen = isPollEffectivelyOpen(poll);
-  const expired = isPollExpired(poll);
+  const isOpen = isPollEffectivelyOpen(poll, effectiveNow);
+  const expired = isPollExpired(poll, effectiveNow);
+  const hiddenFromPublic = isPollHiddenFromPublic(poll, effectiveNow);
+  const autoArchivedExpired = isPollAutoArchivedExpired(poll, effectiveNow);
   const canCastOrUpdate =
     !isOpenOpinion && isOpen && !isSuspended && (!hasVoted || poll.allowVoteChange);
 
@@ -5133,6 +5285,29 @@ const PollCard: React.FC<PollCardProps> = ({
     }
   };
 
+  const handleToggleVisibilityCard = async () => {
+    if (!isCreator || togglingVisibility) return;
+    setTogglingVisibility(true);
+    try {
+      const makePublic = hiddenFromPublic;
+      if (onTogglePublicVisibility) {
+        await onTogglePublicVisibility(poll, makePublic);
+      } else {
+        await updatePollVisibility(poll, makePublic);
+        onToast(
+          makePublic
+            ? tr('Kura sasa imeonekana Public!', 'Poll is now visible to Public!')
+            : tr('Kura imefichwa kutoka Public.', 'Poll hidden from Public.'),
+          'success'
+        );
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Error', 'error');
+    } finally {
+      setTogglingVisibility(false);
+    }
+  };
+
   const isWhatsAppStyle = poll.pollStyle === 'whatsapp';
   const isXStyle = poll.pollStyle === 'social_x';
   const isOpinionStyle = isOpenOpinion || poll.pollStyle === 'open_opinion';
@@ -5222,13 +5397,40 @@ const PollCard: React.FC<PollCardProps> = ({
                     </span>
                   </>
                 )}
+                {isCreator && (poll.visibility === 'private' || poll.status === 'private') && (
+                  <>
+                    <span>·</span>
+                    <span className="font-bold text-amber-700 inline-flex items-center gap-1">
+                      <EyeOff size={11} />
+                      {tr('Siri (Akaunti Yako Tu)', 'Private (Your Account)')}
+                    </span>
+                  </>
+                )}
+                {isCreator && autoArchivedExpired && (
+                  <>
+                    <span>·</span>
+                    <span className="font-bold text-slate-600 inline-flex items-center gap-1">
+                      <Archive size={11} />
+                      {tr('Muda Umeisha · Faili Lako', 'Expired · In Vault')}
+                    </span>
+                  </>
+                )}
+                {isCreator && expired && poll.allowPublicAfterExpiry && (
+                  <>
+                    <span>·</span>
+                    <span className="font-bold text-emerald-700 inline-flex items-center gap-1">
+                      <Globe size={11} />
+                      {tr('Imeruhusiwa Public', 'Permitted Public')}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0 text-[11px] font-bold">
             {poll.status === 'draft' && (
-              <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700">
+              <span className="text-amber-700">
                 {tr('Rasimu', 'Draft')}
               </span>
             )}
@@ -6099,7 +6301,7 @@ const PollCard: React.FC<PollCardProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {poll.allowShare && (
+            {poll.allowShare && !hiddenFromPublic && (
               <>
                 <button
                   type="button"
@@ -6152,6 +6354,30 @@ const PollCard: React.FC<PollCardProps> = ({
                 title={poll.isPinned ? tr('Bandua', 'Unpin') : tr('Bandika juu', 'Pin to top')}
               >
                 <Pin size={13} />
+              </button>
+            )}
+            {isCreator && (
+              <button
+                type="button"
+                disabled={togglingVisibility}
+                onClick={handleToggleVisibilityCard}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                  hiddenFromPublic
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                    : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                }`}
+                title={
+                  hiddenFromPublic
+                    ? tr('Ruhusu ionekane Public', 'Allow Public visibility')
+                    : tr('Ficha isionekane Public', 'Hide from Public')
+                }
+              >
+                {hiddenFromPublic ? <Globe size={13} /> : <EyeOff size={13} />}
+                <span className="hidden sm:inline">
+                  {hiddenFromPublic
+                    ? tr('Ruhusu Public', 'Allow Public')
+                    : tr('Ficha Public', 'Hide Public')}
+                </span>
               </button>
             )}
             {canManagePoll && (
@@ -6207,7 +6433,7 @@ const PollCard: React.FC<PollCardProps> = ({
         )}
 
         {/* Short Link URL Strip (clean, copy-ready) */}
-        {poll.allowShare && (
+        {poll.allowShare && !hiddenFromPublic && (
           <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-white/80 border border-slate-200/80 text-[11px] text-slate-500">
             <span className="truncate font-mono">{shortUrl}</span>
             <button
@@ -7549,6 +7775,14 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
   const { tr } = useLanguage();
   const isDarkBlue = mpollBgTheme === 'darkblue';
   const [viewMode, setViewMode] = useState<'list' | 'builder' | 'results' | 'tournament'>('list');
+  const [feedTab, setFeedTab] = useState<'public' | 'vault'>('public');
+  const [vaultSearchQuery, setVaultSearchQuery] = useState('');
+  const [vaultFilter, setVaultFilter] = useState<
+    'all' | 'archived_expired' | 'private_only' | 'public_live'
+  >('all');
+  const [vaultExpandedIds, setVaultExpandedIds] = useState<Set<string>>(() => new Set());
+  const [togglingVisibilityId, setTogglingVisibilityId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [editingPoll, setEditingPoll] = useState<Poll | null>(null);
   const [resultsPollId, setResultsPollId] = useState<string | null>(null);
   const [resultsTallies, setResultsTallies] = useState<Record<string, number>>({});
@@ -7565,6 +7799,20 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
     id: number;
     isUpdate: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setFeedTab('public');
+      setVaultExpandedIds(new Set());
+    }
+  }, [user]);
 
   useEffect(() => {
     if (!voteThankYouNotice) return;
@@ -7731,21 +7979,104 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
     }
   };
 
+  const handleTogglePublicVisibility = async (poll: Poll, makePublic: boolean) => {
+    if (!user || poll.createdBy !== user.uid || togglingVisibilityId === poll.id) return;
+    setTogglingVisibilityId(poll.id);
+    try {
+      await updatePollVisibility(poll, makePublic);
+      onToast(
+        makePublic
+          ? tr('Kura sasa imeonekana Public kwa wote!', 'Poll is now visible to Public!')
+          : tr(
+              'Kura imefichwa kutoka Public na kuhifadhiwa kwenye Mafaili Yangu.',
+              'Poll hidden from Public and saved in your Files Vault.'
+            ),
+        'success'
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : tr('Imeshindwa kubadili mwonekano wa kura.', 'Failed to change visibility.'),
+        'error'
+      );
+    } finally {
+      setTogglingVisibilityId(null);
+    }
+  };
+
+  const toggleVaultFileOpen = (pollId: string) => {
+    setVaultExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(pollId)) {
+        next.delete(pollId);
+      } else {
+        next.add(pollId);
+      }
+      return next;
+    });
+  };
+
   const combinedPolls = useMemo(() => {
     if (!deepLinkPoll) return polls;
     if (polls.some((p) => p.id === deepLinkPoll.id)) return polls;
     return [deepLinkPoll, ...polls];
   }, [polls, deepLinkPoll]);
 
+  const publicPolls = useMemo(
+    () => combinedPolls.filter((p) => !isPollHiddenFromPublic(p, nowMs)),
+    [combinedPolls, nowMs]
+  );
+
+  const myVaultPolls = useMemo(() => {
+    if (!user) return [];
+    return combinedPolls.filter((p) => p.createdBy === user.uid);
+  }, [combinedPolls, user]);
+
+  const myHiddenOrArchivedCount = useMemo(
+    () => myVaultPolls.filter((p) => isPollHiddenFromPublic(p, nowMs)).length,
+    [myVaultPolls, nowMs]
+  );
+
+  const filteredVaultPolls = useMemo(() => {
+    const q = vaultSearchQuery.trim().toLowerCase();
+    return myVaultPolls.filter((p) => {
+      const hidden = isPollHiddenFromPublic(p, nowMs);
+      const autoArchived = isPollAutoArchivedExpired(p, nowMs);
+      const isExplicitPrivate =
+        p.visibility === 'private' || p.status === 'private' || p.status === 'draft';
+      if (vaultFilter === 'archived_expired' && !autoArchived) return false;
+      if (vaultFilter === 'private_only' && !isExplicitPrivate) return false;
+      if (vaultFilter === 'public_live' && hidden) return false;
+      if (!q) return true;
+      return (
+        p.question.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q) ||
+        p.institutionName.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        p.options.some(
+          (o) =>
+            o.label.toLowerCase().includes(q) ||
+            (o.subtitle && o.subtitle.toLowerCase().includes(q)) ||
+            (o.positionTitle && o.positionTitle.toLowerCase().includes(q))
+        )
+      );
+    });
+  }, [myVaultPolls, vaultSearchQuery, vaultFilter, nowMs]);
+
   const filteredPolls = useMemo(() => {
     if (selectedPollId) {
-      return combinedPolls.filter((p) => p.id === selectedPollId);
+      return combinedPolls.filter(
+        (p) =>
+          p.id === selectedPollId &&
+          (!isPollHiddenFromPublic(p, nowMs) || Boolean(user && p.createdBy === user.uid))
+      );
     }
     const q = searchQuery.trim().toLowerCase();
-    return combinedPolls.filter((p) => {
+    return publicPolls.filter((p) => {
       if (selectedTournamentIdFilter && p.tournamentId !== selectedTournamentIdFilter) return false;
       if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
-      const openNow = isPollEffectivelyOpen(p);
+      const openNow = isPollEffectivelyOpen(p, nowMs);
       if (statusFilter === 'open' && !openNow) return false;
       if (statusFilter === 'closed' && openNow) return false;
       if (statusFilter === 'voted' && !userBallots[p.id]) return false;
@@ -7764,21 +8095,24 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
     });
   }, [
     combinedPolls,
+    publicPolls,
     selectedPollId,
     selectedTournamentIdFilter,
     searchQuery,
     categoryFilter,
     statusFilter,
     userBallots,
+    nowMs,
+    user,
   ]);
 
   const openCount = useMemo(
-    () => polls.filter((p) => isPollEffectivelyOpen(p)).length,
-    [polls]
+    () => publicPolls.filter((p) => isPollEffectivelyOpen(p, nowMs)).length,
+    [publicPolls, nowMs]
   );
   const totalParticipations = useMemo(
-    () => polls.reduce((sum, p) => sum + (p.totalBallots || 0), 0),
-    [polls]
+    () => publicPolls.reduce((sum, p) => sum + (p.totalBallots || 0), 0),
+    [publicPolls]
   );
 
   // SUB-VIEW 1: INLINE MPOLL BUILDER
@@ -7990,7 +8324,7 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
           }`}
         >
           <span>
-            <strong className={isDarkBlue ? 'text-white' : 'text-[#0F172A]'}>{polls.length}</strong>{' '}
+            <strong className={isDarkBlue ? 'text-white' : 'text-[#0F172A]'}>{publicPolls.length}</strong>{' '}
             {tr('maswali', 'polls')}
           </span>
           <span className={isDarkBlue ? 'text-sky-400/40' : 'text-slate-300'}>·</span>
@@ -8028,6 +8362,54 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
             {tr('Akaunti 1 = Kura 1', '1 Account = 1 Vote')}
           </span>
         </div>
+
+        {/* Account Tabs: Public Feed vs Creator-Only Poll Files Vault */}
+        {user && !selectedPollId && (
+          <div
+            className={`flex items-center gap-2 pt-2 border-t ${
+              isDarkBlue ? 'border-[#2B5D9E]/35' : 'border-slate-100'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setFeedTab('public')}
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap transition-colors min-h-[40px] ${
+                feedTab === 'public'
+                  ? isDarkBlue
+                    ? 'bg-sky-400 text-[#041226]'
+                    : 'bg-[#1D4E89] text-white'
+                  : isDarkBlue
+                    ? 'bg-[#102D54] hover:bg-[#173D70] text-sky-100'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+            >
+              <Globe size={14} />
+              <span>{tr('Kura za Umma', 'Public Polls')}</span>
+              <span className="tabular-nums opacity-80">({publicPolls.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFeedTab('vault')}
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap transition-colors min-h-[40px] ${
+                feedTab === 'vault'
+                  ? isDarkBlue
+                    ? 'bg-amber-400 text-[#041226]'
+                    : 'bg-amber-600 text-white'
+                  : isDarkBlue
+                    ? 'bg-[#102D54] hover:bg-[#173D70] text-sky-100'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+              }`}
+            >
+              <Folder size={14} />
+              <span>{tr('Mafaili Yangu', 'My Poll Files')}</span>
+              <span className="tabular-nums opacity-85">
+                ({myVaultPolls.length}
+                {myHiddenOrArchivedCount > 0 ? ` · ${myHiddenOrArchivedCount} ${tr('siri', 'hidden')}` : ''})
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Shared Deep-Link Focus Strip */}
@@ -8062,8 +8444,335 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
         </div>
       )}
 
-      {/* Compact Mobile-First Search + Inline Status + Horizontal Category Tabs */}
-      {!selectedPollId && (
+      {/* CREATOR-ONLY POLL FILES VAULT (Mafaili Yangu — Collapsed by Default + Search by Name) */}
+      {user && feedTab === 'vault' && !selectedPollId && (
+        <div className="space-y-2.5">
+          <div
+            className={`border-y border-x-0 rounded-none px-3.5 py-3 sm:px-6 space-y-2.5 transition-colors ${
+              isDarkBlue
+                ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-white'
+                : 'bg-white border-slate-200 text-[#0F172A]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2
+                  className={`text-sm font-extrabold flex items-center gap-2 ${
+                    isDarkBlue ? 'text-white' : 'text-[#0F172A]'
+                  }`}
+                >
+                  <Archive size={16} className={isDarkBlue ? 'text-amber-300' : 'text-amber-600'} />
+                  {tr(
+                    'Mafaili ya Kura Zako (Binafsi & Zilizomaliza Muda)',
+                    'Your Poll Files Vault (Private & Auto-Archived Expired)'
+                  )}
+                </h2>
+                <p
+                  className={`text-[11px] mt-0.5 ${
+                    isDarkBlue ? 'text-sky-100/75' : 'text-slate-500'
+                  }`}
+                >
+                  {tr(
+                    'Faili zote zimefungwa kwa usalama. Bofya faili kufungua taarifa zake zote au kuruhusu ionekane Public.',
+                    'Files stay closed by default and visible strictly to you. Tap a file to open full details or allow it Public.'
+                  )}
+                </p>
+              </div>
+              <span
+                className={`text-xs font-bold tabular-nums shrink-0 ${
+                  isDarkBlue ? 'text-amber-300' : 'text-amber-700'
+                }`}
+              >
+                {filteredVaultPolls.length} / {myVaultPolls.length} {tr('mafaili', 'files')}
+              </span>
+            </div>
+
+            {/* Search by Name / Institution / Candidate */}
+            <div className="relative">
+              <Search
+                size={14}
+                className={`absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                  isDarkBlue ? 'text-sky-300/70' : 'text-slate-400'
+                }`}
+              />
+              <input
+                type="text"
+                value={vaultSearchQuery}
+                onChange={(e) => setVaultSearchQuery(e.target.value)}
+                placeholder={tr(
+                  'Tafuta faili la kura kwa jina, swali au taasisi...',
+                  'Search your poll files by name, question, or institution...'
+                )}
+                className={`w-full h-10 pl-8 pr-8 text-xs border rounded-xl focus:outline-none focus:ring-2 ${
+                  isDarkBlue
+                    ? 'bg-[#07172E] border-[#2B5D9E]/50 text-white placeholder:text-sky-200/50 focus:ring-amber-400/35'
+                    : 'bg-slate-50 border-slate-200 text-[#0F172A] focus:ring-[#1D4E89]/25 focus:bg-white'
+                }`}
+              />
+              {vaultSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setVaultSearchQuery('')}
+                  className={`absolute right-2.5 top-1/2 -translate-y-1/2 ${
+                    isDarkBlue ? 'text-sky-200/70 hover:text-white' : 'text-slate-400 hover:text-slate-600'
+                  }`}
+                  aria-label={tr('Futa utafutaji', 'Clear search')}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            {/* Vault Sub-Filters */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+              {(
+                [
+                  { id: 'all', label: tr('Zote Zangu', 'All Mine') },
+                  { id: 'archived_expired', label: tr('Muda Umeisha (Auto-Hifadhi)', 'Expired (Auto-Archived)') },
+                  { id: 'private_only', label: tr('Za Siri (Akaunti Tu)', 'Private (Account Only)') },
+                  { id: 'public_live', label: tr('Zimeruhusiwa Public', 'Visible Public') },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setVaultFilter(tab.id)}
+                  className={`h-8 px-3 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
+                    vaultFilter === tab.id
+                      ? isDarkBlue
+                        ? 'bg-amber-400 text-[#041226]'
+                        : 'bg-amber-600 text-white'
+                      : isDarkBlue
+                        ? 'bg-[#102D54] hover:bg-[#173D70] text-sky-100'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredVaultPolls.length === 0 ? (
+            <div
+              className={`border-y border-x-0 rounded-none p-8 text-center space-y-2 ${
+                isDarkBlue
+                  ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-white'
+                  : 'bg-white border-slate-200 text-[#0F172A]'
+              }`}
+            >
+              <Folder
+                size={28}
+                className={`mx-auto ${isDarkBlue ? 'text-sky-300/70' : 'text-slate-400'}`}
+              />
+              <p className="text-sm font-bold">
+                {myVaultPolls.length === 0
+                  ? tr(
+                      'Hujatengeneza Mpoll yoyote bado.',
+                      'You have not created any Mpolls yet.'
+                    )
+                  : tr(
+                      'Hakuna faili lililolingana na utafutaji wako.',
+                      'No poll files matched your search.'
+                    )}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredVaultPolls.map((poll) => {
+                const isOpenFile = vaultExpandedIds.has(poll.id);
+                const hiddenFromPublic = isPollHiddenFromPublic(poll, nowMs);
+                const autoArchived = isPollAutoArchivedExpired(poll, nowMs);
+                const expired = isPollExpired(poll, nowMs);
+                const isExplicitPrivate =
+                  poll.visibility === 'private' || poll.status === 'private';
+                const createdLabel = poll.createdAt
+                  ? poll.createdAt.toDate().toLocaleDateString()
+                  : tr('Hivi karibuni', 'Recent');
+                const fileStatusLabel =
+                  poll.status === 'draft'
+                    ? tr('Rasimu', 'Draft')
+                    : isExplicitPrivate
+                      ? tr('Siri · Akaunti Yako Tu', 'Private · Your Account')
+                      : autoArchived
+                        ? tr('Muda Umeisha · Imehifadhiwa', 'Expired · Archived')
+                        : expired && poll.allowPublicAfterExpiry
+                          ? tr('Imeruhusiwa Public · Muda Uliisha', 'Permitted Public · Expired')
+                          : tr('Wazi Public', 'Live Public');
+
+                return (
+                  <div
+                    key={poll.id}
+                    className={`border-y border-x-0 rounded-none overflow-hidden transition-colors ${
+                      isDarkBlue
+                        ? 'bg-[#0B2242]/95 border-[#2B5D9E]/50'
+                        : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    {/* Collapsible File Header Row (Always Collapsed by Default) */}
+                    <div className="px-3.5 py-3 sm:px-6 flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleVaultFileOpen(poll.id)}
+                        className="flex-1 min-w-0 text-left flex items-start gap-3 min-h-[44px]"
+                      >
+                        <span
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                            isOpenFile
+                              ? 'bg-[#1D4E89] text-white'
+                              : isDarkBlue
+                                ? 'bg-[#102D54] text-amber-300'
+                                : 'bg-amber-50 text-amber-700 border border-amber-200'
+                          }`}
+                        >
+                          {isOpenFile ? <FolderOpen size={17} /> : <Folder size={17} />}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`text-sm font-extrabold leading-snug line-clamp-2 ${
+                              isDarkBlue ? 'text-white' : 'text-[#0F172A]'
+                            }`}
+                          >
+                            {poll.question}
+                          </div>
+                          <div
+                            className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] mt-1 tabular-nums ${
+                              isDarkBlue ? 'text-sky-100/80' : 'text-slate-500'
+                            }`}
+                          >
+                            <span>{createdLabel}</span>
+                            <span>·</span>
+                            <span className="font-semibold">
+                              {poll.totalBallots.toLocaleString()} {tr('kura', 'votes')}
+                            </span>
+                            {poll.institutionName && (
+                              <>
+                                <span>·</span>
+                                <span className="truncate max-w-[140px]">
+                                  {poll.institutionName}
+                                </span>
+                              </>
+                            )}
+                            <span>·</span>
+                            <span
+                              className={`font-bold ${
+                                hiddenFromPublic
+                                  ? isDarkBlue
+                                    ? 'text-amber-300'
+                                    : 'text-amber-700'
+                                  : isDarkBlue
+                                    ? 'text-emerald-300'
+                                    : 'text-emerald-700'
+                              }`}
+                            >
+                              {fileStatusLabel}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleVaultFileOpen(poll.id)}
+                        className={`inline-flex items-center gap-1 px-3 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 min-h-[40px] transition-colors ${
+                          isOpenFile
+                            ? isDarkBlue
+                              ? 'bg-sky-400 text-[#041226] border-sky-400'
+                              : 'bg-[#1D4E89] text-white border-[#1D4E89]'
+                            : isDarkBlue
+                              ? 'bg-[#102D54] hover:bg-[#173D70] border-[#2B5D9E]/60 text-sky-100'
+                              : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {isOpenFile ? (
+                          <>
+                            <ChevronUp size={14} />
+                            <span>{tr('Funga Faili', 'Close File')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown size={14} />
+                            <span>{tr('Fungua Faili', 'Open File')}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Expanded File Content: Visibility Switch + Preserved Full PollCard */}
+                    {isOpenFile && (
+                      <div className="border-t border-slate-200/80 bg-slate-50/60">
+                        <div className="px-3.5 py-2.5 sm:px-6 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-600">
+                            {hiddenFromPublic
+                              ? tr(
+                                  'Faili hili lipo kwako pekee. Bonyeza "Ruhusu Ionekane Public" kulionyesha tena.',
+                                  'This poll file is visible only to you. Click "Allow Public" to publish it again.'
+                                )
+                              : tr(
+                                  'Kura hii inaonekana Public sasa. Unaweza kuificha tena wakati wowote.',
+                                  'This poll is currently visible Public. You can hide it anytime.'
+                                )}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={togglingVisibilityId === poll.id}
+                              onClick={() => handleTogglePublicVisibility(poll, hiddenFromPublic)}
+                              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 min-h-[38px] transition-colors ${
+                                hiddenFromPublic
+                                  ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                                  : 'border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {hiddenFromPublic ? <Globe size={14} /> : <EyeOff size={14} />}
+                              {hiddenFromPublic
+                                ? tr('Ruhusu Ionekane Public', 'Allow Public')
+                                : tr('Ficha Kutoka Public', 'Hide From Public')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openBuilderForEdit(poll)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 whitespace-nowrap shrink-0 min-h-[38px]"
+                            >
+                              <Edit3 size={14} />
+                              {tr('Hariri', 'Edit')}
+                            </button>
+                          </div>
+                        </div>
+
+                        <PollCard
+                          poll={poll}
+                          userBallot={userBallots[poll.id]}
+                          onBallotSaved={onBallotSaved}
+                          user={user}
+                          userDisplayName={userDisplayName}
+                          userPhoto={userPhoto}
+                          isAdmin={isAdmin}
+                          isSuspended={isSuspended}
+                          onSignIn={onSignIn}
+                          onToast={onToast}
+                          onRequestConfirm={onRequestConfirm}
+                          onEdit={openBuilderForEdit}
+                          onOpenResults={openResultsView}
+                          onDeleteInline={handleDeletePollInline}
+                          onTogglePublicVisibility={handleTogglePublicVisibility}
+                          nowMs={nowMs}
+                          onVoteSuccessNotice={(isUpdate) =>
+                            setVoteThankYouNotice({ id: Date.now(), isUpdate })
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Compact Mobile-First Search + Inline Status + Horizontal Category Tabs (Public Tab Only) */}
+      {!selectedPollId && feedTab === 'public' && (
         <div
           className={`border-y border-x-0 rounded-none px-3.5 py-2.5 sm:px-6 sm:py-3 space-y-2 transition-colors duration-200 ${
             isDarkBlue
@@ -8164,7 +8873,7 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
       )}
 
       {/* Active & Completed Multi-Stage Leader Elimination Processes */}
-      {!selectedPollId && tournaments.length > 0 && (
+      {!selectedPollId && feedTab === 'public' && tournaments.length > 0 && (
         <div className="space-y-3">
           {selectedTournamentIdFilter && (
             <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 font-bold">
@@ -8187,7 +8896,7 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
               <TournamentTrackerCard
                 key={t.id}
                 tournament={t}
-                allPolls={combinedPolls}
+                allPolls={publicPolls}
                 userBallots={userBallots}
                 user={user}
                 userDisplayName={userDisplayName}
@@ -8214,92 +8923,104 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
         </div>
       )}
 
-      {/* Polls Feed */}
-      {(loading && combinedPolls.length === 0) || (loadingDeepLink && !deepLinkPoll) ? (
-        <div
-          className={`border-y border-x-0 rounded-none p-10 text-center text-xs font-semibold ${
-            isDarkBlue
-              ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-sky-100'
-              : 'bg-white border-slate-200 text-slate-500'
-          }`}
-        >
-          {tr('Inapakia Mpoll...', 'Loading Mpolls...')}
-        </div>
-      ) : filteredPolls.length === 0 ? (
-        <div
-          className={`border-y border-x-0 rounded-none p-10 text-center space-y-3 ${
-            isDarkBlue
-              ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-white'
-              : 'bg-white border-slate-200 text-[#0F172A]'
-          }`}
-        >
-          <div
-            className={`w-12 h-12 rounded-xl flex items-center justify-center mx-auto ${
-              isDarkBlue ? 'bg-[#102D54] text-sky-300' : 'bg-slate-100 text-slate-400'
-            }`}
-          >
-            <Vote size={24} />
-          </div>
-          <div className="space-y-1">
-            <h3 className={`text-sm font-bold ${isDarkBlue ? 'text-white' : 'text-[#0F172A]'}`}>
-              {selectedPollId
-                ? tr('Mpoll hii haikupatikana.', 'This Mpoll could not be found.')
-                : tr('Hakuna Mpoll zilizopatikana.', 'No Mpolls found.')}
-            </h3>
-            <p className={`text-xs ${isDarkBlue ? 'text-sky-100/75' : 'text-slate-500'}`}>
-              {!selectedPollId
-                ? canCreatePolls
-                  ? tr(
-                      'Bofya "Tengeneza Mpoll Mpya" kuanzisha kura au uchaguzi.',
-                      'Click "Create New Mpoll" to launch your first poll or election.'
-                    )
-                  : tr(
-                      'Kwa sasa hakuna kura zilizo wazi za kupigia kura.',
-                      'There are currently no polls available to vote on.'
-                    )
-                : tr('Jaribu kubadili utafutaji au vichujio.', 'Try adjusting your search or filters.')}
-            </p>
-          </div>
-          {!selectedPollId && canCreatePolls && (
-            <button
-              type="button"
-              onClick={openBuilderForNew}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold ${
-                isDarkBlue ? 'bg-sky-400 hover:bg-sky-300 text-[#041226]' : 'bg-[#1D4E89] text-white'
+      {/* Polls Feed (Public Tab or Shared Deep-Link) */}
+      {(feedTab === 'public' || Boolean(selectedPollId)) && (
+        <>
+          {(loading && combinedPolls.length === 0) || (loadingDeepLink && !deepLinkPoll) ? (
+            <div
+              className={`border-y border-x-0 rounded-none p-10 text-center text-xs font-semibold ${
+                isDarkBlue
+                  ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-sky-100'
+                  : 'bg-white border-slate-200 text-slate-500'
               }`}
             >
-              <Plus size={14} />
-              {tr('Tengeneza Mpoll Mpya', 'Create New Mpoll')}
-            </button>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {filteredPolls.map((poll) => (
-            <div key={poll.id} id={`poll-card-${poll.id}`}>
-              <PollCard
-                poll={poll}
-                userBallot={userBallots[poll.id]}
-                onBallotSaved={onBallotSaved}
-                user={user}
-                userDisplayName={userDisplayName}
-                userPhoto={userPhoto}
-                isAdmin={isAdmin}
-                isSuspended={isSuspended}
-                onSignIn={onSignIn}
-                onToast={onToast}
-                onRequestConfirm={onRequestConfirm}
-                onEdit={openBuilderForEdit}
-                onOpenResults={openResultsView}
-                onDeleteInline={handleDeletePollInline}
-                onVoteSuccessNotice={(isUpdate) =>
-                  setVoteThankYouNotice({ id: Date.now(), isUpdate })
-                }
-                isHighlighted={selectedPollId === poll.id}
-              />
+              {tr('Inapakia Mpoll...', 'Loading Mpolls...')}
             </div>
-          ))}
-        </div>
+          ) : filteredPolls.length === 0 ? (
+            <div
+              className={`border-y border-x-0 rounded-none p-10 text-center space-y-3 ${
+                isDarkBlue
+                  ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-white'
+                  : 'bg-white border-slate-200 text-[#0F172A]'
+              }`}
+            >
+              <div
+                className={`w-12 h-12 rounded-xl flex items-center justify-center mx-auto ${
+                  isDarkBlue ? 'bg-[#102D54] text-sky-300' : 'bg-slate-100 text-slate-400'
+                }`}
+              >
+                <Vote size={24} />
+              </div>
+              <div className="space-y-1">
+                <h3 className={`text-sm font-bold ${isDarkBlue ? 'text-white' : 'text-[#0F172A]'}`}>
+                  {selectedPollId
+                    ? tr(
+                        'Mpoll hii haipatikani public au muda wake umeisha.',
+                        'This Mpoll is private, expired, or unavailable.'
+                      )
+                    : tr('Hakuna Mpoll zilizopatikana.', 'No Mpolls found.')}
+                </h3>
+                <p className={`text-xs ${isDarkBlue ? 'text-sky-100/75' : 'text-slate-500'}`}>
+                  {!selectedPollId
+                    ? canCreatePolls
+                      ? tr(
+                          'Bofya "Tengeneza Mpoll Mpya" kuanzisha kura au uchaguzi.',
+                          'Click "Create New Mpoll" to launch your first poll or election.'
+                        )
+                      : tr(
+                          'Kwa sasa hakuna kura zilizo wazi za kupigia kura.',
+                          'There are currently no polls available to vote on.'
+                        )
+                    : tr(
+                        'Kama wewe ndiye uliyeiunda, ingia kwenye akaunti yako kisha fungua sehemu ya "Mafaili Yangu".',
+                        'If you created this poll, sign in and check "My Poll Files".'
+                      )}
+                </p>
+              </div>
+              {!selectedPollId && canCreatePolls && (
+                <button
+                  type="button"
+                  onClick={openBuilderForNew}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold ${
+                    isDarkBlue ? 'bg-sky-400 hover:bg-sky-300 text-[#041226]' : 'bg-[#1D4E89] text-white'
+                  }`}
+                >
+                  <Plus size={14} />
+                  {tr('Tengeneza Mpoll Mpya', 'Create New Mpoll')}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredPolls.map((poll) => (
+                <div key={poll.id} id={`poll-card-${poll.id}`}>
+                  <PollCard
+                    poll={poll}
+                    userBallot={userBallots[poll.id]}
+                    onBallotSaved={onBallotSaved}
+                    user={user}
+                    userDisplayName={userDisplayName}
+                    userPhoto={userPhoto}
+                    isAdmin={isAdmin}
+                    isSuspended={isSuspended}
+                    onSignIn={onSignIn}
+                    onToast={onToast}
+                    onRequestConfirm={onRequestConfirm}
+                    onEdit={openBuilderForEdit}
+                    onOpenResults={openResultsView}
+                    onDeleteInline={handleDeletePollInline}
+                    onTogglePublicVisibility={handleTogglePublicVisibility}
+                    nowMs={nowMs}
+                    onVoteSuccessNotice={(isUpdate) =>
+                      setVoteThankYouNotice({ id: Date.now(), isUpdate })
+                    }
+                    isHighlighted={selectedPollId === poll.id}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </>
       )}
 
       {/* Top-Right Auto-Dismissing Post-Vote Confirmation Notification */}

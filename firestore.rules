@@ -170,18 +170,6 @@ service cloud.firestore {
         && data.enabled is bool;
     }
 
-    function isValidStudioDraft(data, draftId) {
-      return data.keys().hasAll(['ownerId', 'draftType', 'payload', 'savedAtMs', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'draftType', 'payload', 'savedAtMs', 'updatedAt'])
-        && data.ownerId is string && data.ownerId == request.auth.uid
-        && data.draftType is string
-        && data.draftType == draftId
-        && data.draftType in ['poster', 'cartoon', 'poster_presets']
-        && data.payload is map
-        && data.payload.keys().size() <= 40
-        && data.savedAtMs is int && data.savedAtMs >= 0;
-    }
-
     // 2.5 Test Connection Ping
     match /test/{docId} {
       allow read: if true;
@@ -350,37 +338,19 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(tokenId) && (isOwner(userId) || isAdmin());
       }
 
-      // Strictly private per-account Studio drafts (zero admin snooping/override)
+      // Simple, reliable per-account Studio drafts (owner-only read/write)
       match /studio_drafts/{draftId} {
-        allow get: if isSignedIn()
+        allow get, list: if isSignedIn()
           && isValidId(userId)
-          && isValidId(draftId)
-          && draftId in ['poster', 'cartoon', 'poster_presets']
           && isOwner(userId);
-        allow list: if isSignedIn()
-          && isValidId(userId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-        allow create: if isNotSuspended()
+        allow create, update: if isSignedIn()
           && isValidId(userId)
           && isValidId(draftId)
-          && draftId in ['poster', 'cartoon', 'poster_presets']
           && isOwner(userId)
-          && isValidStudioDraft(incoming(), draftId)
-          && incoming().updatedAt == request.time;
-        allow update: if isNotSuspended()
-          && isValidId(userId)
-          && isValidId(draftId)
-          && draftId in ['poster', 'cartoon', 'poster_presets']
-          && isOwner(userId)
-          && isValidStudioDraft(incoming(), draftId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().draftType == existing().draftType
-          && incoming().updatedAt == request.time;
+          && incoming().ownerId == request.auth.uid;
         allow delete: if isSignedIn()
           && isValidId(userId)
           && isValidId(draftId)
-          && draftId in ['poster', 'cartoon', 'poster_presets']
           && isOwner(userId);
       }
 
@@ -710,96 +680,6 @@ service cloud.firestore {
       }
     }
 
-    function isValidHexOrEmpty(val) {
-      return val is string && val.size() <= 16;
-    }
-
-    function isValidHeaderThemeData(data) {
-      return data.enabled is bool
-        && data.presetId is string && data.presetId.size() <= 60
-        && data.occasion in ['default', 'new_year', 'christmas', 'religious', 'government', 'system', 'custom']
-        && data.occasionBadgeText is string && data.occasionBadgeText.size() <= 48
-        && data.topKickerText is string && data.topKickerText.size() <= 100
-        && data.welcomePrefixSw is string && data.welcomePrefixSw.size() <= 48
-        && data.welcomePrefixEn is string && data.welcomePrefixEn.size() <= 48
-        && data.taglineText is string && data.taglineText.size() <= 140
-        && data.layoutStyle in ['classic', 'festive_ribbon', 'editorial_luxe', 'compact']
-        && data.surfaceStyle in ['gradient', 'glass', 'solid', 'image_scrim']
-        && data.fontStyle in ['sans', 'display', 'serif', 'mono']
-        && data.accentStyle in ['default', 'gold', 'holiday', 'tz_flag', 'emerald', 'crimson', 'none']
-        && isValidHexOrEmpty(data.topStripBgFrom)
-        && isValidHexOrEmpty(data.topStripBgVia)
-        && isValidHexOrEmpty(data.topStripBgTo)
-        && isValidHexOrEmpty(data.mainBgFrom)
-        && isValidHexOrEmpty(data.mainBgVia)
-        && isValidHexOrEmpty(data.mainBgTo)
-        && isValidHexOrEmpty(data.bottomStripBg)
-        && isValidHexOrEmpty(data.kickerColor)
-        && isValidHexOrEmpty(data.textColor)
-        && isValidHexOrEmpty(data.accentColor)
-        && isValidHexOrEmpty(data.borderColor)
-        && data.backgroundImageUrl is string && data.backgroundImageUrl.size() <= 600
-        && data.backgroundImageOpacity is int && data.backgroundImageOpacity >= 10 && data.backgroundImageOpacity <= 100
-        && data.backgroundScrimOpacity is int && data.backgroundScrimOpacity >= 0 && data.backgroundScrimOpacity <= 90
-        && data.backgroundImageBlur is int && data.backgroundImageBlur >= 0 && data.backgroundImageBlur <= 12
-        && data.backgroundImagePosition in ['center', 'top', 'bottom']
-        && data.animationEffect in ['none', 'snow', 'fireworks', 'confetti', 'sparkles', 'stars', 'flag_wave', 'aurora']
-        && data.animationSpeed in ['calm', 'normal', 'lively']
-        && data.animationIntensity is int && data.animationIntensity >= 1 && data.animationIntensity <= 3
-        && data.peopleScene in ['handshake', 'celebrating', 'greeting_pair', 'national_parade', 'lanterns_people', 'none']
-        && data.showDateStrip is bool
-        && data.brandMarkGlow is bool
-        && data.wordmarkDoodleStyle in ['classic', 'multicolor', 'festive_hats', 'neon_gold', 'national_colors', 'lantern_lit', 'custom_image']
-        && data.wordmarkCustomText is string && data.wordmarkCustomText.size() <= 36
-        && data.wordmarkAnimation in ['none', 'wave', 'bounce', 'shimmer', 'swing']
-        && data.letterColors is list && data.letterColors.size() <= 16
-        && data.letterDecor in ['none', 'santa_hat', 'party_hat', 'star_crown', 'lantern_hang', 'mini_flag', 'spark_halo']
-        && data.customDoodleLogoUrl is string && data.customDoodleLogoUrl.size() <= 600
-        && data.doodleStoryTitle is string && data.doodleStoryTitle.size() <= 80
-        && data.doodleStoryBody is string && data.doodleStoryBody.size() <= 260
-        && data.marqueeEnabled is bool
-        && data.marqueeText is string && data.marqueeText.size() <= 200
-        && data.stickers is list && data.stickers.size() <= 8;
-    }
-
-    function isValidKijiweniAppearanceData(data) {
-      return data.keys().hasAll(['enabled', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly([
-          'enabled', 'presetId', 'moveMobileNavUnderHeader', 'fullScreenFeed',
-          'imageHeightPreset', 'imageBackdropStyle', 'imageCornerStyle', 'imageFitPresentation',
-          'albumDefaultMode', 'albumAutoSlide', 'feedHorizontalMargin', 'postGapSize',
-          'postCardRadius', 'cardSurfaceTheme', 'accentBorderStyle', 'postDensity',
-          'actionBarStyle', 'showReadingBadge', 'showCategoryPill',
-          'customFeedMixingEnabled', 'freshPostPinMinutes', 'feedMixStrategy', 'feedMixBatchSize',
-          'updatedBy', 'updatedAt'
-        ])
-        && data.enabled is bool
-        && (!('presetId' in data) || (data.presetId is string && data.presetId.size() <= 60))
-        && (!('moveMobileNavUnderHeader' in data) || data.moveMobileNavUnderHeader is bool)
-        && (!('fullScreenFeed' in data) || data.fullScreenFeed is bool)
-        && (!('imageHeightPreset' in data) || data.imageHeightPreset in ['compact', 'medium', 'tall', 'natural'])
-        && (!('imageBackdropStyle' in data) || data.imageBackdropStyle in ['blur_ambience', 'soft_slate', 'clean_white', 'dark_cinema'])
-        && (!('imageCornerStyle' in data) || data.imageCornerStyle in ['none', 'sm', 'lg', 'xl'])
-        && (!('imageFitPresentation' in data) || data.imageFitPresentation in ['full_width_balanced', 'full_width_natural', 'contain_full', 'framed_card', 'gallery_padding'])
-        && (!('albumDefaultMode' in data) || data.albumDefaultMode in ['respect_post', 'slide', 'grid'])
-        && (!('albumAutoSlide' in data) || data.albumAutoSlide is bool)
-        && (!('feedHorizontalMargin' in data) || data.feedHorizontalMargin in ['none', 'micro', 'slim', 'comfortable'])
-        && (!('postGapSize' in data) || data.postGapSize in ['tight', 'balanced', 'airy'])
-        && (!('postCardRadius' in data) || data.postCardRadius in ['none', 'md', 'lg', '2xl'])
-        && (!('cardSurfaceTheme' in data) || data.cardSurfaceTheme in ['pure_white', 'warm_paper', 'soft_sky', 'modern_glass'])
-        && (!('accentBorderStyle' in data) || data.accentBorderStyle in ['subtle', 'top_stripe', 'left_rail', 'shadow_float'])
-        && (!('postDensity' in data) || data.postDensity in ['compact', 'medium', 'spacious'])
-        && (!('actionBarStyle' in data) || data.actionBarStyle in ['colored_modern', 'tinted_pills', 'minimal_split'])
-        && (!('showReadingBadge' in data) || data.showReadingBadge is bool)
-        && (!('showCategoryPill' in data) || data.showCategoryPill is bool)
-        && (!('customFeedMixingEnabled' in data) || data.customFeedMixingEnabled is bool)
-        && (!('freshPostPinMinutes' in data) || (data.freshPostPinMinutes is int && data.freshPostPinMinutes >= 0 && data.freshPostPinMinutes <= 1440))
-        && (!('feedMixStrategy' in data) || data.feedMixStrategy in ['default_zigzag', 'batch_rotation', 'alternate_new_old', 'oldest_comeback_first', 'engagement_interleave', 'newest_only'])
-        && (!('feedMixBatchSize' in data) || (data.feedMixBatchSize is int && data.feedMixBatchSize >= 1 && data.feedMixBatchSize <= 100))
-        && data.updatedBy == request.auth.uid
-        && data.updatedAt == request.time;
-    }
-
     // 13. Site Settings (Navigation, Community Stats, Mchart Group Settings, Retention, Header Theme, Business Showcase, Kijiweni Appearance)
     match /site_settings/{settingId} {
       allow get: if isValidId(settingId) && (
@@ -813,19 +693,11 @@ service cloud.firestore {
         settingId == 'kijiweni_appearance' ||
         isAdmin()
       );
-      allow list: if false;
+      allow list: if isAdmin();
 
       allow create, update: if isValidId(settingId) && (
-        (settingId == 'header_theme' && isAdmin() && isValidHeaderThemeData(incoming())) ||
-        (settingId == 'kijiweni_appearance' && isAdmin() && isValidKijiweniAppearanceData(incoming())) ||
-        (settingId == 'business_showcase' && isAdmin()
-          && incoming().keys().hasAll(['hideBusinessIcon', 'updatedBy', 'updatedAt'])
-          && incoming().keys().hasOnly(['hideBusinessIcon', 'hideBusinessIconInMchart', 'updatedBy', 'updatedAt'])
-          && incoming().hideBusinessIcon is bool
-          && (!('hideBusinessIconInMchart' in incoming()) || incoming().hideBusinessIconInMchart is bool)
-          && incoming().updatedBy == request.auth.uid
-          && incoming().updatedAt == request.time) ||
-        (settingId != 'header_theme' && settingId != 'kijiweni_appearance' && settingId != 'business_showcase' && (isAdmin() || (settingId == 'community_stats' && isSignedIn())))
+        isAdmin() ||
+        (settingId == 'community_stats' && isSignedIn())
       );
 
       allow delete: if isAdmin() && isValidId(settingId);
@@ -856,13 +728,24 @@ service cloud.firestore {
     match /polls/{pollId} {
       allow get: if isValidId(pollId)
         && (!isSignedIn() || isNotBanned())
-        && (!('status' in existing()) || existing().status in ['open', 'closed'] || isAdmin() || (isSignedIn() && existing().createdBy == request.auth.uid));
+        && (
+          (
+            (!('status' in existing()) || existing().status in ['open', 'closed'])
+            && (!('visibility' in existing()) || existing().visibility != 'private')
+            && (
+              !('hasDeadline' in existing())
+              || existing().hasDeadline != true
+              || !('endsAt' in existing())
+              || existing().endsAt > request.time
+              || ('allowPublicAfterExpiry' in existing() && existing().allowPublicAfterExpiry == true)
+            )
+          )
+          || (isSignedIn() && existing().createdBy == request.auth.uid)
+        );
 
       allow list: if (!isSignedIn() || isNotBanned())
         && (
-          !('status' in resource.data)
-          || resource.data.status in ['open', 'closed']
-          || isAdmin()
+          resource.data.status in ['open', 'closed']
           || (isSignedIn() && resource.data.createdBy == request.auth.uid)
         );
 
@@ -890,8 +773,25 @@ service cloud.firestore {
       }
 
       match /ballots/{userId} {
-        allow get: if isSignedIn() && isValidId(pollId) && isValidId(userId) && (isOwner(userId) || isAdmin());
-        allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+        allow get: if isSignedIn() && isValidId(pollId) && isValidId(userId) && (
+          isOwner(userId) ||
+          isAdmin() ||
+          (
+            exists(/databases/$(database)/documents/polls/$(pollId)) &&
+            'createdBy' in pollDocData(pollId) &&
+            pollDocData(pollId).createdBy == request.auth.uid &&
+            (!('anonymousMode' in pollDocData(pollId)) || pollDocData(pollId).anonymousMode != true)
+          )
+        );
+        allow list: if isAdmin() ||
+          (isSignedIn() && resource.data.userId == request.auth.uid) ||
+          (
+            isSignedIn() &&
+            exists(/databases/$(database)/documents/polls/$(pollId)) &&
+            'createdBy' in pollDocData(pollId) &&
+            pollDocData(pollId).createdBy == request.auth.uid &&
+            (!('anonymousMode' in pollDocData(pollId)) || pollDocData(pollId).anonymousMode != true)
+          );
         allow create, update: if isSignedIn() && isNotSuspended() && isValidId(pollId) && isValidId(userId) && isOwner(userId);
         allow delete: if isAdmin() && isValidId(pollId) && isValidId(userId);
       }

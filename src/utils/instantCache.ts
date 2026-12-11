@@ -59,9 +59,17 @@ export function readCachedPolls(): Poll[] {
   const parsed = safeReadJson<Array<Record<string, unknown>>>(POLLS_CACHE_KEY);
   if (!Array.isArray(parsed)) return [];
   return parsed
-    .filter((d) => d && typeof d.id === 'string')
+    .filter(
+      (d) =>
+        d &&
+        typeof d.id === 'string' &&
+        d.visibility !== 'private' &&
+        d.status !== 'private' &&
+        d.status !== 'draft'
+    )
     .map((d) => ({
       ...(d as unknown as Poll),
+      visibility: d.visibility === 'private' ? 'private' : 'public',
       createdAt: msToTs(d.createdAtMs),
       updatedAt: msToTs(d.updatedAtMs),
       endsAt: msToTs(d.endsAtMs),
@@ -69,15 +77,18 @@ export function readCachedPolls(): Poll[] {
 }
 
 export function writeCachedPolls(polls: Poll[]): void {
-  const compact = polls.slice(0, 35).map((p) => ({
-    ...p,
-    createdAt: null,
-    updatedAt: null,
-    endsAt: null,
-    createdAtMs: tsToMs(p.createdAt),
-    updatedAtMs: tsToMs(p.updatedAt),
-    endsAtMs: tsToMs(p.endsAt),
-  }));
+  const compact = polls
+    .filter((p) => p.visibility !== 'private' && p.status !== 'private' && p.status !== 'draft')
+    .slice(0, 35)
+    .map((p) => ({
+      ...p,
+      createdAt: null,
+      updatedAt: null,
+      endsAt: null,
+      createdAtMs: tsToMs(p.createdAt),
+      updatedAtMs: tsToMs(p.updatedAt),
+      endsAtMs: tsToMs(p.endsAt),
+    }));
   if (!safeWriteJson(POLLS_CACHE_KEY, compact)) {
     safeWriteJson(POLLS_CACHE_KEY, compact.slice(0, 15));
   }

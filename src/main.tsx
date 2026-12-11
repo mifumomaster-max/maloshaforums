@@ -1,7 +1,26 @@
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
+import { isFirestoreInternalAssertionError, recoverFromFirestoreAssertion } from './firebase';
 import './index.css';
+
+const ASSERTION_RELOAD_KEY = 'malosha_fs_c050_reload_at';
+
+function triggerFirestoreAssertionRecovery(err: unknown): boolean {
+  if (!isFirestoreInternalAssertionError(err)) return false;
+  void recoverFromFirestoreAssertion().finally(() => {
+    try {
+      const last = Number(window.sessionStorage.getItem(ASSERTION_RELOAD_KEY) || '0');
+      if (!Number.isFinite(last) || Date.now() - last > 20_000) {
+        window.sessionStorage.setItem(ASSERTION_RELOAD_KEY, String(Date.now()));
+        window.location.reload();
+      }
+    } catch {
+      // Ignore sessionStorage restrictions
+    }
+  });
+  return true;
+}
 
 if (typeof window !== 'undefined') {
   window.addEventListener('unhandledrejection', (event) => {
@@ -13,6 +32,16 @@ if (typeof window !== 'undefined') {
           ? reason
           : String((reason as { message?: unknown } | null)?.message || '');
     if (message.includes('Pending promise was never set')) {
+      event.preventDefault();
+      return;
+    }
+    if (triggerFirestoreAssertionRecovery(reason || message)) {
+      event.preventDefault();
+    }
+  });
+
+  window.addEventListener('error', (event) => {
+    if (triggerFirestoreAssertionRecovery(event.error || event.message)) {
       event.preventDefault();
     }
   });

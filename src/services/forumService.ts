@@ -7,7 +7,6 @@ import {
   collection,
   deleteDoc,
   doc,
-  enableNetwork,
   getCountFromServer,
   getDoc,
   getDocs,
@@ -6149,7 +6148,6 @@ export async function loadUserStudioDraftCloud<T extends Record<string, unknown>
 ): Promise<{ payload: T; savedAtMs: number } | null> {
   const cleanUid = (uid || '').trim();
   if (!cleanUid || auth.currentUser?.uid !== cleanUid) return null;
-  const path = `users/${cleanUid}/studio_drafts/${draftId}`;
   try {
     const snap = await getDoc(doc(db, 'users', cleanUid, 'studio_drafts', draftId));
     if (!snap.exists()) return null;
@@ -6166,8 +6164,10 @@ export async function loadUserStudioDraftCloud<T extends Record<string, unknown>
       savedAtMs,
     };
   } catch (error) {
-    if (isTransientFirestoreError(error)) return null;
-    handleFirestoreError(error, OperationType.GET, path);
+    if (!isTransientFirestoreError(error)) {
+      console.warn('Studio cloud draft load skipped:', error);
+    }
+    return null;
   }
 }
 
@@ -6182,8 +6182,14 @@ export async function saveUserStudioDraftCloud(
   const sanitized = sanitizeStudioCloudValue(rawPayload);
   if (!sanitized || typeof sanitized !== 'object' || Array.isArray(sanitized)) return;
   const payloadMap = sanitized as Record<string, unknown>;
+  try {
+    if (JSON.stringify(payloadMap).length > 820000) {
+      return;
+    }
+  } catch {
+    return;
+  }
   const safeSavedAtMs = Math.max(0, Math.round(Number.isFinite(savedAtMs) ? savedAtMs : Date.now()));
-  const path = `users/${cleanUid}/studio_drafts/${draftId}`;
 
   await enqueueCoalescedWrite(
     `studio_draft:${cleanUid}:${draftId}`,
@@ -6198,8 +6204,9 @@ export async function saveUserStudioDraftCloud(
           updatedAt: serverTimestamp(),
         });
       } catch (error) {
-        if (isTransientFirestoreError(error)) return;
-        handleFirestoreError(error, OperationType.WRITE, path);
+        if (!isTransientFirestoreError(error)) {
+          console.warn('Studio cloud draft save skipped (local IndexedDB copy kept):', error);
+        }
       }
     },
     1000
@@ -6212,12 +6219,12 @@ export async function clearUserStudioDraftCloud(
 ): Promise<void> {
   const cleanUid = (uid || '').trim();
   if (!cleanUid || auth.currentUser?.uid !== cleanUid) return;
-  const path = `users/${cleanUid}/studio_drafts/${draftId}`;
   try {
     await deleteDoc(doc(db, 'users', cleanUid, 'studio_drafts', draftId));
   } catch (error) {
-    if (isTransientFirestoreError(error)) return;
-    handleFirestoreError(error, OperationType.DELETE, path);
+    if (!isTransientFirestoreError(error)) {
+      console.warn('Studio cloud draft delete skipped:', error);
+    }
   }
 }
 
@@ -6605,9 +6612,6 @@ export async function saveKijiweniAppearanceSettings(
   };
 
   try {
-    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-      await enableNetwork(db).catch(() => {});
-    }
     await commitWithRetry(
       () => setDoc(doc(db, 'site_settings', 'kijiweni_appearance'), payload),
       2

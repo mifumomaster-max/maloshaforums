@@ -7,7 +7,13 @@ import React, {
   useState,
 } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  db,
+  handleFirestoreError,
+  isTransientFirestoreError,
+  OperationType,
+  whenFirestoreConnected,
+} from '../firebase';
 import {
   AccountStatus,
   VerificationBadgeType,
@@ -60,7 +66,8 @@ export const UserBadgesProvider: React.FC<{ children: React.ReactNode }> = ({
   const fetchUserRecord = useCallback((uid: string) => {
     if (!uid || !VALID_UID_PATTERN.test(uid)) return;
     const path = `users/${uid}`;
-    getDoc(doc(db, 'users', uid))
+    void whenFirestoreConnected
+      .then(() => getDoc(doc(db, 'users', uid)))
       .then((snap) => {
         const data = snap.exists() ? snap.data() : null;
         const badge = data
@@ -104,13 +111,8 @@ export const UserBadgesProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       })
       .catch((error) => {
-        const errMsg = error instanceof Error ? error.message : String(error);
-        if (
-          errMsg.includes('offline') ||
-          errMsg.includes('unavailable') ||
-          errMsg.includes('Could not reach Cloud Firestore') ||
-          errMsg.includes('Failed to get document because the client is offline')
-        ) {
+        if (isTransientFirestoreError(error)) {
+          fetchedRef.current.delete(uid);
           return;
         }
         handleFirestoreError(error, OperationType.GET, path);

@@ -1518,7 +1518,8 @@ export type PollStyle =
   | 'school_election'
   | 'local_govt'
   | 'open_opinion';
-export type PollStatus = 'open' | 'closed' | 'draft';
+export type PollStatus = 'open' | 'closed' | 'draft' | 'private';
+export type PollVisibility = 'public' | 'private';
 export type PollResultsVisibility = 'always' | 'after_vote' | 'after_close' | 'owner_only';
 export const POLL_THEME_COLORS = [
   'cobalt',
@@ -1561,6 +1562,9 @@ export interface Poll {
   optionIds: string[];
   maxChoices: number;
   status: PollStatus;
+  visibility: PollVisibility;
+  publicStatusBeforeHide?: 'open' | 'closed';
+  allowPublicAfterExpiry?: boolean;
   resultsVisibility: PollResultsVisibility;
   allowVoteChange: boolean;
   anonymousMode: boolean;

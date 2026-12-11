@@ -8,7 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType, whenFirestoreConnected } from '../firebase';
 import { writeUserPresence } from '../services/forumService';
 import { PresenceArea, UserPresence } from '../types';
 
@@ -176,15 +176,16 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
     };
   }, [authReady]);
 
-  // Heartbeat + visibility + page unload presence writer for signed-in active user
+  // Heartbeat + visibility presence writer for signed-in active user
   useEffect(() => {
     if (!authReady || !userUid) return;
+    let cancelled = false;
 
     const canWriteAsUser = () =>
       Boolean(auth.currentUser && auth.currentUser.uid === userUid && !auth.currentUser.isAnonymous);
 
     const syncOnline = () => {
-      if (!canWriteAsUser()) return;
+      if (cancelled || !canWriteAsUser()) return;
       const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
       const shouldBeOnline = !isSuspended && !hidden && !offline;
@@ -209,7 +210,11 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
       }).catch(() => {});
     };
 
-    syncOnline();
+    void whenFirestoreConnected.then(() => {
+      if (!cancelled) {
+        syncOnline();
+      }
+    });
 
     const heartbeat = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
@@ -232,33 +237,17 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
         activeArea,
       }).catch(() => {});
     };
-    const handlePageHide = () => {
-      typingStateRef.current.active = false;
-      typingStateRef.current.typingChatId = '';
-      if (!canWriteAsUser()) return;
-      void writeUserPresence(userUid, {
-        displayName,
-        isOnline: false,
-        isTypingInMchart: false,
-        typingChatId: '',
-        replyingToName: '',
-        activeArea,
-      }).catch(() => {});
-    };
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
-    window.addEventListener('pagehide', handlePageHide);
-    window.addEventListener('beforeunload', handlePageHide);
 
     return () => {
+      cancelled = true;
       window.clearInterval(heartbeat);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
-      window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener('beforeunload', handlePageHide);
     };
   }, [authReady, userUid, displayName, activeArea, isSuspended]);
 

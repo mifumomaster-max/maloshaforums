@@ -27,6 +27,7 @@ import {
   db,
   handleFirestoreError,
   isTransientFirestoreError,
+  whenFirestoreConnected,
 } from './firebase';
 import {
   AuthPromptReason,
@@ -237,6 +238,7 @@ const VideosFeedView = lazyWithRetry(() =>
 import {
   fetchUserBallotsForPolls,
   isPollEffectivelyOpen,
+  isPollHiddenFromPublic,
   subscribePolls,
 } from './services/pollService';
 import {
@@ -1466,6 +1468,8 @@ function ForumShell() {
         }
         void (async () => {
           try {
+            await whenFirestoreConnected;
+            if (auth.currentUser?.uid !== currentUser.uid) return;
             const [, adminSnap, privInfo] = await Promise.all([
               syncUserProfile(currentUser).catch((err) => {
                 console.warn('Background profile sync warning:', err);
@@ -1859,6 +1863,7 @@ function ForumShell() {
   }, [baseTopics, olderArchiveTopics, popularArchiveTopics, deletedTopicIds, activeTab, sortMode, isSuspended, isBanned]);
 
   useEffect(() => {
+    if (!authReady) return;
     if (isBanned) {
       setBaseTopics([]);
       setLoadingTopics(false);
@@ -2077,7 +2082,7 @@ function ForumShell() {
       if (unsubOwn) unsubOwn();
       if (unsubAdminArchived) unsubAdminArchived();
     };
-  }, [user?.uid, isAdmin, topicsFetchLimit, isBanned]);
+  }, [authReady, user?.uid, isAdmin, topicsFetchLimit, isBanned]);
 
   useEffect(() => {
     if (!authReady || isBanned) return;
@@ -2343,6 +2348,7 @@ function ForumShell() {
     const todayCutoff = Math.max(todayStartMsRef.current, votesLastSeenMsRef.current);
     const newestPoll = polls.find((p) => {
       if (knownPollIdsRef.current.has(p.id)) return false;
+      if (isPollHiddenFromPublic(p)) return false;
       if (!isPollEffectivelyOpen(p)) return false;
       if (user?.uid && p.createdBy === user.uid) return false;
       if (readPollIdsRef.current.has(p.id)) return false;
@@ -2910,9 +2916,23 @@ function ForumShell() {
         orderBy('createdAt', 'desc'),
         limit(120)
       );
+      let backfillTimer: number | null = null;
+      let disposed = false;
+      const pendingBackfillIds: string[] = [];
+
+      const flushPendingBackfills = async () => {
+        await whenFirestoreConnected;
+        while (!disposed && pendingBackfillIds.length > 0) {
+          const noteId = pendingBackfillIds.shift();
+          if (!noteId || !auth.currentUser) continue;
+          await updateDoc(doc(db, path, noteId), { visibility: 'public' }).catch(() => {});
+        }
+      };
+
       const unsub = onSnapshot(
         qAdmin,
         (snapshot) => {
+          let queuedNew = false;
           snapshot.docs.forEach((d) => {
             const rawVis = d.data().visibility;
             if (
@@ -2921,9 +2941,16 @@ function ForumShell() {
               !backfilledNoteVisibilityRef.current.has(d.id)
             ) {
               backfilledNoteVisibilityRef.current.add(d.id);
-              void updateDoc(doc(db, path, d.id), { visibility: 'public' }).catch(() => {});
+              pendingBackfillIds.push(d.id);
+              queuedNew = true;
             }
           });
+          if (queuedNew && backfillTimer === null) {
+            backfillTimer = window.setTimeout(() => {
+              backfillTimer = null;
+              void flushPendingBackfills();
+            }, 2000);
+          }
           const list = snapshot.docs.map((d) => mapNoteDoc(d));
           handleNotesListUpdate(list);
         },
@@ -2934,7 +2961,13 @@ function ForumShell() {
           }
         }
       );
-      return () => unsub();
+      return () => {
+        disposed = true;
+        if (backfillTimer !== null) {
+          window.clearTimeout(backfillTimer);
+        }
+        unsub();
+      };
     }
 
     let publicNotes: MchartNote[] = [];
@@ -3968,6 +4001,7 @@ function ForumShell() {
 
     const votesCutoff = Math.max(votesLastSeenMs, todayStartMs);
     const unvotedOpenPollsCount = polls.filter((p) => {
+      if (isPollHiddenFromPublic(p)) return false;
       if (!isPollEffectivelyOpen(p)) return false;
       if (user?.uid && (userPollBallots[p.id] || p.createdBy === user.uid)) return false;
       if (readPollIds.has(p.id)) return false;
@@ -4021,6 +4055,7 @@ function ForumShell() {
 
   // Real-time owner-controlled navigation setting (hideVideoTabForUsers, hideMpollTabForUsers, hideGoogleSignInForUsers)
   useEffect(() => {
+    if (!authReady) return;
     const unsub = subscribeSiteNavSettings((settings) => {
       setHideVideoTabForUsers(settings.hideVideoTabForUsers);
       setHideMpollTabForUsers(Boolean(settings.hideMpollTabForUsers));
@@ -4033,19 +4068,21 @@ function ForumShell() {
       }
     });
     return () => unsub();
-  }, []);
+  }, [authReady]);
 
   // Real-time global platform lock listener
   useEffect(() => {
+    if (!authReady) return;
     const unsub = subscribePlatformLockSettings((settings) => {
       setPlatformLock(settings);
       setPlatformLockLoaded(true);
     });
     return () => unsub();
-  }, []);
+  }, [authReady]);
 
   // Real-time global custom notification sound stored in Firestore (used in Mchart & Notification Bell)
   useEffect(() => {
+    if (!authReady) return;
     const unsub = subscribeNotificationSoundSettings((settings) => {
       setNotificationSoundSettings(settings);
       setConfiguredNotificationSound({
@@ -4054,10 +4091,11 @@ function ForumShell() {
       });
     });
     return () => unsub();
-  }, []);
+  }, [authReady]);
 
   // Real-time global Header decoration theme (configured by Owner in Header Studio)
   useEffect(() => {
+    if (!authReady) return;
     const unsub = subscribeHeaderThemeSettings((settings) => {
       setHeaderTheme(settings);
       try {
@@ -4067,7 +4105,7 @@ function ForumShell() {
       }
     });
     return () => unsub();
-  }, []);
+  }, [authReady]);
 
   const handlePublishHeaderTheme = useCallback(
     async (nextTheme: HeaderThemeSettings) => {
@@ -4115,19 +4153,21 @@ function ForumShell() {
 
   // Real-time Owner Business Showcase visibility setting (show/hide Kijiweni business icon)
   useEffect(() => {
+    if (!authReady) return;
     const unsub = subscribeBusinessShowcaseSettings((settings) => {
       setBusinessShowcaseSettings(settings);
     });
     return () => unsub();
-  }, []);
+  }, [authReady]);
 
   // Real-time global Kijiweni Appearance Studio settings (applies to all user accounts)
   useEffect(() => {
+    if (!authReady) return;
     const unsub = subscribeKijiweniAppearanceSettings((settings) => {
       setKijiweniAppearance(settings);
     });
     return () => unsub();
-  }, []);
+  }, [authReady]);
 
   const handleSaveKijiweniAppearance = useCallback(
     async (settings: KijiweniAppearanceSettings) => {
@@ -4146,11 +4186,12 @@ function ForumShell() {
 
   // Real-time Owner Business Ads subscription (admins see all, members/guests see active ads immediately)
   useEffect(() => {
+    if (!authReady) return;
     const unsub = subscribeBusinessAds(isAdmin, (ads) => {
       setBusinessAds(ads);
     });
     return () => unsub();
-  }, [isAdmin]);
+  }, [authReady, isAdmin]);
 
   const activeBusinessAds = useMemo(
     () => businessAds.filter((ad) => ad.isActive),
@@ -6397,6 +6438,7 @@ function ForumShell() {
       seededPopSourcesRef.current.add('mpoll');
       const votesCutoff = Math.max(votesLastSeenMs, todayStartMs);
       const unreadPolls = polls.filter((p) => {
+        if (isPollHiddenFromPublic(p)) return false;
         if (!isPollEffectivelyOpen(p)) return false;
         if (user?.uid && (userPollBallots[p.id] || p.createdBy === user.uid)) return false;
         if (readPollIds.has(p.id)) return false;
