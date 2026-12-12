@@ -1142,23 +1142,136 @@ export interface MchartGroupReadCursor {
 
 export type NoteLockTargetMode = 'all' | 'selected';
 export type NoteAccessStatus = 'pending' | 'unlocked' | 'locked';
+export type NoteTitleAlign = 'left' | 'center' | 'right';
+export type NoteQuizPlacement = 'start' | 'middle' | 'end';
+export type NoteQuizCooldownKey =
+  | '5m'
+  | '30m'
+  | '1h'
+  | '3h'
+  | '6h'
+  | '12h'
+  | '24h'
+  | '1w'
+  | '1m'
+  | '3m'
+  | '6m'
+  | '12m';
+export type NoteQuizQuestionType = 'multiple_choice' | 'short_answer' | 'matching';
+
+export interface NoteQuizMatchPair {
+  id: string;
+  left: string;
+  right: string;
+}
+
+export interface NoteQuizQuestion {
+  id: string;
+  type: NoteQuizQuestionType;
+  prompt: string;
+  imageUrl?: string;
+  marks: number;
+  awaitingAnswerKey?: boolean;
+  options?: string[];
+  correctOptionIndex?: number;
+  acceptableAnswers?: string[];
+  explanationKeywords?: string[];
+  matchPairs?: NoteQuizMatchPair[];
+  rubricHint?: string;
+}
+
+export interface NoteQuizConfig {
+  enabled: boolean;
+  title?: string;
+  placement: NoteQuizPlacement;
+  passMarks: number;
+  revealAnswerOnWrong: boolean;
+  carryCooldownKey: NoteQuizCooldownKey;
+  maxAttemptsBeforeCarry: number;
+  questions: NoteQuizQuestion[];
+}
+
+export interface NoteQuizQuestionProgress {
+  questionId: string;
+  wrongCount: number;
+  carryUntilMs: number;
+  answeredCorrectly: boolean;
+  hadWrongAttempt: boolean;
+  rawEarnedMarks: number;
+  certifiedEarnedMarks: number;
+  lastAnswerSummary?: string;
+  pendingGrading?: boolean;
+  submittedOptionIndex?: number;
+  submittedTextAnswer?: string;
+  submittedMatchedPairs?: Record<string, string>;
+}
+
+export interface NoteQuizAttemptRecord {
+  id?: string;
+  noteId: string;
+  noteTitle: string;
+  noteAuthorId: string;
+  userId: string;
+  userName: string;
+  status: 'in_progress' | 'passed' | 'failed';
+  rawAttemptMarks: number;
+  certifiedMarks: number;
+  totalPossibleMarks: number;
+  passMarks: number;
+  unlockedMidway: boolean;
+  unlockedBody: boolean;
+  carryUntilMs: number;
+  pendingQuestionCount?: number;
+  awaitingTeacherKey?: boolean;
+  questionStates: Record<string, NoteQuizQuestionProgress>;
+  lastAttemptAt: Timestamp | null;
+  passedAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface SlideProgressSummary {
+  id: string;
+  progressId: string;
+  userId: string;
+  userName: string;
+  noteId: string;
+  noteTitle: string;
+  noteAuthorId: string;
+  status: 'in_progress' | 'passed' | 'failed';
+  rawAttemptMarks: number;
+  certifiedMarks: number;
+  totalPossibleMarks: number;
+  passMarks: number;
+  unlockedMidway: boolean;
+  unlockedBody: boolean;
+  carryUntilMs: number;
+  pendingQuestionCount?: number;
+  awaitingTeacherKey?: boolean;
+  lastAttemptAtMs: number;
+  passedAtMs?: number;
+  updatedAt: Timestamp | null;
+}
 
 export interface MchartNote {
   id: string;
   authorId: string;
   authorName: string;
   title: string;
+  titleAlign?: NoteTitleAlign;
   subtitle?: string;
   body: string;
   summary: string;
   fileName: string;
   wordCount: number;
+  sortOrder?: number;
+  prerequisiteNoteId?: string;
+  quiz?: NoteQuizConfig | null;
   isArchived: boolean;
   isPinned: boolean;
   pdfUrl?: string;
   pdfFileName?: string;
   pdfSize?: number;
-  noteType?: 'text' | 'pdf' | 'mixed';
+  noteType?: 'text' | 'pdf' | 'mixed' | 'quiz';
   isLocked?: boolean;
   lockedTargetMode?: NoteLockTargetMode;
   lockPrice?: number;
@@ -1433,11 +1546,20 @@ export interface OwnerCustomIdCardData {
 
 export type CertificateOrientation = 'landscape' | 'portrait';
 export type CertificateTheme = 'bronze_gold' | 'navy_gold' | 'emerald_gold' | 'burgundy_gold';
+export type CertificateFormat = 'academic_transcript' | 'executive_diploma';
+
+export interface CertificateCourseResult {
+  id: string;
+  courseName: string;
+  grade: string;
+  remark?: string;
+}
 
 export interface TrainingCertificateData {
   certId: string;
   serialNumber: string;
   issuerUid: string;
+  certificateFormat?: CertificateFormat;
   orientation: CertificateOrientation;
   theme: CertificateTheme;
   institutionName: string;
@@ -1449,11 +1571,15 @@ export interface TrainingCertificateData {
   introLine: string;
   recipientUid: string;
   recipientName: string;
+  recipientPhotoUrl?: string;
+  indexNumber?: string;
   completionLine: string;
   courseTitle: string;
   courseDetails: string;
   durationText: string;
+  gpaText?: string;
   gradeText: string;
+  courseResults?: CertificateCourseResult[];
   issueDateText: string;
   issueLocation: string;
   signatory1Name: string;
@@ -1467,6 +1593,8 @@ export interface TrainingCertificateData {
   signatory2SigPath: string;
   sealText: string;
   watermarkText: string;
+  isReleasedToStudent?: boolean;
+  releasedAt?: Timestamp | null;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }

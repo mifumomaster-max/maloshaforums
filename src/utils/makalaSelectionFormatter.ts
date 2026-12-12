@@ -4,6 +4,9 @@ export type MakalaFormatAction =
   | 'quote'
   | 'bullets'
   | 'numbered'
+  | 'align_left'
+  | 'align_center'
+  | 'align_right'
   | 'bold'
   | 'italic'
   | 'underline'
@@ -169,7 +172,10 @@ export function applyMakalaFormatAction(
     action === 'h3' ||
     action === 'quote' ||
     action === 'bullets' ||
-    action === 'numbered';
+    action === 'numbered' ||
+    action === 'align_left' ||
+    action === 'align_center' ||
+    action === 'align_right';
 
   // If no text is selected on a block action and the cursor sits inside a non-empty line,
   // expand selection to that full line so mobile users can tap once to format any line cleanly.
@@ -208,13 +214,24 @@ export function applyMakalaFormatAction(
     return wrapLinesWithTag(workingText, openTag, closeTag);
   };
 
+  const unwrapAlign = (line: string): { alignPrefix: string; alignSuffix: string; inner: string } => {
+    const m = line.match(/^(\s*)\[align=(left|center|right)\]([\s\S]*?)\[\/align\](\s*)$/i);
+    if (!m) return { alignPrefix: '', alignSuffix: '', inner: line };
+    return {
+      alignPrefix: `${m[1]}[align=${m[2].toLowerCase()}]`,
+      alignSuffix: `[/align]${m[4]}`,
+      inner: m[3],
+    };
+  };
+
   if (action === 'h2') {
     leadingNewline = needsBlockPrefixNewline(start);
     transformed = workingText
       .split('\n')
       .map((line) => {
-        const clean = line.replace(/^#{1,4}\s+/, '').trim();
-        return clean ? `## ${clean}` : line;
+        const { alignPrefix, alignSuffix, inner } = unwrapAlign(line);
+        const clean = inner.replace(/^#{1,4}\s+/, '').trim();
+        return clean ? `${alignPrefix}## ${clean}${alignSuffix}` : line;
       })
       .join('\n');
   } else if (action === 'h3') {
@@ -222,8 +239,37 @@ export function applyMakalaFormatAction(
     transformed = workingText
       .split('\n')
       .map((line) => {
-        const clean = line.replace(/^#{1,4}\s+/, '').trim();
-        return clean ? `### ${clean}` : line;
+        const { alignPrefix, alignSuffix, inner } = unwrapAlign(line);
+        const clean = inner.replace(/^#{1,4}\s+/, '').trim();
+        return clean ? `${alignPrefix}### ${clean}${alignSuffix}` : line;
+      })
+      .join('\n');
+  } else if (action === 'align_left' || action === 'align_center' || action === 'align_right') {
+    leadingNewline = needsBlockPrefixNewline(start);
+    const targetAlign =
+      action === 'align_center' ? 'center' : action === 'align_right' ? 'right' : 'left';
+    const lines = workingText.split('\n');
+    const nonEmpty = lines.filter((l) => l.trim().length > 0);
+    const allAlreadyTarget =
+      targetAlign !== 'left' &&
+      nonEmpty.length > 0 &&
+      nonEmpty.every((l) =>
+        new RegExp(`^\\[align=${targetAlign}\\][\\s\\S]*\\[\\/align\\]$`, 'i').test(l.trim())
+      );
+    transformed = lines
+      .map((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return line;
+        const lead = line.match(/^\s*/)?.[0] || '';
+        const trail = line.match(/\s*$/)?.[0] || '';
+        const stripped = trimmed
+          .replace(/^\[align=(?:left|center|right)\]/i, '')
+          .replace(/\[\/align\]$/i, '')
+          .trim();
+        if (targetAlign === 'left' || allAlreadyTarget) {
+          return `${lead}${stripped}${trail}`;
+        }
+        return `${lead}[align=${targetAlign}]${stripped}[/align]${trail}`;
       })
       .join('\n');
   } else if (action === 'quote') {
@@ -281,15 +327,31 @@ export function applyMakalaFormatAction(
       })
       .join('\n');
   } else if (action === 'code') {
+    const lead = workingText.match(/^\s*/)?.[0] || '';
+    const trail = workingText.match(/\s*$/)?.[0] || '';
     const trimmed = workingText.trim();
     const fenceMatch = trimmed.match(/^```[a-zA-Z0-9_+-]*\n([\s\S]*?)\n```$/);
+    const inlineMatch = !trimmed.includes('\n') ? trimmed.match(/^`([^`\n]+)`$/) : null;
     if (fenceMatch) {
       transformed = fenceMatch[1];
+    } else if (inlineMatch) {
+      transformed = `${lead}${inlineMatch[1]}${trail}`;
     } else {
-      leadingNewline = needsBlockPrefixNewline(start);
-      trailingNewline = needsBlockSuffixNewline(end);
-      const lang = inferQuickCodeFenceLang(trimmed);
-      transformed = `\`\`\`${lang}\n${trimmed}\n\`\`\``;
+      const lineStart = body.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+      const rawLineEnd = body.indexOf('\n', end);
+      const lineEnd = rawLineEnd === -1 ? body.length : rawLineEnd;
+      const beforeOnLine = body.slice(lineStart, start).trim();
+      const afterOnLine = body.slice(end, lineEnd).trim();
+      const hasSurroundingInlineText = Boolean(beforeOnLine || afterOnLine);
+
+      if (hasSelection && !trimmed.includes('\n') && hasSurroundingInlineText) {
+        transformed = `${lead}\`${trimmed}\`${trail}`;
+      } else {
+        leadingNewline = needsBlockPrefixNewline(start);
+        trailingNewline = needsBlockSuffixNewline(end);
+        const lang = inferQuickCodeFenceLang(trimmed);
+        transformed = `\`\`\`${lang}\n${trimmed}\n\`\`\``;
+      }
     }
   } else if (action === 'divider') {
     leadingNewline = start > 0 && !body.slice(0, start).endsWith('\n\n')
@@ -341,3 +403,54 @@ export function applyMakalaFormatAction(
     snapshot,
   };
 }
+
+export function applyInsertSymbolAtCursor(
+  body: string,
+  el: HTMLTextAreaElement | null,
+  symbol: string
+): {
+  nextBody: string;
+  nextSelStart: number;
+  nextSelEnd: number;
+  snapshot: TextareaScrollSnapshot;
+} {
+  const snapshot = captureTextareaScrollSnapshot(el);
+  const start = el?.selectionStart ?? body.length;
+  const end = el?.selectionEnd ?? body.length;
+  const selected = body.slice(start, end);
+
+  const pairedWrappers: Record<string, [string, string]> = {
+    '«»': ['«', '»'],
+    '“”': ['“', '”'],
+    '‘’': ['‘', '’'],
+    '()': ['(', ')'],
+    '[]': ['[', ']'],
+    '{}': ['{', '}'],
+  };
+
+  const pair = pairedWrappers[symbol];
+  let insertion = symbol;
+  let nextSelStart = start + symbol.length;
+  let nextSelEnd = start + symbol.length;
+
+  if (pair) {
+    if (selected.length > 0) {
+      insertion = `${pair[0]}${selected}${pair[1]}`;
+      nextSelStart = start + pair[0].length;
+      nextSelEnd = start + pair[0].length + selected.length;
+    } else {
+      insertion = `${pair[0]}${pair[1]}`;
+      nextSelStart = start + pair[0].length;
+      nextSelEnd = start + pair[0].length;
+    }
+  }
+
+  const nextBody = body.slice(0, start) + insertion + body.slice(end);
+  return {
+    nextBody,
+    nextSelStart,
+    nextSelEnd,
+    snapshot,
+  };
+}
+

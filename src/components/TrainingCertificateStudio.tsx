@@ -24,19 +24,38 @@ import {
   fetchForumMembersDirectory,
   listTrainingCertificates,
   saveTrainingCertificate,
+  setCertificateReleaseStatus,
 } from '../services/forumService';
 import {
+  CertificateCourseResult,
+  CertificateFormat,
   CertificateOrientation,
   CertificateTheme,
   MemberDirectoryCandidate,
   TrainingCertificateData,
 } from '../types';
+import { computeGpaAndOverallGrade } from '../utils/noteQuizEngine';
 import { SignaturePadInput } from './SignaturePadInput';
+
+export interface CertificatePrefillDraft {
+  certificateFormat?: CertificateFormat;
+  recipientUid?: string;
+  recipientName?: string;
+  recipientPhotoUrl?: string;
+  indexNumber?: string;
+  courseTitle?: string;
+  gpaText?: string;
+  gradeText?: string;
+  courseResults?: CertificateCourseResult[];
+  courseDetails?: string;
+}
 
 interface TrainingCertificateStudioProps {
   ownerUid: string;
   ownerDisplayName?: string;
   onToast: (message: string, kind?: 'success' | 'error') => void;
+  prefillDraft?: CertificatePrefillDraft | null;
+  onClearPrefill?: () => void;
 }
 
 type CertificateFormState = Omit<
@@ -180,42 +199,61 @@ function getTodayFormatted(): string {
   return `${String(now.getDate()).padStart(2, '0')} ${months[now.getMonth()]} ${now.getFullYear()}`;
 }
 
+function createDefaultCourseResults(): CertificateCourseResult[] {
+  return [
+    { id: 'c1', courseName: 'SYSTEM ARCHITECTURE & DESIGN', grade: 'A', remark: 'DISTINCTION' },
+    { id: 'c2', courseName: 'DATABASE ENGINEERING & SECURITY', grade: 'A', remark: 'DISTINCTION' },
+    { id: 'c3', courseName: 'FRONTEND ENGINEERING (REACT & TS)', grade: 'B+', remark: 'VERY GOOD' },
+    { id: 'c4', courseName: 'BACKEND API & CLOUD HOSTING', grade: 'A', remark: 'DISTINCTION' },
+    { id: 'c5', courseName: 'UI/UX DESIGN & ACCESSIBILITY', grade: 'B+', remark: 'VERY GOOD' },
+    { id: 'c6', courseName: 'CAPSTONE SYSTEM DEPLOYMENT', grade: 'A', remark: 'DISTINCTION' },
+  ];
+}
+
 function createInitialCertificate(ownerDisplayName = 'Mmiliki wa Malosha'): CertificateFormState {
   const serial = generateSerialNumber();
+  const defaultCourses = createDefaultCourseResults();
+  const computed = computeGpaAndOverallGrade(defaultCourses);
   return {
     certId: serial,
     serialNumber: serial,
+    certificateFormat: 'academic_transcript',
     orientation: 'portrait',
-    theme: 'bronze_gold',
+    theme: 'emerald_gold',
     institutionName: 'MALOSHA FORUMS · SYSTEM ACADEMY',
     institutionSubtitle: 'JUKWAA LA ELIMU YA MIFUMO, TEKNOLOJIA NA UJASIRIAMALI · TANZANIA',
     institutionLogoUrl: '',
     kickerText: 'THE UNITED REPUBLIC OF TANZANIA',
-    certificateTitle: 'Cheti cha Kuhitimu',
-    certificateSubtitle: 'CERTIFICATE OF COMPLETION · SYSTEM DEVELOPMENT',
-    introLine: 'Hii ni kuthibitisha rasmi kuwa',
+    certificateTitle: 'Certificate of Academic Achievement',
+    certificateSubtitle: 'OFFICIAL TRAINING & PERFORMANCE TRANSCRIPT CERTIFICATE',
+    introLine: 'This is to certify that',
     recipientUid: '',
     recipientName: 'NEEMA SAMWEL MASAWE',
-    completionLine: 'amehitimu na kufuzu kwa ufanisi mafunzo maalum ya:',
-    courseTitle: 'COURSE YA KUJIFUNZA KUTENGENEZA MFUMO',
+    recipientPhotoUrl: '',
+    indexNumber: `MLF-${new Date().getFullYear()}-0018`,
+    completionLine: 'completed the accredited system training and assessment program',
+    courseTitle: 'DIPLOMA IN FULL-STACK SYSTEM DEVELOPMENT',
     courseDetails:
-      'Amekamilisha mafunzo kamili ya vitendo katika kubuni, kutengeneza, na kusimamia mifumo ya kidijitali, tovuti za kisasa, hifadhidata na usalama wa mifumo ndani ya saa zote zilizopangwa chini ya Malosha Forums.',
+      'Amekamilisha mafunzo kamili ya vitendo katika kubuni, kutengeneza, na kusimamia mifumo ya kidijitali, hifadhidata na usalama wa mifumo ndani ya saa zote zilizopangwa chini ya Malosha Forums.',
     durationText: 'Saa 120 · Wiki 8',
-    gradeText: 'Bora Zaidi (Distinction)',
+    gpaText: computed.gpaText,
+    gradeText: computed.gradeText,
+    courseResults: defaultCourses,
     issueDateText: getTodayFormatted(),
     issueLocation: 'Dar es Salaam, Tanzania',
     signatory1Name: ownerDisplayName || 'Mifumo Master',
-    signatory1Title: 'Mkurugenzi & Mkufunzi Mkuu',
+    signatory1Title: 'Director / Chairperson',
     signatory1SigText: 'Mifumo Master',
     signatory1SigPath:
       'M16 58 C34 16, 68 14, 52 54 C74 40, 108 20, 146 42 C170 56, 206 24, 248 38 M24 68 Q138 54 270 60',
-    showSignatory2: false,
+    showSignatory2: true,
     signatory2Name: 'Dk. Amina J. Mwinyi',
-    signatory2Title: 'Mratibu wa Mafunzo & Msajili',
+    signatory2Title: 'Executive Secretary / Registrar',
     signatory2SigText: 'A. J. Mwinyi',
-    signatory2SigPath: '',
+    signatory2SigPath: 'M18 52 C42 22, 76 62, 104 34 C132 14, 158 58, 198 32 C226 18, 250 48, 272 34',
     sealText: 'MALOSHA FORUMS · TANZANIA',
-    watermarkText: 'MALOSHA FORUMS · JUKWAA LA MIFUMO',
+    watermarkText: 'MALOSHA FORUMS · OFFICIAL RECORD',
+    isReleasedToStudent: false,
   };
 }
 
@@ -1207,6 +1245,656 @@ function drawGoldFoilSealCanvas(
 }
 
 /**
+ * Academic Transcript Certificate Renderer (NECTA-inspired archival portrait/landscape layout
+ * with top-right candidate passport photo, formal GPA & Grade citation, and Course/Grade table).
+ */
+function drawAcademicTranscriptCertificateScene(
+  ctx: CanvasRenderingContext2D,
+  targetCert: CertificateFormState,
+  customLogoImg: HTMLImageElement | null,
+  recipientPhotoImg: HTMLImageElement | null,
+  wmOptions: WatermarkOptions
+) {
+  const isLand = targetCert.orientation === 'landscape';
+  const W = isLand ? 2480 : 1754;
+  const H = isLand ? 1754 : 2480;
+  const pal = THEME_PALETTES[targetCert.theme] || THEME_PALETTES.emerald_gold;
+  const targetChecksum = computeCertificateChecksum(targetCert);
+  const targetMatrix = buildVerificationMatrix(
+    `${targetCert.serialNumber}:${targetChecksum}:${targetCert.recipientName}`,
+    9
+  );
+  const wmScale = wmOptions.strength === 'bold' ? 1.38 : wmOptions.strength === 'soft' ? 0.65 : 1.0;
+  const rgbaFrom = (baseRgbPrefix: string, alpha: number) =>
+    baseRgbPrefix.replace(/,\s*1\)$/, `, ${Math.min(0.22, alpha * wmScale).toFixed(3)})`);
+
+  // 1. Archival Security Security-Paper Base (cool sage/ivory parchment wash)
+  const tintMap: Record<CertificateTheme, { topBand: string; topBandEnd: string; baseCenter: string; baseEdge: string }> = {
+    emerald_gold: {
+      topBand: '#D8EAE2',
+      topBandEnd: '#CFE3DB',
+      baseCenter: '#FAFDFB',
+      baseEdge: '#EBF3EE',
+    },
+    navy_gold: {
+      topBand: '#DCE5F0',
+      topBandEnd: '#D1DDEC',
+      baseCenter: '#FAFBFD',
+      baseEdge: '#EDF2F7',
+    },
+    bronze_gold: {
+      topBand: '#ECE1D6',
+      topBandEnd: '#E5D6C7',
+      baseCenter: '#FEFDF9',
+      baseEdge: '#F4EDE4',
+    },
+    burgundy_gold: {
+      topBand: '#ECDAE0',
+      topBandEnd: '#E4CDD5',
+      baseCenter: '#FDFBFC',
+      baseEdge: '#F5ECEF',
+    },
+  };
+  const paperPalette = tintMap[targetCert.theme] || tintMap.emerald_gold;
+
+  const baseGrad = ctx.createRadialGradient(W / 2, H * 0.48, W * 0.12, W / 2, H / 2, H * 0.78);
+  baseGrad.addColorStop(0, paperPalette.baseCenter);
+  baseGrad.addColorStop(0.7, paperPalette.baseCenter);
+  baseGrad.addColorStop(1, paperPalette.baseEdge);
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Top Full-Bleed Tinted Header Band
+  const headerBandH = isLand ? 336 : 430;
+  const bandGrad = ctx.createLinearGradient(0, 0, W, headerBandH);
+  bandGrad.addColorStop(0, paperPalette.topBand);
+  bandGrad.addColorStop(1, paperPalette.topBandEnd);
+  ctx.fillStyle = bandGrad;
+  ctx.fillRect(0, 0, W, headerBandH);
+
+  // Subtle horizontal hairline divider under top band
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, headerBandH);
+  ctx.lineTo(W, headerBandH);
+  ctx.stroke();
+
+  // 2. Fine Security Watermarks (Guilloche, Rosette/Floral Emblem, Micro-Codes, Custom Logo)
+  const innerPad = 36;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(innerPad, innerPad, W - innerPad * 2, H - innerPad * 2);
+  ctx.clip();
+
+  if (wmOptions.showGuilloche) {
+    drawGuillocheSecurityMesh(
+      ctx,
+      innerPad,
+      innerPad,
+      W - innerPad * 2,
+      H - innerPad * 2,
+      rgbaFrom(pal.watermarkColor, 0.022),
+      rgbaFrom(pal.watermarkSecondary, 0.03)
+    );
+  }
+
+  if (wmOptions.showScenic) {
+    drawKilimanjaroForestWatermark(
+      ctx,
+      innerPad,
+      headerBandH + 20,
+      W - innerPad * 2,
+      H - headerBandH - innerPad - 20,
+      targetCert.watermarkText,
+      pal,
+      wmScale * 0.78
+    );
+  }
+
+  if (wmOptions.showCodes) {
+    ctx.save();
+    ctx.fillStyle = rgbaFrom(pal.watermarkColor, 0.035);
+    ctx.font = '700 14px "JetBrains Mono", monospace';
+    ctx.rotate((-24 * Math.PI) / 180);
+    const wmCodeLine = `${(targetCert.watermarkText || 'MALOSHA FORUMS').toUpperCase()} · ${targetCert.serialNumber} · ${targetChecksum}`;
+    for (let y = -H; y < H * 2; y += 195) {
+      for (let x = -W; x < W * 2; x += 1080) {
+        ctx.fillText(wmCodeLine, x, y);
+      }
+    }
+    ctx.restore();
+  }
+
+  const centerStageY = isLand ? H * 0.54 : H * 0.48;
+  if (wmOptions.showRosette) {
+    drawExecutiveGuillocheRosette(
+      ctx,
+      W / 2,
+      centerStageY,
+      Math.min(W, H) * 0.25,
+      rgbaFrom(pal.watermarkColor, 0.045),
+      rgbaFrom(pal.watermarkSecondary, 0.055)
+    );
+  }
+
+  if (wmOptions.showLogo && customLogoImg) {
+    ctx.save();
+    ctx.translate(W / 2, centerStageY);
+    const wmSize = Math.min(W, H) * 0.24;
+    ctx.globalAlpha = Math.min(0.12, 0.068 * wmScale);
+    ctx.beginPath();
+    ctx.arc(0, 0, wmSize / 2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(customLogoImg, -wmSize / 2, -wmSize / 2, wmSize, wmSize);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // Crisp Double Hairline Security Frame
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.24)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(28, 28, W - 56, H - 56);
+  ctx.strokeStyle = 'rgba(184, 134, 45, 0.45)';
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(38, 38, W - 76, H - 76);
+
+  // 3. TOP HEADER: Calligraphic Institution Name + Centered Emblem + Top-Right Passport Photo
+  const marginX = isLand ? 120 : 108;
+  const centerX = W / 2;
+  ctx.textBaseline = 'middle';
+
+  const instTitle = targetCert.institutionName || 'MALOSHA FORUMS · SYSTEM ACADEMY';
+  const instFontSize = fitTrackedFontSize(
+    ctx,
+    instTitle,
+    'italic 700',
+    '"Playfair Display", "Cormorant Garamond", Georgia, serif',
+    isLand ? 54 : 56,
+    28,
+    W - 160,
+    0.5
+  );
+  ctx.fillStyle = '#1E293B';
+  ctx.font = `italic 700 ${instFontSize}px "Playfair Display", "Cormorant Garamond", Georgia, serif`;
+  fillTrackedText(ctx, instTitle, centerX, isLand ? 84 : 96, 0.5, 'center');
+
+  if (targetCert.institutionSubtitle.trim()) {
+    const subUpper = targetCert.institutionSubtitle.trim().toUpperCase();
+    const subSize = fitTrackedFontSize(
+      ctx,
+      subUpper,
+      '700',
+      '"Plus Jakarta Sans", sans-serif',
+      14,
+      10,
+      W - 440,
+      1.6
+    );
+    ctx.fillStyle = '#475569';
+    ctx.font = `700 ${subSize}px "Plus Jakarta Sans", sans-serif`;
+    fillTrackedText(ctx, subUpper, centerX, isLand ? 132 : 148, 1.6, 'center');
+  }
+
+  // Centered Emblem inside top band
+  const emblemY = isLand ? 228 : 280;
+  const emblemR = isLand ? 68 : 88;
+  if (customLogoImg) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(centerX, emblemY, emblemR, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(
+      customLogoImg,
+      centerX - emblemR,
+      emblemY - emblemR,
+      emblemR * 2,
+      emblemR * 2
+    );
+    ctx.restore();
+    ctx.strokeStyle = pal.gold;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(centerX, emblemY, emblemR + 2, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    drawInstitutionalCrestCanvas(
+      ctx,
+      centerX,
+      emblemY,
+      emblemR,
+      pal.primary,
+      pal.gold,
+      pal.goldLight
+    );
+  }
+
+  // Top-Left Subtle National Flag Badge (if no photo conflict, balanced symmetry)
+  const flagW = isLand ? 120 : 136;
+  const flagH = Math.round(flagW * 0.64);
+  const goldGrad = ctx.createLinearGradient(0, 0, W, H);
+  goldGrad.addColorStop(0, pal.goldDark);
+  goldGrad.addColorStop(0.5, pal.gold);
+  goldGrad.addColorStop(1, pal.goldDark);
+  drawTanzaniaNationalFlag(ctx, marginX, emblemY - flagH / 2, flagW, flagH, goldGrad);
+  if (targetCert.kickerText.trim()) {
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#334155';
+    ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(targetCert.kickerText.trim().toUpperCase().slice(0, 34), marginX, emblemY + flagH / 2 + 22);
+    ctx.restore();
+  }
+
+  // Top-Right Student Passport Photo Box (matching screenshot placement)
+  const photoW = isLand ? 200 : 230;
+  const photoH = isLand ? 236 : 276;
+  const photoX = W - marginX - photoW;
+  const photoY = isLand ? 78 : 132;
+
+  if (recipientPhotoImg) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 4;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(photoX - 6, photoY - 6, photoW + 12, photoH + 12);
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(photoX - 6, photoY - 6, photoW + 12, photoH + 12);
+
+    // Aspect-fill portrait crop
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(photoX, photoY, photoW, photoH);
+    ctx.clip();
+    const scale = Math.max(photoW / recipientPhotoImg.width, photoH / recipientPhotoImg.height);
+    const drawW = recipientPhotoImg.width * scale;
+    const drawH = recipientPhotoImg.height * scale;
+    const drawX = photoX + (photoW - drawW) / 2;
+    const drawY = photoY + (photoH - drawH) * 0.22; // bias slightly toward face/head
+    ctx.drawImage(recipientPhotoImg, drawX, drawY, drawW, drawH);
+    ctx.restore();
+  }
+
+  // 4. DOCUMENT CALLIGRAPHIC HEADING
+  let cursorY = headerBandH + (isLand ? 58 : 82);
+  const docTitle = targetCert.certificateTitle || 'Certificate of Academic Achievement';
+  const docTitleSize = fitTrackedFontSize(
+    ctx,
+    docTitle,
+    'italic 600',
+    '"Playfair Display", Georgia, serif',
+    isLand ? 48 : 54,
+    26,
+    W - marginX * 2,
+    0.4
+  );
+  ctx.fillStyle = '#334155';
+  ctx.font = `italic 600 ${docTitleSize}px "Playfair Display", Georgia, serif`;
+  fillTrackedText(ctx, docTitle, centerX, cursorY, 0.4, 'center');
+
+  // 5. FORMAL CITATION BLOCK (Left-aligned classic archival layout)
+  cursorY += isLand ? 68 : 90;
+  const maxBodyW = W - marginX * 2;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+
+  const drawLabelValueLine = (
+    label: string,
+    value: string,
+    y: number,
+    valueFontSize = 27,
+    valueColor = '#0F172A'
+  ) => {
+    ctx.fillStyle = '#1E293B';
+    ctx.font = `500 ${isLand ? 24 : 27}px "Lora", Georgia, serif`;
+    ctx.fillText(label, marginX, y);
+    const labelW = ctx.measureText(label).width;
+    ctx.fillStyle = valueColor;
+    ctx.font = `700 ${valueFontSize}px "JetBrains Mono", monospace`;
+    const availW = Math.max(160, maxBodyW - labelW - 10);
+    let fitted = valueFontSize;
+    while (fitted > 16 && ctx.measureText(value).width > availW) {
+      fitted -= 1.5;
+      ctx.font = `700 ${fitted}px "JetBrains Mono", monospace`;
+    }
+    ctx.fillText(value, marginX + labelW + 10, y);
+  };
+
+  // Line 1: This is to certify that NAME
+  const introLabel = `${(targetCert.introLine || 'This is to certify that').trim()} `;
+  const upperRecipient = (targetCert.recipientName || 'MWANACHAMA WA MALOSHA').toUpperCase();
+  drawLabelValueLine(introLabel, upperRecipient, cursorY, isLand ? 26 : 30, pal.primaryDark);
+
+  // Line 2: Index No. XXXXX
+  cursorY += isLand ? 46 : 64;
+  const idxCode = (targetCert.indexNumber || targetCert.serialNumber || 'MLF-0001').toUpperCase();
+  drawLabelValueLine('Index No.  ', idxCode, cursorY, isLand ? 23 : 26, '#0F172A');
+
+  // Line 3: Completion line
+  cursorY += isLand ? 42 : 56;
+  ctx.fillStyle = '#1E293B';
+  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
+  const compLines = wrapCanvasText(
+    ctx,
+    targetCert.completionLine || 'completed the accredited training and assessment program',
+    maxBodyW
+  ).slice(0, 2);
+  compLines.forEach((ln, idx) => {
+    ctx.fillText(ln, marginX, cursorY + idx * (isLand ? 32 : 36));
+  });
+  cursorY += (compLines.length - 1) * (isLand ? 32 : 36);
+
+  // Line 4: at INSTITUTION    in    DATE
+  cursorY += isLand ? 42 : 56;
+  ctx.fillStyle = '#1E293B';
+  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
+  ctx.fillText('at ', marginX, cursorY);
+  const atW = ctx.measureText('at ').width;
+
+  const instShort = (targetCert.institutionName || 'MALOSHA ACADEMY').toUpperCase();
+  const dateShort = (targetCert.issueDateText || getTodayFormatted()).toUpperCase();
+  const rightDateLabel = 'in  ';
+  ctx.font = `700 ${isLand ? 21 : 23}px "JetBrains Mono", monospace`;
+  const dateValW = ctx.measureText(dateShort).width;
+  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
+  const inW = ctx.measureText(rightDateLabel).width;
+  const dateGroupX = W - marginX - (inW + dateValW + 8);
+  const instMaxW = Math.max(220, dateGroupX - (marginX + atW + 30));
+
+  let instValSize = isLand ? 21 : 23;
+  ctx.font = `700 ${instValSize}px "JetBrains Mono", monospace`;
+  while (instValSize > 14 && ctx.measureText(instShort).width > instMaxW) {
+    instValSize -= 1.5;
+    ctx.font = `700 ${instValSize}px "JetBrains Mono", monospace`;
+  }
+  ctx.fillStyle = '#0F172A';
+  ctx.fillText(instShort, marginX + atW + 6, cursorY);
+
+  ctx.fillStyle = '#1E293B';
+  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
+  ctx.fillText(rightDateLabel, dateGroupX, cursorY);
+  ctx.fillStyle = '#0F172A';
+  ctx.font = `700 ${isLand ? 21 : 23}px "JetBrains Mono", monospace`;
+  ctx.fillText(dateShort, dateGroupX + inW + 4, cursorY);
+
+  // Line 5: and qualified for the award of a
+  cursorY += isLand ? 42 : 56;
+  ctx.fillStyle = '#1E293B';
+  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
+  ctx.fillText('and qualified for the award of a', marginX, cursorY);
+
+  // Line 6: PROGRAM / COURSE TITLE
+  cursorY += isLand ? 44 : 58;
+  const awardUpper = (targetCert.courseTitle || 'ACADEMIC TRAINING PROGRAM').toUpperCase();
+  let awardFont = isLand ? 28 : 31;
+  ctx.font = `700 ${awardFont}px "Cinzel", "Playfair Display", Georgia, serif`;
+  const awardLines = wrapCanvasText(ctx, awardUpper, maxBodyW).slice(0, 2);
+  ctx.fillStyle = pal.primaryDark;
+  awardLines.forEach((ln, idx) => {
+    ctx.fillText(ln, marginX, cursorY + idx * (isLand ? 36 : 40));
+  });
+  cursorY += (awardLines.length - 1) * (isLand ? 36 : 40);
+
+  // Line 7: GPA & GRADE ONLY (strictly NO Division)
+  cursorY += isLand ? 44 : 58;
+  const courses = Array.isArray(targetCert.courseResults) ? targetCert.courseResults : [];
+  const autoComputed = computeGpaAndOverallGrade(courses);
+  const gpaDisplay = (targetCert.gpaText || autoComputed.gpaText || '3.75 / 4.0').toUpperCase();
+  const gradeDisplay = (targetCert.gradeText || autoComputed.gradeText || 'A (DISTINCTION)').toUpperCase();
+
+  ctx.fillStyle = '#1E293B';
+  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
+  ctx.fillText('with GPA  ', marginX, cursorY);
+  let xCursor = marginX + ctx.measureText('with GPA  ').width;
+
+  ctx.fillStyle = pal.primary;
+  ctx.font = `800 ${isLand ? 24 : 27}px "JetBrains Mono", monospace`;
+  ctx.fillText(gpaDisplay, xCursor, cursorY);
+  xCursor += ctx.measureText(gpaDisplay).width + 26;
+
+  ctx.fillStyle = '#1E293B';
+  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
+  ctx.fillText('Grade  ', xCursor, cursorY);
+  xCursor += ctx.measureText('Grade  ').width;
+
+  ctx.fillStyle = pal.primaryDark;
+  ctx.font = `800 ${isLand ? 24 : 27}px "JetBrains Mono", monospace`;
+  const remW = Math.max(120, W - marginX - xCursor);
+  let gradeFont = isLand ? 24 : 27;
+  while (gradeFont > 15 && ctx.measureText(gradeDisplay).width > remW) {
+    gradeFont -= 1.5;
+    ctx.font = `800 ${gradeFont}px "JetBrains Mono", monospace`;
+  }
+  ctx.fillText(gradeDisplay, xCursor, cursorY);
+
+  // Line 8: after attaining the following performance:-
+  cursorY += isLand ? 42 : 56;
+  ctx.fillStyle = '#1E293B';
+  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
+  ctx.fillText('after attaining the following performance:-', marginX, cursorY);
+
+  // 6. COURSES & PERFORMANCE TABLE (Subject / Course vs Grade)
+  const tableTop = cursorY + (isLand ? 22 : 28);
+  const footerReserveTop = H - (isLand ? 320 : 390);
+  const tableHeaderH = isLand ? 50 : 58;
+
+  // Header Box (Matching gray tinted rectangular header in screenshot)
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.085)';
+  ctx.fillRect(marginX, tableTop, maxBodyW, tableHeaderH);
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 1.6;
+  ctx.strokeRect(marginX, tableTop, maxBodyW, tableHeaderH);
+  ctx.restore();
+
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#1E293B';
+  ctx.font = `600 ${isLand ? 24 : 27}px "Lora", Georgia, serif`;
+  ctx.textAlign = 'left';
+  ctx.fillText('Course / Subject', marginX + 46, tableTop + tableHeaderH / 2);
+  ctx.textAlign = 'right';
+  ctx.fillText('Grade', W - marginX - 110, tableTop + tableHeaderH / 2);
+
+  // Rows
+  const effectiveCourses: CertificateCourseResult[] =
+    courses.length > 0
+      ? courses
+      : [
+          {
+            id: 'fallback_1',
+            courseName: awardUpper,
+            grade: gradeDisplay.split(' ')[0] || 'A',
+            remark: 'PASS',
+          },
+        ];
+
+  const availableRowsH = Math.max(120, footerReserveTop - (tableTop + tableHeaderH + 46));
+  const maxVisibleRows = Math.min(effectiveCourses.length, isLand ? 10 : 14);
+  const rowStep = Math.min(isLand ? 40 : 48, Math.max(28, Math.floor(availableRowsH / Math.max(1, maxVisibleRows))));
+  const rowFontSize = rowStep >= 42 ? 21 : rowStep >= 34 ? 18 : 15.5;
+
+  const gradeColX = W - marginX - 245;
+  const remarkColX = W - marginX - 195;
+  const nameMaxW = Math.max(260, gradeColX - (marginX + 36));
+
+  let rowY = tableTop + tableHeaderH + rowStep * 0.72;
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < maxVisibleRows; i++) {
+    const item = effectiveCourses[i];
+    const courseUpper = item.courseName.trim().toUpperCase();
+    const gradeUpper = (item.grade || 'C').trim().toUpperCase();
+    const remarkUpper = (item.remark || 'PASS').trim().toUpperCase().replace(/[()]/g, '');
+
+    // Subtle alternating row wash for easy scanning
+    if (i % 2 === 1) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.025)';
+      ctx.fillRect(marginX, rowY - rowStep / 2, maxBodyW, rowStep);
+    }
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `700 ${rowFontSize}px "JetBrains Mono", monospace`;
+    ctx.textAlign = 'left';
+
+    let trimmedName = courseUpper;
+    while (trimmedName.length > 10 && ctx.measureText(trimmedName).width > nameMaxW) {
+      trimmedName = `${trimmedName.slice(0, -4)}...`;
+    }
+    ctx.fillText(trimmedName, marginX + 26, rowY);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = pal.primaryDark;
+    ctx.fillText(gradeUpper, gradeColX, rowY);
+
+    ctx.fillStyle = '#334155';
+    ctx.font = `600 ${Math.max(13, rowFontSize - 1)}px "JetBrains Mono", monospace`;
+    ctx.fillText(`(${remarkUpper})`, remarkColX, rowY);
+
+    rowY += rowStep;
+  }
+
+  // Classic Security Asterisk Stopper Line directly beneath last course
+  ctx.fillStyle = '#334155';
+  ctx.font = `700 ${Math.max(14, rowFontSize - 1)}px "JetBrains Mono", monospace`;
+  ctx.textAlign = 'left';
+  let stars = '******************************************************';
+  while (ctx.measureText(stars + '*').width < gradeColX - marginX - 18) {
+    stars += '*';
+  }
+  ctx.fillText(stars, marginX + 26, rowY - 2);
+
+  // 7. FOOTER: Signatures (Left & Right) + Subtle Center Embossed Mark + Security Micro-Notice + Serial & Emblem Stamp
+  const sigY = H - (isLand ? 225 : 272);
+  const drawTranscriptSignatory = (
+    sx: number,
+    sy: number,
+    name: string,
+    title: string,
+    sigText: string,
+    sigPath: string
+  ) => {
+    if (sigPath.trim()) {
+      ctx.save();
+      ctx.translate(sx - 135, sy - 92);
+      ctx.scale(270 / 300, 76 / 90);
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      try {
+        ctx.stroke(new Path2D(sigPath));
+      } catch {
+        // ignore invalid svg path
+      }
+      ctx.restore();
+    } else if (sigText.trim()) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#1E293B';
+      ctx.font = '52px "Great Vibes", cursive';
+      ctx.fillText(sigText, sx, sy - 34);
+    }
+
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(sx - 165, sy);
+    ctx.lineTo(sx + 165, sy);
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#1E293B';
+    ctx.font = '700 17px "Lora", Georgia, serif';
+    ctx.fillText(title || name, sx, sy + 24);
+    if (name.trim() && title.trim()) {
+      ctx.fillStyle = '#475569';
+      ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(name.toUpperCase(), sx, sy + 46);
+    }
+  };
+
+  drawTranscriptSignatory(
+    marginX + 185,
+    sigY,
+    targetCert.signatory1Name,
+    targetCert.signatory1Title || 'Chairperson / Director',
+    targetCert.signatory1SigText,
+    targetCert.signatory1SigPath
+  );
+
+  // Subtle Embossed Institution Mark Between Signatures (like NECTA mark in screenshot)
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.13)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '800 50px "Plus Jakarta Sans", sans-serif';
+  const centerSealWord = (targetCert.sealText.split('·')[0] || 'MALOSHA').trim().toUpperCase().slice(0, 12);
+  fillTrackedText(ctx, centerSealWord, centerX, sigY - 22, 6, 'center');
+  ctx.restore();
+
+  if (targetCert.showSignatory2 && targetCert.signatory2Name.trim()) {
+    drawTranscriptSignatory(
+      W - marginX - 185,
+      sigY,
+      targetCert.signatory2Name,
+      targetCert.signatory2Title || 'Executive Secretary / Registrar',
+      targetCert.signatory2SigText,
+      targetCert.signatory2SigPath
+    );
+  }
+
+  // Bottom-Left: Compact Verification QR + Code
+  const qrCell = 5.0;
+  const qrTop = H - 166;
+  ctx.save();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(marginX - 4, qrTop - 4, qrCell * 9 + 8, qrCell * 9 + 8);
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(marginX - 4, qrTop - 4, qrCell * 9 + 8, qrCell * 9 + 8);
+  ctx.fillStyle = pal.primary;
+  targetMatrix.forEach((row, r) => {
+    row.forEach((on, c) => {
+      if (on) ctx.fillRect(marginX + c * qrCell, qrTop + r * qrCell, qrCell - 0.6, qrCell - 0.6);
+    });
+  });
+  ctx.restore();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#475569';
+  ctx.font = '700 12px "JetBrains Mono", monospace';
+  ctx.fillText(targetChecksum, marginX + qrCell * 9 + 14, qrTop + 16);
+  ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(targetCert.issueLocation || 'DAR ES SALAAM, TZ', marginX + qrCell * 9 + 14, qrTop + 36);
+
+  // Bottom-Center: Security Micro-Text Notice (matching screenshot)
+  const noticeY = H - 154;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#334155';
+  ctx.font = '600 13px "Lora", Georgia, serif';
+  [
+    'This is a secure document using special inks and archival security paper.',
+    'Verify the institutional watermark and serial registry via Malosha Forums.',
+    'Any alteration or unauthorized amendment to this document invalidates it.',
+  ].forEach((line, idx) => {
+    ctx.fillText(line, centerX, noticeY + idx * 18);
+  });
+
+  // Bottom-Right: Serial Number + Round Official Seal Emblem
+  const sealR = 46;
+  const sealCx = W - marginX - sealR;
+  const sealCy = H - 122;
+  drawInstitutionalCrestCanvas(ctx, sealCx, sealCy, sealR, pal.primary, pal.gold, pal.goldLight);
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#1E293B';
+  ctx.font = '700 24px "JetBrains Mono", monospace';
+  ctx.fillText(targetCert.serialNumber, sealCx - sealR - 22, sealCy + 4);
+}
+
+/**
  * Unified canonical A4 renderer shared 1:1 by:
  * - Live interactive preview canvas (defaulting to Executive Portrait A4: 210x297mm)
  * - Full-res 300 DPI A4 PDF generator (jsPDF)
@@ -1216,8 +1904,25 @@ function drawCertificateScene(
   ctx: CanvasRenderingContext2D,
   targetCert: CertificateFormState,
   customLogoImg: HTMLImageElement | null,
-  wmOptions: WatermarkOptions
+  wmOptions: WatermarkOptions,
+  recipientPhotoImg: HTMLImageElement | null = null
 ) {
+  const format: CertificateFormat =
+    targetCert.certificateFormat === 'academic_transcript' ||
+    (!targetCert.certificateFormat && Array.isArray(targetCert.courseResults) && targetCert.courseResults.length > 0)
+      ? 'academic_transcript'
+      : 'executive_diploma';
+
+  if (format === 'academic_transcript') {
+    drawAcademicTranscriptCertificateScene(
+      ctx,
+      targetCert,
+      customLogoImg,
+      recipientPhotoImg,
+      wmOptions
+    );
+    return;
+  }
   const isLand = targetCert.orientation === 'landscape';
   const W = isLand ? 2480 : 1754;
   const H = isLand ? 1754 : 2480;
@@ -1832,9 +2537,12 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
   ownerUid,
   ownerDisplayName,
   onToast,
+  prefillDraft,
+  onClearPrefill,
 }) => {
   const { tr } = useLanguage();
   const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const logoCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
@@ -1862,6 +2570,7 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingImg, setExportingImg] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [editorSection, setEditorSection] = useState<
     'trainee' | 'institution' | 'signatories' | 'security'
   >('trainee');
@@ -1875,18 +2584,21 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
   }, []);
 
   useEffect(() => {
-    const url = cert.institutionLogoUrl.trim();
-    if (!url || logoCacheRef.current.has(url)) return;
+    const urls = [cert.institutionLogoUrl.trim(), (cert.recipientPhotoUrl || '').trim()].filter(Boolean);
+    if (urls.length === 0) return;
     let cancelled = false;
-    void loadCorsImage(url).then((img) => {
-      if (cancelled || !img) return;
-      logoCacheRef.current.set(url, img);
-      setLogoReadyTick((t) => t + 1);
+    urls.forEach((url) => {
+      if (logoCacheRef.current.has(url)) return;
+      void loadCorsImage(url).then((img) => {
+        if (cancelled || !img) return;
+        logoCacheRef.current.set(url, img);
+        setLogoReadyTick((t) => t + 1);
+      });
     });
     return () => {
       cancelled = true;
     };
-  }, [cert.institutionLogoUrl]);
+  }, [cert.institutionLogoUrl, cert.recipientPhotoUrl]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1908,6 +2620,35 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
     };
   }, []);
 
+  useEffect(() => {
+    if (!prefillDraft) return;
+    const newSerial = generateSerialNumber();
+    const matchedMember = prefillDraft.recipientUid
+      ? members.find((m) => m.uid === prefillDraft.recipientUid)
+      : undefined;
+    setCert((prev) => ({
+      ...prev,
+      certId: newSerial,
+      serialNumber: newSerial,
+      certificateFormat: prefillDraft.certificateFormat ?? 'academic_transcript',
+      recipientUid: prefillDraft.recipientUid ?? prev.recipientUid,
+      recipientName: prefillDraft.recipientName ?? prev.recipientName,
+      recipientPhotoUrl: prefillDraft.recipientPhotoUrl || matchedMember?.photoURL || prev.recipientPhotoUrl,
+      indexNumber: prefillDraft.indexNumber ?? prev.indexNumber,
+      courseTitle: prefillDraft.courseTitle ?? prev.courseTitle,
+      gpaText: prefillDraft.gpaText ?? prev.gpaText,
+      gradeText: prefillDraft.gradeText ?? prev.gradeText,
+      courseResults:
+        prefillDraft.courseResults && prefillDraft.courseResults.length > 0
+          ? prefillDraft.courseResults
+          : prev.courseResults,
+      courseDetails: prefillDraft.courseDetails ?? prev.courseDetails,
+      issueDateText: getTodayFormatted(),
+    }));
+    setSavedToast(false);
+    onClearPrefill?.();
+  }, [prefillDraft, members, onClearPrefill]);
+
   // 1:1 WYSIWYG Live Canvas Preview Draw Effect
   useEffect(() => {
     const canvas = previewCanvasRef.current;
@@ -1928,11 +2669,14 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
     const cachedImg = cert.institutionLogoUrl.trim()
       ? logoCacheRef.current.get(cert.institutionLogoUrl.trim()) || null
       : null;
+    const cachedPhoto = (cert.recipientPhotoUrl || '').trim()
+      ? logoCacheRef.current.get((cert.recipientPhotoUrl || '').trim()) || null
+      : null;
 
     const rafId = window.requestAnimationFrame(() => {
       ctx.save();
       ctx.setTransform(previewScale, 0, 0, previewScale, 0, 0);
-      drawCertificateScene(ctx, cert, cachedImg, wmOptions);
+      drawCertificateScene(ctx, cert, cachedImg, wmOptions, cachedPhoto);
       ctx.restore();
     });
 
@@ -1973,6 +2717,8 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
       serialNumber: newSerial,
       recipientUid: '',
       recipientName: '',
+      recipientPhotoUrl: '',
+      indexNumber: `MLF-${new Date().getFullYear()}-0001`,
       issueDateText: getTodayFormatted(),
     }));
     setSavedToast(false);
@@ -1993,6 +2739,97 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
     } finally {
       setUploadingLogo(false);
     }
+  };
+
+  const handleUploadRecipientPhoto = async (file: File) => {
+    setUploadingPhoto(true);
+    try {
+      const url = await uploadImageToCloudinary(file);
+      updateField('recipientPhotoUrl', url);
+      onToast(tr('Picha ya mwanafunzi imepakiwa!', 'Student passport photo uploaded!'), 'success');
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : tr('Imeshindwa kupakia picha.', 'Failed to upload photo.'),
+        'error'
+      );
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleAddCourseRow = () => {
+    setSavedToast(false);
+    setCert((prev) => {
+      const list = Array.isArray(prev.courseResults) ? prev.courseResults : [];
+      if (list.length >= 20) return prev;
+      const nextList: CertificateCourseResult[] = [
+        ...list,
+        {
+          id: `c_${Date.now()}`,
+          courseName: 'NEW TRAINING MODULE',
+          grade: 'A',
+          remark: 'PASS',
+        },
+      ];
+      const computed = computeGpaAndOverallGrade(nextList);
+      return {
+        ...prev,
+        courseResults: nextList,
+        gpaText: computed.gpaText,
+        gradeText: computed.gradeText,
+      };
+    });
+  };
+
+  const handleUpdateCourseRow = (
+    id: string,
+    patch: Partial<Pick<CertificateCourseResult, 'courseName' | 'grade' | 'remark'>>
+  ) => {
+    setSavedToast(false);
+    setCert((prev) => {
+      const list = Array.isArray(prev.courseResults) ? prev.courseResults : [];
+      const nextList = list.map((row) => (row.id === id ? { ...row, ...patch } : row));
+      if (patch.grade !== undefined) {
+        const computed = computeGpaAndOverallGrade(nextList);
+        return {
+          ...prev,
+          courseResults: nextList,
+          gpaText: computed.gpaText,
+          gradeText: computed.gradeText,
+        };
+      }
+      return { ...prev, courseResults: nextList };
+    });
+  };
+
+  const handleRemoveCourseRow = (id: string) => {
+    setSavedToast(false);
+    setCert((prev) => {
+      const list = Array.isArray(prev.courseResults) ? prev.courseResults : [];
+      const nextList = list.filter((row) => row.id !== id);
+      const computed = computeGpaAndOverallGrade(nextList);
+      return {
+        ...prev,
+        courseResults: nextList,
+        gpaText: nextList.length > 0 ? computed.gpaText : prev.gpaText,
+        gradeText: nextList.length > 0 ? computed.gradeText : prev.gradeText,
+      };
+    });
+  };
+
+  const handleAutoComputeGpa = () => {
+    const list = Array.isArray(cert.courseResults) ? cert.courseResults : [];
+    const computed = computeGpaAndOverallGrade(list);
+    setSavedToast(false);
+    setCert((prev) => ({
+      ...prev,
+      gpaText: computed.gpaText,
+      gradeText: computed.gradeText,
+    }));
+    onToast(
+      tr(`GPA imekokotolewa: ${computed.gpaText} · ${computed.gradeText}`, `GPA calculated: ${computed.gpaText}`),
+      'success'
+    );
   };
 
   const handleSaveCertificate = async () => {
@@ -2037,6 +2874,7 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
     setCert({
       certId: item.certId,
       serialNumber: item.serialNumber,
+      certificateFormat: item.certificateFormat ?? 'academic_transcript',
       orientation: item.orientation,
       theme: item.theme,
       institutionName: item.institutionName,
@@ -2048,11 +2886,15 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
       introLine: item.introLine,
       recipientUid: item.recipientUid,
       recipientName: item.recipientName,
+      recipientPhotoUrl: item.recipientPhotoUrl || '',
+      indexNumber: item.indexNumber || item.serialNumber,
       completionLine: item.completionLine,
       courseTitle: item.courseTitle,
       courseDetails: item.courseDetails,
       durationText: item.durationText,
+      gpaText: item.gpaText || '',
       gradeText: item.gradeText,
+      courseResults: item.courseResults || [],
       issueDateText: item.issueDateText,
       issueLocation: item.issueLocation,
       signatory1Name: item.signatory1Name,
@@ -2066,11 +2908,44 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
       signatory2SigPath: item.signatory2SigPath,
       sealText: item.sealText,
       watermarkText: item.watermarkText,
+      isReleasedToStudent: Boolean(item.isReleasedToStudent),
     });
     onToast(
       tr(`Cheti cha ${item.recipientName} kimepakiwa kwenye studio.`, `Loaded ${item.recipientName}'s certificate.`),
       'success'
     );
+  };
+
+  const handleToggleArchiveRelease = async (item: TrainingCertificateData) => {
+    const nextReleased = !item.isReleasedToStudent;
+    try {
+      await setCertificateReleaseStatus(item.certId, nextReleased);
+      setArchive((prev) =>
+        prev.map((row) =>
+          row.certId === item.certId ? { ...row, isReleasedToStudent: nextReleased } : row
+        )
+      );
+      if (cert.certId === item.certId) {
+        setCert((prev) => ({ ...prev, isReleasedToStudent: nextReleased }));
+      }
+      onToast(
+        nextReleased
+          ? tr(
+              `Cheti cha ${item.recipientName} sasa kimeachiwa — mwanafunzi anaweza kukiona na kupakua!`,
+              `Certificate released — ${item.recipientName} can now view & download it!`
+            )
+          : tr(
+              `Cheti cha ${item.recipientName} kimezuiwa kwa muda (hakionekani kwa mwanafunzi).`,
+              `Certificate hidden from ${item.recipientName}'s view.`
+            ),
+        'success'
+      );
+    } catch {
+      onToast(
+        tr('Imeshindwa kubadili ruhusa ya cheti.', 'Failed to update certificate release status.'),
+        'error'
+      );
+    }
   };
 
   const renderExportCertificateCanvas = async (
@@ -2090,13 +2965,25 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
     if (!ctx) throw new Error('Canvas unavailable');
 
     const logoUrl = targetCert.institutionLogoUrl.trim();
-    let logoImg: HTMLImageElement | null = null;
-    if (logoUrl) {
-      logoImg = logoCacheRef.current.get(logoUrl) || (await loadCorsImage(logoUrl));
-      if (logoImg) logoCacheRef.current.set(logoUrl, logoImg);
-    }
+    const photoUrl = (targetCert.recipientPhotoUrl || '').trim();
+    const [logoImg, photoImg] = await Promise.all([
+      logoUrl
+        ? logoCacheRef.current.get(logoUrl) ||
+          loadCorsImage(logoUrl).then((img) => {
+            if (img) logoCacheRef.current.set(logoUrl, img);
+            return img;
+          })
+        : Promise.resolve(null),
+      photoUrl
+        ? logoCacheRef.current.get(photoUrl) ||
+          loadCorsImage(photoUrl).then((img) => {
+            if (img) logoCacheRef.current.set(photoUrl, img);
+            return img;
+          })
+        : Promise.resolve(null),
+    ]);
 
-    drawCertificateScene(ctx, targetCert, logoImg, wmOptions);
+    drawCertificateScene(ctx, targetCert, logoImg, wmOptions, photoImg);
     return canvas;
   };
 
@@ -2167,17 +3054,38 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
     <div className="space-y-5">
       {/* Top Action & Quick Theme Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50/90 px-3.5 py-2.5 text-xs text-slate-800">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Award className="h-4 w-4 shrink-0 text-[#B8862D]" aria-hidden="true" />
-          <span className="font-medium">
-            {tr(
-              'Cheti Rasmi cha Kiofisi A4 — Kina Bendera ya Taifa, Mlima Kilimanjaro, Misitu & Watermark ya Jukwaa.',
-              'Official A4 Diploma — Features Tanzanian Flag, Mount Kilimanjaro, Forests & Platform Watermark.'
-            )}
+          <span className="font-bold text-[#0E2640]">
+            {tr('Muundo:', 'Format:')}
           </span>
+          <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => updateField('certificateFormat', 'academic_transcript')}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                (cert.certificateFormat ?? 'academic_transcript') === 'academic_transcript'
+                  ? 'bg-[#075E54] text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {tr('Matokeo (GPA & Kozi)', 'Academic (GPA & Courses)')}
+            </button>
+            <button
+              type="button"
+              onClick={() => updateField('certificateFormat', 'executive_diploma')}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                cert.certificateFormat === 'executive_diploma'
+                  ? 'bg-[#0B1F3A] text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {tr('Diploma ya Sherehe', 'Classic Diploma')}
+            </button>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {(['bronze_gold', 'navy_gold', 'emerald_gold', 'burgundy_gold'] as CertificateTheme[]).map((themeKey) => (
+          {(['emerald_gold', 'navy_gold', 'bronze_gold', 'burgundy_gold'] as CertificateTheme[]).map((themeKey) => (
             <button
               key={themeKey}
               type="button"
@@ -2232,10 +3140,10 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
           {tr(
             isLandscape
               ? 'Muonekano halisi wa A4 Mlalo (297×210mm · 1:1 na PDF/PNG utakayopakua).'
-              : 'Muonekano halisi wa A4 Wima (210×297mm · 1:1 na PDF/PNG utakayopakua) · Mpangilio wa Kiofisi.',
+              : 'Muonekano halisi wa A4 Wima (210×297mm · 1:1 na PDF/PNG utakayopakua) · Muundo wa Kitaaluma.',
             isLandscape
               ? 'Exact 1:1 Landscape A4 (297×210mm) preview matching exported PDF and PNG.'
-              : 'Exact 1:1 Portrait A4 (210×297mm) executive preview matching exported PDF and PNG.'
+              : 'Exact 1:1 Portrait A4 (210×297mm) academic preview matching exported PDF and PNG.'
           )}
         </p>
       </div>
@@ -2299,6 +3207,22 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
                 : tr('Hifadhi Kwenye Kumbukumbu', 'Save to Archive')}
           </span>
         </button>
+
+        <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-[#0E2640] hover:bg-slate-100">
+          <input
+            type="checkbox"
+            checked={Boolean(cert.isReleasedToStudent)}
+            onChange={(e) =>
+              setCert((prev) => ({ ...prev, isReleasedToStudent: e.target.checked }))
+            }
+            className="h-4 w-4 rounded border-slate-300 text-[#075E54] focus:ring-[#075E54]"
+          />
+          <span>
+            {cert.isReleasedToStudent
+              ? tr('Ruhusa ya Mwanafunzi: WAZI (Anaona & Kupakua)', 'Student Access: RELEASED')
+              : tr('Ruhusu Mwanafunzi Aone & Apakue Cheti', 'Release to Student Account')}
+          </span>
+        </label>
       </div>
 
       {/* Editor Panel */}
@@ -2307,7 +3231,7 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
           <div className="flex flex-wrap gap-1.5">
             {(
               [
-                { id: 'trainee', label: tr('1. Mhitimu & Mafunzo', '1. Trainee & Course') },
+                { id: 'trainee', label: tr('1. Mhitimu, Picha & Kozi', '1. Trainee, Photo & Courses') },
                 { id: 'institution', label: tr('2. Taasisi & Muundo A4', '2. Institution & A4') },
                 { id: 'signatories', label: tr('3. Saini za Viongozi', '3. Signatories') },
                 { id: 'security', label: tr('4. Watermark & Muhuri', '4. Security & Seal') },
@@ -2330,76 +3254,142 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
         </div>
 
         {editorSection === 'trainee' && (
-          <div className="mt-3.5 space-y-3">
-            {/* Quick Member Directory Picker */}
-            <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-                  <UserCheck className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
-                  <span>
-                    {tr('Chagua Mwanachama Kutoka Jukwaani (Hiari)', 'Pick Forum Member (Optional)')}
-                  </span>
+          <div className="mt-3.5 space-y-3.5">
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) void handleUploadRecipientPhoto(f);
+              }}
+            />
+
+            {/* Quick Member Directory Picker + Student Passport Photo */}
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                    <UserCheck className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
+                    <span>
+                      {tr('Chagua Mwanachama Kutoka Jukwaani (Hiari)', 'Pick Forum Member (Optional)')}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowMemberPicker((prev) => !prev)}
+                    className="rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-[11px] font-bold text-[#1D4E89] hover:bg-sky-100/50"
+                  >
+                    {showMemberPicker
+                      ? tr('Funga Orodha', 'Hide List')
+                      : tr(`Onyesha Wanachama (${members.length})`, `Browse Members (${members.length})`)}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowMemberPicker((prev) => !prev)}
-                  className="rounded-lg border border-sky-300 bg-white px-2.5 py-1 text-[11px] font-bold text-[#1D4E89] hover:bg-sky-100/50"
-                >
-                  {showMemberPicker
-                    ? tr('Funga Orodha', 'Hide List')
-                    : tr(`Onyesha Wanachama (${members.length})`, `Browse Members (${members.length})`)}
-                </button>
+
+                {showMemberPicker && (
+                  <div className="mt-2.5 space-y-2">
+                    <div className="relative">
+                      <Search
+                        className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="text"
+                        value={memberSearch}
+                        onChange={(e) => setMemberSearch(e.target.value)}
+                        placeholder={tr('Tafuta jina la mwanachama...', 'Search member name...')}
+                        className="min-h-[38px] w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 text-xs text-slate-900 focus:border-[#1D4E89] focus:outline-none"
+                      />
+                    </div>
+                    <div className="max-h-40 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+                      {filteredMembers.length === 0 ? (
+                        <p className="p-3 text-center text-xs text-slate-500">
+                          {tr('Hakuna mwanachama aliyepatikana.', 'No matching members found.')}
+                        </p>
+                      ) : (
+                        filteredMembers.map((m) => (
+                          <button
+                            key={m.uid}
+                            type="button"
+                            onClick={() => {
+                              const shortUid = m.uid.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(-6);
+                              setCert((prev) => ({
+                                ...prev,
+                                recipientUid: m.uid,
+                                recipientName: m.displayName.toUpperCase(),
+                                recipientPhotoUrl: m.photoURL || prev.recipientPhotoUrl,
+                                indexNumber: `MLF-${new Date().getFullYear()}-${shortUid || '0018'}`,
+                              }));
+                              setShowMemberPicker(false);
+                            }}
+                            className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-sky-50"
+                          >
+                            <span className="font-semibold text-slate-900">{m.displayName}</span>
+                            <span className="text-[11px] font-bold text-[#1D4E89]">
+                              {tr('Chagua', 'Select')}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {showMemberPicker && (
-                <div className="mt-2.5 space-y-2">
-                  <div className="relative">
-                    <Search
-                      className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
-                      aria-hidden="true"
+              {/* Student Passport Photo Uploader */}
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  {cert.recipientPhotoUrl ? (
+                    <img
+                      src={cert.recipientPhotoUrl}
+                      alt={cert.recipientName || 'Passport'}
+                      className="h-14 w-11 shrink-0 rounded-md border border-slate-300 object-cover"
                     />
-                    <input
-                      type="text"
-                      value={memberSearch}
-                      onChange={(e) => setMemberSearch(e.target.value)}
-                      placeholder={tr('Tafuta jina la mwanachama...', 'Search member name...')}
-                      className="min-h-[38px] w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 text-xs text-slate-900 focus:border-[#1D4E89] focus:outline-none"
-                    />
-                  </div>
-                  <div className="max-h-40 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 bg-white">
-                    {filteredMembers.length === 0 ? (
-                      <p className="p-3 text-center text-xs text-slate-500">
-                        {tr('Hakuna mwanachama aliyepatikana.', 'No matching members found.')}
-                      </p>
-                    ) : (
-                      filteredMembers.map((m) => (
-                        <button
-                          key={m.uid}
-                          type="button"
-                          onClick={() => {
-                            setCert((prev) => ({
-                              ...prev,
-                              recipientUid: m.uid,
-                              recipientName: m.displayName.toUpperCase(),
-                            }));
-                            setShowMemberPicker(false);
-                          }}
-                          className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-sky-50"
-                        >
-                          <span className="font-semibold text-slate-900">{m.displayName}</span>
-                          <span className="text-[11px] font-bold text-[#1D4E89]">
-                            {tr('Chagua', 'Select')}
-                          </span>
-                        </button>
-                      ))
-                    )}
+                  ) : (
+                    <div className="flex h-14 w-11 shrink-0 items-center justify-center rounded-md border border-dashed border-slate-300 bg-white text-[9px] font-bold text-slate-400">
+                      PHOTO
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-800">
+                      {tr('Picha ya Mwanafunzi (Passport)', 'Student Passport Photo')}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {tr('Inakaa kulia juu kwenye cheti.', 'Shown top-right on certificate.')}
+                    </p>
                   </div>
                 </div>
-              )}
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto}
+                    onClick={() => photoInputRef.current?.click()}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0E2640] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#163A5F] disabled:opacity-60"
+                  >
+                    {uploadingPhoto ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Camera className="h-3.5 w-3.5 text-[#25D366]" aria-hidden="true" />
+                    )}
+                    <span>{tr('Pakia Picha', 'Upload Photo')}</span>
+                  </button>
+                  {cert.recipientPhotoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateField('recipientPhotoUrl', '')}
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                    >
+                      {tr('Ondoa', 'Remove')}
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="sm:col-span-2">
+              <div>
                 <label className="block text-[11px] font-bold text-slate-700">
                   {tr('Jina Kamili la Mhitimu / Mshiriki', 'Recipient Full Name')}
                 </label>
@@ -2413,9 +3403,23 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
                 />
               </div>
 
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700">
+                  {tr('Namba ya Mtahiniwa (Index No.)', 'Index / Registration No.')}
+                </label>
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={cert.indexNumber || ''}
+                  onChange={(e) => updateField('indexNumber', e.target.value)}
+                  placeholder="MLF-2026-0018"
+                  className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm font-semibold text-slate-900 focus:border-[#1D4E89] focus:outline-none"
+                />
+              </div>
+
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-bold text-slate-700">
-                  {tr('Jina la Mafunzo / Kozi Aliyohitimu', 'Training / Course Title')}
+                  {tr('Jina la Programu / Tuzo Kuu', 'Program / Award Title')}
                 </label>
                 <input
                   type="text"
@@ -2426,44 +3430,41 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
                 />
               </div>
 
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-slate-700">
-                  {tr('Maelezo Mafupi ya Mtaala / Umahiri (Hiari)', 'Course Summary / Competencies')}
-                </label>
-                <textarea
-                  rows={2}
-                  maxLength={500}
-                  value={cert.courseDetails}
-                  onChange={(e) => updateField('courseDetails', e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-xs text-slate-900 focus:border-[#1D4E89] focus:outline-none"
-                />
-              </div>
-
+              {/* GPA & Grade Only (No Division) */}
               <div>
-                <label className="block text-[11px] font-bold text-slate-700">
-                  {tr('Muda wa Mafunzo / Saa', 'Training Duration / Hours')}
-                </label>
+                <div className="flex items-center justify-between">
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    {tr('GPA ya Jumla (Mfano: 3.75 / 4.0)', 'Overall GPA')}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleAutoComputeGpa}
+                    className="text-[11px] font-bold text-[#075E54] hover:underline"
+                  >
+                    {tr('Kokotoa kutoka Kozi', 'Auto-calc GPA')}
+                  </button>
+                </div>
                 <input
                   type="text"
-                  maxLength={80}
-                  value={cert.durationText}
-                  onChange={(e) => updateField('durationText', e.target.value)}
-                  placeholder="Saa 48 · Wiki 6"
-                  className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus:border-[#1D4E89] focus:outline-none"
+                  maxLength={40}
+                  value={cert.gpaText || ''}
+                  onChange={(e) => updateField('gpaText', e.target.value)}
+                  placeholder="3.75 / 4.0"
+                  className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs font-bold text-[#0E2640] focus:border-[#1D4E89] focus:outline-none"
                 />
               </div>
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700">
-                  {tr('Matokeo / Daraja (Grade)', 'Grade / Distinction')}
+                  {tr('Daraja la Jumla (Grade)', 'Overall Grade')}
                 </label>
                 <input
                   type="text"
                   maxLength={80}
                   value={cert.gradeText}
                   onChange={(e) => updateField('gradeText', e.target.value)}
-                  placeholder="Bora Zaidi (Distinction)"
-                  className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus:border-[#1D4E89] focus:outline-none"
+                  placeholder="A (DISTINCTION)"
+                  className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs font-bold text-[#0E2640] focus:border-[#1D4E89] focus:outline-none"
                 />
               </div>
 
@@ -2494,6 +3495,129 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
                 />
               </div>
             </div>
+
+            {/* Interactive Course / Subject Grades Table Editor */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5">
+                <div>
+                  <h4 className="text-xs font-extrabold text-[#0E2640]">
+                    {tr('Orodha ya Kozi Alizosoma & Ufaulu Wake (Course & Grade)', 'Courses Studied & Grades Table')}
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    {tr(
+                      'Kila kozi na daraja lake linaonekana kwenye jedwali la cheti; GPA inajikokotoa kiotomatiki.',
+                      'Each course and grade renders in the certificate table; GPA recalculates automatically.'
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddCourseRow}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#075E54] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#064c44]"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Ongeza Kozi', 'Add Course')}</span>
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {(cert.courseResults || []).map((row, idx) => (
+                  <div
+                    key={row.id}
+                    className="grid grid-cols-12 items-center gap-2 rounded-lg border border-slate-200 bg-white p-2"
+                  >
+                    <span className="col-span-1 text-center font-mono text-[11px] font-bold text-slate-400">
+                      {idx + 1}
+                    </span>
+                    <input
+                      type="text"
+                      maxLength={140}
+                      value={row.courseName}
+                      onChange={(e) =>
+                        handleUpdateCourseRow(row.id, { courseName: e.target.value })
+                      }
+                      placeholder={tr('Jina la Kozi / Somo', 'Course / Subject Name')}
+                      className="col-span-6 min-h-[34px] rounded-md border border-slate-200 px-2.5 text-xs font-semibold text-slate-900 focus:border-[#1D4E89] focus:outline-none sm:col-span-6"
+                    />
+                    <select
+                      value={row.grade}
+                      onChange={(e) => {
+                        const g = e.target.value;
+                        const autoRemark =
+                          g === 'A'
+                            ? 'DISTINCTION'
+                            : g === 'B+'
+                              ? 'VERY GOOD'
+                              : g === 'B'
+                                ? 'CREDIT'
+                                : g === 'C'
+                                  ? 'PASS'
+                                  : g === 'D'
+                                    ? 'CONDITIONAL PASS'
+                                    : 'FAIL';
+                        handleUpdateCourseRow(row.id, { grade: g, remark: autoRemark });
+                      }}
+                      className="col-span-2 min-h-[34px] rounded-md border border-slate-200 bg-slate-50 px-1.5 font-mono text-xs font-bold text-[#0E2640] focus:border-[#1D4E89] focus:outline-none"
+                    >
+                      <option value="A">A</option>
+                      <option value="B+">B+</option>
+                      <option value="B">B</option>
+                      <option value="C">C</option>
+                      <option value="D">D</option>
+                      <option value="F">F</option>
+                    </select>
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={row.remark || ''}
+                      onChange={(e) =>
+                        handleUpdateCourseRow(row.id, { remark: e.target.value })
+                      }
+                      placeholder="PASS"
+                      className="col-span-2 min-h-[34px] rounded-md border border-slate-200 px-2 font-mono text-[11px] font-semibold text-slate-700 focus:border-[#1D4E89] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCourseRow(row.id)}
+                      aria-label={tr('Ondoa kozi', 'Remove course')}
+                      className="col-span-1 flex h-[34px] items-center justify-center rounded-md text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {cert.certificateFormat === 'executive_diploma' && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    {tr('Maelezo Mafupi ya Mtaala / Umahiri (Hiari)', 'Course Summary / Competencies')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={cert.courseDetails}
+                    onChange={(e) => updateField('courseDetails', e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-xs text-slate-900 focus:border-[#1D4E89] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    {tr('Muda wa Mafunzo / Saa', 'Training Duration / Hours')}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={cert.durationText}
+                    onChange={(e) => updateField('durationText', e.target.value)}
+                    placeholder="Saa 48 · Wiki 6"
+                    className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus:border-[#1D4E89] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -2541,10 +3665,10 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700">
-                  {tr('Rangi ya Kiofisi (Diploma Frame)', 'Institutional Color Theme')}
+                  {tr('Rangi ya Kiofisi (Theme)', 'Institutional Color Theme')}
                 </label>
                 <div className="mt-1 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                  {(['bronze_gold', 'navy_gold', 'emerald_gold', 'burgundy_gold'] as CertificateTheme[]).map(
+                  {(['emerald_gold', 'navy_gold', 'bronze_gold', 'burgundy_gold'] as CertificateTheme[]).map(
                     (themeKey) => (
                       <button
                         key={themeKey}
@@ -2974,12 +4098,41 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
                 className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
               >
                 <div className="min-w-0">
-                  <p className="truncate font-bold text-slate-900">{item.recipientName}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate font-bold text-slate-900">{item.recipientName}</p>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        item.isReleasedToStudent
+                          ? 'bg-emerald-50 text-[#075E54]'
+                          : 'bg-amber-50 text-amber-900'
+                      }`}
+                    >
+                      {item.isReleasedToStudent
+                        ? tr('Imeachiwa kwa Mwanafunzi', 'Released to Student')
+                        : tr('Inasubiri Ruhusa', 'Pending Owner Release')}
+                    </span>
+                  </div>
                   <p className="truncate text-[11px] text-slate-600">
                     {item.courseTitle} · <span className="font-mono">{item.serialNumber}</span>
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleArchiveRelease(item)}
+                    className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                      item.isReleasedToStudent
+                        ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                        : 'border-emerald-300 bg-[#075E54] text-white hover:bg-[#064E46]'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                    <span>
+                      {item.isReleasedToStudent
+                        ? tr('Zuia Cheti', 'Hold Back')
+                        : tr('Ruhusu Aone', 'Release')}
+                    </span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleLoadFromArchive(item)}
@@ -3005,3 +4158,59 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
     </div>
   );
 };
+
+export async function exportTrainingCertificatePdf(
+  item: TrainingCertificateData
+): Promise<void> {
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    await document.fonts.ready;
+  }
+  const isLand = item.orientation === 'landscape';
+  const W = isLand ? 2480 : 1754;
+  const H = isLand ? 1754 : 2480;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas unavailable');
+
+  const logoUrl = item.institutionLogoUrl?.trim();
+  const photoUrl = item.recipientPhotoUrl?.trim();
+  const [logoImg, photoImg] = await Promise.all([
+    logoUrl ? loadCorsImage(logoUrl) : Promise.resolve(null),
+    photoUrl ? loadCorsImage(photoUrl) : Promise.resolve(null),
+  ]);
+
+  drawCertificateScene(
+    ctx,
+    item,
+    logoImg,
+    {
+      showScenic: true,
+      showGuilloche: true,
+      showRosette: true,
+      showCodes: true,
+      showLogo: true,
+      strength: 'balanced',
+    },
+    photoImg
+  );
+
+  const imgData = canvas.toDataURL('image/jpeg', 0.96);
+  const pdf = new jsPDF({
+    orientation: isLand ? 'landscape' : 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+  const pdfW = isLand ? 297 : 210;
+  const pdfH = isLand ? 210 : 297;
+  pdf.addImage(imgData, 'JPEG', 0, 0, pdfW, pdfH, undefined, 'FAST');
+  const slug = (item.recipientName || 'mhitimu')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 28);
+  pdf.save(`cheti-a4-${slug || 'malosha'}.pdf`);
+}
+

@@ -214,17 +214,21 @@
         "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "titleAlign": { "type": "string", "enum": ["left", "center", "right"] },
         "subtitle": { "type": "string", "maxLength": 220 },
-        "body": { "type": "string", "minLength": 5, "maxLength": 15000 },
+        "body": { "type": "string", "minLength": 0, "maxLength": 50000 },
         "summary": { "type": "string", "maxLength": 240 },
         "fileName": { "type": "string", "minLength": 3, "maxLength": 120 },
         "wordCount": { "type": "integer" },
+        "sortOrder": { "type": "integer" },
+        "prerequisiteNoteId": { "type": "string", "maxLength": 128 },
+        "quiz": { "type": "object", "description": "Optional gated quiz configuration (start/middle/end, pass marks, 6-fail carry cooldown, and question items)." },
         "isArchived": { "type": "boolean" },
         "isPinned": { "type": "boolean" },
         "pdfUrl": { "type": "string", "maxLength": 500 },
         "pdfFileName": { "type": "string", "maxLength": 140 },
         "pdfSize": { "type": "integer" },
-        "noteType": { "type": "string", "enum": ["text", "pdf", "mixed"] },
+        "noteType": { "type": "string", "enum": ["text", "pdf", "mixed", "quiz"] },
         "isLocked": { "type": "boolean" },
         "lockedTargetMode": { "type": "string", "enum": ["all", "selected"] },
         "lockPrice": { "type": "integer" },
@@ -246,7 +250,7 @@
       "type": "object",
       "properties": {
         "noteId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "body": { "type": "string", "minLength": 5, "maxLength": 15000 },
+        "body": { "type": "string", "minLength": 5, "maxLength": 50000 },
         "pdfUrl": { "type": "string", "maxLength": 500 },
         "pdfFileName": { "type": "string", "maxLength": 140 },
         "pdfSize": { "type": "integer" },
@@ -268,6 +272,60 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["noteId", "userId", "userName", "status", "paymentReference", "createdAt", "updatedAt"]
+    },
+    "NoteQuizAttempt": {
+      "title": "NoteQuizAttempt",
+      "description": "Per-student Slide quiz attempt state tracking wrong attempts, 6-fail carry cooldowns, practice marks, and 50%-capped official certified marks.",
+      "type": "object",
+      "properties": {
+        "noteId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "noteTitle": { "type": "string", "maxLength": 160 },
+        "noteAuthorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["in_progress", "passed", "failed"] },
+        "rawAttemptMarks": { "type": "number" },
+        "certifiedMarks": { "type": "number" },
+        "totalPossibleMarks": { "type": "number" },
+        "passMarks": { "type": "number" },
+        "unlockedMidway": { "type": "boolean" },
+        "unlockedBody": { "type": "boolean" },
+        "carryUntilMs": { "type": "integer" },
+        "pendingQuestionCount": { "type": "integer" },
+        "awaitingTeacherKey": { "type": "boolean" },
+        "questionStates": { "type": "object", "description": "Map keyed by questionId holding wrongCount, carryUntilMs, answeredCorrectly, hadWrongAttempt, rawEarnedMarks, certifiedEarnedMarks, pendingGrading, and submitted draft answers." },
+        "lastAttemptAt": { "type": "string", "format": "date-time" },
+        "passedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["noteId", "noteAuthorId", "userId", "userName", "status", "rawAttemptMarks", "certifiedMarks", "totalPossibleMarks", "passMarks", "updatedAt"]
+    },
+    "SlideProgressSummary": {
+      "title": "SlideProgressSummary",
+      "description": "Cross-note academic transcript record summarizing student Slide quiz performance and official certified marks for student progress and owner certificate issuance.",
+      "type": "object",
+      "properties": {
+        "progressId": { "type": "string", "minLength": 3, "maxLength": 260 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "noteId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "noteTitle": { "type": "string", "maxLength": 160 },
+        "noteAuthorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["in_progress", "passed", "failed"] },
+        "rawAttemptMarks": { "type": "number" },
+        "certifiedMarks": { "type": "number" },
+        "totalPossibleMarks": { "type": "number" },
+        "passMarks": { "type": "number" },
+        "unlockedMidway": { "type": "boolean" },
+        "unlockedBody": { "type": "boolean" },
+        "carryUntilMs": { "type": "integer" },
+        "pendingQuestionCount": { "type": "integer" },
+        "awaitingTeacherKey": { "type": "boolean" },
+        "lastAttemptAtMs": { "type": "integer" },
+        "passedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["progressId", "userId", "userName", "noteId", "noteAuthorId", "status", "rawAttemptMarks", "certifiedMarks", "totalPossibleMarks", "passMarks", "updatedAt"]
     },
     "MemberIdRecord": {
       "title": "MemberIdRecord",
@@ -617,8 +675,9 @@
         "certId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "serialNumber": { "type": "string", "minLength": 4, "maxLength": 64 },
         "issuerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "certificateFormat": { "type": "string", "enum": ["academic_transcript", "executive_diploma"] },
         "orientation": { "type": "string", "enum": ["landscape", "portrait"] },
-        "theme": { "type": "string", "enum": ["navy_gold", "emerald_gold", "burgundy_gold"] },
+        "theme": { "type": "string", "enum": ["bronze_gold", "navy_gold", "emerald_gold", "burgundy_gold"] },
         "institutionName": { "type": "string", "maxLength": 140 },
         "institutionSubtitle": { "type": "string", "maxLength": 180 },
         "institutionLogoUrl": { "type": "string", "maxLength": 500 },
@@ -628,11 +687,26 @@
         "introLine": { "type": "string", "maxLength": 140 },
         "recipientUid": { "type": "string", "maxLength": 128 },
         "recipientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "recipientPhotoUrl": { "type": "string", "maxLength": 500 },
+        "indexNumber": { "type": "string", "maxLength": 64 },
         "completionLine": { "type": "string", "maxLength": 180 },
         "courseTitle": { "type": "string", "minLength": 1, "maxLength": 180 },
         "courseDetails": { "type": "string", "maxLength": 500 },
         "durationText": { "type": "string", "maxLength": 80 },
+        "gpaText": { "type": "string", "maxLength": 40 },
         "gradeText": { "type": "string", "maxLength": 80 },
+        "courseResults": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "maxLength": 64 },
+              "courseName": { "type": "string", "maxLength": 160 },
+              "grade": { "type": "string", "maxLength": 24 },
+              "remark": { "type": "string", "maxLength": 40 }
+            }
+          }
+        },
         "issueDateText": { "type": "string", "maxLength": 80 },
         "issueLocation": { "type": "string", "maxLength": 100 },
         "signatory1Name": { "type": "string", "maxLength": 100 },
@@ -646,6 +720,8 @@
         "signatory2SigPath": { "type": "string", "maxLength": 4000 },
         "sealText": { "type": "string", "maxLength": 80 },
         "watermarkText": { "type": "string", "maxLength": 100 },
+        "isReleasedToStudent": { "type": "boolean", "description": "Owner-controlled approval flag making the official certificate visible and downloadable to the student." },
+        "releasedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1312,6 +1388,14 @@
     "/mchart_notes/{noteId}/access/{userId}": {
       "schema": { "$ref": "#/entities/MchartNoteAccess" },
       "description": "Per-user payment unlock and specific lock access control records."
+    },
+    "/mchart_notes/{noteId}/quiz_attempts/{userId}": {
+      "schema": { "$ref": "#/entities/NoteQuizAttempt" },
+      "description": "Per-student Slide quiz attempts, carry cooldown timers, practice marks, and certified marks."
+    },
+    "/slide_progress/{progressId}": {
+      "schema": { "$ref": "#/entities/SlideProgressSummary" },
+      "description": "Student academic progress records across Slide notes powering student transcripts and owner certificate issuance."
     },
     "/member_ids/{cardId}": {
       "schema": { "$ref": "#/entities/MemberIdRecord" },

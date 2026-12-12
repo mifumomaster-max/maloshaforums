@@ -12,6 +12,8 @@ import {
 
 function stripInlineMarkupForPdf(input: string): string {
   return input
+    .replace(/\[align=(?:left|center|right)\]/gi, '')
+    .replace(/\[\/align\]/gi, '')
     .replace(/\[(?:color|bg)=#[0-9a-fA-F]{3,6}\]/gi, '')
     .replace(/\[\/(?:color|bg|u)\]/gi, '')
     .replace(/\[u\]/gi, '')
@@ -140,6 +142,8 @@ export function downloadNoteAsTextFile(
   }
   const titleHeader = note.subtitle ? `# ${note.title}\n## ${note.subtitle}` : `# ${note.title}`;
   const cleanBody = note.body
+    .replace(/\[align=(?:left|center|right)\]/gi, '')
+    .replace(/\[\/align\]/gi, '')
     .replace(/\[(?:color|bg)=#[0-9a-fA-F]{3,6}\]/gi, '')
     .replace(/\[\/(?:color|bg|u)\]/gi, '')
     .replace(/\[u\]/gi, '');
@@ -362,11 +366,18 @@ export async function downloadNoteAsPdf(
   doc.roundedRect(marginX, y - 3, maxContentWidth, cardHeight, 2, 2, 'FD');
 
   y += 4.5;
+  const titleAlignMode = note.titleAlign || 'center';
+  const titleX =
+    titleAlignMode === 'left'
+      ? marginX + 5
+      : titleAlignMode === 'right'
+      ? pageWidth - marginX - 5
+      : centerX;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15.5);
   doc.setTextColor(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
   for (const line of titleLines) {
-    doc.text(line, centerX, y, { align: 'center' });
+    doc.text(line, titleX, y, { align: titleAlignMode });
     y += 7;
   }
 
@@ -375,7 +386,7 @@ export async function downloadNoteAsPdf(
     doc.setFontSize(10.5);
     doc.setTextColor(71, 85, 105);
     for (const sl of subLines) {
-      doc.text(sl, centerX, y, { align: 'center' });
+      doc.text(sl, titleX, y, { align: titleAlignMode });
       y += 5.2;
     }
     y += 1.5;
@@ -674,16 +685,20 @@ export async function downloadNoteAsPdf(
       continue;
     }
 
-    // Regular paragraph
-    const cleanPara = normalizePdfText(trimmed);
+    // Regular paragraph (also respect line-level [align=center|right])
+    const alignMatch = trimmed.match(/^\[align=(left|center|right)\]([\s\S]*?)\[\/align\]$/i);
+    const paraAlign = (alignMatch?.[1]?.toLowerCase() as 'left' | 'center' | 'right') || 'left';
+    const cleanPara = normalizePdfText(alignMatch ? alignMatch[2] : trimmed);
     if (cleanPara) {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(10.8);
       doc.setTextColor(30, 41, 59);
       const pLines = doc.splitTextToSize(cleanPara, maxContentWidth) as string[];
+      const paraX =
+        paraAlign === 'center' ? centerX : paraAlign === 'right' ? pageWidth - marginX : marginX;
       for (const pl of pLines) {
         ensureSpace(6);
-        doc.text(pl, marginX, y);
+        doc.text(pl, paraX, y, { align: paraAlign });
         y += 5.6;
       }
       y += 2;

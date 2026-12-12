@@ -235,6 +235,10 @@ const AuthView = lazyWithRetry(() =>
 const VideosFeedView = lazyWithRetry(() =>
   import('./components/VideosFeedView').then((m) => ({ default: m.VideosFeedView }))
 );
+const StandaloneSharedNoteView = lazyWithRetry(() =>
+  import('./components/StandaloneSharedNoteView').then((m) => ({ default: m.StandaloneSharedNoteView }))
+);
+import { sanitizeNoteQuizConfig, sanitizeNoteTitleAlign } from './utils/noteQuizEngine';
 import {
   fetchUserBallotsForPolls,
   isPollEffectivelyOpen,
@@ -630,6 +634,7 @@ function hasExplicitDeepLinkInUrl(): boolean {
     params.has('tab') ||
     params.has('mada') ||
     params.has('m') ||
+    params.has('n') ||
     params.has('p') ||
     params.has('poll') ||
     params.has('v') ||
@@ -643,6 +648,7 @@ function hasExplicitDeepLinkInUrl(): boolean {
   return (
     /^\/p\/[a-zA-Z0-9_-]+\/?$/.test(window.location.pathname) ||
     /^\/m\/[a-zA-Z0-9_-]+\/?$/.test(window.location.pathname) ||
+    /^\/n\/[a-zA-Z0-9_-]+\/?$/.test(window.location.pathname) ||
     /^\/g\/[^/]+\/?$/.test(window.location.pathname)
   );
 }
@@ -1135,11 +1141,26 @@ function ForumShell() {
   );
   const isAppVisibleRef = useRef<boolean>(isAppVisible);
   const totalAppUnreadCountRef = useRef<number>(0);
+  const [standaloneSharedNoteId, setStandaloneSharedNoteId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const paramNote = params.get('n');
+    if (paramNote && paramNote.trim()) return paramNote.trim();
+    const noteMatch = window.location.pathname.match(/^\/n\/([a-zA-Z0-9_-]+)\/?$/);
+    if (noteMatch) return noteMatch[1];
+    return null;
+  });
   const [authPromptReason, setAuthPromptReason] = useState<AuthPromptReason | null>(null);
-  const returnDestinationRef = useRef<{ tab: NavTab; topicId: string | null; pollId: string | null }>({
+  const returnDestinationRef = useRef<{
+    tab: NavTab;
+    topicId: string | null;
+    pollId: string | null;
+    standaloneNoteId?: string | null;
+  }>({
     tab: 'kijiweni',
     topicId: null,
     pollId: null,
+    standaloneNoteId: null,
   });
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -2810,7 +2831,10 @@ function ForumShell() {
     }): MchartNote => {
       const data = d.data();
       const noteType =
-        data.noteType === 'pdf' || data.noteType === 'mixed' || data.noteType === 'text'
+        data.noteType === 'pdf' ||
+        data.noteType === 'mixed' ||
+        data.noteType === 'text' ||
+        data.noteType === 'quiz'
           ? data.noteType
           : typeof data.pdfUrl === 'string' && data.pdfUrl
             ? 'mixed'
@@ -2820,11 +2844,21 @@ function ForumShell() {
       return {
         id: d.id,
         title: String(data.title || 'Note'),
+        titleAlign: sanitizeNoteTitleAlign(
+          typeof data.titleAlign === 'string' ? data.titleAlign : undefined
+        ),
         subtitle: typeof data.subtitle === 'string' ? data.subtitle : '',
         body: String(data.body || ''),
         summary: String(data.summary || ''),
         fileName: String(data.fileName || 'malosha-note.pdf'),
         wordCount: Number(data.wordCount || 0),
+        sortOrder:
+          typeof data.sortOrder === 'number' && Number.isFinite(data.sortOrder)
+            ? data.sortOrder
+            : undefined,
+        prerequisiteNoteId:
+          typeof data.prerequisiteNoteId === 'string' ? data.prerequisiteNoteId : '',
+        quiz: data.quiz ? sanitizeNoteQuizConfig(data.quiz) : null,
         authorId: String(data.authorId || ''),
         authorName: String(data.authorName || 'Mmiliki'),
         isPinned: Boolean(data.isPinned),
@@ -5469,7 +5503,7 @@ function ForumShell() {
 
   // Synchronize every tab/subview/topic/modal transition into browser history without full page loads
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || standaloneSharedNoteId) return;
 
     const isSignedIn = Boolean(user || cachedSession);
     const effectiveTab: NavTab = isSignedIn && activeTab === 'auth' ? 'kijiweni' : activeTab;
@@ -5529,6 +5563,7 @@ function ForumShell() {
     lastNavSnapshotRef.current = nextSnapshot;
     lastNavKeyRef.current = nextKey;
   }, [
+    standaloneSharedNoteId,
     user,
     cachedSession,
     activeTab,
@@ -5784,6 +5819,7 @@ function ForumShell() {
           tab: activeTab,
           topicId: selectedTopicId,
           pollId: selectedPollId,
+          standaloneNoteId: standaloneSharedNoteId,
         };
       }
       setAuthPromptReason(normalizedReason);
@@ -5793,14 +5829,19 @@ function ForumShell() {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     },
-    [user, authReady, cachedSession, activeTab, selectedTopicId, selectedPollId]
+    [user, authReady, cachedSession, activeTab, selectedTopicId, selectedPollId, standaloneSharedNoteId]
   );
 
   useEffect(() => {
     if (user && activeTab === 'auth') {
       const dest = returnDestinationRef.current;
       setAuthPromptReason(null);
-      if (dest.topicId) {
+      if (dest.standaloneNoteId) {
+        setStandaloneSharedNoteId(dest.standaloneNoteId);
+        setActiveTab('chat');
+        setSelectedCategory('all');
+        setSelectedTopicId(null);
+      } else if (dest.topicId) {
         const nextTab = dest.tab === 'auth' || dest.tab === 'all' ? 'kijiweni' : dest.tab;
         setActiveTab(nextTab);
         setSelectedCategory(
@@ -7546,6 +7587,38 @@ function ForumShell() {
     );
   }
 
+  if (standaloneSharedNoteId && !isAuthView) {
+    return (
+      <Suspense fallback={null}>
+        <StandaloneSharedNoteView
+          noteId={standaloneSharedNoteId}
+          currentUser={user}
+          currentProfile={userProfile}
+          isAdmin={isAdmin}
+          onRequestSignIn={() => handleSignIn('comment')}
+          onSwitchNoteId={(nid) => {
+            setStandaloneSharedNoteId(nid);
+            if (typeof window !== 'undefined') {
+              window.history.pushState(null, '', `/n/${encodeURIComponent(nid)}`);
+            }
+          }}
+          onExitToPlatform={
+            user
+              ? () => {
+                  setStandaloneSharedNoteId(null);
+                  setActiveTab('chat');
+                  setMchartSubTab('notes');
+                  if (typeof window !== 'undefined') {
+                    window.history.replaceState(null, '', '/?tab=mchart&view=notes');
+                  }
+                }
+              : undefined
+          }
+        />
+      </Suspense>
+    );
+  }
+
   return (
     <UserPresenceProvider
       authReady={authReady}
@@ -7779,6 +7852,11 @@ function ForumShell() {
             onBack={() => {
               const dest = returnDestinationRef.current;
               setAuthPromptReason(null);
+              if (dest.standaloneNoteId) {
+                setStandaloneSharedNoteId(dest.standaloneNoteId);
+                setActiveTab('kijiweni');
+                return;
+              }
               const fallbackTab =
                 dest.tab === 'auth' || dest.tab === 'all' ? 'kijiweni' : dest.tab;
               setActiveTab(fallbackTab);
@@ -7804,7 +7882,12 @@ function ForumShell() {
               }
               const dest = returnDestinationRef.current;
               setAuthPromptReason(null);
-              if (dest.tab === 'votes') {
+              if (dest.standaloneNoteId) {
+                setStandaloneSharedNoteId(dest.standaloneNoteId);
+                setActiveTab('chat');
+                setSelectedCategory('all');
+                setSelectedTopicId(null);
+              } else if (dest.tab === 'votes') {
                 setActiveTab('votes');
                 setSelectedCategory('all');
                 setSelectedTopicId(null);

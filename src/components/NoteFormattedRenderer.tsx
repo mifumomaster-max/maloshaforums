@@ -7,6 +7,7 @@ import {
   optimizeCloudinaryVideoPlaybackUrl,
 } from '../services/cloudinaryService';
 import { parseStandaloneMediaToken } from '../utils/editorialFormatter';
+import { NoteTitleAlign } from '../types';
 import { renderLinkedInline } from './RichText';
 
 interface NoteFormattedRendererProps {
@@ -14,20 +15,42 @@ interface NoteFormattedRendererProps {
   fontSizeClass: string;
   onCopyCodeSuccess?: (message: string) => void;
   previewMode?: boolean;
+  renderSegment?: 'all' | 'first_half' | 'second_half';
 }
 
-type NoteBlock =
-  | { type: 'h2'; id: string; text: string }
-  | { type: 'h3'; id: string; text: string }
-  | { type: 'paragraph'; text: string }
+export type NoteBlock =
+  | { type: 'h2'; id: string; text: string; align?: NoteTitleAlign }
+  | { type: 'h3'; id: string; text: string; align?: NoteTitleAlign }
+  | { type: 'paragraph'; text: string; align?: NoteTitleAlign }
   | { type: 'bullets'; items: string[] }
   | { type: 'numbered'; items: { num: string; text: string }[] }
-  | { type: 'quote'; lines: string[] }
+  | { type: 'quote'; lines: string[]; align?: NoteTitleAlign }
   | { type: 'code'; language: string; code: string }
   | { type: 'table'; headers: string[]; rows: string[][] }
   | { type: 'image'; url: string; caption?: string }
   | { type: 'video'; url: string; caption?: string }
   | { type: 'divider' };
+
+export function extractLineAlignment(raw: string): { align?: NoteTitleAlign; text: string } {
+  const m = raw.match(/^\[align=(left|center|right)\]([\s\S]*?)\[\/align\]$/i);
+  if (m) {
+    return {
+      align: m[1].toLowerCase() as NoteTitleAlign,
+      text: m[2].trim(),
+    };
+  }
+  const clean = raw
+    .replace(/\[align=(?:left|center|right)\]/gi, '')
+    .replace(/\[\/align\]/gi, '')
+    .trim();
+  return { text: clean };
+}
+
+export function getAlignClass(align?: NoteTitleAlign): string {
+  if (align === 'center') return 'text-center';
+  if (align === 'right') return 'text-right';
+  return '';
+}
 
 function slugifyNoteHeading(text: string, index: number): string {
   const base = text
@@ -64,7 +87,7 @@ export function extractAllCodeBlocksFromNote(body: string): string[] {
   return snippets;
 }
 
-function parseNoteBlocks(rawBody: string): NoteBlock[] {
+export function parseNoteBlocks(rawBody: string): NoteBlock[] {
   const lines = rawBody.replace(/\r\n/g, '\n').split('\n');
   const blocks: NoteBlock[] = [];
   let bulletItems: string[] = [];
@@ -160,24 +183,26 @@ function parseNoteBlocks(rawBody: string): NoteBlock[] {
       continue;
     }
 
+    const { align: lineAlign, text: alignedText } = extractLineAlignment(trimmed);
+
     // 4. Headings (## / ###)
-    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    const hMatch = alignedText.match(/^(#{1,4})\s+(.+)$/);
     if (hMatch) {
       flushAll();
       const level = hMatch[1].length;
       const text = hMatch[2].trim();
       if (level <= 2) {
-        blocks.push({ type: 'h2', id: slugifyNoteHeading(text, headingIdx++), text });
+        blocks.push({ type: 'h2', id: slugifyNoteHeading(text, headingIdx++), text, align: lineAlign });
       } else {
-        blocks.push({ type: 'h3', id: slugifyNoteHeading(text, headingIdx++), text });
+        blocks.push({ type: 'h3', id: slugifyNoteHeading(text, headingIdx++), text, align: lineAlign });
       }
       idx++;
       continue;
     }
 
     // 5. Blockquote (>)
-    if (trimmed.startsWith('>')) {
-      const qText = trimmed.replace(/^>\s*/, '').trim();
+    if (alignedText.startsWith('>')) {
+      const qText = alignedText.replace(/^>\s*/, '').trim();
       if (qText) {
         flushBullets();
         flushNumbered();
@@ -188,7 +213,7 @@ function parseNoteBlocks(rawBody: string): NoteBlock[] {
     }
 
     // 6. Bullet List Item (-, *, •, ▪, etc.)
-    const bulletMatch = trimmed.match(/^(?:[-*•▪‣◦●]|–(?=\s))\s+(.+)$/);
+    const bulletMatch = alignedText.match(/^(?:[-*•▪‣◦●]|–(?=\s))\s+(.+)$/);
     if (bulletMatch) {
       flushNumbered();
       flushQuote();
@@ -198,7 +223,7 @@ function parseNoteBlocks(rawBody: string): NoteBlock[] {
     }
 
     // 7. Numbered List Item
-    const numMatch = trimmed.match(/^(\d{1,2})[.)]\s+(.+)$/);
+    const numMatch = alignedText.match(/^(\d{1,2})[.)]\s+(.+)$/);
     if (numMatch) {
       flushBullets();
       flushQuote();
@@ -236,12 +261,84 @@ function parseNoteBlocks(rawBody: string): NoteBlock[] {
 
     // 9. Narrative Paragraph
     flushAll();
-    blocks.push({ type: 'paragraph', text: trimmed });
+    blocks.push({ type: 'paragraph', text: alignedText, align: lineAlign });
     idx++;
   }
 
   flushAll();
   return blocks;
+}
+
+function wrapSerializedAlignment(text: string, align?: NoteTitleAlign): string {
+  if (!align || align === 'left') return text;
+  return `[align=${align}]${text}[/align]`;
+}
+
+export function serializeNoteBlocksToMarkdown(blocks: NoteBlock[]): string {
+  return blocks
+    .map((block) => {
+      switch (block.type) {
+        case 'h2': {
+          const clean = block.text.replace(/^#{1,4}\s+/, '').trim();
+          return clean ? wrapSerializedAlignment(`## ${clean}`, block.align) : '';
+        }
+        case 'h3': {
+          const clean = block.text.replace(/^#{1,4}\s+/, '').trim();
+          return clean ? wrapSerializedAlignment(`### ${clean}`, block.align) : '';
+        }
+        case 'paragraph': {
+          const clean = block.text.trim();
+          return clean ? wrapSerializedAlignment(clean, block.align) : '';
+        }
+        case 'bullets': {
+          return block.items
+            .map((it) => it.trim())
+            .filter(Boolean)
+            .map((it) => `- ${it}`)
+            .join('\n');
+        }
+        case 'numbered': {
+          return block.items
+            .filter((it) => it.text.trim().length > 0)
+            .map((it, idx) => `${it.num?.trim() || String(idx + 1)}. ${it.text.trim()}`)
+            .join('\n');
+        }
+        case 'quote': {
+          return block.lines
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .map((l) => `> ${l}`)
+            .join('\n');
+        }
+        case 'code': {
+          const lang = (block.language || 'code').trim() || 'code';
+          return `\`\`\`${lang}\n${block.code}\n\`\`\``;
+        }
+        case 'table': {
+          const headers = block.headers.map((h) => h.trim() || ' ');
+          if (headers.length === 0) return '';
+          const headerLine = `| ${headers.join(' | ')} |`;
+          const sepLine = `| ${headers.map(() => '---').join(' | ')} |`;
+          const rowLines = block.rows.map((r) => {
+            const cells = headers.map((_, ci) => (r[ci] ?? '').trim() || ' ');
+            return `| ${cells.join(' | ')} |`;
+          });
+          return [headerLine, sepLine, ...rowLines].join('\n');
+        }
+        case 'image': {
+          const cap = block.caption?.trim() || 'picha';
+          return `![${cap}](${block.url})`;
+        }
+        case 'video': {
+          const cap = block.caption?.trim();
+          return cap ? `@[video|${cap}](${block.url})` : `@[video](${block.url})`;
+        }
+        case 'divider':
+          return '---';
+      }
+    })
+    .filter((chunk) => chunk.trim().length > 0)
+    .join('\n\n');
 }
 
 const InlineCopyCodeChip: React.FC<{
@@ -279,7 +376,7 @@ const InlineCopyCodeChip: React.FC<{
   );
 };
 
-function renderRichNoteInline(
+export function renderRichNoteInline(
   text: string,
   onCopyCodeSuccess?: (message: string) => void
 ): React.ReactNode {
@@ -301,7 +398,7 @@ function renderRichNoteInline(
   });
 }
 
-function renderScholarlyListText(
+export function renderScholarlyListText(
   raw: string,
   onCopyCodeSuccess?: (message: string) => void
 ): React.ReactNode {
@@ -427,9 +524,21 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
   fontSizeClass,
   onCopyCodeSuccess,
   previewMode = false,
+  renderSegment = 'all',
 }) => {
   const { tr } = useLanguage();
-  const blocks = useMemo(() => parseNoteBlocks(body), [body]);
+  const allBlocks = useMemo(() => parseNoteBlocks(body), [body]);
+
+  const splitIndex = useMemo(() => {
+    if (allBlocks.length <= 1) return allBlocks.length;
+    return Math.max(1, Math.ceil(allBlocks.length / 2));
+  }, [allBlocks.length]);
+
+  const blocks = useMemo(() => {
+    if (renderSegment === 'first_half') return allBlocks.slice(0, splitIndex);
+    if (renderSegment === 'second_half') return allBlocks.slice(splitIndex);
+    return allBlocks;
+  }, [allBlocks, renderSegment, splitIndex]);
 
   const headings = useMemo(
     () =>
@@ -441,18 +550,23 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
   );
 
   const hasStandfirst =
-    blocks.length >= 2 && blocks[0].type === 'paragraph' && blocks[0].text.length <= 360;
+    renderSegment !== 'second_half' &&
+    blocks.length >= 2 &&
+    blocks[0].type === 'paragraph' &&
+    blocks[0].text.length <= 360;
 
   const dropCapIndex = useMemo(() => {
+    if (renderSegment === 'second_half') return -1;
     const startIdx = hasStandfirst ? 1 : 0;
     return blocks.findIndex(
       (b, idx) =>
         idx >= startIdx &&
         b.type === 'paragraph' &&
         b.text.length >= 90 &&
+        !b.align &&
         !/^\[(?:color|bg)=/i.test(b.text)
     );
-  }, [blocks, hasStandfirst]);
+  }, [blocks, hasStandfirst, renderSegment]);
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -462,6 +576,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
   };
 
   if (blocks.length === 0) {
+    if (renderSegment === 'second_half') return null;
     return (
       <p className="py-4 text-sm italic text-slate-500">
         {tr('Hakuna maudhui bado...', 'No note content yet...')}
@@ -472,7 +587,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
   return (
     <div className="mx-auto w-full min-w-0 max-w-[68ch] break-words">
       {/* Scholarly Table of Sections ("Katika Faili Hili") */}
-      {!previewMode && headings.length >= 2 && (
+      {!previewMode && renderSegment !== 'second_half' && headings.length >= 2 && (
         <nav
           aria-label={tr('Katika faili hili', 'In this file')}
           className="mb-5 rounded-xl border border-stone-300 bg-white px-3.5 py-3.5 shadow-2xs sm:mb-6 sm:px-5 sm:py-4"
@@ -519,15 +634,22 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
           }
 
           if (block.type === 'h2') {
+            const alignCls = getAlignClass(block.align);
+            const barPosCls =
+              block.align === 'center'
+                ? 'mx-auto'
+                : block.align === 'right'
+                ? 'ml-auto'
+                : '';
             return (
               <h2
                 key={block.id}
                 id={block.id}
-                className="scroll-mt-24 break-words border-b border-stone-200 pt-5 pb-2 font-display text-[19px] font-bold leading-snug tracking-tight text-[#0E2640] sm:text-[23px] [text-wrap:balance]"
+                className={`scroll-mt-24 break-words border-b border-stone-200 pt-5 pb-2 font-display text-[19px] font-bold leading-snug tracking-tight text-[#0E2640] sm:text-[23px] [text-wrap:balance] ${alignCls}`}
               >
                 <span
                   aria-hidden="true"
-                  className="mb-2 block h-[3px] w-10 bg-[#075E54]"
+                  className={`mb-2 block h-[3px] w-10 bg-[#075E54] ${barPosCls}`}
                 />
                 {renderRichNoteInline(block.text, onCopyCodeSuccess)}
               </h2>
@@ -535,17 +657,26 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
           }
 
           if (block.type === 'h3') {
+            const alignCls = getAlignClass(block.align);
             return (
               <h3
                 key={block.id}
                 id={block.id}
-                className="scroll-mt-24 mt-5 mb-1.5 flex min-w-0 items-baseline gap-2 font-sans text-[16px] font-extrabold leading-snug text-[#075E54] sm:text-[18px] [text-wrap:balance]"
+                className={`scroll-mt-24 mt-5 mb-1.5 flex min-w-0 items-baseline gap-2 font-sans text-[16px] font-extrabold leading-snug text-[#075E54] sm:text-[18px] [text-wrap:balance] ${alignCls} ${
+                  block.align === 'center'
+                    ? 'justify-center'
+                    : block.align === 'right'
+                    ? 'justify-end'
+                    : ''
+                }`}
               >
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-2 w-2 shrink-0 translate-y-[-1px] bg-[#075E54]"
-                />
-                <span className="min-w-0 flex-1 break-words">
+                {!block.align && (
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-2 w-2 shrink-0 translate-y-[-1px] bg-[#075E54]"
+                  />
+                )}
+                <span className="min-w-0 break-words">
                   {renderRichNoteInline(block.text, onCopyCodeSuccess)}
                 </span>
               </h3>
@@ -721,7 +852,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
             return (
               <p
                 key={`lead-${idx}`}
-                className="mb-4 break-words border-b border-stone-200 pb-3.5 text-[16px] font-semibold leading-[1.65] text-[#0E2640] sm:text-[17.5px] [overflow-wrap:anywhere]"
+                className={`mb-4 break-words border-b border-stone-200 pb-3.5 text-[16px] font-semibold leading-[1.65] text-[#0E2640] sm:text-[17.5px] [overflow-wrap:anywhere] ${getAlignClass(block.align)}`}
               >
                 {renderRichNoteInline(block.text, onCopyCodeSuccess)}
               </p>
@@ -732,7 +863,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
           return (
             <p
               key={`p-${idx}`}
-              className={`my-3 break-words leading-[1.78] text-slate-800 [overflow-wrap:anywhere] ${fontSizeClass} ${
+              className={`my-3 break-words leading-[1.78] text-slate-800 [overflow-wrap:anywhere] ${fontSizeClass} ${getAlignClass(block.align)} ${
                 isDropCap
                   ? 'sm:first-letter:float-left sm:first-letter:mr-3 sm:first-letter:mt-1 sm:first-letter:font-display sm:first-letter:text-5xl sm:first-letter:font-bold sm:first-letter:leading-[0.82] sm:first-letter:text-[#075E54]'
                   : ''

@@ -1,9 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   Archive,
   ArchiveRestore,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Check,
+  ClipboardCheck,
   Clock,
   Code2,
   Copy,
@@ -18,6 +24,7 @@ import {
   FolderArchive,
   FolderOpen,
   Globe,
+  GraduationCap,
   Image as ImageIcon,
   Loader2,
   Lock,
@@ -26,6 +33,7 @@ import {
   Plus,
   Search,
   Send,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -44,9 +52,12 @@ import {
   createMchartNote,
   deleteMchartNote,
   deleteMchartNotesBatch,
+  fetchNoteQuizAttempt,
   fetchProtectedNoteContent,
   fetchUserNoteAccess,
   formatRawTextAsStructuredNote,
+  listUserSlideProgress,
+  reorderMchartNotesBatch,
   submitNotePaymentRequest,
   updateMchartNote,
 } from '../services/forumService';
@@ -55,13 +66,20 @@ import {
   MchartNoteAccess,
   MchartNoteContent,
   NoteLockTargetMode,
+  NoteQuizAttemptRecord,
+  NoteQuizConfig,
+  NoteTitleAlign,
   normalizeVerificationBadge,
+  SlideProgressSummary,
   UserProfile,
 } from '../types';
 import {
+  applyInsertSymbolAtCursor,
   applyMakalaFormatAction,
+  captureTextareaScrollSnapshot,
   MakalaFormatAction,
   restoreTextareaSelectionAndScroll,
+  TextareaScrollSnapshot,
 } from '../utils/makalaSelectionFormatter';
 import {
   loadSlideExportHeaderConfig,
@@ -73,6 +91,11 @@ import {
   downloadNoteAsTextFile,
   downloadUploadedPdfFile,
 } from '../utils/notePdfGenerator';
+import {
+  parseQuizQuestionsFromRawNotes,
+  sanitizeNoteTitleAlign,
+  sortMchartNotesList,
+} from '../utils/noteQuizEngine';
 import { ExportHeaderEditorModal } from './ExportHeaderEditorModal';
 import {
   InlineMediaInsertModal,
@@ -87,6 +110,14 @@ import {
 } from './NoteFormattedRenderer';
 import { NoteLockManageModal } from './NoteLockManageModal';
 import { MchartTableBuilderModal } from './MchartTableBuilderModal';
+import {
+  CertificatePrefillDraft,
+  TrainingCertificateStudio,
+} from './TrainingCertificateStudio';
+import { LiveReadingNoteEditor } from './studio/LiveReadingNoteEditor';
+import { NoteQuizBuilderPanel } from './studio/NoteQuizBuilderPanel';
+import { NoteQuizRunnerPanel } from './studio/NoteQuizRunnerPanel';
+import { StudentProgressPanel } from './studio/StudentProgressPanel';
 
 type NoteFileFilter = 'all' | 'pinned' | 'private' | 'code' | 'pdf' | 'archived';
 
@@ -168,7 +199,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const [loadingEditNoteId, setLoadingEditNoteId] = useState<string | null>(null);
   const [rawText, setRawText] = useState('');
   const [titleInput, setTitleInput] = useState('');
+  const [titleAlignInput, setTitleAlignInput] = useState<NoteTitleAlign>('left');
   const [subtitleInput, setSubtitleInput] = useState('');
+  const [prerequisiteNoteIdInput, setPrerequisiteNoteIdInput] = useState('');
+  const [quizConfigInput, setQuizConfigInput] = useState<NoteQuizConfig | null>(null);
   const [composerVisibility, setComposerVisibility] = useState<'public' | 'private'>('public');
   const [pinNote, setPinNote] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
@@ -194,16 +228,20 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [fontStep, setFontStep] = useState<'sm' | 'md' | 'lg'>('md');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedShareId, setCopiedShareId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<NoteFileFilter>('all');
   const pdfInputRef = useRef<HTMLInputElement>(null);
   const noteBodyTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorScrollSnapshotRef = useRef<TextareaScrollSnapshot | null>(null);
   const [inlineMediaPicker, setInlineMediaPicker] = useState<{
+    target: 'composer' | 'live';
     atIndex: number;
     replaceAt: boolean;
   } | null>(null);
   const [tableBuilderState, setTableBuilderState] = useState<{
+    target: 'composer' | 'live';
     isOpen: boolean;
     selectedText: string;
     replaceRange: { start: number; end: number };
@@ -217,6 +255,28 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     note: MchartNote;
     effectiveBody?: string;
   } | null>(null);
+
+  // Live Reading-Mode Editing & Auto-Save State
+  const [liveEditMode, setLiveEditMode] = useState(false);
+  const [liveEditTitle, setLiveEditTitle] = useState('');
+  const [liveEditTitleAlign, setLiveEditTitleAlign] = useState<NoteTitleAlign>('left');
+  const [liveEditSubtitle, setLiveEditSubtitle] = useState('');
+  const [liveEditBody, setLiveEditBody] = useState('');
+  const [liveEditPrereqId, setLiveEditPrereqId] = useState('');
+  const [liveEditQuiz, setLiveEditQuiz] = useState<NoteQuizConfig | null>(null);
+  const [liveSaveStatus, setLiveSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const liveDirtyRef = useRef(false);
+  const liveLastSavedPayloadRef = useRef('');
+  const liveEditingNoteIdRef = useRef<string | null>(null);
+
+  // Quiz attempts, Student Progress & Certificate Issuance
+  const [activeNoteAttempt, setActiveNoteAttempt] = useState<NoteQuizAttemptRecord | null>(null);
+  const [loadingNoteAttempt, setLoadingNoteAttempt] = useState(false);
+  const [mySlideProgress, setMySlideProgress] = useState<SlideProgressSummary[]>([]);
+  const [progressPanelOpen, setProgressPanelOpen] = useState(false);
+  const [certStudioOpen, setCertStudioOpen] = useState(false);
+  const [certPrefillDraft, setCertPrefillDraft] = useState<CertificatePrefillDraft | null>(null);
+  const [reorderingNoteId, setReorderingNoteId] = useState<string | null>(null);
 
   // Access & Protected Content State
   const [myAccessByNoteId, setMyAccessByNoteId] = useState<Record<string, MchartNoteAccess | null>>({});
@@ -233,12 +293,14 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
       if (saved) {
         const parsed = JSON.parse(saved) as {
           title?: string;
+          titleAlign?: NoteTitleAlign;
           subtitle?: string;
           rawText?: string;
           visibility?: 'public' | 'private';
         };
         if (!rawText && parsed.rawText) setRawText(parsed.rawText);
         if (!titleInput && parsed.title) setTitleInput(parsed.title);
+        if (parsed.titleAlign) setTitleAlignInput(sanitizeNoteTitleAlign(parsed.titleAlign));
         if (!subtitleInput && parsed.subtitle) setSubtitleInput(parsed.subtitle);
         if (parsed.visibility === 'private' || parsed.visibility === 'public') {
           setComposerVisibility(parsed.visibility);
@@ -261,6 +323,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           draftStorageKey,
           JSON.stringify({
             title: titleInput,
+            titleAlign: titleAlignInput,
             subtitle: subtitleInput,
             rawText,
             visibility: composerVisibility,
@@ -270,7 +333,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     } catch {
       // Ignore storage quota errors
     }
-  }, [canAuthorNotes, draftStorageKey, editingNoteId, titleInput, subtitleInput, rawText, composerVisibility]);
+  }, [canAuthorNotes, draftStorageKey, editingNoteId, titleInput, titleAlignInput, subtitleInput, rawText, composerVisibility]);
 
   // Keep selectedNote & lockModalNote synced with live Firestore updates
   const liveSelectedNote = useMemo(() => {
@@ -432,6 +495,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   }, [liveSelectedNote, isAdmin, user, myAccessByNoteId, protectedContentMap]);
 
   const openNoteReader = (note: MchartNote) => {
+    setActiveNoteAttempt(null);
+    setLoadingNoteAttempt(Boolean(user));
     setSelectedNote(note);
     setPaymentRefInput('');
     onMarkNoteRead?.(note.id);
@@ -463,25 +528,131 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     return note;
   };
 
+  // Fetch user's academic progress across Slides (for prerequisite checks & badges)
+  useEffect(() => {
+    if (!user) {
+      setMySlideProgress([]);
+      return;
+    }
+    let cancelled = false;
+    listUserSlideProgress(user.uid)
+      .then((rows) => {
+        if (!cancelled) setMySlideProgress(rows);
+      })
+      .catch(() => {
+        // Ignore progress fetch failure
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, notes.length]);
+
+  // Fetch quiz attempt for actively viewed note
+  useEffect(() => {
+    if (!user || !liveSelectedNote) {
+      setActiveNoteAttempt(null);
+      setLoadingNoteAttempt(false);
+      return;
+    }
+    let cancelled = false;
+    setActiveNoteAttempt(null);
+    setLoadingNoteAttempt(true);
+    fetchNoteQuizAttempt(liveSelectedNote.id, user.uid)
+      .then((att) => {
+        if (!cancelled) setActiveNoteAttempt(att);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveNoteAttempt(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingNoteAttempt(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, liveSelectedNote?.id]);
+
+  // Reset live reading-mode editing when switching selected note
+  useEffect(() => {
+    setLiveEditMode(false);
+    setLiveSaveStatus('idle');
+    liveDirtyRef.current = false;
+    liveLastSavedPayloadRef.current = '';
+    liveEditingNoteIdRef.current = liveSelectedNote?.id || null;
+  }, [liveSelectedNote?.id]);
+
+  // Debounced 1.5s automatic database save while editing in Live Reading Mode
+  useEffect(() => {
+    if (!liveEditMode || !liveEditingNoteIdRef.current || !liveDirtyRef.current) return;
+    const hasLiveQuiz = Boolean(liveEditQuiz?.enabled && liveEditQuiz.questions.length > 0);
+    if (liveEditBody.trim().length < 5 && !hasLiveQuiz) return;
+
+    const noteId = liveEditingNoteIdRef.current;
+    const serialized = JSON.stringify({
+      title: liveEditTitle,
+      titleAlign: liveEditTitleAlign,
+      subtitle: liveEditSubtitle,
+      rawText: liveEditBody,
+      prerequisiteNoteId: liveEditPrereqId,
+      quiz: liveEditQuiz,
+    });
+    if (serialized === liveLastSavedPayloadRef.current) return;
+
+    setLiveSaveStatus('saving');
+    const timer = window.setTimeout(async () => {
+      try {
+        const { updatedBody } = await updateMchartNote(noteId, {
+          title: liveEditTitle,
+          titleAlign: liveEditTitleAlign,
+          subtitle: liveEditSubtitle,
+          rawText: liveEditBody,
+          prerequisiteNoteId: liveEditPrereqId,
+          quiz: liveEditQuiz,
+        });
+        liveLastSavedPayloadRef.current = serialized;
+        liveDirtyRef.current = false;
+        setLiveSaveStatus('saved');
+        if (updatedBody) {
+          setProtectedContentMap((prev) => {
+            if (!prev[noteId]) return prev;
+            return {
+              ...prev,
+              [noteId]: {
+                ...prev[noteId],
+                body: updatedBody,
+              },
+            };
+          });
+        }
+      } catch {
+        setLiveSaveStatus('error');
+      }
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    liveEditMode,
+    liveEditTitle,
+    liveEditTitleAlign,
+    liveEditSubtitle,
+    liveEditBody,
+    liveEditPrereqId,
+    liveEditQuiz,
+  ]);
+
   const sortedNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return [...notes]
-      .filter((n) => {
-        if (!q) return true;
-        return (
-          n.title.toLowerCase().includes(q) ||
-          (n.subtitle || '').toLowerCase().includes(q) ||
-          n.body.toLowerCase().includes(q) ||
-          n.fileName.toLowerCase().includes(q) ||
-          (n.pdfFileName || '').toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => {
-        if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
-        const am = a.createdAt ? a.createdAt.toMillis() : Number.MAX_SAFE_INTEGER;
-        const bm = b.createdAt ? b.createdAt.toMillis() : Number.MAX_SAFE_INTEGER;
-        return bm - am;
-      });
+    const filtered = notes.filter((n) => {
+      if (!q) return true;
+      return (
+        n.title.toLowerCase().includes(q) ||
+        (n.subtitle || '').toLowerCase().includes(q) ||
+        n.body.toLowerCase().includes(q) ||
+        n.fileName.toLowerCase().includes(q) ||
+        (n.pdfFileName || '').toLowerCase().includes(q)
+      );
+    });
+    return sortMchartNotesList(filtered);
   }, [notes, searchQuery]);
 
   const filterCounts = useMemo(() => {
@@ -572,13 +743,164 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     );
   };
 
-  const handleOpenTableBuilder = () => {
-    setShowPreview(false);
+  const handleAutoFormatLiveNote = () => {
+    if (!liveEditBody.trim()) return;
+    const formatted = formatRawTextAsStructuredNote(
+      liveEditBody,
+      liveEditTitle,
+      liveEditSubtitle
+    );
+    if (!liveEditTitle.trim() && formatted.title) {
+      setLiveEditTitle(formatted.title);
+    }
+    if (!liveEditSubtitle.trim() && formatted.subtitle) {
+      setLiveEditSubtitle(formatted.subtitle);
+    }
+    liveDirtyRef.current = true;
+    setLiveEditBody(formatted.body);
+    onToast(
+      tr(
+        'Slide zimepangwa kisomi na zitahifadhiwa moja kwa moja!',
+        'Slide formatted and queued for auto-save!'
+      )
+    );
+  };
+
+  const handleInsertSymbol = (symbol: string) => {
     const el = noteBodyTextareaRef.current;
-    const start = el?.selectionStart ?? rawText.length;
-    const end = el?.selectionEnd ?? rawText.length;
-    const sel = rawText.slice(start, end);
+    const { nextBody, nextSelStart, nextSelEnd, snapshot } = applyInsertSymbolAtCursor(
+      rawText,
+      el,
+      symbol
+    );
+    setRawText(nextBody);
+    setShowPreview(false);
+    restoreTextareaSelectionAndScroll(el, nextSelStart, nextSelEnd, snapshot);
+  };
+
+  const applyDetectedQuestionsToState = (
+    target: 'composer' | 'live',
+    sourceText: string,
+    isAutoFromPaste = false
+  ): boolean => {
+    const { questions, cleanNotesBody, detectedCount } = parseQuizQuestionsFromRawNotes(sourceText);
+    if (detectedCount === 0) {
+      if (!isAutoFromPaste) {
+        onToast(
+          tr(
+            'Hakuna maswali yaliyotambuliwa. Tumia muundo wa 1., A./B./C./D., jozi (->), au alama ya swali (?).',
+            'No structured questions detected. Use 1., A./B./C./D., matching (->), or ? prompts.'
+          ),
+          'error'
+        );
+      }
+      return false;
+    }
+
+    const prevQuiz = target === 'live' ? liveEditQuiz : quizConfigInput;
+    const existingPrompts = new Set(
+      (prevQuiz?.questions || []).map((q) => q.prompt.trim().toLowerCase())
+    );
+    const mergedQuestions = [
+      ...(prevQuiz?.questions || []),
+      ...questions.filter((q) => !existingPrompts.has(q.prompt.trim().toLowerCase())),
+    ];
+    const totalMarks = mergedQuestions.reduce((sum, q) => sum + (Number(q.marks) || 0), 0);
+    const nextQuiz: NoteQuizConfig = {
+      enabled: true,
+      placement: 'start',
+      title:
+        prevQuiz?.title?.trim() ||
+        (target === 'live' ? liveEditTitle.trim() : titleInput.trim()) ||
+        tr('Maswali ya Kufungua Slide', 'Slide Entry Assessment'),
+      passMarks: Math.max(1, Math.ceil(totalMarks * 0.5)),
+      revealAnswerOnWrong: prevQuiz?.revealAnswerOnWrong ?? false,
+      carryCooldownKey: prevQuiz?.carryCooldownKey ?? '1h',
+      maxAttemptsBeforeCarry: prevQuiz?.maxAttemptsBeforeCarry ?? 6,
+      questions: mergedQuestions,
+    };
+
+    if (target === 'live') {
+      liveDirtyRef.current = true;
+      setLiveEditQuiz(nextQuiz);
+      setLiveEditBody(cleanNotesBody);
+    } else {
+      setQuizConfigInput(nextQuiz);
+      setRawText(cleanNotesBody);
+      setShowPreview(false);
+    }
+
+    onToast(
+      tr(
+        `Maswali ${detectedCount} yametambuliwa na kuwekwa mwanzoni mwa Slide (lazima yajibiwe kwanza)!`,
+        `${detectedCount} question(s) detected and prioritized at the start gate!`
+      ),
+      'success'
+    );
+    return true;
+  };
+
+  const handleTextareaSmartPaste = (
+    e: React.ClipboardEvent<HTMLTextAreaElement>,
+    target: 'composer' | 'live'
+  ) => {
+    const pasted = e.clipboardData?.getData('text/plain') || '';
+    if (!pasted.trim()) return;
+    const existingQuiz = target === 'live' ? liveEditQuiz : quizConfigInput;
+    if (existingQuiz?.enabled && existingQuiz.questions.length > 0) return;
+
+    const previewParsed = parseQuizQuestionsFromRawNotes(pasted);
+    if (previewParsed.detectedCount === 0) return;
+
+    e.preventDefault();
+    const el = e.currentTarget;
+    const snap = captureTextareaScrollSnapshot(el);
+    const currentText = target === 'live' ? liveEditBody : rawText;
+    const start = el.selectionStart ?? currentText.length;
+    const end = el.selectionEnd ?? currentText.length;
+    const combined = `${currentText.slice(0, start)}${pasted}${currentText.slice(end)}`;
+    applyDetectedQuestionsToState(target, combined, true);
+    restoreTextareaSelectionAndScroll(el, start, start, snap);
+  };
+
+  const handleOpenInlineMediaFor = (target: 'composer' | 'live', explicitOffset?: number) => {
+    const el = target === 'composer' ? noteBodyTextareaRef.current : null;
+    const currentBody = target === 'live' ? liveEditBody : rawText;
+    editorScrollSnapshotRef.current = captureTextareaScrollSnapshot(el);
+    if (target === 'composer') setShowPreview(false);
+    setInlineMediaPicker({
+      target,
+      atIndex:
+        typeof explicitOffset === 'number'
+          ? explicitOffset
+          : el?.selectionStart ?? currentBody.length,
+      replaceAt: false,
+    });
+  };
+
+  const handleOpenTableBuilderFor = (
+    target: 'composer' | 'live',
+    explicitOffset?: number,
+    explicitSelectedText?: string
+  ) => {
+    if (target === 'composer') setShowPreview(false);
+    const el = target === 'composer' ? noteBodyTextareaRef.current : null;
+    const currentBody = target === 'live' ? liveEditBody : rawText;
+    editorScrollSnapshotRef.current = captureTextareaScrollSnapshot(el);
+    const start =
+      typeof explicitOffset === 'number'
+        ? explicitOffset
+        : el?.selectionStart ?? currentBody.length;
+    const end =
+      typeof explicitOffset === 'number'
+        ? explicitOffset
+        : el?.selectionEnd ?? currentBody.length;
+    const sel =
+      typeof explicitSelectedText === 'string'
+        ? explicitSelectedText
+        : currentBody.slice(start, end);
     setTableBuilderState({
+      target,
       isOpen: true,
       selectedText: sel,
       replaceRange: { start, end },
@@ -586,33 +908,166 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   };
 
   const handleInsertMarkdownTable = (mdTable: string) => {
+    const target = tableBuilderState?.target || 'composer';
+    const currentBody = target === 'live' ? liveEditBody : rawText;
     const range = tableBuilderState?.replaceRange || {
-      start: rawText.length,
-      end: rawText.length,
+      start: currentBody.length,
+      end: currentBody.length,
     };
-    const before = rawText.slice(0, range.start);
-    const after = rawText.slice(range.end);
-    const sepBefore = before && !before.endsWith('\n') ? '\n' : '';
-    const sepAfter = after && !after.startsWith('\n') ? '\n' : '';
-    const newFullText = `${before}${sepBefore}${mdTable.trim()}${sepAfter}${after}`;
-    setRawText(newFullText);
+    const before = currentBody.slice(0, range.start);
+    const after = currentBody.slice(range.end);
+    const sepBefore = before && !before.endsWith('\n') ? '\n\n' : '';
+    const sepAfter = after && !after.startsWith('\n') ? '\n\n' : '';
+    const trimmedTable = mdTable.trim();
+    const newFullText = `${before}${sepBefore}${trimmedTable}${sepAfter}${after}`;
+    if (target === 'live') {
+      liveDirtyRef.current = true;
+      setLiveEditBody(newFullText);
+    } else {
+      setRawText(newFullText);
+    }
     setTableBuilderState(null);
     onToast(tr('Jedwali limechomekwa kikamilifu!', 'Table inserted successfully!'), 'success');
-    window.setTimeout(() => {
+    const cursor = before.length + sepBefore.length + trimmedTable.length;
+    if (target === 'composer') {
       const el = noteBodyTextareaRef.current;
-      if (el) {
-        el.focus();
-        const cursor = before.length + sepBefore.length + mdTable.trim().length;
-        el.setSelectionRange(cursor, cursor);
+      const snap = editorScrollSnapshotRef.current || captureTextareaScrollSnapshot(el);
+      restoreTextareaSelectionAndScroll(el, cursor, cursor, snap);
+    }
+  };
+
+  const handleCopyShortLink = async (note: MchartNote) => {
+    const url = `${window.location.origin}/n/${note.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedShareId(note.id);
+      window.setTimeout(() => setCopiedShareId((c) => (c === note.id ? null : c)), 2200);
+      onToast(
+        tr(
+          `Link fupi la "${note.title}" limenakiliwa!`,
+          `Short share link for "${note.title}" copied!`
+        )
+      );
+    } catch {
+      onToast(url);
+    }
+  };
+
+  const handleToggleLiveEditMode = async (note: MchartNote) => {
+    if (!canManageNote(note)) return;
+    if (liveEditMode) {
+      // Flush unsaved changes immediately when closing live reading edit switch
+      const hasLiveQuiz = Boolean(liveEditQuiz?.enabled && liveEditQuiz.questions.length > 0);
+      if (liveDirtyRef.current && (liveEditBody.trim().length >= 5 || hasLiveQuiz)) {
+        setLiveSaveStatus('saving');
+        try {
+          const { updatedBody } = await updateMchartNote(note.id, {
+            title: liveEditTitle,
+            titleAlign: liveEditTitleAlign,
+            subtitle: liveEditSubtitle,
+            rawText: liveEditBody,
+            prerequisiteNoteId: liveEditPrereqId,
+            quiz: liveEditQuiz,
+          });
+          liveDirtyRef.current = false;
+          setLiveSaveStatus('saved');
+          if (updatedBody) {
+            setProtectedContentMap((prev) => {
+              if (!prev[note.id]) return prev;
+              return { ...prev, [note.id]: { ...prev[note.id], body: updatedBody } };
+            });
+          }
+          onToast(tr('Mabadiliko yamehifadhiwa kikamilifu!', 'Live changes saved!'));
+        } catch {
+          setLiveSaveStatus('error');
+          onToast(tr('Imeshindwa kuhifadhi mabadiliko ya mwisho.', 'Could not save final changes.'), 'error');
+        }
       }
-    }, 60);
+      setLiveEditMode(false);
+      return;
+    }
+
+    try {
+      const resolved = await resolveNoteWithContent(note);
+      liveEditingNoteIdRef.current = note.id;
+      const align = sanitizeNoteTitleAlign(resolved.titleAlign);
+      const sub = resolved.subtitle || '';
+      const bodyStr = resolved.body || '';
+      const prereq = resolved.prerequisiteNoteId || '';
+      const quizCfg = resolved.quiz || null;
+      setLiveEditTitle(resolved.title);
+      setLiveEditTitleAlign(align);
+      setLiveEditSubtitle(sub);
+      setLiveEditBody(bodyStr);
+      setLiveEditPrereqId(prereq);
+      setLiveEditQuiz(quizCfg);
+      liveLastSavedPayloadRef.current = JSON.stringify({
+        title: resolved.title,
+        titleAlign: align,
+        subtitle: sub,
+        rawText: bodyStr,
+        prerequisiteNoteId: prereq,
+        quiz: quizCfg,
+      });
+      liveDirtyRef.current = false;
+      setLiveSaveStatus('idle');
+      setLiveEditMode(true);
+    } catch {
+      onToast(
+        tr('Imeshindwa kufungua uhariri wa moja kwa moja.', 'Failed to start live editing.'),
+        'error'
+      );
+    }
+  };
+
+  const handleMoveNoteOrder = async (note: MchartNote, direction: 'up' | 'down') => {
+    if (!canManageNote(note) || reorderingNoteId) return;
+    // Build the reorderable sibling list strictly within what the current user is permitted to update
+    const group = isAdmin
+      ? displayedFiles.filter((n) => Boolean(n.isPinned) === Boolean(note.isPinned))
+      : displayedFiles.filter(
+          (n) => Boolean(n.isPinned) === Boolean(note.isPinned) && canManageNote(n)
+        );
+    const idx = group.findIndex((n) => n.id === note.id);
+    if (idx < 0) return;
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= group.length) return;
+
+    const reordered = [...group];
+    const [moved] = reordered.splice(idx, 1);
+    reordered.splice(swapIdx, 0, moved);
+
+    // Assign clean sequential sortOrder slots preserving non-admin safety
+    const baseOffset = note.isPinned ? 0 : 10000;
+    const payload = reordered.map((item, position) => ({
+      noteId: item.id,
+      sortOrder: baseOffset + position * 10,
+    }));
+
+    setReorderingNoteId(note.id);
+    try {
+      await reorderMchartNotesBatch(payload);
+      onToast(
+        tr('Mpangilio wa slide umesasishwa!', 'Slide order updated!')
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : tr('Imeshindwa kubadili mpangilio.', 'Failed to reorder slides.'),
+        'error'
+      );
+    } finally {
+      setReorderingNoteId(null);
+    }
   };
 
   const resetComposer = () => {
     setEditingNoteId(null);
     setRawText('');
     setTitleInput('');
+    setTitleAlignInput('left');
     setSubtitleInput('');
+    setPrerequisiteNoteIdInput('');
+    setQuizConfigInput(null);
     setComposerVisibility('public');
     setPinNote(false);
     setPendingPdf(null);
@@ -632,8 +1087,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
       const resolved = await resolveNoteWithContent(note);
       setEditingNoteId(note.id);
       setTitleInput(resolved.title);
+      setTitleAlignInput(sanitizeNoteTitleAlign(resolved.titleAlign));
       setSubtitleInput(resolved.subtitle || '');
       setRawText(resolved.body || '');
+      setPrerequisiteNoteIdInput(resolved.prerequisiteNoteId || '');
+      setQuizConfigInput(resolved.quiz || null);
       setComposerVisibility(resolved.visibility === 'private' ? 'private' : 'public');
       setPinNote(Boolean(resolved.isPinned));
       setPendingPdf(null);
@@ -688,11 +1146,34 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const handlePublishNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !canAuthorNotes || publishing || uploadingPdf) return;
-    if (rawText.trim().length < 5 && !pendingPdf) {
+
+    let effectiveQuiz = quizConfigInput;
+    let effectiveRawText = rawText;
+
+    if (!(effectiveQuiz?.enabled && effectiveQuiz.questions.length > 0) && effectiveRawText.trim().length >= 5) {
+      const parsed = parseQuizQuestionsFromRawNotes(effectiveRawText);
+      if (parsed.detectedCount >= 1) {
+        const totalMarks = parsed.questions.reduce((sum, q) => sum + (Number(q.marks) || 0), 0);
+        effectiveQuiz = {
+          enabled: true,
+          placement: 'start',
+          title: titleInput.trim() || tr('Maswali ya Kufungua Slide', 'Slide Entry Assessment'),
+          passMarks: Math.max(1, Math.ceil(totalMarks * 0.5)),
+          revealAnswerOnWrong: false,
+          carryCooldownKey: '1h',
+          maxAttemptsBeforeCarry: 6,
+          questions: parsed.questions,
+        };
+        effectiveRawText = parsed.cleanNotesBody;
+      }
+    }
+
+    const hasActiveQuiz = Boolean(effectiveQuiz?.enabled && effectiveQuiz.questions.length > 0);
+    if (effectiveRawText.trim().length < 5 && !pendingPdf && !hasActiveQuiz) {
       onToast(
         tr(
-          'Bandika maandishi ya notes au pakia faili la PDF.',
-          'Please paste note text or upload a PDF file.'
+          'Bandika maandishi ya notes, pakia PDF, au ongeza angalau swali 1.',
+          'Please paste note text, upload a PDF, or add at least 1 quiz question.'
         ),
         'error'
       );
@@ -704,8 +1185,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
       try {
         const { updatedBody } = await updateMchartNote(editingNoteId, {
           title: titleInput,
+          titleAlign: titleAlignInput,
           subtitle: subtitleInput,
-          rawText,
+          rawText: effectiveRawText,
+          prerequisiteNoteId: prerequisiteNoteIdInput,
+          quiz: effectiveQuiz,
           visibility: composerVisibility,
           ...(isAdmin ? { isPinned: pinNote } : {}),
         });
@@ -761,9 +1245,12 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         : [];
 
       await createMchartNote(user, userDisplayName, {
-        rawText,
+        rawText: effectiveRawText,
         title: titleInput,
+        titleAlign: titleAlignInput,
         subtitle: subtitleInput,
+        prerequisiteNoteId: prerequisiteNoteIdInput,
+        quiz: effectiveQuiz,
         isPinned: isAdmin ? pinNote : false,
         isArchived: false,
         visibility: composerVisibility,
@@ -827,11 +1314,38 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     }
   };
 
+  const isNoteQuizGatedForViewer = (note: MchartNote): boolean => {
+    if (isAdmin || (user && note.authorId === user.uid)) return false;
+    const passedIds = new Set(
+      mySlideProgress.filter((p) => p.status === 'passed').map((p) => p.noteId)
+    );
+    if (note.prerequisiteNoteId && !passedIds.has(note.prerequisiteNoteId)) {
+      return true;
+    }
+    if (
+      note.quiz?.enabled &&
+      note.quiz.questions.length > 0 &&
+      (note.quiz.placement === 'start' || note.quiz.placement === 'middle') &&
+      !passedIds.has(note.id)
+    ) {
+      return true;
+    }
+    return false;
+  };
+
   const handleDownloadPdf = async (note: MchartNote, overrideCfg?: SlideExportHeaderConfig) => {
     if (isNoteLockedForViewer(note)) {
       openNoteReader(note);
       onToast(
         tr('Lipia note hii kwanza ili uweze kusoma na kupakua PDF.', 'Pay to unlock this note before downloading.'),
+        'error'
+      );
+      return;
+    }
+    if (isNoteQuizGatedForViewer(note)) {
+      openNoteReader(note);
+      onToast(
+        tr('Jibu na ufaulu maswali ya Slide hii kwanza kabla ya kupakua PDF.', 'Pass the required quiz gate before downloading this PDF.'),
         'error'
       );
       return;
@@ -859,11 +1373,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   };
 
   const handleCopyNote = async (note: MchartNote) => {
-    if (isNoteLockedForViewer(note)) {
+    if (isNoteLockedForViewer(note) || isNoteQuizGatedForViewer(note)) {
       onToast(
         tr(
-          'Slide hii imefungwa na msimamizi — huwezi kunakili wala kusoma.',
-          'This slide is locked — copying and reading are disabled.'
+          'Slide hii imefungwa — jibu maswali au fungua ruhusa kwanza.',
+          'This slide is gated — pass the required quiz or unlock access first.'
         ),
         'error'
       );
@@ -1025,47 +1539,133 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     );
   }
 
-  if (inlineMediaPicker !== null) {
-    return (
+  // Shared overlay modals for inline media & table insertion — keeps <textarea> mounted so scroll & cursor NEVER jump!
+  const insertionOverlaysNode = (
+    <>
       <InlineMediaInsertModal
-        inline
-        isOpen
-        onClose={() => setInlineMediaPicker(null)}
+        inline={false}
+        isOpen={inlineMediaPicker !== null}
+        onClose={() => {
+          const target = inlineMediaPicker?.target || 'composer';
+          setInlineMediaPicker(null);
+          if (target === 'composer') {
+            const el = noteBodyTextareaRef.current;
+            if (el && editorScrollSnapshotRef.current) {
+              const pos = el.selectionStart ?? el.value.length;
+              restoreTextareaSelectionAndScroll(el, pos, pos, editorScrollSnapshotRef.current);
+            }
+          }
+        }}
         onToast={onToast}
         onInsert={(media: InsertedInlineMedia) => {
           const picker = inlineMediaPicker ?? {
+            target: 'composer' as const,
             atIndex: noteBodyTextareaRef.current?.selectionStart ?? rawText.length,
             replaceAt: false,
           };
+          const currentBody = picker.target === 'live' ? liveEditBody : rawText;
           const { nextText, nextCursor } = computeTextAfterInlineMediaInsert(
-            rawText,
+            currentBody,
             picker.atIndex,
             picker.replaceAt,
             media
           );
-          setRawText(nextText);
+          if (picker.target === 'live') {
+            liveDirtyRef.current = true;
+            setLiveEditBody(nextText);
+          } else {
+            setRawText(nextText);
+            setShowPreview(false);
+          }
           setInlineMediaPicker(null);
-          setShowPreview(false);
-          window.requestAnimationFrame(() => {
+          if (picker.target === 'composer') {
             const el = noteBodyTextareaRef.current;
-            if (!el) return;
-            el.focus();
-            el.setSelectionRange(nextCursor, nextCursor);
-          });
+            const snap =
+              editorScrollSnapshotRef.current || captureTextareaScrollSnapshot(el);
+            restoreTextareaSelectionAndScroll(el, nextCursor, nextCursor, snap);
+          }
         }}
       />
+
+      <MchartTableBuilderModal
+        inline={false}
+        isOpen={Boolean(tableBuilderState?.isOpen)}
+        onClose={() => {
+          const target = tableBuilderState?.target || 'composer';
+          setTableBuilderState(null);
+          if (target === 'composer') {
+            const el = noteBodyTextareaRef.current;
+            if (el && editorScrollSnapshotRef.current) {
+              const pos = el.selectionStart ?? el.value.length;
+              restoreTextareaSelectionAndScroll(el, pos, pos, editorScrollSnapshotRef.current);
+            }
+          }
+        }}
+        initialSelectedText={tableBuilderState?.selectedText || ''}
+        onInsertTable={handleInsertMarkdownTable}
+      />
+    </>
+  );
+
+  if (certStudioOpen && isAdmin && user) {
+    return (
+      <div className="flex h-full flex-col overflow-hidden bg-[#F5F7FA]">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setCertStudioOpen(false);
+              setCertPrefillDraft(null);
+            }}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-[#0E2640] hover:bg-slate-100"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>{tr('Rudi Kwenye Maendeleo', 'Back to Progress')}</span>
+          </button>
+          <span className="text-xs font-extrabold text-[#0E2640]">
+            {tr('Studio ya Vyeti Rasmi (A4)', 'Official Certificate Studio (A4)')}
+          </span>
+        </div>
+        <div className="flex-1 overflow-y-auto p-3 sm:p-5">
+          <TrainingCertificateStudio
+            ownerUid={user.uid}
+            ownerDisplayName={userDisplayName}
+            onToast={onToast}
+            prefillDraft={certPrefillDraft}
+            onClearPrefill={() => setCertPrefillDraft(null)}
+          />
+        </div>
+      </div>
     );
   }
 
-  if (tableBuilderState?.isOpen) {
+  if (progressPanelOpen && user) {
     return (
-      <MchartTableBuilderModal
-        inline
-        isOpen={tableBuilderState.isOpen}
-        onClose={() => setTableBuilderState(null)}
-        initialSelectedText={tableBuilderState.selectedText}
-        onInsertTable={handleInsertMarkdownTable}
-      />
+      <div className="flex h-full flex-col overflow-y-auto bg-[#F5F7FA] px-0 py-2 sm:p-5">
+        <div className="mx-auto w-full max-w-4xl">
+          <StudentProgressPanel
+            currentUserId={user.uid}
+            currentDisplayName={userDisplayName}
+            isAdmin={isAdmin}
+            onClose={() => setProgressPanelOpen(false)}
+            onOpenNoteById={(nid) => {
+              const target = notes.find((n) => n.id === nid);
+              if (target) {
+                setProgressPanelOpen(false);
+                openNoteReader(target);
+              }
+            }}
+            onIssueCertificateForStudent={
+              isAdmin
+                ? (draft) => {
+                    setCertPrefillDraft(draft);
+                    setCertStudioOpen(true);
+                  }
+                : undefined
+            }
+          />
+        </div>
+      </div>
     );
   }
 
@@ -1139,11 +1739,61 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     const readMins = Math.max(1, Math.ceil(liveSelectedNote.wordCount / 180));
     const hasPdf = Boolean(effectivePdfUrl);
     const isPdfOnly = liveSelectedNote.noteType === 'pdf' && hasPdf;
+    const activeQuiz =
+      liveSelectedNote.quiz?.enabled && liveSelectedNote.quiz.questions.length > 0
+        ? liveSelectedNote.quiz
+        : null;
+    const isQuizOnly =
+      liveSelectedNote.noteType === 'quiz' ||
+      (!hasPdf && !effectiveBody.trim() && Boolean(activeQuiz));
     const myAccess = myAccessByNoteId[liveSelectedNote.id];
     const priceLabel = formatPriceLabel(
       liveSelectedNote.lockPrice,
       liveSelectedNote.lockCurrency || 'TZS'
     );
+    const prereqNoteObj = liveSelectedNote.prerequisiteNoteId
+      ? notes.find((n) => n.id === liveSelectedNote.prerequisiteNoteId) || null
+      : null;
+    const canSkipQuizGate = Boolean(
+      isAdmin || (user && liveSelectedNote.authorId === user.uid)
+    );
+    const prereqPassed = Boolean(
+      !prereqNoteObj ||
+        canSkipQuizGate ||
+        mySlideProgress.some(
+          (row) => row.noteId === prereqNoteObj.id && row.status === 'passed'
+        )
+    );
+    const blockedByPrereq = Boolean(!canSkipQuizGate && prereqNoteObj && !prereqPassed);
+    const quizPassed = Boolean(
+      !loadingNoteAttempt &&
+        activeNoteAttempt?.noteId === liveSelectedNote.id &&
+        activeNoteAttempt?.status === 'passed'
+    );
+    const blockedAtStart = Boolean(
+      !blockedByPrereq &&
+        !canSkipQuizGate &&
+        activeQuiz &&
+        activeQuiz.placement === 'start' &&
+        (loadingNoteAttempt || !quizPassed)
+    );
+    const blockedAtMiddle = Boolean(
+      !blockedByPrereq &&
+        !canSkipQuizGate &&
+        activeQuiz &&
+        activeQuiz.placement === 'middle' &&
+        (loadingNoteAttempt || !quizPassed)
+    );
+    const hideNotesBehindGate = Boolean(lockedForViewer || blockedByPrereq || blockedAtStart);
+    const activeTitleAlign = sanitizeNoteTitleAlign(
+      liveEditMode ? liveEditTitleAlign : liveSelectedNote.titleAlign
+    );
+    const readerTitleAlignCls =
+      activeTitleAlign === 'center'
+        ? 'text-center'
+        : activeTitleAlign === 'right'
+          ? 'text-right'
+          : 'text-left';
 
     return (
       <div className="flex h-full flex-col overflow-hidden bg-[#FAF9F5]">
@@ -1171,6 +1821,69 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {canManageNote(liveSelectedNote) && !isPdfOnly && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={liveEditMode}
+                onClick={() => void handleToggleLiveEditMode(liveSelectedNote)}
+                className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-2.5 text-xs font-bold transition-colors ${
+                  liveEditMode
+                    ? 'border-[#075E54] bg-[#075E54] text-white'
+                    : 'border-emerald-300 bg-emerald-50 text-[#075E54] hover:bg-emerald-100'
+                }`}
+              >
+                <span
+                  className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${
+                    liveEditMode ? 'justify-end bg-white/25' : 'justify-start bg-slate-300'
+                  }`}
+                >
+                  <span className="h-3 w-3 rounded-full bg-white shadow-xs" />
+                </span>
+                <span>
+                  {liveEditMode
+                    ? tr('Inahariri Papo Hapo', 'Live Editing ON')
+                    : tr('Hariri Ukiwa Unasoma', 'Edit While Reading')}
+                </span>
+              </button>
+            )}
+
+            {liveEditMode && (
+              <span
+                className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-[11px] font-bold ${
+                  liveSaveStatus === 'saving'
+                    ? 'bg-amber-50 text-amber-800'
+                    : liveSaveStatus === 'error'
+                      ? 'bg-red-50 text-red-700'
+                      : 'bg-emerald-50 text-[#075E54]'
+                }`}
+              >
+                {liveSaveStatus === 'saving'
+                  ? tr('Inahifadhi...', 'Saving...')
+                  : liveSaveStatus === 'error'
+                    ? tr('Hitilafu ya kuhifadhi', 'Save error')
+                    : liveSaveStatus === 'saved'
+                      ? tr('Imehifadhiwa moja kwa moja', 'Auto-saved')
+                      : tr('Hifadhi Kiotomatiki Tayari', 'Auto-save Ready')}
+              </span>
+            )}
+
+            {liveSelectedNote.visibility !== 'private' && (
+              <button
+                type="button"
+                onClick={() => void handleCopyShortLink(liveSelectedNote)}
+                title={tr('Nakili kiungo kifupi (/n/...) cha kushiriki note hii pekee', 'Copy short standalone link (/n/...)')}
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-[#0E2640] hover:bg-slate-50"
+              >
+                {copiedShareId === liveSelectedNote.id ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                ) : (
+                  <Share2 className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">{tr('Shiriki Link', 'Share Link')}</span>
+              </button>
+            )}
+
             {isAdmin && (
               <button
                 type="button"
@@ -1230,7 +1943,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               </button>
             )}
 
-            {!lockedForViewer && !isPdfOnly && (
+            {!hideNotesBehindGate && !isPdfOnly && !isQuizOnly && (
               <div
                 role="group"
                 aria-label={tr('Ukubwa wa maandishi', 'Text size')}
@@ -1253,8 +1966,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               </div>
             )}
 
-            {!lockedForViewer &&
+            {!hideNotesBehindGate &&
+              !blockedAtMiddle &&
               !isPdfOnly &&
+              !isQuizOnly &&
               extractAllCodeBlocksFromNote(effectiveBody).length > 0 && (
                 <button
                   type="button"
@@ -1267,7 +1982,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 </button>
               )}
 
-            {!lockedForViewer && !isPdfOnly && (
+            {!hideNotesBehindGate && !blockedAtMiddle && !isPdfOnly && !isQuizOnly && (
               <button
                 type="button"
                 onClick={() => void handleCopyNote(liveSelectedNote)}
@@ -1283,7 +1998,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               </button>
             )}
 
-            {!lockedForViewer && !isPdfOnly && (
+            {!hideNotesBehindGate && !blockedAtMiddle && !isPdfOnly && !isQuizOnly && (
               <button
                 type="button"
                 onClick={() => {
@@ -1305,7 +2020,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               </button>
             )}
 
-            {!lockedForViewer && !isPdfOnly && (
+            {!hideNotesBehindGate && !blockedAtMiddle && !isPdfOnly && !isQuizOnly && (
               <button
                 type="button"
                 onClick={() => {
@@ -1323,7 +2038,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               </button>
             )}
 
-            {!lockedForViewer && (
+            {!hideNotesBehindGate && !blockedAtMiddle && !isQuizOnly && (
               <button
                 type="button"
                 disabled={downloadingId === liveSelectedNote.id}
@@ -1341,9 +2056,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           </div>
         </div>
 
-        {/* Scrollable Mobile-Optimized Reading Body OR Payment Gate */}
-        <div className="flex-1 overflow-y-auto px-3.5 py-5 sm:px-8 sm:py-7">
-          <article className="mx-auto max-w-2xl">
+        {/* Full-Page Spacious Reading Body OR Payment Gate */}
+        <div className="flex-1 overflow-y-auto px-0 pt-3 pb-32 sm:px-6 sm:pt-7 lg:px-10">
+          <article className="mx-auto w-full max-w-6xl">
+            <div className="px-3 sm:px-0">
             <div className="mb-2.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
               {liveSelectedNote.isPinned && (
                 <>
@@ -1381,11 +2097,16 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 </>
               )}
               <span className="font-mono text-[11px] font-semibold text-slate-600">
-                {liveSelectedNote.pdfFileName
-                  ? `PDF · ${liveSelectedNote.pdfFileName}`
-                  : liveSelectedNote.fileName.replace(/\.txt$/i, '.pdf')}
+                {isQuizOnly || blockedByPrereq || blockedAtStart
+                  ? tr(
+                      `MTIHANI · Maswali ${activeQuiz?.questions.length || 0}`,
+                      `EXAM · ${activeQuiz?.questions.length || 0} Questions`
+                    )
+                  : liveSelectedNote.pdfFileName
+                    ? `PDF · ${liveSelectedNote.pdfFileName}`
+                    : liveSelectedNote.fileName.replace(/\.txt$/i, '.pdf')}
               </span>
-              {!isPdfOnly && (
+              {!isPdfOnly && !isQuizOnly && !blockedByPrereq && !blockedAtStart && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="inline-flex items-center gap-1">
@@ -1398,26 +2119,40 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               <span>{formatTime(liveSelectedNote.createdAt)}</span>
             </div>
 
-            <h1 className="font-display text-2xl font-bold leading-tight text-[#0E2640] sm:text-[28px] [text-wrap:balance]">
-              {liveSelectedNote.title}
-            </h1>
+            {!liveEditMode && (
+              <>
+                <h1
+                  className={`font-display text-2xl font-bold leading-tight text-[#0E2640] sm:text-[30px] [text-wrap:balance] ${readerTitleAlignCls}`}
+                >
+                  {liveSelectedNote.title}
+                </h1>
 
-            {liveSelectedNote.subtitle && (
-              <p className="mt-2 text-[15px] font-medium leading-relaxed text-slate-600 sm:text-base">
-                {liveSelectedNote.subtitle}
-              </p>
+                {liveSelectedNote.subtitle && !blockedByPrereq && !blockedAtStart && (
+                  <p
+                    className={`mt-2 text-[15px] font-medium leading-relaxed text-slate-600 sm:text-base ${readerTitleAlignCls}`}
+                  >
+                    {liveSelectedNote.subtitle}
+                  </p>
+                )}
+
+                <p
+                  className={`mt-2.5 text-xs font-medium text-slate-500 ${readerTitleAlignCls}`}
+                >
+                  {tr('Imeandaliwa na', 'Prepared by')}{' '}
+                  <strong className="text-[#0E2640]">{liveSelectedNote.authorName}</strong>
+                  {!isPdfOnly &&
+                    !isQuizOnly &&
+                    !blockedByPrereq &&
+                    !blockedAtStart &&
+                    ` · ${tr(`Maneno ${liveSelectedNote.wordCount.toLocaleString()}`, `${liveSelectedNote.wordCount.toLocaleString()} words`)}`}
+                </p>
+              </>
             )}
-
-            <p className="mt-2.5 text-xs font-medium text-slate-500">
-              {tr('Imeandaliwa na', 'Prepared by')}{' '}
-              <strong className="text-[#0E2640]">{liveSelectedNote.authorName}</strong>
-              {!isPdfOnly &&
-                ` · ${tr(`Maneno ${liveSelectedNote.wordCount.toLocaleString()}`, `${liveSelectedNote.wordCount.toLocaleString()} words`)}`}
-            </p>
+            </div>
 
             {/* Locked Note Gate (Strict Admin Lock OR Payment Wall) */}
             {lockedForViewer ? (
-              <div className="mt-6 rounded-2xl border border-amber-200 bg-white p-5 shadow-sm sm:p-7">
+              <div className="mt-4 rounded-none border-x-0 border-y border-amber-200 bg-white p-4 shadow-sm sm:mt-6 sm:rounded-2xl sm:border sm:p-7">
                 <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-start gap-3">
                     <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
@@ -1575,39 +2310,210 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                   {tr('Inafungua maudhui kamili ya note...', 'Loading unlocked note content...')}
                 </p>
               </div>
+            ) : liveEditMode && canManageNote(liveSelectedNote) ? (
+              <LiveReadingNoteEditor
+                title={liveEditTitle}
+                titleAlign={liveEditTitleAlign}
+                subtitle={liveEditSubtitle}
+                body={liveEditBody}
+                authorName={liveSelectedNote.authorName}
+                wordCount={countWords(liveEditBody)}
+                fontSizeClass={fontSizeClass}
+                isPdfOnly={isPdfOnly}
+                isQuizOnly={isQuizOnly}
+                quiz={liveEditQuiz}
+                prerequisiteNoteId={liveEditPrereqId}
+                availableNotes={notes}
+                currentNoteId={liveSelectedNote.id}
+                onChangeTitle={(next) => {
+                  liveDirtyRef.current = true;
+                  setLiveEditTitle(next);
+                }}
+                onChangeTitleAlign={(align) => {
+                  liveDirtyRef.current = true;
+                  setLiveEditTitleAlign(align);
+                }}
+                onChangeSubtitle={(next) => {
+                  liveDirtyRef.current = true;
+                  setLiveEditSubtitle(next);
+                }}
+                onChangeBody={(next) => {
+                  liveDirtyRef.current = true;
+                  setLiveEditBody(next);
+                }}
+                onChangeQuiz={(nextQuiz) => {
+                  liveDirtyRef.current = true;
+                  setLiveEditQuiz(nextQuiz);
+                }}
+                onChangePrerequisiteNoteId={(nid) => {
+                  liveDirtyRef.current = true;
+                  setLiveEditPrereqId(nid);
+                }}
+                onOpenTableBuilderAtOffset={(offset, sel) =>
+                  handleOpenTableBuilderFor('live', offset, sel)
+                }
+                onOpenInlineMediaAtOffset={(offset) => handleOpenInlineMediaFor('live', offset)}
+                onAutoFormat={handleAutoFormatLiveNote}
+                onDetectQuestionsFromText={() =>
+                  applyDetectedQuestionsToState('live', liveEditBody, false)
+                }
+                onSmartPaste={(e) => handleTextareaSmartPaste(e, 'live')}
+              />
             ) : (
-              <>
-                {!isPdfOnly && (
-                  <div className="mt-5 border-t border-slate-200 pt-5">
-                    <NoteFormattedRenderer
-                      body={effectiveBody}
-                      fontSizeClass={fontSizeClass}
-                      onCopyCodeSuccess={(msg) => onToast(msg)}
-                    />
-                  </div>
+              <div className="mt-4 space-y-4 border-t border-slate-200 pt-4 sm:mt-5 sm:space-y-5 sm:pt-5">
+                {/* Prerequisite Lock Gate */}
+                {blockedByPrereq && prereqNoteObj && (
+                  <NoteQuizRunnerPanel
+                    note={liveSelectedNote}
+                    quiz={
+                      activeQuiz || {
+                        enabled: true,
+                        placement: 'start',
+                        passMarks: 0,
+                        revealAnswerOnWrong: false,
+                        carryCooldownKey: '1h',
+                        maxAttemptsBeforeCarry: 6,
+                        questions: [],
+                      }
+                    }
+                    currentUser={user}
+                    currentDisplayName={userDisplayName}
+                    attempt={activeNoteAttempt}
+                    onAttemptUpdated={setActiveNoteAttempt}
+                    onRequestSignIn={() => onSignIn?.()}
+                    isGateBlocking
+                    prerequisiteNote={prereqNoteObj}
+                    prerequisitePassed={false}
+                    onOpenPrerequisiteNote={(pid) => {
+                      const target = notes.find((n) => n.id === pid);
+                      if (target) openNoteReader(target);
+                    }}
+                  />
                 )}
 
-                {hasPdf && effectivePdfUrl && (
-                  <div
-                    className={
-                      isPdfOnly
-                        ? 'mt-4 border-t border-slate-200 pt-3'
-                        : 'mt-6 border-t border-slate-200 pt-5'
-                    }
-                  >
-                    <MobilePdfNoteReader
-                      pdfUrl={effectivePdfUrl}
-                      fileName={effectivePdfName}
-                      fallbackBody={effectiveBody}
-                      onDownload={() => void handleDownloadPdf(liveSelectedNote)}
+                {/* Start Quiz Gate (wait cleanly while attempt status loads so notes never flash) */}
+                {!blockedByPrereq && activeQuiz && activeQuiz.placement === 'start' && (
+                  loadingNoteAttempt && !canSkipQuizGate ? (
+                    <div className="flex flex-col items-center justify-center rounded-none border-y border-slate-200 bg-white py-12 text-center sm:rounded-2xl sm:border">
+                      <Loader2 className="h-6 w-6 animate-spin text-[#075E54]" aria-hidden="true" />
+                      <p className="mt-2 text-xs font-semibold text-slate-600">
+                        {tr('Inakagua hali ya mtihani wako...', 'Checking your assessment status...')}
+                      </p>
+                    </div>
+                  ) : (
+                    <NoteQuizRunnerPanel
+                      note={liveSelectedNote}
+                      quiz={activeQuiz}
+                      currentUser={user}
+                      currentDisplayName={userDisplayName}
+                      attempt={activeNoteAttempt}
+                      onAttemptUpdated={(nextAtt) => {
+                        setActiveNoteAttempt(nextAtt);
+                        if (nextAtt.status === 'passed' && user) {
+                          void listUserSlideProgress(user.uid).then(setMySlideProgress);
+                        }
+                      }}
+                      onRequestSignIn={() => onSignIn?.()}
+                      isGateBlocking={!canSkipQuizGate && !quizPassed}
                     />
-                  </div>
+                  )
                 )}
-              </>
+
+                {/* Note Body + Middle/End Quiz */}
+                {!blockedByPrereq && !blockedAtStart && (
+                  <>
+                    {!isPdfOnly && !isQuizOnly && activeQuiz && activeQuiz.placement === 'middle' ? (
+                      <>
+                        <div className="px-3 sm:px-0">
+                          <NoteFormattedRenderer
+                            body={effectiveBody}
+                            fontSizeClass={fontSizeClass}
+                            renderSegment="first_half"
+                            onCopyCodeSuccess={(msg) => onToast(msg)}
+                          />
+                        </div>
+
+                        <NoteQuizRunnerPanel
+                          note={liveSelectedNote}
+                          quiz={activeQuiz}
+                          currentUser={user}
+                          currentDisplayName={userDisplayName}
+                          attempt={activeNoteAttempt}
+                          onAttemptUpdated={(nextAtt) => {
+                            setActiveNoteAttempt(nextAtt);
+                            if (nextAtt.status === 'passed' && user) {
+                              void listUserSlideProgress(user.uid).then(setMySlideProgress);
+                            }
+                          }}
+                          onRequestSignIn={() => onSignIn?.()}
+                          isGateBlocking={blockedAtMiddle}
+                        />
+
+                        {!blockedAtMiddle && (
+                          <div className="px-3 sm:px-0">
+                            <NoteFormattedRenderer
+                              body={effectiveBody}
+                              fontSizeClass={fontSizeClass}
+                              renderSegment="second_half"
+                              onCopyCodeSuccess={(msg) => onToast(msg)}
+                            />
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {!isPdfOnly && !isQuizOnly && effectiveBody.trim().length > 0 && (
+                          <div className="px-3 sm:px-0">
+                            <NoteFormattedRenderer
+                              body={effectiveBody}
+                              fontSizeClass={fontSizeClass}
+                              onCopyCodeSuccess={(msg) => onToast(msg)}
+                            />
+                          </div>
+                        )}
+
+                        {activeQuiz && activeQuiz.placement === 'end' && (
+                          <NoteQuizRunnerPanel
+                            note={liveSelectedNote}
+                            quiz={activeQuiz}
+                            currentUser={user}
+                            currentDisplayName={userDisplayName}
+                            attempt={activeNoteAttempt}
+                            onAttemptUpdated={(nextAtt) => {
+                              setActiveNoteAttempt(nextAtt);
+                              if (nextAtt.status === 'passed' && user) {
+                                void listUserSlideProgress(user.uid).then(setMySlideProgress);
+                              }
+                            }}
+                            onRequestSignIn={() => onSignIn?.()}
+                          />
+                        )}
+                      </>
+                    )}
+
+                    {hasPdf && effectivePdfUrl && (!activeQuiz || activeQuiz.placement !== 'middle' || !blockedAtMiddle) && (
+                      <div
+                        className={`px-3 sm:px-0 ${
+                          isPdfOnly
+                            ? 'mt-4 border-t border-slate-200 pt-3'
+                            : 'mt-6 border-t border-slate-200 pt-5'
+                        }`}
+                      >
+                        <MobilePdfNoteReader
+                          pdfUrl={effectivePdfUrl}
+                          fileName={effectivePdfName}
+                          fallbackBody={effectiveBody}
+                          onDownload={() => void handleDownloadPdf(liveSelectedNote)}
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             )}
 
             {(isAdmin || canManageNote(liveSelectedNote)) && (
-              <div className="mt-8 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">
+              <div className="mt-8 flex flex-wrap items-center gap-2 border-t border-slate-200 px-3 pt-4 sm:px-0">
                 {isAdmin && (
                   <button
                     type="button"
@@ -1710,6 +2616,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             )}
           </article>
         </div>
+        {insertionOverlaysNode}
       </div>
     );
   }
@@ -1747,6 +2654,17 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {user && (
+              <button
+                type="button"
+                onClick={() => setProgressPanelOpen(true)}
+                className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-[#0E2640] transition-colors hover:bg-amber-100"
+              >
+                <GraduationCap className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                <span>{tr('Maendeleo & Vyeti', 'Progress & Certs')}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -1855,10 +2773,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         </div>
       </div>
 
-      {/* Scrollable Notes File Cabinet & Composer */}
-      <div className="flex-1 overflow-y-auto px-3.5 py-4 sm:px-5">
+      {/* Full-Page Scrollable Notes File Cabinet & Composer */}
+      <div className="flex-1 overflow-y-auto px-0 pt-2 pb-36 sm:px-6 sm:pt-4 lg:px-10">
         {isAdmin && bulkDeleteMode && (
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-950">
+          <div className="mx-2.5 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-950 sm:mx-0">
             <span className="font-bold">
               {bulkDeleteMode === 'public'
                 ? tr(
@@ -1892,7 +2810,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         )}
 
         {pendingDeleteNote && (
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900">
+          <div className="mx-2.5 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 sm:mx-0">
             <span className="font-bold">
               {tr(`Futa "${pendingDeleteNote.title}" kabisa?`, `Delete "${pendingDeleteNote.title}" permanently?`)}
             </span>
@@ -1921,7 +2839,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         {canAuthorNotes && composerOpen && (
           <form
             onSubmit={(e) => void handlePublishNote(e)}
-            className="mb-5 rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm sm:p-5"
+            className="mx-auto mb-6 w-full max-w-6xl rounded-none border-x-0 border-y border-emerald-200 bg-white px-2.5 py-3.5 shadow-sm sm:rounded-2xl sm:border sm:p-6"
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
@@ -1954,12 +2872,43 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             <div className="mt-3.5 space-y-3">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label
-                    htmlFor="mchart-note-title"
-                    className="block text-xs font-semibold text-slate-700"
-                  >
-                    {tr('Kichwa Kikuu / Jina la Faili (Hiari)', 'Main Title / File Name (Optional)')}
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="mchart-note-title"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      {tr('Kichwa Kikuu / Jina la Faili (Hiari)', 'Main Title / File Name (Optional)')}
+                    </label>
+                    <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                      {(['left', 'center', 'right'] as NoteTitleAlign[]).map((al) => (
+                        <button
+                          key={al}
+                          type="button"
+                          onClick={() => setTitleAlignInput(al)}
+                          title={
+                            al === 'left'
+                              ? tr('Kichwa Kushoto', 'Align Title Left')
+                              : al === 'center'
+                                ? tr('Kichwa Katikati', 'Align Title Center')
+                                : tr('Kichwa Kulia', 'Align Title Right')
+                          }
+                          className={`rounded p-1 transition-colors ${
+                            titleAlignInput === al
+                              ? 'bg-[#075E54] text-white'
+                              : 'text-slate-600 hover:bg-white'
+                          }`}
+                        >
+                          {al === 'left' ? (
+                            <AlignLeft className="h-3.5 w-3.5" />
+                          ) : al === 'center' ? (
+                            <AlignCenter className="h-3.5 w-3.5" />
+                          ) : (
+                            <AlignRight className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <input
                     id="mchart-note-title"
                     type="text"
@@ -1967,7 +2916,13 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     value={titleInput}
                     onChange={(e) => setTitleInput(e.target.value)}
                     placeholder={tr('Mfano: Mwongozo wa React & Server Commands', 'e.g. Modern Web API & CLI Guide')}
-                    className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#075E54] focus:outline-none"
+                    className={`mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#075E54] focus:outline-none ${
+                      titleAlignInput === 'center'
+                        ? 'text-center'
+                        : titleAlignInput === 'right'
+                          ? 'text-right'
+                          : 'text-left'
+                    }`}
                   />
                 </div>
                 <div>
@@ -2085,19 +3040,51 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       )}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowPreview((p) => !p)}
-                    disabled={!rawText.trim()}
-                    className="inline-flex min-h-[34px] items-center gap-1 text-xs font-bold text-[#075E54] hover:underline disabled:opacity-40"
-                  >
-                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>
-                      {showPreview
-                        ? tr('Hariri Maandishi', 'Edit Text')
-                        : tr('Hakiki Faili Kisomi', 'Preview Study File')}
-                    </span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuizConfigInput((prev) => ({
+                          enabled: true,
+                          placement: prev?.placement || 'start',
+                          title: prev?.title || titleInput.trim() || tr('Mtihani wa Slide', 'Slide Assessment'),
+                          passMarks: prev?.passMarks ?? 1,
+                          revealAnswerOnWrong: prev?.revealAnswerOnWrong ?? false,
+                          carryCooldownKey: prev?.carryCooldownKey ?? '1h',
+                          maxAttemptsBeforeCarry: prev?.maxAttemptsBeforeCarry ?? 6,
+                          questions: prev?.questions || [],
+                        }));
+                        onToast(
+                          tr(
+                            'Hali ya Maswali Tu imeamilishwa! Ongeza maswali yako hapo chini (notes si lazima).',
+                            'Quiz-Only mode enabled! Add your questions below (study notes optional).'
+                          )
+                        );
+                      }}
+                      className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${
+                        quizConfigInput?.enabled && !rawText.trim()
+                          ? 'border-[#075E54] bg-emerald-50 text-[#075E54]'
+                          : 'border-slate-200 bg-slate-50 text-[#0E2640] hover:border-[#075E54]'
+                      }`}
+                    >
+                      <ClipboardCheck className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                      <span>{tr('Maswali Tu (Bila Notes)', 'Quiz Only (No Notes)')}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowPreview((p) => !p)}
+                      disabled={!rawText.trim()}
+                      className="inline-flex min-h-[34px] items-center gap-1 text-xs font-bold text-[#075E54] hover:underline disabled:opacity-40"
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {showPreview
+                          ? tr('Hariri Maandishi', 'Edit Text')
+                          : tr('Hakiki Faili Kisomi', 'Preview Study File')}
+                      </span>
+                    </button>
+                  </div>
                 </div>
 
                 {!showPreview && (
@@ -2105,30 +3092,42 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     selectedWordCount={selectedWordCount}
                     showCodeAction
                     showDividerAction
+                    showAlignAction
                     onApplyFormat={handleApplyFormat}
-                    onOpenTableBuilder={handleOpenTableBuilder}
-                    onOpenInlineMedia={() => {
-                      setShowPreview(false);
-                      setInlineMediaPicker({
-                        atIndex: noteBodyTextareaRef.current?.selectionStart ?? rawText.length,
-                        replaceAt: false,
-                      });
-                    }}
+                    onInsertSymbol={handleInsertSymbol}
+                    onOpenTableBuilder={() => handleOpenTableBuilderFor('composer')}
+                    onOpenInlineMedia={() => handleOpenInlineMediaFor('composer')}
                     onAutoFormat={handleAutoFormatNote}
                   />
                 )}
 
                 {showPreview && previewFormatted ? (
-                  <div className="mt-1.5 max-h-96 overflow-y-auto rounded-xl border border-emerald-200 bg-[#FAF9F5] p-4">
+                  <div className="mt-1.5 max-h-[75vh] overflow-y-auto rounded-xl border border-emerald-200 bg-[#FAF9F5] p-5">
                     <p className="font-mono text-[11px] font-bold text-[#075E54]">
                       {tr('Mwonekano wa Faili Kisomi', 'Scholarly Study File Preview')} ·{' '}
                       {previewFormatted.fileName}
                     </p>
-                    <h3 className="mt-1 font-display text-lg font-bold text-[#0E2640]">
+                    <h3
+                      className={`mt-1 font-display text-lg font-bold text-[#0E2640] ${
+                        titleAlignInput === 'center'
+                          ? 'text-center'
+                          : titleAlignInput === 'right'
+                            ? 'text-right'
+                            : 'text-left'
+                      }`}
+                    >
                       {previewFormatted.title}
                     </h3>
                     {previewFormatted.subtitle && (
-                      <p className="mt-0.5 text-sm font-medium text-slate-600">
+                      <p
+                        className={`mt-0.5 text-sm font-medium text-slate-600 ${
+                          titleAlignInput === 'center'
+                            ? 'text-center'
+                            : titleAlignInput === 'right'
+                              ? 'text-right'
+                              : 'text-left'
+                        }`}
+                      >
                         {previewFormatted.subtitle}
                       </p>
                     )}
@@ -2145,9 +3144,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                   <textarea
                     id="mchart-note-body"
                     ref={noteBodyTextareaRef}
-                    rows={10}
-                    required={!pendingPdf}
+                    rows={14}
+                    required={!pendingPdf && !(quizConfigInput?.enabled && quizConfigInput.questions.length > 0)}
                     value={rawText}
+                    onPaste={(e) => handleTextareaSmartPaste(e, 'composer')}
                     onSelect={(e) => syncSelectionStats(e.currentTarget)}
                     onKeyUp={(e) => syncSelectionStats(e.currentTarget)}
                     onMouseUp={(e) => syncSelectionStats(e.currentTarget)}
@@ -2155,6 +3155,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     onChange={(e) => {
                       const nextVal = e.target.value;
                       const cursor = e.target.selectionStart ?? nextVal.length;
+                      const el = e.currentTarget;
 
                       // Check for @@ table shortcut
                       const isDoubleAt =
@@ -2163,11 +3164,13 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         nextVal.slice(cursor - 2, cursor) === '@@';
 
                       if (isDoubleAt) {
+                        editorScrollSnapshotRef.current = captureTextareaScrollSnapshot(el);
                         setInlineMediaPicker(null);
                         const before = nextVal.slice(0, cursor - 2);
                         const after = nextVal.slice(cursor);
                         setRawText(before + after);
                         setTableBuilderState({
+                          target: 'composer',
                           isOpen: true,
                           selectedText: '',
                           replaceRange: { start: cursor - 2, end: cursor - 2 },
@@ -2182,17 +3185,36 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         nextVal[cursor - 1] === '@';
                       setRawText(nextVal);
                       if (wasAtTyped) {
-                        setInlineMediaPicker({ atIndex: cursor - 1, replaceAt: true });
+                        editorScrollSnapshotRef.current = captureTextareaScrollSnapshot(el);
+                        setInlineMediaPicker({
+                          target: 'composer',
+                          atIndex: cursor - 1,
+                          replaceAt: true,
+                        });
                       }
                     }}
                     placeholder={tr(
-                      'Andika au bandika notes ndefu bila kikomo... Andika @@ kuweka au kupanga jedwali, @ kupakia picha au video, au chagua maneno kuweka nukuu, orodha, angaza, na amri.',
-                      'Write or paste notes... Type @@ to build/insert table, @ for media, or highlight text to format quotes, lists, highlights, or code.'
+                      'Andika au bandika notes ndefu (au bandika maswali moja kwa moja yatatambuliwa na kuwekwa mwanzo; au acha wazi kwa Maswali Tu). Andika @@ kwa jedwali, @ kwa picha.',
+                      'Write or paste notes (pasted questions are auto-detected for the start gate; or leave empty for Quiz-Only). Type @@ for table, @ for media.'
                     )}
-                    className="w-full rounded-b-xl border border-slate-300 bg-white p-3 text-sm leading-relaxed text-slate-900 focus:border-[#075E54] focus:outline-none"
+                    className="min-h-[320px] w-full rounded-b-xl border border-slate-300 bg-white p-4 text-sm leading-relaxed text-slate-900 focus:border-[#075E54] focus:outline-none"
                   />
                 )}
               </div>
+
+              {/* Interactive Gated Quiz & Prerequisite Builder (Available for ALL accounts) */}
+              <NoteQuizBuilderPanel
+                value={quizConfigInput}
+                onChange={setQuizConfigInput}
+                prerequisiteNoteId={prerequisiteNoteIdInput}
+                onChangePrerequisiteNoteId={setPrerequisiteNoteIdInput}
+                availableNotes={notes}
+                currentNoteId={editingNoteId}
+                hasRawText={rawText.trim().length > 0}
+                onDetectQuestionsFromText={() =>
+                  applyDetectedQuestionsToState('composer', rawText, false)
+                }
+              />
 
               {/* Public / Private Visibility Selector */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
@@ -2439,7 +3461,13 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
 
                 <button
                   type="submit"
-                  disabled={publishing || uploadingPdf || (rawText.trim().length < 5 && !pendingPdf)}
+                  disabled={
+                    publishing ||
+                    uploadingPdf ||
+                    (rawText.trim().length < 5 &&
+                      !pendingPdf &&
+                      !(quizConfigInput?.enabled && quizConfigInput.questions.length > 0))
+                  }
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#075E54] px-5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#064E46] disabled:opacity-50"
                 >
                   <FileText className="h-4 w-4 text-[#25D366]" aria-hidden="true" />
@@ -2491,7 +3519,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           </div>
         ) : (
           <section aria-label={tr('Mafaili ya Slide', 'Slide Files Cabinet')}>
-            <div className="mb-2.5 flex items-center justify-between">
+            <div className="mb-2.5 flex items-center justify-between px-3 sm:px-0">
               <h2 className="flex items-center gap-1.5 text-xs font-extrabold tracking-wide text-[#0E2640] uppercase">
                 <FolderOpen className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
                 <span>
@@ -2505,32 +3533,59 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               </span>
             </div>
 
-            <div className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <div className="divide-y divide-slate-200 overflow-hidden rounded-none border-x-0 border-y border-slate-200 bg-white shadow-xs sm:rounded-2xl sm:border">
               {displayedFiles.map((fileNote) => {
                 const hasPdf = Boolean(fileNote.pdfUrl || fileNote.pdfFileName);
                 const hasCode = noteHasCodeBlock(fileNote);
                 const hasImg = noteHasInlineImage(fileNote);
+                const isQuizOnlyItem = fileNote.noteType === 'quiz';
                 const readMins = Math.max(1, Math.ceil((fileNote.wordCount || 1) / 180));
                 const isUnreadItem =
                   Boolean(readNoteIds) &&
                   !readNoteIds?.has(fileNote.id) &&
                   fileNote.authorId !== user?.uid;
                 const lockedForViewer = isNoteLockedForViewer(fileNote);
+                const canSkipCardGate = Boolean(isAdmin || (user && fileNote.authorId === user.uid));
+                const cardQuiz =
+                  fileNote.quiz?.enabled && fileNote.quiz.questions.length > 0
+                    ? fileNote.quiz
+                    : null;
+                const cardHasStartGate = Boolean(
+                  !canSkipCardGate && cardQuiz && cardQuiz.placement === 'start'
+                );
+                const cardPrereqPassed = Boolean(
+                  !fileNote.prerequisiteNoteId ||
+                    canSkipCardGate ||
+                    mySlideProgress.some(
+                      (r) => r.noteId === fileNote.prerequisiteNoteId && r.status === 'passed'
+                    )
+                );
+                const cardStartPassed = Boolean(
+                  !cardHasStartGate ||
+                    mySlideProgress.some((r) => r.noteId === fileNote.id && r.status === 'passed')
+                );
+                const cardStartLocked = Boolean(
+                  (!canSkipCardGate && fileNote.prerequisiteNoteId && !cardPrereqPassed) ||
+                    (cardHasStartGate && !cardStartPassed)
+                );
                 const priceLabel = formatPriceLabel(
                   fileNote.lockPrice,
                   fileNote.lockCurrency || 'TZS'
                 );
-                const displayFileName = (fileNote.pdfFileName || fileNote.fileName).replace(
-                  /\.txt$/i,
-                  '.pdf'
-                );
+                const displayFileName =
+                  isQuizOnlyItem || cardStartLocked
+                    ? tr(
+                        `MTIHANI · Maswali ${fileNote.quiz?.questions.length || 0}`,
+                        `EXAM · ${fileNote.quiz?.questions.length || 0} Qs`
+                      )
+                    : (fileNote.pdfFileName || fileNote.fileName).replace(/\.txt$/i, '.pdf');
 
                 return (
                   <div
                     key={fileNote.id}
-                    className={`flex flex-col justify-between gap-3 p-3.5 transition-colors hover:bg-slate-50/80 sm:flex-row sm:items-center sm:px-4 ${
+                    className={`flex flex-col justify-between gap-3 p-3 transition-colors hover:bg-slate-50/80 sm:flex-row sm:items-center sm:px-4 ${
                       isUnreadItem ? 'bg-emerald-50/35' : ''
-                    } ${fileNote.isPinned ? 'border-l-4 border-l-amber-500' : ''}`}
+                    } ${fileNote.isPinned ? 'bg-amber-50/35 ring-1 ring-inset ring-amber-200/80' : ''}`}
                   >
                     {/* Clickable File Identity & Info */}
                     <button
@@ -2540,17 +3595,21 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     >
                       <div
                         className={`relative flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl border ${
-                          lockedForViewer
+                          lockedForViewer || cardStartLocked
                             ? 'border-amber-200 bg-amber-50 text-amber-800'
-                            : hasPdf
-                              ? 'border-red-200 bg-red-50 text-red-700'
-                              : hasCode
-                                ? 'border-slate-700 bg-slate-900 text-[#25D366]'
-                                : 'border-emerald-200 bg-emerald-50 text-[#075E54]'
+                            : isQuizOnlyItem
+                              ? 'border-indigo-200 bg-indigo-50 text-indigo-800'
+                              : hasPdf
+                                ? 'border-red-200 bg-red-50 text-red-700'
+                                : hasCode
+                                  ? 'border-slate-700 bg-slate-900 text-[#25D366]'
+                                  : 'border-emerald-200 bg-emerald-50 text-[#075E54]'
                         }`}
                       >
-                        {lockedForViewer ? (
+                        {lockedForViewer || cardStartLocked ? (
                           <Lock className="h-5 w-5" aria-hidden="true" />
+                        ) : isQuizOnlyItem ? (
+                          <ClipboardCheck className="h-5 w-5" aria-hidden="true" />
                         ) : hasCode && !hasPdf ? (
                           <FileCode2 className="h-5 w-5" aria-hidden="true" />
                         ) : (
@@ -2559,11 +3618,15 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         <span className="mt-0.5 text-[8px] font-black tracking-wider uppercase">
                           {lockedForViewer
                             ? 'LOCK'
-                            : hasPdf
-                              ? 'PDF'
-                              : hasCode
-                                ? 'CODE'
-                                : 'NOTE'}
+                            : cardStartLocked
+                              ? 'EXAM'
+                              : isQuizOnlyItem
+                                ? 'QUIZ'
+                                : hasPdf
+                                  ? 'PDF'
+                                  : hasCode
+                                    ? 'CODE'
+                                    : 'NOTE'}
                         </span>
                       </div>
 
@@ -2611,6 +3674,24 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               </span>
                             </span>
                           )}
+                          {cardStartLocked && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                              <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                              <span>{tr('Mtihani Kwanza', 'Exam Gate')}</span>
+                            </span>
+                          )}
+                          {fileNote.quiz?.enabled && fileNote.quiz.questions.length > 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">
+                              <GraduationCap className="h-2.5 w-2.5" aria-hidden="true" />
+                              <span>{tr(`Maswali ${fileNote.quiz.questions.length}`, `${fileNote.quiz.questions.length} Qs`)}</span>
+                            </span>
+                          )}
+                          {fileNote.prerequisiteNoteId && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                              <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                              <span>{tr('Level 2+', 'Level Gate')}</span>
+                            </span>
+                          )}
                           <span className="truncate font-mono text-[11px] font-semibold text-slate-500">
                             {displayFileName}
                           </span>
@@ -2620,14 +3701,23 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                           {fileNote.title}
                         </p>
 
-                        {fileNote.subtitle && (
-                          <p className="mt-0.5 truncate text-xs font-medium text-slate-600">
-                            {fileNote.subtitle}
+                        {cardStartLocked ? (
+                          <p className="mt-0.5 truncate text-xs font-medium text-amber-800">
+                            {tr(
+                              'Mtihani wa kuanzia — jibu maswali na ufaulu ili notes zifunguke',
+                              'Entry assessment — pass questions first to unlock notes'
+                            )}
                           </p>
+                        ) : (
+                          fileNote.subtitle && (
+                            <p className="mt-0.5 truncate text-xs font-medium text-slate-600">
+                              {fileNote.subtitle}
+                            </p>
+                          )
                         )}
 
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                          {fileNote.noteType !== 'pdf' && (
+                          {!cardStartLocked && fileNote.noteType !== 'pdf' && !isQuizOnlyItem && (
                             <span className="tabular-nums">
                               {tr(
                                 `Maneno ${fileNote.wordCount.toLocaleString()} · Dakika ${readMins}`,
@@ -2635,7 +3725,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               )}
                             </span>
                           )}
-                          {hasCode && (
+                          {!cardStartLocked && hasCode && (
                             <>
                               <span aria-hidden="true">·</span>
                               <span className="inline-flex items-center gap-0.5 font-semibold text-slate-700">
@@ -2644,7 +3734,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               </span>
                             </>
                           )}
-                          {hasImg && (
+                          {!cardStartLocked && hasImg && (
                             <>
                               <span aria-hidden="true">·</span>
                               <span className="inline-flex items-center gap-0.5 font-semibold text-slate-700">
@@ -2653,7 +3743,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               </span>
                             </>
                           )}
-                          {hasPdf && fileNote.pdfSize ? (
+                          {!cardStartLocked && hasPdf && fileNote.pdfSize ? (
                             <>
                               <span aria-hidden="true">·</span>
                               <span className="font-semibold text-red-700">
@@ -2661,7 +3751,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               </span>
                             </>
                           ) : null}
-                          <span aria-hidden="true">·</span>
+                          {!cardStartLocked && <span aria-hidden="true">·</span>}
                           <span className="font-semibold text-[#0E2640]">
                             {fileNote.authorName}
                           </span>
@@ -2677,12 +3767,12 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         type="button"
                         onClick={() => openNoteReader(fileNote)}
                         className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white ${
-                          lockedForViewer
+                          lockedForViewer || cardStartLocked
                             ? 'bg-[#0E2640] hover:bg-[#163A5F]'
                             : 'bg-[#075E54] hover:bg-[#064E46]'
                         }`}
                       >
-                        {lockedForViewer ? (
+                        {lockedForViewer || cardStartLocked ? (
                           <Lock className="h-3.5 w-3.5 text-[#25D366]" aria-hidden="true" />
                         ) : (
                           <FolderOpen className="h-3.5 w-3.5 text-[#25D366]" aria-hidden="true" />
@@ -2690,11 +3780,13 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         <span>
                           {lockedForViewer
                             ? tr(`Fungua (${priceLabel || 'Lipia'})`, 'Unlock')
-                            : tr('Fungua File', 'Open File')}
+                            : cardStartLocked
+                              ? tr('Anza Mtihani', 'Start Quiz')
+                              : tr('Fungua File', 'Open File')}
                         </span>
                       </button>
 
-                      {!lockedForViewer && (
+                      {!lockedForViewer && !cardStartLocked && (
                         <button
                           type="button"
                           disabled={downloadingId === fileNote.id}
@@ -2778,6 +3870,44 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         </button>
                       )}
 
+                      {fileNote.visibility !== 'private' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyShortLink(fileNote)}
+                          title={tr('Nakili link fupi (/n/...) kushiriki slide hii pekee', 'Copy short share link (/n/...)')}
+                          className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-[#075E54] hover:bg-emerald-50"
+                        >
+                          {copiedShareId === fileNote.id ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                          ) : (
+                            <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                        </button>
+                      )}
+
+                      {canManageNote(fileNote) && activeFilter === 'all' && !searchQuery.trim() && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={reorderingNoteId === fileNote.id}
+                            onClick={() => void handleMoveNoteOrder(fileNote, 'up')}
+                            title={tr('Pandisha juu kwenye mpangilio', 'Move up in order')}
+                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={reorderingNoteId === fileNote.id}
+                            onClick={() => void handleMoveNoteOrder(fileNote, 'down')}
+                            title={tr('Shusha chini kwenye mpangilio', 'Move down in order')}
+                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
+
                       {canManageNote(fileNote) && (
                         <>
                           <button
@@ -2815,6 +3945,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           </section>
         )}
       </div>
+      {insertionOverlaysNode}
     </div>
   );
 };

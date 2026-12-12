@@ -508,10 +508,18 @@ service cloud.firestore {
         isAdmin() ||
         (
           isNotSuspended() && (
+            resource == null ||
             !('visibility' in existing()) ||
             existing().visibility != 'private' ||
             existing().authorId == request.auth.uid
           )
+        ) ||
+        (
+          !isSignedIn() &&
+          resource != null &&
+          (!('visibility' in existing()) || existing().visibility != 'private') &&
+          (!('isLocked' in existing()) || existing().isLocked != true) &&
+          (!('isArchived' in existing()) || existing().isArchived != true)
         )
       );
 
@@ -529,6 +537,10 @@ service cloud.firestore {
           incoming().visibility in ['public', 'private'] &&
           incoming().title is string && incoming().title.size() <= 160 &&
           incoming().body is string && incoming().body.size() <= 50000 &&
+          (!('titleAlign' in incoming()) || incoming().titleAlign in ['left', 'center', 'right']) &&
+          (!('sortOrder' in incoming()) || incoming().sortOrder is number) &&
+          (!('prerequisiteNoteId' in incoming()) || (incoming().prerequisiteNoteId is string && incoming().prerequisiteNoteId.size() <= 128)) &&
+          (!('quiz' in incoming()) || incoming().quiz == null || incoming().quiz is map) &&
           (!('isLocked' in incoming()) || incoming().isLocked == false) &&
           (!('lockPrice' in incoming()) || incoming().lockPrice == 0)
         )
@@ -543,6 +555,10 @@ service cloud.firestore {
           incoming().authorId == existing().authorId &&
           (!('visibility' in incoming()) || incoming().visibility in ['public', 'private']) &&
           (!('title' in incoming()) || (incoming().title is string && incoming().title.size() <= 160)) &&
+          (!('titleAlign' in incoming()) || incoming().titleAlign in ['left', 'center', 'right']) &&
+          (!('sortOrder' in incoming()) || incoming().sortOrder is number) &&
+          (!('prerequisiteNoteId' in incoming()) || (incoming().prerequisiteNoteId is string && incoming().prerequisiteNoteId.size() <= 128)) &&
+          (!('quiz' in incoming()) || incoming().quiz == null || incoming().quiz is map) &&
           (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 50000)) &&
           (!('isLocked' in incoming()) || incoming().isLocked == existing().isLocked) &&
           (!('lockPrice' in incoming()) || !('lockPrice' in existing()) || incoming().lockPrice == existing().lockPrice)
@@ -578,6 +594,64 @@ service cloud.firestore {
         );
         allow delete: if isAdmin() && isValidId(noteId) && isValidId(userId);
       }
+
+      match /quiz_attempts/{userId} {
+        allow get: if isValidId(noteId) && isValidId(userId) && (
+          isAdmin() ||
+          isOwner(userId) ||
+          (isSignedIn() && resource != null && existing().noteAuthorId == request.auth.uid)
+        );
+        allow list: if isAdmin() || (
+          isSignedIn() && (
+            resource.data.userId == request.auth.uid ||
+            resource.data.noteAuthorId == request.auth.uid
+          )
+        );
+        allow create, update: if isNotSuspended()
+          && isValidId(noteId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && incoming().userId == request.auth.uid
+          && incoming().noteId == noteId
+          && incoming().rawAttemptMarks is number && incoming().rawAttemptMarks >= 0
+          && incoming().certifiedMarks is number && incoming().certifiedMarks >= 0
+          && incoming().certifiedMarks <= incoming().rawAttemptMarks
+          && incoming().status in ['in_progress', 'passed', 'failed'];
+        allow delete: if isSignedIn() && isValidId(noteId) && isValidId(userId) && (isAdmin() || isOwner(userId));
+      }
+    }
+
+    match /slide_progress/{progressId} {
+      allow get: if isValidId(progressId) && (
+        isAdmin() ||
+        (
+          isSignedIn() && (
+            resource == null ||
+            existing().userId == request.auth.uid ||
+            existing().noteAuthorId == request.auth.uid
+          )
+        )
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.userId == request.auth.uid ||
+          resource.data.noteAuthorId == request.auth.uid
+        )
+      );
+      allow create, update: if isNotSuspended()
+        && isValidId(progressId)
+        && incoming().userId == request.auth.uid
+        && incoming().noteId is string && incoming().noteId.size() >= 1 && incoming().noteId.size() <= 128
+        && progressId == (request.auth.uid + '_' + incoming().noteId)
+        && incoming().rawAttemptMarks is number && incoming().rawAttemptMarks >= 0
+        && incoming().certifiedMarks is number && incoming().certifiedMarks >= 0
+        && incoming().certifiedMarks <= incoming().rawAttemptMarks
+        && incoming().totalPossibleMarks is number && incoming().totalPossibleMarks >= 0
+        && incoming().status in ['in_progress', 'passed', 'failed'];
+      allow delete: if isSignedIn() && isValidId(progressId) && (
+        isAdmin() ||
+        existing().userId == request.auth.uid
+      );
     }
 
     // 9. Member IDs, Directory & Presence
@@ -710,8 +784,21 @@ service cloud.firestore {
     }
 
     match /training_certificates/{certId} {
-      allow list: if isAdmin();
-      allow get, create, update, delete: if isAdmin() && isValidId(certId);
+      allow list: if isAdmin() || (
+        isSignedIn() &&
+        resource.data.recipientUid == request.auth.uid &&
+        resource.data.isReleasedToStudent == true
+      );
+      allow get: if isValidId(certId) && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          resource != null &&
+          existing().recipientUid == request.auth.uid &&
+          existing().isReleasedToStudent == true
+        )
+      );
+      allow create, update, delete: if isAdmin() && isValidId(certId);
     }
 
     match /owner_private_photos/{photoId} {

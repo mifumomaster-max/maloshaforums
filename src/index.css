@@ -705,6 +705,101 @@
   animation: malosha-business-notify 1.5s ease-in-out infinite;
 }
 
+@keyframes quiz-trophy-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(30px) scale(0.55) rotate(-8deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.16) rotate(4deg);
+  }
+  45% {
+    opacity: 1;
+    transform: translateY(-28px) scale(1.04) rotate(-2deg);
+  }
+  80% {
+    opacity: 0.95;
+    transform: translateY(-62px) scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-90px) scale(0.92) rotate(0deg);
+  }
+}
+
+@keyframes quiz-confetti-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.5) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1.12) rotate(32deg);
+  }
+  75% {
+    opacity: 0.92;
+    transform: translateY(-88px) scale(1) rotate(130deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-125px) scale(0.75) rotate(190deg);
+  }
+}
+
+@keyframes quiz-miss-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.7) rotate(-6deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.12) rotate(6deg);
+  }
+  70% {
+    opacity: 0.95;
+    transform: translateY(-54px) scale(1) rotate(-3deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-82px) scale(0.86) rotate(0deg);
+  }
+}
+
+@keyframes quiz-card-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  18% {
+    transform: translateX(-5px);
+  }
+  36% {
+    transform: translateX(5px);
+  }
+  54% {
+    transform: translateX(-3px);
+  }
+  72% {
+    transform: translateX(3px);
+  }
+}
+
+.animate-quiz-trophy-rise {
+  animation: quiz-trophy-rise 2.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-quiz-confetti-rise {
+  animation: quiz-confetti-rise 2.6s cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+}
+
+.animate-quiz-miss-rise {
+  animation: quiz-miss-rise 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-quiz-card-shake {
+  animation: quiz-card-shake 0.45s ease-in-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-malosha-spin,
   .animate-malosha-spin-rev,
@@ -750,7 +845,11 @@
   .animate-malosha-download-shimmer,
   .animate-malosha-business-btn,
   .animate-malosha-business-icon,
-  .animate-malosha-business-notify {
+  .animate-malosha-business-notify,
+  .animate-quiz-trophy-rise,
+  .animate-quiz-confetti-rise,
+  .animate-quiz-miss-rise,
+  .animate-quiz-card-shake {
     animation: none;
   }
 }

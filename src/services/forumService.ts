@@ -34,6 +34,7 @@ import {
   AccountStatus,
   BusinessAd,
   BusinessShowcaseSettings,
+  CertificateCourseResult,
   ChatAttachmentType,
   ContentRetentionPeriod,
   ContentRetentionSettings,
@@ -51,6 +52,10 @@ import {
   MemberDirectoryCandidate,
   MemberIdRecord,
   MemberIdVerificationResult,
+  NoteQuizAttemptRecord,
+  NoteQuizConfig,
+  NoteQuizQuestionProgress,
+  NoteTitleAlign,
   NotificationSoundSettings,
   OwnerCustomIdCardData,
   OwnerPhotoFolder,
@@ -59,6 +64,7 @@ import {
   PlatformLockSettings,
   PresenceArea,
   ReportReason,
+  SlideProgressSummary,
   StatusPrivacyMode,
   TopicCategory,
   TopicStatus,
@@ -75,6 +81,7 @@ import {
   normalizeKijiweniFontStyle,
   normalizeVerificationBadge,
 } from '../types';
+import { sanitizeNoteQuizConfig, sanitizeNoteTitleAlign } from '../utils/noteQuizEngine';
 import {
   DEFAULT_HEADER_THEME_SETTINGS,
   sanitizeHeaderThemeSettings,
@@ -2761,7 +2768,11 @@ export async function createMchartNote(
   input: {
     rawText?: string;
     title?: string;
+    titleAlign?: NoteTitleAlign;
     subtitle?: string;
+    sortOrder?: number;
+    prerequisiteNoteId?: string;
+    quiz?: NoteQuizConfig | null;
     isPinned?: boolean;
     isArchived?: boolean;
     pdfUrl?: string;
@@ -2787,27 +2798,48 @@ export async function createMchartNote(
 
   const rawTextClean = (input.rawText || '').trim();
   const hasText = rawTextClean.length >= 5;
+  const cleanQuiz = input.quiz ? sanitizeNoteQuizConfig(input.quiz) : null;
+  const hasQuiz = Boolean(cleanQuiz?.enabled && cleanQuiz.questions.length > 0);
 
-  if (!hasText && !hasPdf) {
-    throw new Error('Weka maudhui ya Slide au pakia faili la PDF kabla ya kuchapisha.');
+  if (!hasText && !hasPdf && !hasQuiz) {
+    throw new Error('Weka maudhui ya Slide, maswali ya mtihani, au pakia faili la PDF kabla ya kuchapisha.');
   }
+
+  const isQuizOnly = hasQuiz && !hasText && !hasPdf;
 
   const derivedTitle =
     sanitizeTextInput(input.title || '', 160) ||
-    (hasPdf && !hasText
+    (isQuizOnly
+      ? cleanQuiz?.title?.trim() || 'Mtihani & Maswali ya Slide'
+      : hasPdf && !hasText
       ? cleanPdfName.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim()
       : '');
 
   const fallbackPdfBody = `## Faili la PDF la Kusoma\n\nFaili "${cleanPdfName}" limepakiwa kwa ajili ya kusoma moja kwa moja kwenye simu au kupakua kama PDF.`;
 
-  const formatted = formatRawTextAsStructuredNote(
-    hasText ? rawTextClean : fallbackPdfBody,
-    derivedTitle,
-    input.subtitle
-  );
+  const formatted = isQuizOnly
+    ? {
+        title: derivedTitle || 'Maswali ya Kupima Uelewa',
+        subtitle: sanitizeTextInput(input.subtitle || '', 220),
+        body: '',
+        summary: `Mtihani wa maswali ${cleanQuiz!.questions.length} · Pass mark ${cleanQuiz!.passMarks}.`,
+        wordCount: 0,
+        fileName: `malosha-quiz-${Date.now().toString().slice(-6)}.pdf`.slice(0, 120),
+      }
+    : formatRawTextAsStructuredNote(
+        hasText ? rawTextClean : fallbackPdfBody,
+        derivedTitle,
+        input.subtitle
+      );
 
-  const noteType: 'text' | 'pdf' | 'mixed' =
-    hasPdf && hasText ? 'mixed' : hasPdf ? 'pdf' : 'text';
+  const noteType: 'text' | 'pdf' | 'mixed' | 'quiz' =
+    isQuizOnly
+      ? 'quiz'
+      : hasPdf && hasText
+      ? 'mixed'
+      : hasPdf
+      ? 'pdf'
+      : 'text';
 
   const isLocked = Boolean(input.isLocked);
   const lockedTargetMode: 'all' | 'selected' =
@@ -2834,17 +2866,28 @@ export async function createMchartNote(
   const visibility: 'public' | 'private' =
     input.visibility === 'private' ? 'private' : 'public';
 
+  const cleanTitleAlign = sanitizeNoteTitleAlign(input.titleAlign);
+  const cleanPrereqId = sanitizeTextInput(input.prerequisiteNoteId || '', 128);
+  const cleanSortOrder =
+    typeof input.sortOrder === 'number' && Number.isFinite(input.sortOrder)
+      ? Math.round(input.sortOrder)
+      : Date.now();
+
   try {
     await setDoc(noteRef, {
       authorId: user.uid,
       authorName:
         sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama',
       title: formatted.title,
+      titleAlign: cleanTitleAlign,
       subtitle: formatted.subtitle,
       body: isLocked ? lockedPlaceholderBody : formatted.body,
       summary: isLocked ? lockedPlaceholderSummary : formatted.summary,
       fileName: hasPdf && !hasText ? cleanPdfName.slice(0, 120) : formatted.fileName,
       wordCount: formatted.wordCount,
+      sortOrder: cleanSortOrder,
+      ...(cleanPrereqId ? { prerequisiteNoteId: cleanPrereqId } : { prerequisiteNoteId: '' }),
+      ...(cleanQuiz ? { quiz: cleanQuiz } : { quiz: null }),
       isArchived: Boolean(input.isArchived),
       isPinned: Boolean(input.isPinned),
       pdfUrl: isLocked ? '' : cleanPdfUrl,
@@ -2911,8 +2954,12 @@ export async function updateMchartNote(
   noteId: string,
   updates: {
     title?: string;
+    titleAlign?: NoteTitleAlign;
     subtitle?: string;
     rawText?: string;
+    sortOrder?: number;
+    prerequisiteNoteId?: string;
+    quiz?: NoteQuizConfig | null;
     isArchived?: boolean;
     isPinned?: boolean;
     visibility?: 'public' | 'private';
@@ -2927,34 +2974,65 @@ export async function updateMchartNote(
   let updatedBody: string | undefined;
 
   try {
+    const cleanQuizUpdate = updates.quiz !== undefined ? (updates.quiz ? sanitizeNoteQuizConfig(updates.quiz) : null) : undefined;
     if (updates.rawText !== undefined) {
       const existingSnap = await getDoc(noteRef);
-      const isCurrentlyLocked = existingSnap.exists() && Boolean(existingSnap.data()?.isLocked);
+      const existingData = existingSnap.exists() ? existingSnap.data() : {};
+      const isCurrentlyLocked = Boolean(existingData?.isLocked);
+      const existingHasPdf = Boolean(existingData?.pdfUrl);
+      const effectiveQuiz =
+        cleanQuizUpdate !== undefined
+          ? cleanQuizUpdate
+          : existingData?.quiz
+          ? sanitizeNoteQuizConfig(existingData.quiz)
+          : null;
+      const hasEffectiveQuiz = Boolean(effectiveQuiz?.enabled && effectiveQuiz.questions.length > 0);
 
-      const formatted = formatRawTextAsStructuredNote(
-        updates.rawText,
-        updates.title,
-        updates.subtitle
-      );
-      payload.title = formatted.title;
-      payload.subtitle = formatted.subtitle;
-      payload.wordCount = formatted.wordCount;
-      payload.fileName = formatted.fileName;
-      updatedBody = formatted.body;
-
-      if (isCurrentlyLocked) {
-        await setDoc(
-          doc(db, 'mchart_notes', noteId, 'content', 'full'),
-          {
-            noteId,
-            body: formatted.body,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
+      if (!updates.rawText.trim() && hasEffectiveQuiz && !existingHasPdf) {
+        const cleanTitle =
+          sanitizeTextInput(updates.title || '', 160) ||
+          effectiveQuiz?.title?.trim() ||
+          String(existingData?.title || 'Maswali ya Kupima Uelewa');
+        payload.title = cleanTitle.length >= 2 ? cleanTitle : 'Maswali ya Slide';
+        if (updates.subtitle !== undefined) {
+          payload.subtitle = sanitizeTextInput(updates.subtitle, 220);
+        }
+        payload.wordCount = 0;
+        payload.noteType = 'quiz';
+        updatedBody = '';
+        if (!isCurrentlyLocked) {
+          payload.body = '';
+          payload.summary = `Mtihani wa maswali ${effectiveQuiz!.questions.length} · Pass mark ${effectiveQuiz!.passMarks}.`;
+        }
       } else {
-        payload.body = formatted.body;
-        payload.summary = formatted.summary;
+        const formatted = formatRawTextAsStructuredNote(
+          updates.rawText,
+          updates.title,
+          updates.subtitle
+        );
+        payload.title = formatted.title;
+        payload.subtitle = formatted.subtitle;
+        payload.wordCount = formatted.wordCount;
+        payload.fileName = formatted.fileName;
+        if (!existingHasPdf) {
+          payload.noteType = 'text';
+        }
+        updatedBody = formatted.body;
+
+        if (isCurrentlyLocked) {
+          await setDoc(
+            doc(db, 'mchart_notes', noteId, 'content', 'full'),
+            {
+              noteId,
+              body: formatted.body,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        } else {
+          payload.body = formatted.body;
+          payload.summary = formatted.summary;
+        }
       }
     } else {
       if (updates.title !== undefined) {
@@ -2969,6 +3047,19 @@ export async function updateMchartNote(
       }
     }
 
+    if (updates.titleAlign !== undefined) {
+      payload.titleAlign = sanitizeNoteTitleAlign(updates.titleAlign);
+    }
+    if (updates.sortOrder !== undefined && Number.isFinite(updates.sortOrder)) {
+      payload.sortOrder = Math.round(updates.sortOrder);
+    }
+    if (updates.prerequisiteNoteId !== undefined) {
+      const cleanPrereq = sanitizeTextInput(updates.prerequisiteNoteId, 128);
+      payload.prerequisiteNoteId = cleanPrereq === noteId ? '' : cleanPrereq;
+    }
+    if (updates.quiz !== undefined) {
+      payload.quiz = updates.quiz ? sanitizeNoteQuizConfig(updates.quiz) : null;
+    }
     if (updates.isArchived !== undefined) {
       payload.isArchived = Boolean(updates.isArchived);
     }
@@ -3301,6 +3392,256 @@ export async function deleteMchartNotesBatch(noteIds: string[]): Promise<number>
     deleted += 1;
   }
   return deleted;
+}
+
+export async function reorderMchartNotesBatch(
+  updates: { noteId: string; sortOrder: number }[]
+): Promise<void> {
+  if (!updates.length) return;
+  const batch = writeBatch(db);
+  for (const item of updates) {
+    if (!item.noteId) continue;
+    batch.update(doc(db, 'mchart_notes', item.noteId), {
+      sortOrder: Math.round(item.sortOrder),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'mchart_notes');
+  }
+}
+
+export async function fetchSingleMchartNoteForShare(
+  noteId: string
+): Promise<MchartNote | null> {
+  const cleanId = sanitizeTextInput(noteId, 128);
+  if (!cleanId) return null;
+  const path = `mchart_notes/${cleanId}`;
+  try {
+    const snap = await getDoc(doc(db, 'mchart_notes', cleanId));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      id: snap.id,
+      authorId: String(d.authorId || ''),
+      authorName: String(d.authorName || 'Mmiliki'),
+      title: String(d.title || 'Notes za Mafunzo'),
+      titleAlign: sanitizeNoteTitleAlign(d.titleAlign),
+      subtitle: typeof d.subtitle === 'string' ? d.subtitle : '',
+      body: String(d.body || ''),
+      summary: String(d.summary || ''),
+      fileName: String(d.fileName || 'malosha-notes.pdf'),
+      wordCount: Number(d.wordCount || 0),
+      sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : undefined,
+      prerequisiteNoteId: typeof d.prerequisiteNoteId === 'string' ? d.prerequisiteNoteId : '',
+      quiz: d.quiz ? sanitizeNoteQuizConfig(d.quiz) : null,
+      isArchived: Boolean(d.isArchived),
+      isPinned: Boolean(d.isPinned),
+      pdfUrl: typeof d.pdfUrl === 'string' ? d.pdfUrl : '',
+      pdfFileName: typeof d.pdfFileName === 'string' ? d.pdfFileName : '',
+      pdfSize: Number(d.pdfSize || 0),
+      noteType:
+        d.noteType === 'pdf' || d.noteType === 'mixed' || d.noteType === 'quiz'
+          ? d.noteType
+          : 'text',
+      isLocked: Boolean(d.isLocked),
+      lockedTargetMode: d.lockedTargetMode === 'selected' ? 'selected' : 'all',
+      lockPrice: Number(d.lockPrice || 0),
+      lockCurrency: typeof d.lockCurrency === 'string' ? d.lockCurrency : 'TZS',
+      paymentInstructions: typeof d.paymentInstructions === 'string' ? d.paymentInstructions : '',
+      visibility: d.visibility === 'private' ? 'private' : 'public',
+      createdAt: d.createdAt || null,
+      updatedAt: d.updatedAt || null,
+    };
+  } catch (error) {
+    if (isTransientFirestoreError(error)) return null;
+    throw error;
+  }
+}
+
+export async function fetchNoteQuizAttempt(
+  noteId: string,
+  userId: string
+): Promise<NoteQuizAttemptRecord | null> {
+  if (!noteId || !userId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'mchart_notes', noteId, 'quiz_attempts', userId));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    const rawStates =
+      d.questionStates && typeof d.questionStates === 'object'
+        ? (d.questionStates as Record<string, NoteQuizQuestionProgress>)
+        : {};
+    return {
+      id: snap.id,
+      noteId: String(d.noteId || noteId),
+      noteTitle: String(d.noteTitle || ''),
+      noteAuthorId: String(d.noteAuthorId || ''),
+      userId: String(d.userId || userId),
+      userName: String(d.userName || 'Mwanafunzi'),
+      status: d.status === 'passed' || d.status === 'failed' ? d.status : 'in_progress',
+      rawAttemptMarks: Number(d.rawAttemptMarks || 0),
+      certifiedMarks: Number(d.certifiedMarks || 0),
+      totalPossibleMarks: Number(d.totalPossibleMarks || 0),
+      passMarks: Number(d.passMarks || 0),
+      unlockedMidway: Boolean(d.unlockedMidway),
+      unlockedBody: Boolean(d.unlockedBody),
+      carryUntilMs: Number(d.carryUntilMs || 0),
+      questionStates: rawStates,
+      lastAttemptAt: d.lastAttemptAt || null,
+      passedAt: d.passedAt || null,
+      updatedAt: d.updatedAt || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveNoteQuizAttemptAndProgress(input: {
+  note: MchartNote;
+  user: User;
+  userName: string;
+  status: 'in_progress' | 'passed' | 'failed';
+  rawAttemptMarks: number;
+  certifiedMarks: number;
+  totalPossibleMarks: number;
+  passMarks: number;
+  unlockedMidway: boolean;
+  unlockedBody: boolean;
+  carryUntilMs: number;
+  questionStates: Record<string, NoteQuizQuestionProgress>;
+}): Promise<NoteQuizAttemptRecord> {
+  const { note, user } = input;
+  const progressId = `${user.uid}_${note.id}`;
+  const attemptPath = `mchart_notes/${note.id}/quiz_attempts/${user.uid}`;
+  const safeName = sanitizeTextInput(input.userName || user.displayName || 'Mwanafunzi', 80) || 'Mwanafunzi';
+  const safeTitle = sanitizeTextInput(note.title || 'Slide', 160) || 'Slide';
+  const safeRaw = Math.max(0, Math.round(input.rawAttemptMarks * 100) / 100);
+  const safeCertified = Math.min(safeRaw, Math.max(0, Math.round(input.certifiedMarks * 100) / 100));
+  const safeTotal = Math.max(0, Math.round(input.totalPossibleMarks * 100) / 100);
+  const safePass = Math.max(0, Math.round(input.passMarks * 100) / 100);
+  const nowTs = Timestamp.now();
+  const nowMs = Date.now();
+
+  try {
+    const attemptPayload = {
+      noteId: note.id,
+      noteTitle: safeTitle,
+      noteAuthorId: note.authorId || user.uid,
+      userId: user.uid,
+      userName: safeName,
+      status: input.status,
+      rawAttemptMarks: safeRaw,
+      certifiedMarks: safeCertified,
+      totalPossibleMarks: safeTotal,
+      passMarks: safePass,
+      unlockedMidway: Boolean(input.unlockedMidway),
+      unlockedBody: Boolean(input.unlockedBody),
+      carryUntilMs: Math.max(0, Math.floor(input.carryUntilMs || 0)),
+      questionStates: input.questionStates,
+      lastAttemptAt: serverTimestamp(),
+      ...(input.status === 'passed' ? { passedAt: serverTimestamp() } : { passedAt: null }),
+      updatedAt: serverTimestamp(),
+    };
+
+    const summaryPayload = {
+      progressId,
+      userId: user.uid,
+      userName: safeName,
+      noteId: note.id,
+      noteTitle: safeTitle,
+      noteAuthorId: note.authorId || user.uid,
+      status: input.status,
+      rawAttemptMarks: safeRaw,
+      certifiedMarks: safeCertified,
+      totalPossibleMarks: safeTotal,
+      passMarks: safePass,
+      unlockedMidway: Boolean(input.unlockedMidway),
+      unlockedBody: Boolean(input.unlockedBody),
+      carryUntilMs: Math.max(0, Math.floor(input.carryUntilMs || 0)),
+      lastAttemptAtMs: nowMs,
+      ...(input.status === 'passed' ? { passedAtMs: nowMs } : {}),
+      updatedAt: serverTimestamp(),
+    };
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'mchart_notes', note.id, 'quiz_attempts', user.uid), attemptPayload);
+    batch.set(doc(db, 'slide_progress', progressId), summaryPayload, { merge: true });
+    await batch.commit();
+
+    return {
+      id: user.uid,
+      noteId: note.id,
+      noteTitle: safeTitle,
+      noteAuthorId: note.authorId || user.uid,
+      userId: user.uid,
+      userName: safeName,
+      status: input.status,
+      rawAttemptMarks: safeRaw,
+      certifiedMarks: safeCertified,
+      totalPossibleMarks: safeTotal,
+      passMarks: safePass,
+      unlockedMidway: Boolean(input.unlockedMidway),
+      unlockedBody: Boolean(input.unlockedBody),
+      carryUntilMs: Math.max(0, Math.floor(input.carryUntilMs || 0)),
+      questionStates: input.questionStates,
+      lastAttemptAt: nowTs,
+      passedAt: input.status === 'passed' ? nowTs : null,
+      updatedAt: nowTs,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, attemptPath);
+  }
+}
+
+function mapSlideProgressDoc(id: string, d: Record<string, unknown>): SlideProgressSummary {
+  return {
+    id,
+    progressId: String(d.progressId || id),
+    userId: String(d.userId || ''),
+    userName: String(d.userName || 'Mwanafunzi'),
+    noteId: String(d.noteId || ''),
+    noteTitle: String(d.noteTitle || 'Slide'),
+    noteAuthorId: String(d.noteAuthorId || ''),
+    status: d.status === 'passed' || d.status === 'failed' ? d.status : 'in_progress',
+    rawAttemptMarks: Number(d.rawAttemptMarks || 0),
+    certifiedMarks: Number(d.certifiedMarks || 0),
+    totalPossibleMarks: Number(d.totalPossibleMarks || 0),
+    passMarks: Number(d.passMarks || 0),
+    unlockedMidway: Boolean(d.unlockedMidway),
+    unlockedBody: Boolean(d.unlockedBody),
+    carryUntilMs: Number(d.carryUntilMs || 0),
+    lastAttemptAtMs: Number(d.lastAttemptAtMs || 0),
+    passedAtMs: typeof d.passedAtMs === 'number' ? d.passedAtMs : undefined,
+    updatedAt: (d.updatedAt as Timestamp | null) || null,
+  };
+}
+
+export async function listUserSlideProgress(userId: string): Promise<SlideProgressSummary[]> {
+  if (!auth.currentUser || !userId) return [];
+  try {
+    const q = query(collection(db, 'slide_progress'), where('userId', '==', userId));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => mapSlideProgressDoc(docSnap.id, docSnap.data()))
+      .sort((a, b) => (b.lastAttemptAtMs || 0) - (a.lastAttemptAtMs || 0));
+  } catch {
+    return [];
+  }
+}
+
+export async function listAllSlideProgressForOwner(): Promise<SlideProgressSummary[]> {
+  if (!auth.currentUser) return [];
+  try {
+    const snap = await getDocs(collection(db, 'slide_progress'));
+    return snap.docs
+      .map((docSnap) => mapSlideProgressDoc(docSnap.id, docSnap.data()))
+      .sort((a, b) => (b.lastAttemptAtMs || 0) - (a.lastAttemptAtMs || 0));
+  } catch {
+    return [];
+  }
 }
 
 export async function syncMemberIdRecord(profile: UserProfile): Promise<MemberIdRecord> {
@@ -5381,55 +5722,95 @@ export async function saveOwnerCustomIdCard(
   }
 }
 
+function sanitizeCourseResultsList(raw: unknown): CertificateCourseResult[] {
+  if (!Array.isArray(raw)) return [];
+  const results: CertificateCourseResult[] = [];
+  for (let i = 0; i < Math.min(raw.length, 24); i++) {
+    const item = raw[i] as Record<string, unknown> | null;
+    if (!item || typeof item !== 'object') continue;
+    const courseName = sanitizeTextInput(String(item.courseName || ''), 160);
+    const grade = sanitizeTextInput(String(item.grade || ''), 24);
+    const remark = sanitizeTextInput(String(item.remark || ''), 40);
+    if (!courseName) continue;
+    const id =
+      sanitizeTextInput(String(item.id || `course_${i + 1}`), 64).replace(/[^a-zA-Z0-9_-]/g, '') ||
+      `course_${i + 1}`;
+    results.push({
+      id,
+      courseName,
+      grade: grade || 'C',
+      remark,
+    });
+  }
+  return results;
+}
+
+function hydrateCertificateDoc(id: string, d: Record<string, unknown>): TrainingCertificateData {
+  return {
+    certId: String(d.certId || id),
+    serialNumber: String(d.serialNumber || id),
+    issuerUid: String(d.issuerUid || ''),
+    certificateFormat:
+      d.certificateFormat === 'academic_transcript'
+        ? 'academic_transcript'
+        : d.certificateFormat === 'executive_diploma'
+          ? 'executive_diploma'
+          : Array.isArray(d.courseResults) && d.courseResults.length > 0
+            ? 'academic_transcript'
+            : 'executive_diploma',
+    orientation: d.orientation === 'portrait' ? 'portrait' : 'landscape',
+    theme:
+      d.theme === 'bronze_gold' ||
+      d.theme === 'emerald_gold' ||
+      d.theme === 'burgundy_gold'
+        ? d.theme
+        : 'navy_gold',
+    institutionName: String(d.institutionName || ''),
+    institutionSubtitle: String(d.institutionSubtitle || ''),
+    institutionLogoUrl: String(d.institutionLogoUrl || ''),
+    kickerText: String(d.kickerText || ''),
+    certificateTitle: String(d.certificateTitle || ''),
+    certificateSubtitle: String(d.certificateSubtitle || ''),
+    introLine: String(d.introLine || ''),
+    recipientUid: String(d.recipientUid || ''),
+    recipientName: String(d.recipientName || ''),
+    recipientPhotoUrl: String(d.recipientPhotoUrl || ''),
+    indexNumber: String(d.indexNumber || ''),
+    completionLine: String(d.completionLine || ''),
+    courseTitle: String(d.courseTitle || ''),
+    courseDetails: String(d.courseDetails || ''),
+    durationText: String(d.durationText || ''),
+    gpaText: String(d.gpaText || ''),
+    gradeText: String(d.gradeText || ''),
+    courseResults: sanitizeCourseResultsList(d.courseResults),
+    issueDateText: String(d.issueDateText || ''),
+    issueLocation: String(d.issueLocation || ''),
+    signatory1Name: String(d.signatory1Name || ''),
+    signatory1Title: String(d.signatory1Title || ''),
+    signatory1SigText: String(d.signatory1SigText || ''),
+    signatory1SigPath: String(d.signatory1SigPath || ''),
+    showSignatory2: Boolean(d.showSignatory2),
+    signatory2Name: String(d.signatory2Name || ''),
+    signatory2Title: String(d.signatory2Title || ''),
+    signatory2SigText: String(d.signatory2SigText || ''),
+    signatory2SigPath: String(d.signatory2SigPath || ''),
+    sealText: String(d.sealText || ''),
+    watermarkText: String(d.watermarkText || ''),
+    isReleasedToStudent: Boolean(d.isReleasedToStudent),
+    releasedAt: (d.releasedAt as Timestamp | null) || null,
+    createdAt: (d.createdAt as Timestamp | null) || null,
+    updatedAt: (d.updatedAt as Timestamp | null) || null,
+  };
+}
+
 export async function listTrainingCertificates(): Promise<TrainingCertificateData[]> {
   if (!auth.currentUser) return [];
   const path = 'training_certificates';
   try {
     const snap = await getDocs(collection(db, 'training_certificates'));
-    const list: TrainingCertificateData[] = snap.docs.map((docSnap) => {
-      const d = docSnap.data();
-      return {
-        certId: String(d.certId || docSnap.id),
-        serialNumber: String(d.serialNumber || docSnap.id),
-        issuerUid: String(d.issuerUid || ''),
-        orientation: d.orientation === 'portrait' ? 'portrait' : 'landscape',
-        theme:
-          d.theme === 'bronze_gold' ||
-          d.theme === 'emerald_gold' ||
-          d.theme === 'burgundy_gold'
-            ? d.theme
-            : 'navy_gold',
-        institutionName: String(d.institutionName || ''),
-        institutionSubtitle: String(d.institutionSubtitle || ''),
-        institutionLogoUrl: String(d.institutionLogoUrl || ''),
-        kickerText: String(d.kickerText || ''),
-        certificateTitle: String(d.certificateTitle || ''),
-        certificateSubtitle: String(d.certificateSubtitle || ''),
-        introLine: String(d.introLine || ''),
-        recipientUid: String(d.recipientUid || ''),
-        recipientName: String(d.recipientName || ''),
-        completionLine: String(d.completionLine || ''),
-        courseTitle: String(d.courseTitle || ''),
-        courseDetails: String(d.courseDetails || ''),
-        durationText: String(d.durationText || ''),
-        gradeText: String(d.gradeText || ''),
-        issueDateText: String(d.issueDateText || ''),
-        issueLocation: String(d.issueLocation || ''),
-        signatory1Name: String(d.signatory1Name || ''),
-        signatory1Title: String(d.signatory1Title || ''),
-        signatory1SigText: String(d.signatory1SigText || ''),
-        signatory1SigPath: String(d.signatory1SigPath || ''),
-        showSignatory2: Boolean(d.showSignatory2),
-        signatory2Name: String(d.signatory2Name || ''),
-        signatory2Title: String(d.signatory2Title || ''),
-        signatory2SigText: String(d.signatory2SigText || ''),
-        signatory2SigPath: String(d.signatory2SigPath || ''),
-        sealText: String(d.sealText || ''),
-        watermarkText: String(d.watermarkText || ''),
-        createdAt: d.createdAt || null,
-        updatedAt: d.updatedAt || null,
-      };
-    });
+    const list: TrainingCertificateData[] = snap.docs.map((docSnap) =>
+      hydrateCertificateDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+    );
     return list.sort((a, b) => {
       const aMs = a.updatedAt ? a.updatedAt.toMillis() : 0;
       const bMs = b.updatedAt ? b.updatedAt.toMillis() : 0;
@@ -5437,6 +5818,30 @@ export async function listTrainingCertificates(): Promise<TrainingCertificateDat
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listMyIssuedCertificates(
+  recipientUid: string
+): Promise<TrainingCertificateData[]> {
+  if (!auth.currentUser || !recipientUid) return [];
+  try {
+    const q = query(
+      collection(db, 'training_certificates'),
+      where('recipientUid', '==', recipientUid),
+      where('isReleasedToStudent', '==', true)
+    );
+    const snap = await getDocs(q);
+    const list: TrainingCertificateData[] = snap.docs.map((docSnap) =>
+      hydrateCertificateDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+    );
+    return list.sort((a, b) => {
+      const aMs = a.updatedAt ? a.updatedAt.toMillis() : 0;
+      const bMs = b.updatedAt ? b.updatedAt.toMillis() : 0;
+      return bMs - aMs;
+    });
+  } catch {
+    return [];
   }
 }
 
@@ -5459,9 +5864,14 @@ export async function saveTrainingCertificate(
 
   const path = `training_certificates/${safeCertId}`;
   const docRef = doc(db, 'training_certificates', safeCertId);
+  const isReleasedToStudent = Boolean(payload.isReleasedToStudent);
 
   const cleanFields = {
     serialNumber: sanitizeTextInput(payload.serialNumber || safeCertId, 64) || safeCertId,
+    certificateFormat:
+      payload.certificateFormat === 'academic_transcript'
+        ? ('academic_transcript' as const)
+        : ('executive_diploma' as const),
     orientation: payload.orientation === 'portrait' ? ('portrait' as const) : ('landscape' as const),
     theme:
       payload.theme === 'bronze_gold' ||
@@ -5478,11 +5888,15 @@ export async function saveTrainingCertificate(
     introLine: sanitizeTextInput(payload.introLine, 140),
     recipientUid: sanitizeTextInput(payload.recipientUid, 128),
     recipientName: cleanRecipient,
+    recipientPhotoUrl: sanitizeTextInput(payload.recipientPhotoUrl || '', 500),
+    indexNumber: sanitizeTextInput(payload.indexNumber || '', 64),
     completionLine: sanitizeTextInput(payload.completionLine, 180),
     courseTitle: cleanCourse,
     courseDetails: sanitizeTextInput(payload.courseDetails, 500),
     durationText: sanitizeTextInput(payload.durationText, 80),
+    gpaText: sanitizeTextInput(payload.gpaText || '', 40),
     gradeText: sanitizeTextInput(payload.gradeText, 80),
+    courseResults: sanitizeCourseResultsList(payload.courseResults),
     issueDateText: sanitizeTextInput(payload.issueDateText, 80),
     issueLocation: sanitizeTextInput(payload.issueLocation, 100),
     signatory1Name: sanitizeTextInput(payload.signatory1Name, 100),
@@ -5496,6 +5910,7 @@ export async function saveTrainingCertificate(
     signatory2SigPath: String(payload.signatory2SigPath || '').slice(0, 4000),
     sealText: sanitizeTextInput(payload.sealText, 80),
     watermarkText: sanitizeTextInput(payload.watermarkText, 100),
+    isReleasedToStudent,
   };
 
   try {
@@ -5503,6 +5918,7 @@ export async function saveTrainingCertificate(
     if (snap.exists()) {
       await updateDoc(docRef, {
         ...cleanFields,
+        releasedAt: isReleasedToStudent ? serverTimestamp() : null,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -5510,6 +5926,7 @@ export async function saveTrainingCertificate(
         certId: safeCertId,
         issuerUid,
         ...cleanFields,
+        releasedAt: isReleasedToStudent ? serverTimestamp() : null,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -5518,11 +5935,28 @@ export async function saveTrainingCertificate(
       certId: safeCertId,
       issuerUid,
       ...cleanFields,
+      releasedAt: isReleasedToStudent ? Timestamp.now() : null,
       createdAt: Timestamp.now(),
       updatedAt: Timestamp.now(),
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function setCertificateReleaseStatus(
+  certId: string,
+  release: boolean
+): Promise<void> {
+  const path = `training_certificates/${certId}`;
+  try {
+    await updateDoc(doc(db, 'training_certificates', certId), {
+      isReleasedToStudent: release,
+      releasedAt: release ? serverTimestamp() : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

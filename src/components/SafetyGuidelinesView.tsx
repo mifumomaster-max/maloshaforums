@@ -29,6 +29,7 @@ import {
   EyeOff,
   FileText,
   Globe,
+  GraduationCap,
   Heart,
   History,
   Images,
@@ -143,6 +144,9 @@ const OwnerBusinessAdsManager = lazy(() =>
 );
 const KijiweniAppearanceStudio = lazy(() =>
   import('./KijiweniAppearanceStudio').then((m) => ({ default: m.KijiweniAppearanceStudio }))
+);
+const StudentProgressPanel = lazy(() =>
+  import('./studio/StudentProgressPanel').then((m) => ({ default: m.StudentProgressPanel }))
 );
 
 interface SafetyGuidelinesViewProps {
@@ -2917,6 +2921,60 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                       </button>
                     </div>
                   </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Accordion 6B: Student Academic Progress & Issued Certificates (All Signed-In Users) */}
+          {userUid && (
+            <section className="overflow-hidden rounded-xl border border-amber-200 bg-white">
+              <button
+                type="button"
+                aria-expanded={Boolean(openAccordions.student_academic_progress)}
+                onClick={() => toggleAccordion('student_academic_progress')}
+                className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-amber-50/40 sm:px-5"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-[#0E2640] ring-1 ring-amber-200">
+                    <GraduationCap className="h-5 w-5 text-amber-700" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="truncate font-display text-sm font-bold text-slate-900 sm:text-base">
+                      {tr('Maendeleo ya Masomo & Vyeti (Slide)', 'Academic Progress & Certificates')}
+                    </h2>
+                    <p className="truncate text-xs text-slate-500">
+                      {tr(
+                        'Tazama alama zako za maswali ya Slide, Carry, na pakua vyeti vyako vya A4',
+                        'View your Slide quiz scores, carries, and download issued A4 certificates'
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-5 w-5 shrink-0 text-slate-500 transition-transform duration-200 ${
+                    openAccordions.student_academic_progress ? 'rotate-180 text-[#0E2640]' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {openAccordions.student_academic_progress && (
+                <div className="border-t border-slate-100 p-4 sm:p-5">
+                  <Suspense
+                    fallback={
+                      <div className="py-6 text-center text-xs font-semibold text-slate-500">
+                        {tr('Inapakia maendeleo yako...', 'Loading your academic progress...')}
+                      </div>
+                    }
+                  >
+                    <StudentProgressPanel
+                      currentUserId={userUid}
+                      currentDisplayName={userProfile?.displayName || ''}
+                      isAdmin={isAdmin}
+                      onClose={() => toggleAccordion('student_academic_progress')}
+                    />
+                  </Suspense>
                 </div>
               )}
             </section>

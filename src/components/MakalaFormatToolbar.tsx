@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   AtSign,
   Bold,
   Code2,
@@ -27,24 +30,38 @@ import {
 interface MakalaFormatToolbarProps {
   selectedWordCount: number;
   onApplyFormat: (action: MakalaFormatAction, fallbackSample: string) => void;
+  onInsertSymbol?: (symbol: string) => void;
   onOpenInlineMedia: () => void;
   onAutoFormat: () => void;
   showCodeAction?: boolean;
   showDividerAction?: boolean;
+  showAlignAction?: boolean;
   onOpenTableBuilder?: () => void;
 }
+
+const PUNCTUATION_SYMBOLS = [
+  '.', ',', ';', ':', '?', '!', '…', '—', '–',
+  '«»', '“”', '‘’', '()', '[]', '{}', '/', '\\', '|', "'", '"',
+];
+
+const ACADEMIC_MATH_SYMBOLS = [
+  '•', '✓', '✗', '★', '→', '⇒', '↔', '±', '×', '÷',
+  '=', '≠', '≤', '≥', '%', '°', '²', '³', '§', '¶', '©', '®', '™', '№',
+];
 
 export const MakalaFormatToolbar: React.FC<MakalaFormatToolbarProps> = ({
   selectedWordCount,
   onApplyFormat,
+  onInsertSymbol,
   onOpenInlineMedia,
   onAutoFormat,
   showCodeAction = false,
   showDividerAction = false,
+  showAlignAction = true,
   onOpenTableBuilder,
 }) => {
   const { tr } = useLanguage();
-  const [openMenu, setOpenMenu] = useState<'color' | 'bg' | 'case' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'color' | 'bg' | 'case' | 'symbols' | null>(null);
 
   const btnCls =
     'inline-flex min-h-[30px] items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 transition-colors hover:border-[#B80000] hover:text-[#B80000]';
@@ -83,8 +100,39 @@ export const MakalaFormatToolbar: React.FC<MakalaFormatToolbarProps> = ({
                 onClick={() => onApplyFormat('code', '')}
                 className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-bold text-[#25D366] hover:bg-slate-800"
               >
-                {tr('Code / Amri', 'Code / Cmd')}
+                {tr('Weka kama Code', 'Wrap as Code')}
               </button>
+            )}
+            {showAlignAction && (
+              <>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onApplyFormat('align_left', '')}
+                  title={tr('Panga Kushoto', 'Align Left')}
+                  className="rounded border border-amber-300 bg-white px-1.5 py-0.5 text-slate-800 hover:border-[#B80000]"
+                >
+                  <AlignLeft className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onApplyFormat('align_center', '')}
+                  title={tr('Panga Katikati', 'Align Center')}
+                  className="rounded border border-amber-300 bg-white px-1.5 py-0.5 text-slate-800 hover:border-[#B80000]"
+                >
+                  <AlignCenter className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onApplyFormat('align_right', '')}
+                  title={tr('Panga Kulia', 'Align Right')}
+                  className="rounded border border-amber-300 bg-white px-1.5 py-0.5 text-slate-800 hover:border-[#B80000]"
+                >
+                  <AlignRight className="h-3 w-3" />
+                </button>
+              </>
             )}
             {onOpenTableBuilder && (
               <button
@@ -206,6 +254,38 @@ export const MakalaFormatToolbar: React.FC<MakalaFormatToolbarProps> = ({
         >
           <Underline className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
+
+        {showAlignAction && (
+          <div className="inline-flex items-center overflow-hidden rounded border border-slate-300 bg-white">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onApplyFormat('align_left', tr('Maandishi kushoto', 'Left aligned text'))}
+              title={tr('Weka Kushoto', 'Align Left')}
+              className="inline-flex min-h-[28px] items-center justify-center px-1.5 text-slate-700 transition-colors hover:bg-slate-100 hover:text-[#B80000]"
+            >
+              <AlignLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onApplyFormat('align_center', tr('Maandishi katikati', 'Center aligned text'))}
+              title={tr('Weka Katikati', 'Align Center')}
+              className="inline-flex min-h-[28px] items-center justify-center border-x border-slate-200 px-1.5 text-slate-700 transition-colors hover:bg-slate-100 hover:text-[#B80000]"
+            >
+              <AlignCenter className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onApplyFormat('align_right', tr('Maandishi kulia', 'Right aligned text'))}
+              title={tr('Weka Kulia', 'Align Right')}
+              className="inline-flex min-h-[28px] items-center justify-center px-1.5 text-slate-700 transition-colors hover:bg-slate-100 hover:text-[#B80000]"
+            >
+              <AlignRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
 
         {/* Capital Letters / Case Menu */}
         <div className="relative">
@@ -348,6 +428,70 @@ export const MakalaFormatToolbar: React.FC<MakalaFormatToolbarProps> = ({
           >
             <Minus className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
+        )}
+
+        {onInsertSymbol && (
+          <div className="relative">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setOpenMenu((m) => (m === 'symbols' ? null : 'symbols'))}
+              title={tr('Alama za Uandishi & Alama Maalum', 'Punctuation & Scholarly Symbols')}
+              className={`${btnCls} ${openMenu === 'symbols' ? 'border-[#075E54] bg-emerald-50 text-[#075E54]' : ''}`}
+            >
+              <span className="font-mono text-xs font-black">.,?!</span>
+              <span>{tr('Alama za Uandishi', 'Punctuation')}</span>
+            </button>
+            {openMenu === 'symbols' && (
+              <div className="absolute top-full left-0 z-40 mt-1 w-72 rounded-xl border border-slate-300 bg-white p-3 shadow-xl sm:w-80">
+                <div className="mb-1.5 flex items-center justify-between border-b border-slate-100 pb-1.5">
+                  <span className="text-[11px] font-extrabold text-[#0E2640]">
+                    {tr('Alama za Uandishi', 'Punctuation Marks')}
+                  </span>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setOpenMenu(null)}
+                    className="text-[10px] font-bold text-slate-500 hover:text-slate-900"
+                  >
+                    {tr('Funga', 'Close')}
+                  </button>
+                </div>
+                <div className="grid grid-cols-7 gap-1">
+                  {PUNCTUATION_SYMBOLS.map((sym) => (
+                    <button
+                      key={sym}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onInsertSymbol(sym)}
+                      className="flex h-8 items-center justify-center rounded-md border border-slate-200 bg-slate-50 font-mono text-xs font-bold text-slate-900 transition-colors hover:border-[#075E54] hover:bg-emerald-50 hover:text-[#075E54]"
+                    >
+                      {sym}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-2.5 mb-1.5 border-b border-slate-100 pb-1">
+                  <span className="text-[11px] font-extrabold text-[#0E2640]">
+                    {tr('Alama za Kitaaluma & Hisabati', 'Academic & Math Symbols')}
+                  </span>
+                </div>
+                <div className="grid grid-cols-8 gap-1">
+                  {ACADEMIC_MATH_SYMBOLS.map((sym) => (
+                    <button
+                      key={sym}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onInsertSymbol(sym)}
+                      className="flex h-8 items-center justify-center rounded-md border border-slate-200 bg-slate-50 font-mono text-xs font-bold text-slate-900 transition-colors hover:border-[#0E2640] hover:bg-slate-100"
+                    >
+                      {sym}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         {onOpenTableBuilder && (
