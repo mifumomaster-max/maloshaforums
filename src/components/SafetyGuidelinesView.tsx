@@ -357,6 +357,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
     }
     return 'profile';
   });
+  const [headerStudioSubTab, setHeaderStudioSubTab] = useState<'header' | 'kijiweni'>('header');
   const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>({});
   const [openPayoutsSignal, setOpenPayoutsSignal] = useState(0);
   const [platformLockReasonDraft, setPlatformLockReasonDraft] = useState(
@@ -1134,21 +1135,63 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
           />
         </Suspense>
       ) : userUid && isAdmin && profileTab === 'header' && onPublishHeaderTheme && onResetHeaderTheme ? (
-        <Suspense
-          fallback={
-            <div className="flex min-h-[260px] items-center justify-center bg-white text-xs font-semibold text-slate-500">
-              {tr('Inafungua Studio ya Header...', 'Opening Header Studio...')}
+        <div className="space-y-3">
+          {onSaveKijiweniAppearance && onResetKijiweniAppearance && (
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setHeaderStudioSubTab('header')}
+                className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors sm:text-sm ${
+                  headerStudioSubTab === 'header'
+                    ? 'bg-[#0E2640] text-amber-300 shadow-xs'
+                    : 'text-slate-700 hover:bg-white/80'
+                }`}
+              >
+                <Wand2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{tr('Muonekano wa Header', 'Header & Doodle')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setHeaderStudioSubTab('kijiweni')}
+                className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition-colors sm:text-sm ${
+                  headerStudioSubTab === 'kijiweni'
+                    ? 'bg-[#1D4E89] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-white/80'
+                }`}
+              >
+                <LayoutTemplate className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{tr('Muonekano Wote wa Kijiweni', 'Kijiweni Appearance Studio')}</span>
+              </button>
             </div>
-          }
-        >
-          <HeaderThemeStudio
-            currentTheme={headerTheme || DEFAULT_HEADER_THEME_SETTINGS}
-            userDisplayName={userProfile?.displayName || 'Mifumo Master'}
-            onPublishTheme={onPublishHeaderTheme}
-            onResetTheme={onResetHeaderTheme}
-            onToast={onToast}
-          />
-        </Suspense>
+          )}
+
+          <Suspense
+            fallback={
+              <div className="flex min-h-[260px] items-center justify-center bg-white text-xs font-semibold text-slate-500">
+                {tr('Inafungua Studio...', 'Opening Studio...')}
+              </div>
+            }
+          >
+            {headerStudioSubTab === 'kijiweni' &&
+            onSaveKijiweniAppearance &&
+            onResetKijiweniAppearance ? (
+              <KijiweniAppearanceStudio
+                currentSettings={kijiweniAppearance || DEFAULT_KIJIWENI_APPEARANCE}
+                onSaveSettings={onSaveKijiweniAppearance}
+                onResetSettings={onResetKijiweniAppearance}
+                onToast={onToast}
+              />
+            ) : (
+              <HeaderThemeStudio
+                currentTheme={headerTheme || DEFAULT_HEADER_THEME_SETTINGS}
+                userDisplayName={userProfile?.displayName || 'Mifumo Master'}
+                onPublishTheme={onPublishHeaderTheme}
+                onResetTheme={onResetHeaderTheme}
+                onToast={onToast}
+              />
+            )}
+          </Suspense>
+        </div>
       ) : (
         <div className="space-y-3">
           {/* Urgent Account Banners (Always Visible When Applicable) */}

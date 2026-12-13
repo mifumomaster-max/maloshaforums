@@ -193,6 +193,9 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
     () => hasScholarlyFormatting(post.body, post.bodyFontStyle),
     [post.body, post.bodyFontStyle]
   );
+  const isGlobalScholarly = activeAppearance.scholarlyEditorialMode !== false;
+  const effectiveScholarly = isScholarlyPost || isGlobalScholarly;
+  const typographyScale = activeAppearance.postTypographyScale || 'scholarly';
   const excerptLimits = useMemo(() => {
     if (activeAppearance.postDensity === 'compact') {
       return {
@@ -627,18 +630,22 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           />
         )}
 
-        {/* Compact Attractive Title & Crisp Ink Description */}
+        {/* Scholarly Title & Crisp Ink Description */}
         <div className={bodyTopMarginClass}>
           {post.title.trim() && (
             <button
               type="button"
               onClick={() => handleToggleComments(false)}
-              className={`block w-full text-left font-sans font-bold leading-[1.35] tracking-[-0.01em] text-[#0F1419] hover:text-[#1D4E89] ${
-                activeAppearance.postDensity === 'compact'
-                  ? 'text-[14.5px] sm:text-[16px] line-clamp-2'
-                  : activeAppearance.postDensity === 'spacious'
-                    ? 'text-[16px] sm:text-[18px]'
-                    : 'text-[15.5px] sm:text-[17px]'
+              className={`block w-full text-left font-bold tracking-[-0.015em] hover:text-[#1D4E89] ${
+                isGlobalScholarly
+                  ? 'font-display text-[#0E2640]'
+                  : 'font-sans text-[#0F1419]'
+              } ${
+                typographyScale === 'compact' || activeAppearance.postDensity === 'compact'
+                  ? 'text-[15px] leading-[1.32] sm:text-[16.5px] line-clamp-2'
+                  : typographyScale === 'scholarly'
+                    ? 'text-[17px] leading-[1.3] sm:text-[19.5px]'
+                    : 'text-[16px] leading-[1.34] sm:text-[17.5px]'
               }`}
             >
               {post.title}
@@ -650,8 +657,17 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
               <RichText
                 content={displayedBody}
                 fontStyle={post.bodyFontStyle || 'sans'}
-                scholarly={isScholarlyPost}
+                scholarly={effectiveScholarly}
                 posterCardFrame={isPosterCard}
+                className={
+                  !post.bodyFontStyle || post.bodyFontStyle === 'sans'
+                    ? typographyScale === 'compact'
+                      ? 'text-[14px]'
+                      : typographyScale === 'scholarly'
+                        ? 'text-[15.5px] sm:text-[16px]'
+                        : 'text-[15px]'
+                    : ''
+                }
               />
               {excerpt.isTruncated && (
                 <div className="mt-2.5">

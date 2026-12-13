@@ -17,6 +17,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import { uploadImageToCloudinary } from '../../services/cloudinaryService';
 import {
   MchartNote,
+  NoteQuizCheckpoint,
   NoteQuizConfig,
   NoteQuizCooldownKey,
   NoteQuizMatchPair,
@@ -24,7 +25,7 @@ import {
   NoteQuizQuestion,
   NoteQuizQuestionType,
 } from '../../types';
-import { QUIZ_COOLDOWN_OPTIONS } from '../../utils/noteQuizEngine';
+import { QUIZ_COOLDOWN_OPTIONS, getQuizCheckpoints } from '../../utils/noteQuizEngine';
 
 interface NoteQuizBuilderPanelProps {
   value: NoteQuizConfig | null;
@@ -36,9 +37,37 @@ interface NoteQuizBuilderPanelProps {
   compact?: boolean;
   onDetectQuestionsFromText?: () => void;
   hasRawText?: boolean;
+  noteBody?: string;
+  activeCheckpointId?: string | null;
+  onSelectCheckpointId?: (checkpointId: string) => void;
+  onInsertCheckpointAtCursor?: (checkpointId: string) => void;
+}
+
+export function createEmptyCheckpoint(index = 1, placement: NoteQuizPlacement = 'start'): NoteQuizCheckpoint {
+  const stamp = `${Date.now().toString().slice(-5)}_${index}`;
+  return {
+    id: `chk_${stamp}`,
+    title: '',
+    placement,
+    passMarks: 10,
+    revealAnswerOnWrong: false,
+    carryCooldownKey: '1h',
+    maxAttemptsBeforeCarry: 6,
+    questions: [
+      {
+        id: `q_${Date.now()}_${index}`,
+        type: 'multiple_choice',
+        prompt: '',
+        marks: 10,
+        options: ['', ''],
+        correctOptionIndex: 0,
+      },
+    ],
+  };
 }
 
 export function createEmptyQuizConfig(): NoteQuizConfig {
+  const firstChk = createEmptyCheckpoint(1, 'start');
   return {
     enabled: true,
     title: '',
@@ -47,16 +76,8 @@ export function createEmptyQuizConfig(): NoteQuizConfig {
     revealAnswerOnWrong: false,
     carryCooldownKey: '1h',
     maxAttemptsBeforeCarry: 6,
-    questions: [
-      {
-        id: `q_${Date.now()}`,
-        type: 'multiple_choice',
-        prompt: '',
-        marks: 10,
-        options: ['', ''],
-        correctOptionIndex: 0,
-      },
-    ],
+    questions: firstChk.questions,
+    checkpoints: [firstChk],
   };
 }
 
@@ -105,21 +126,103 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
   compact = false,
   onDetectQuestionsFromText,
   hasRawText = false,
+  noteBody = '',
+  activeCheckpointId,
+  onSelectCheckpointId,
+  onInsertCheckpointAtCursor,
 }) => {
   const { tr } = useLanguage();
   const [uploadingQId, setUploadingQId] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [localCheckpointId, setLocalCheckpointId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingUploadQIdRef = useRef<string | null>(null);
 
   const quiz = value;
-  const totalMarks = (quiz?.questions || []).reduce((sum, q) => sum + (Number(q.marks) || 0), 0);
+  const checkpoints: NoteQuizCheckpoint[] = quiz
+    ? quiz.checkpoints && quiz.checkpoints.length > 0
+      ? quiz.checkpoints
+      : getQuizCheckpoints(quiz, true)
+    : [];
+
+  const resolvedCheckpointId =
+    (activeCheckpointId && checkpoints.some((c) => c.id === activeCheckpointId)
+      ? activeCheckpointId
+      : localCheckpointId && checkpoints.some((c) => c.id === localCheckpointId)
+        ? localCheckpointId
+        : checkpoints[0]?.id) || null;
+
+  const activeCheckpointIndex = Math.max(
+    0,
+    checkpoints.findIndex((c) => c.id === resolvedCheckpointId)
+  );
+  const activeCheckpoint = checkpoints[activeCheckpointIndex] || checkpoints[0] || null;
+  const activeQuestions = activeCheckpoint ? activeCheckpoint.questions : quiz?.questions || [];
+  const totalMarks = activeQuestions.reduce((sum, q) => sum + (Number(q.marks) || 0), 0);
+  const hasInlineMarkerInBody = Boolean(
+    activeCheckpoint &&
+      noteBody &&
+      new RegExp(`\\[\\[QUIZ:${activeCheckpoint.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]\\]`, 'i').test(
+        noteBody
+      )
+  );
+
+  const selectCheckpoint = (id: string) => {
+    setLocalCheckpointId(id);
+    onSelectCheckpointId?.(id);
+  };
+
+  const commitCheckpoints = (
+    nextCheckpoints: NoteQuizCheckpoint[],
+    forceEnabled?: boolean
+  ) => {
+    const base = quiz || createEmptyQuizConfig();
+    const flattenedQuestions: NoteQuizQuestion[] = [];
+    const seenIds = new Set<string>();
+    for (const chk of nextCheckpoints) {
+      for (const q of chk.questions) {
+        if (!seenIds.has(q.id)) {
+          seenIds.add(q.id);
+          flattenedQuestions.push(q);
+        }
+      }
+    }
+    const primary = nextCheckpoints[0];
+    const totalPassMarks = nextCheckpoints.reduce(
+      (sum, c) => sum + (c.questions.length > 0 ? Number(c.passMarks) || 0 : 0),
+      0
+    );
+    onChange({
+      ...base,
+      enabled:
+        forceEnabled !== undefined
+          ? forceEnabled
+          : flattenedQuestions.length > 0
+            ? base.enabled
+            : false,
+      title: primary?.title ?? base.title ?? '',
+      placement: primary?.placement ?? base.placement ?? 'start',
+      passMarks: totalPassMarks,
+      revealAnswerOnWrong: primary?.revealAnswerOnWrong ?? base.revealAnswerOnWrong,
+      carryCooldownKey: primary?.carryCooldownKey ?? base.carryCooldownKey,
+      questions: flattenedQuestions,
+      checkpoints: nextCheckpoints,
+    });
+  };
 
   const selectablePrereqs = availableNotes.filter((n) => n.id !== currentNoteId);
 
   const handleToggleEnabled = () => {
     if (!quiz) {
-      onChange(createEmptyQuizConfig());
+      const empty = createEmptyQuizConfig();
+      onChange(empty);
+      selectCheckpoint(empty.checkpoints![0].id);
+      return;
+    }
+    if (!quiz.enabled && checkpoints.length === 0) {
+      const empty = createEmptyQuizConfig();
+      onChange({ ...empty, title: quiz.title || '' });
+      selectCheckpoint(empty.checkpoints![0].id);
       return;
     }
     onChange({
@@ -128,53 +231,86 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
     });
   };
 
-  const updateQuizField = <K extends keyof NoteQuizConfig>(key: K, fieldVal: NoteQuizConfig[K]) => {
-    const base = quiz || createEmptyQuizConfig();
-    onChange({
-      ...base,
-      [key]: fieldVal,
-    });
+  const updateActiveCheckpoint = (
+    updater: (chk: NoteQuizCheckpoint) => NoteQuizCheckpoint,
+    forceEnabled?: boolean
+  ) => {
+    if (!quiz || checkpoints.length === 0) {
+      const fresh = createEmptyQuizConfig();
+      const updated = updater(fresh.checkpoints![0]);
+      onChange({
+        ...fresh,
+        enabled: forceEnabled ?? fresh.enabled,
+        title: updated.title || '',
+        placement: updated.placement,
+        passMarks: updated.passMarks,
+        revealAnswerOnWrong: updated.revealAnswerOnWrong,
+        carryCooldownKey: updated.carryCooldownKey,
+        questions: updated.questions,
+        checkpoints: [updated],
+      });
+      return;
+    }
+    const nextCheckpoints = checkpoints.map((c, idx) =>
+      idx === activeCheckpointIndex ? updater(c) : c
+    );
+    commitCheckpoints(nextCheckpoints, forceEnabled);
   };
 
   const updateQuestion = (index: number, updater: (q: NoteQuizQuestion) => NoteQuizQuestion) => {
-    if (!quiz) return;
-    const nextQuestions = quiz.questions.map((q, idx) => (idx === index ? updater(q) : q));
-    onChange({
-      ...quiz,
-      questions: nextQuestions,
-    });
+    updateActiveCheckpoint((chk) => ({
+      ...chk,
+      questions: chk.questions.map((q, idx) => (idx === index ? updater(q) : q)),
+    }));
   };
 
   const handleAddQuestion = (type: NoteQuizQuestionType) => {
-    const base = quiz || createEmptyQuizConfig();
-    const nextQuestions = [...base.questions, makeQuestionTemplate(type)];
-    const nextTotal = nextQuestions.reduce((sum, q) => sum + (Number(q.marks) || 0), 0);
-    onChange({
-      ...base,
-      enabled: true,
-      questions: nextQuestions,
-      passMarks: base.passMarks > nextTotal ? nextTotal : base.passMarks || Math.ceil(nextTotal * 0.5),
-    });
+    updateActiveCheckpoint((chk) => {
+      const nextQuestions = [...chk.questions, makeQuestionTemplate(type)];
+      const nextTotal = nextQuestions.reduce((sum, q) => sum + (Number(q.marks) || 0), 0);
+      return {
+        ...chk,
+        questions: nextQuestions,
+        passMarks:
+          chk.passMarks > nextTotal
+            ? nextTotal
+            : chk.passMarks || Math.ceil(nextTotal * 0.5),
+      };
+    }, true);
   };
 
   const handleRemoveQuestion = (index: number) => {
-    if (!quiz) return;
-    const nextQuestions = quiz.questions.filter((_, idx) => idx !== index);
-    onChange({
-      ...quiz,
-      enabled: nextQuestions.length > 0 ? quiz.enabled : false,
-      questions: nextQuestions,
-    });
+    updateActiveCheckpoint((chk) => ({
+      ...chk,
+      questions: chk.questions.filter((_, idx) => idx !== index),
+    }));
   };
 
   const handleMoveQuestion = (index: number, dir: -1 | 1) => {
-    if (!quiz) return;
-    const target = index + dir;
-    if (target < 0 || target >= quiz.questions.length) return;
-    const next = [...quiz.questions];
-    const [moved] = next.splice(index, 1);
-    next.splice(target, 0, moved);
-    onChange({ ...quiz, questions: next });
+    updateActiveCheckpoint((chk) => {
+      const target = index + dir;
+      if (target < 0 || target >= chk.questions.length) return chk;
+      const next = [...chk.questions];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return { ...chk, questions: next };
+    });
+  };
+
+  const handleAddCheckpoint = () => {
+    const nextChk = createEmptyCheckpoint(checkpoints.length + 1, 'middle');
+    const nextList = [...checkpoints, nextChk];
+    commitCheckpoints(nextList, true);
+    selectCheckpoint(nextChk.id);
+  };
+
+  const handleRemoveCheckpoint = (chkId: string) => {
+    if (checkpoints.length <= 1) return;
+    const nextList = checkpoints.filter((c) => c.id !== chkId);
+    commitCheckpoints(nextList);
+    if (nextList[0]) {
+      selectCheckpoint(nextList[0].id);
+    }
   };
 
   const handleTriggerImageUpload = (questionId: string) => {
@@ -187,12 +323,12 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
     const file = e.target.files?.[0];
     const targetQId = pendingUploadQIdRef.current;
     e.target.value = '';
-    if (!file || !targetQId || !quiz) return;
+    if (!file || !targetQId || !activeCheckpoint) return;
     setUploadingQId(targetQId);
     setUploadError(null);
     try {
       const url = await uploadImageToCloudinary(file);
-      const qIdx = quiz.questions.findIndex((q) => q.id === targetQId);
+      const qIdx = activeCheckpoint.questions.findIndex((q) => q.id === targetQId);
       if (qIdx >= 0) {
         updateQuestion(qIdx, (prev) => ({ ...prev, imageUrl: url }));
       }
@@ -308,42 +444,143 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
         </div>
       )}
 
-      {quiz?.enabled && (
+      {quiz?.enabled && activeCheckpoint && (
         <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-2.5 sm:p-3">
+          {/* Checkpoint Tabs Bar (allows independent per-section quizzes!) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {checkpoints.map((chk, chkIdx) => {
+                const isSel = chk.id === activeCheckpoint.id;
+                const isPlacedInline = Boolean(
+                  noteBody &&
+                    new RegExp(`\\[\\[QUIZ:${chk.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]\\]`, 'i').test(
+                      noteBody
+                    )
+                );
+                return (
+                  <button
+                    key={chk.id}
+                    type="button"
+                    onClick={() => selectCheckpoint(chk.id)}
+                    className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                      isSel
+                        ? 'border-[#0E2640] bg-[#0E2640] text-white'
+                        : 'border-slate-300 bg-slate-50 text-slate-800 hover:border-[#075E54]'
+                    }`}
+                  >
+                    <span>
+                      {chk.title?.trim()
+                        ? chk.title.trim().slice(0, 26)
+                        : tr(`Kituo ${chkIdx + 1}`, `Checkpoint ${chkIdx + 1}`)}
+                    </span>
+                    <span
+                      className={`font-mono text-[10px] ${
+                        isSel ? 'text-[#25D366]' : 'text-slate-500'
+                      }`}
+                    >
+                      ({chk.questions.length})
+                    </span>
+                    {isPlacedInline && (
+                      <span
+                        title={tr('Imewekwa ndani ya maandishi', 'Placed inline inside notes')}
+                        className="text-[10px] text-amber-400"
+                      >
+                        ✦
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={handleAddCheckpoint}
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-dashed border-[#075E54] bg-emerald-50/70 px-2.5 py-1 text-[11px] font-extrabold text-[#075E54] hover:bg-emerald-100"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{tr('Ongeza Kituo Kipya', 'New Section Quiz')}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onInsertCheckpointAtCursor && !hasInlineMarkerInBody && (
+                <button
+                  type="button"
+                  onClick={() => onInsertCheckpointAtCursor(activeCheckpoint.id)}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[#0E2640] bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-[#0E2640] hover:bg-[#0E2640] hover:text-white"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>{tr('Weka Hapa Kwenye Maandishi', 'Place at Cursor')}</span>
+                </button>
+              )}
+              {checkpoints.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => handleRemoveCheckpoint(activeCheckpoint.id)}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>{tr('Futa Kituo', 'Remove')}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Quiz Configuration Grid */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[11px] font-bold text-slate-700">
-                {tr('Kichwa cha Maswali (Hiari)', 'Quiz Title (Optional)')}
+                {tr('Kichwa cha Kituo / Maswali (Hiari)', 'Checkpoint / Quiz Title (Optional)')}
               </label>
               <input
                 type="text"
-                value={quiz.title || ''}
-                onChange={(e) => updateQuizField('title', e.target.value)}
-                placeholder={tr('Mfano: Jaribio la Kwanza — Level 1', 'e.g. Level 1 Checkpoint Quiz')}
+                value={activeCheckpoint.title || ''}
+                onChange={(e) =>
+                  updateActiveCheckpoint((chk) => ({ ...chk, title: e.target.value }))
+                }
+                placeholder={tr('Mfano: Maswali ya Sehemu ya 1', 'e.g. Section 1 Checkpoint')}
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#075E54] focus:bg-white"
               />
             </div>
 
             <div>
               <label className="mb-1 block text-[11px] font-bold text-slate-700">
-                {tr('Mahali pa Kuweka Maswali', 'Quiz Placement in Slide')}
+                {tr('Mahali pa Kuweka Kituo Hiki', 'Checkpoint Placement')}
               </label>
-              <select
-                value={quiz.placement}
-                onChange={(e) => updateQuizField('placement', e.target.value as NoteQuizPlacement)}
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-[#075E54] focus:bg-white"
-              >
-                <option value="start">
-                  {tr('Mwanzoni kabisa (ajibu kabla ya kusoma notes)', 'Start (gate before reading body)')}
-                </option>
-                <option value="middle">
-                  {tr('Katikati ya notes (ajibu ili kuendelea sehemu ya 2)', 'Middle (gate midway through notes)')}
-                </option>
-                <option value="end">
-                  {tr('Mwishoni (baada ya kumaliza kusoma notes)', 'End (assessment after reading)')}
-                </option>
-              </select>
+              {hasInlineMarkerInBody ? (
+                <div className="flex min-h-[34px] items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-[#075E54]">
+                  <span>
+                    {tr(
+                      'Ndani ya Maandishi (Kimefunga chini yake)',
+                      'Inline at Exact Marker (Locks content below)'
+                    )}
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-600">
+                    [[QUIZ:{activeCheckpoint.id}]]
+                  </span>
+                </div>
+              ) : (
+                <select
+                  value={activeCheckpoint.placement}
+                  onChange={(e) =>
+                    updateActiveCheckpoint((chk) => ({
+                      ...chk,
+                      placement: e.target.value as NoteQuizPlacement,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-[#075E54] focus:bg-white"
+                >
+                  <option value="start">
+                    {tr('Mwanzoni kabisa (ajibu kabla ya kusoma notes)', 'Start (gate before reading body)')}
+                  </option>
+                  <option value="middle">
+                    {tr('Katikati ya notes (ajibu ili kuendelea sehemu inayofuata)', 'Middle (gate midway through notes)')}
+                  </option>
+                  <option value="end">
+                    {tr('Mwishoni (baada ya kumaliza kusoma notes)', 'End (assessment after reading)')}
+                  </option>
+                </select>
+              )}
             </div>
 
             <div>
@@ -357,8 +594,13 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                 type="number"
                 min={0}
                 max={Math.max(totalMarks, 1000)}
-                value={quiz.passMarks}
-                onChange={(e) => updateQuizField('passMarks', Math.max(0, Number(e.target.value || 0)))}
+                value={activeCheckpoint.passMarks}
+                onChange={(e) =>
+                  updateActiveCheckpoint((chk) => ({
+                    ...chk,
+                    passMarks: Math.max(0, Number(e.target.value || 0)),
+                  }))
+                }
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs font-bold text-slate-900 tabular-nums outline-none focus:border-[#075E54] focus:bg-white"
               />
             </div>
@@ -368,9 +610,12 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                 {tr('Muda wa Carry (Akikosea swali mara 6)', 'Carry Cooldown (After 6 wrong attempts)')}
               </label>
               <select
-                value={quiz.carryCooldownKey}
+                value={activeCheckpoint.carryCooldownKey}
                 onChange={(e) =>
-                  updateQuizField('carryCooldownKey', e.target.value as NoteQuizCooldownKey)
+                  updateActiveCheckpoint((chk) => ({
+                    ...chk,
+                    carryCooldownKey: e.target.value as NoteQuizCooldownKey,
+                  }))
                 }
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-[#075E54] focus:bg-white"
               >
@@ -390,7 +635,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                 {tr('Akikosea swali:', 'When student answers wrong:')}
               </span>{' '}
               <span>
-                {quiz.revealAnswerOnWrong
+                {activeCheckpoint.revealAnswerOnWrong
                   ? tr(
                       'Onyesha jibu sahihi mara moja (lakini bado atahesabiwa kosa / nusu alama za cheti).',
                       'Reveal correct answer immediately (wrong count still tracks & certified marks cap at 50%).'
@@ -404,8 +649,13 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
             <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
               <input
                 type="checkbox"
-                checked={quiz.revealAnswerOnWrong}
-                onChange={(e) => updateQuizField('revealAnswerOnWrong', e.target.checked)}
+                checked={activeCheckpoint.revealAnswerOnWrong}
+                onChange={(e) =>
+                  updateActiveCheckpoint((chk) => ({
+                    ...chk,
+                    revealAnswerOnWrong: e.target.checked,
+                  }))
+                }
                 className="h-4 w-4 accent-[#075E54]"
               />
               <span>{tr('Onyesha Jibu Sahihi Akikosea', 'Reveal Correct Answer on Wrong')}</span>
@@ -424,7 +674,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
 
           {/* Questions List */}
           <div className="space-y-3">
-            {quiz.questions.map((q, qIndex) => (
+            {activeQuestions.map((q, qIndex) => (
               <div
                 key={q.id}
                 className="rounded-lg border border-slate-300 bg-slate-50/70 p-2.5 space-y-2.5 sm:rounded-xl sm:p-3"

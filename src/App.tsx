@@ -182,6 +182,7 @@ import {
   writeCachedPolls,
   writeCachedUserBallots,
 } from './utils/instantCache';
+import { sanitizeNotePptxTheme } from './utils/pptxThemes';
 
 const CHUNK_RELOAD_GUARD_KEY = 'malosha_chunk_reload_at_v1';
 
@@ -2848,6 +2849,8 @@ function ForumShell() {
           typeof data.titleAlign === 'string' ? data.titleAlign : undefined
         ),
         subtitle: typeof data.subtitle === 'string' ? data.subtitle : '',
+        presentationMode: data.presentationMode === 'pptx' ? 'pptx' : 'standard',
+        pptxTheme: sanitizeNotePptxTheme(data.pptxTheme),
         body: String(data.body || ''),
         summary: String(data.summary || ''),
         fileName: String(data.fileName || 'malosha-note.pdf'),
@@ -8284,7 +8287,11 @@ function ForumShell() {
           activeTab={activeTab}
           onSelectTab={handleSelectTab}
           unreadCounts={unreadCounts}
-          hidden={mobileKeyboardOpen || (moveMobileNavUnderHeader && !isVideoView)}
+          hidden={
+            mobileKeyboardOpen ||
+            (moveMobileNavUnderHeader && !isVideoView) ||
+            (isMchartView && mchartSubTab === 'notes')
+          }
           darkTheme={isVideoView}
           hideVideoTab={hideVideoTabForCurrentUser}
           hideMpollTab={false}

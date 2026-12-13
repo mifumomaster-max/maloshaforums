@@ -433,6 +433,8 @@ export function applyInsertSymbolAtCursor(
   let nextSelStart = start + symbol.length;
   let nextSelEnd = start + symbol.length;
 
+  const appendMarks = new Set(['.', ',', ';', ':', '?', '!', '…', '—', '–']);
+
   if (pair) {
     if (selected.length > 0) {
       insertion = `${pair[0]}${selected}${pair[1]}`;
@@ -443,6 +445,10 @@ export function applyInsertSymbolAtCursor(
       nextSelStart = start + pair[0].length;
       nextSelEnd = start + pair[0].length;
     }
+  } else if (selected.length > 0 && appendMarks.has(symbol)) {
+    insertion = `${selected}${symbol}`;
+    nextSelStart = start + insertion.length;
+    nextSelEnd = start + insertion.length;
   }
 
   const nextBody = body.slice(0, start) + insertion + body.slice(end);

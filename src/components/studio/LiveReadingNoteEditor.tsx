@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  ClipboardList,
   Code2,
   FileCode2,
   Heading2,
@@ -22,6 +23,7 @@ import {
   Minus,
   Palette,
   Plus,
+  Presentation,
   Quote,
   Sparkles,
   Table,
@@ -35,7 +37,14 @@ import {
   optimizeCloudinaryPhotoUrl,
   optimizeCloudinaryVideoPlaybackUrl,
 } from '../../services/cloudinaryService';
-import { MchartNote, NoteQuizConfig, NoteTitleAlign } from '../../types';
+import {
+  MchartNote,
+  NotePresentationMode,
+  NotePptxThemeId,
+  NoteQuizConfig,
+  NoteTitleAlign,
+} from '../../types';
+import { PPTX_THEMES, sanitizeNotePptxTheme } from '../../utils/pptxThemes';
 import {
   MAKALA_HIGHLIGHT_COLORS,
   MAKALA_TEXT_COLORS,
@@ -44,13 +53,19 @@ import {
   applyMakalaFormatAction,
   restoreTextareaSelectionAndScroll,
 } from '../../utils/makalaSelectionFormatter';
+import { getQuizCheckpoints } from '../../utils/noteQuizEngine';
 import {
   NoteBlock,
   getAlignClass,
   parseNoteBlocks,
   serializeNoteBlocksToMarkdown,
 } from '../NoteFormattedRenderer';
-import { NoteQuizBuilderPanel } from './NoteQuizBuilderPanel';
+import { NoteQuizBuilderPanel, createEmptyCheckpoint } from './NoteQuizBuilderPanel';
+import {
+  FloatingSelectionAnchor,
+  SelectionFloatingFormatToolbar,
+  computeTextareaSelectionAnchor,
+} from './SelectionFloatingFormatToolbar';
 
 const PUNCTUATION_SYMBOLS = [
   '.', ',', ';', ':', '?', '!', '…', '—', '–',
@@ -77,6 +92,7 @@ const CODE_LANG_OPTIONS = [
 type FocusedFieldRef =
   | { kind: 'title' }
   | { kind: 'subtitle' }
+  | { kind: 'raw' }
   | { kind: 'block'; blockIdx: number; subIdx?: number };
 
 interface LiveReadingNoteEditorProps {
@@ -89,6 +105,8 @@ interface LiveReadingNoteEditorProps {
   fontSizeClass: string;
   isPdfOnly: boolean;
   isQuizOnly: boolean;
+  presentationMode: NotePresentationMode;
+  pptxTheme?: NotePptxThemeId;
   quiz: NoteQuizConfig | null;
   prerequisiteNoteId: string;
   availableNotes: MchartNote[];
@@ -97,6 +115,8 @@ interface LiveReadingNoteEditorProps {
   onChangeTitleAlign: (align: NoteTitleAlign) => void;
   onChangeSubtitle: (next: string) => void;
   onChangeBody: (next: string) => void;
+  onChangePresentationMode: (next: NotePresentationMode) => void;
+  onChangePptxTheme?: (next: NotePptxThemeId) => void;
   onChangeQuiz: (next: NoteQuizConfig | null) => void;
   onChangePrerequisiteNoteId: (nid: string) => void;
   onOpenTableBuilderAtOffset: (offset: number, selectedText: string) => void;
@@ -152,6 +172,8 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
   fontSizeClass,
   isPdfOnly,
   isQuizOnly,
+  presentationMode,
+  pptxTheme = 'office_cobalt',
   quiz,
   prerequisiteNoteId,
   availableNotes,
@@ -160,6 +182,8 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
   onChangeTitleAlign,
   onChangeSubtitle,
   onChangeBody,
+  onChangePresentationMode,
+  onChangePptxTheme,
   onChangeQuiz,
   onChangePrerequisiteNoteId,
   onOpenTableBuilderAtOffset,
@@ -182,7 +206,12 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
     null
   );
   const [showQuizDrawer, setShowQuizDrawer] = useState(false);
+  const [activeCheckpointId, setActiveCheckpointId] = useState<string | null>(null);
   const [rawFallbackMode, setRawFallbackMode] = useState(false);
+  const [floatingAnchor, setFloatingAnchor] = useState<FloatingSelectionAnchor | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressFloatingUntilRef = useRef<number>(0);
+  const quizDrawerRef = useRef<HTMLDivElement>(null);
 
   const fieldElementsRef = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
@@ -207,6 +236,7 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
     if (!ref) return null;
     if (ref.kind === 'title') return 'title';
     if (ref.kind === 'subtitle') return 'subtitle';
+    if (ref.kind === 'raw') return 'raw';
     return `block-${ref.blockIdx}-${ref.subIdx ?? 0}`;
   };
 
@@ -232,16 +262,26 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
   const updateSelectionCount = (el: HTMLTextAreaElement | null) => {
     if (!el) {
       setSelectedWordCount(0);
+      setFloatingAnchor(null);
       return;
     }
     const start = el.selectionStart ?? 0;
     const end = el.selectionEnd ?? 0;
     if (end <= start) {
       setSelectedWordCount(0);
+      setFloatingAnchor(null);
       return;
     }
     const sel = el.value.slice(start, end).trim();
-    setSelectedWordCount(sel ? sel.split(/\s+/).length : 0);
+    const wc = sel ? sel.split(/\s+/).filter(Boolean).length : 0;
+    setSelectedWordCount(wc);
+    if (Date.now() < suppressFloatingUntilRef.current) return;
+    setFloatingAnchor(computeTextareaSelectionAnchor(el, lastPointerRef.current));
+  };
+
+  const dismissFloatingToolbar = () => {
+    suppressFloatingUntilRef.current = Date.now() + 280;
+    setFloatingAnchor(null);
   };
 
   const getActiveTextarea = (): HTMLTextAreaElement | null => {
@@ -270,6 +310,10 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
     }
     if (ref.kind === 'subtitle') {
       onChangeSubtitle(nextValue);
+      return;
+    }
+    if (ref.kind === 'raw') {
+      onChangeBody(nextValue);
       return;
     }
     const next = [...blocks];
@@ -308,15 +352,17 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
         onChangeTitleAlign(nextAlign);
         return;
       }
-      const blk = blocks[focusedField.blockIdx];
-      if (blk && (blk.type === 'h2' || blk.type === 'h3' || blk.type === 'paragraph')) {
-        const next = [...blocks];
-        next[focusedField.blockIdx] = { ...blk, align: nextAlign };
-        commitBlocks(next);
+      if (focusedField.kind === 'block') {
+        const blk = blocks[focusedField.blockIdx];
+        if (blk && (blk.type === 'h2' || blk.type === 'h3' || blk.type === 'paragraph')) {
+          const next = [...blocks];
+          next[focusedField.blockIdx] = { ...blk, align: nextAlign };
+          commitBlocks(next);
+          return;
+        }
+        onChangeTitleAlign(nextAlign);
         return;
       }
-      onChangeTitleAlign(nextAlign);
-      return;
     }
 
     const activeRef: FocusedFieldRef = focusedField || { kind: 'block', blockIdx: 0, subIdx: 0 };
@@ -456,6 +502,41 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
     setOpenMenu(null);
   };
 
+  const insertQuizCheckpointAfter = (afterIdx: number) => {
+    const existingCheckpoints = getQuizCheckpoints(quiz, true);
+    const newChk = createEmptyCheckpoint(existingCheckpoints.length + 1, 'middle');
+    const nextCheckpoints = [...existingCheckpoints, newChk];
+    const flattened = nextCheckpoints.flatMap((c) => c.questions);
+    const totalPass = nextCheckpoints.reduce(
+      (sum, c) => sum + (c.questions.length > 0 ? c.passMarks : 0),
+      0
+    );
+    const nextQuiz: NoteQuizConfig = {
+      enabled: flattened.length > 0,
+      title: quiz?.title || title.trim() || '',
+      placement: nextCheckpoints.length === 1 ? nextCheckpoints[0].placement : (quiz?.placement || 'middle'),
+      passMarks: totalPass || newChk.passMarks,
+      revealAnswerOnWrong: quiz?.revealAnswerOnWrong ?? false,
+      carryCooldownKey: quiz?.carryCooldownKey ?? '1h',
+      maxAttemptsBeforeCarry: quiz?.maxAttemptsBeforeCarry ?? 6,
+      questions: flattened,
+      checkpoints: nextCheckpoints,
+    };
+    onChangeQuiz(nextQuiz);
+
+    const next = [...blocks];
+    const insertAt = Math.min(Math.max(0, afterIdx + 1), next.length);
+    next.splice(insertAt, 0, { type: 'quiz_checkpoint', checkpointId: newChk.id });
+    commitBlocks(next);
+
+    setActiveCheckpointId(newChk.id);
+    setShowQuizDrawer(true);
+    setOpenMenu(null);
+    window.requestAnimationFrame(() => {
+      quizDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  };
+
   const removeBlockAt = (idx: number) => {
     const next = blocks.filter((_, i) => i !== idx);
     commitBlocks(next);
@@ -533,7 +614,50 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
     'inline-flex min-h-[28px] items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 transition-colors hover:border-[#075E54] hover:text-[#075E54]';
 
   return (
-    <div className="space-y-4">
+    <div
+      className="space-y-4"
+      onPointerDown={() => {
+        suppressFloatingUntilRef.current = 0;
+      }}
+      onPointerUp={(e) => {
+        lastPointerRef.current = { x: e.clientX, y: e.clientY };
+        const t = e.target;
+        if (t instanceof HTMLTextAreaElement) {
+          window.requestAnimationFrame(() => updateSelectionCount(t));
+        }
+      }}
+      onTouchEnd={(e) => {
+        const touch = e.changedTouches[0];
+        if (touch) {
+          lastPointerRef.current = { x: touch.clientX, y: touch.clientY };
+        }
+        const t = e.target;
+        if (t instanceof HTMLTextAreaElement) {
+          window.setTimeout(() => updateSelectionCount(t), 40);
+        }
+      }}
+    >
+      <SelectionFloatingFormatToolbar
+        anchor={floatingAnchor}
+        onApplyFormat={handleApplyInlineFormat}
+        onInsertSymbol={handleInsertSymbol}
+        onOpenTableBuilder={() => {
+          const offset = getOffsetAfterActiveBlock();
+          const el = getActiveTextarea();
+          const sel =
+            el && (el.selectionEnd ?? 0) > (el.selectionStart ?? 0)
+              ? el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0)
+              : '';
+          onOpenTableBuilderAtOffset(offset, sel);
+        }}
+        onOpenInlineMedia={() => onOpenInlineMediaAtOffset(getOffsetAfterActiveBlock())}
+        onInsertQuizHere={() => insertQuizCheckpointAfter(activeBlockIdx)}
+        onAutoFormat={onAutoFormat}
+        onClose={dismissFloatingToolbar}
+        showCodeAction
+        showDividerAction
+        showAlignAction
+      />
       {/* Editable Header matching Reading Mode Title, Subtitle & Author Byline */}
       <div>
         <AutoGrowTextarea
@@ -980,6 +1104,14 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                   <Minus className="h-3.5 w-3.5" />
                   <span>{tr('Mstari wa Kutenganisha', 'Section Divider')}</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => insertQuizCheckpointAfter(activeBlockIdx)}
+                  className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-left text-xs font-extrabold text-[#0E2640] hover:bg-amber-100"
+                >
+                  <ClipboardList className="h-3.5 w-3.5 text-amber-700" />
+                  <span>{tr('Weka Maswali Hapa', 'Insert Quiz Gate Here')}</span>
+                </button>
               </div>
             )}
           </div>
@@ -1015,6 +1147,20 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
+            onClick={() => insertQuizCheckpointAfter(activeBlockIdx)}
+            className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-[#0E2640] bg-[#0E2640]/5 px-2 py-1 text-[11px] font-extrabold text-[#0E2640] hover:bg-[#0E2640] hover:text-white"
+            title={tr(
+              'Weka kituo cha maswali chini ya sehemu hii — maudhui ya chini yatajificha hadi afaulu',
+              'Insert quiz gate below active block — content below stays locked until passed'
+            )}
+          >
+            <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden md:inline">{tr('Weka Maswali Hapa', 'Quiz Here')}</span>
+          </button>
+
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={onAutoFormat}
             className="inline-flex min-h-[28px] items-center gap-1 rounded-md bg-[#0E2640] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#163A5F]"
             title={tr('Panga notes kisomi moja kwa moja', 'Auto-format document')}
@@ -1023,7 +1169,37 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
             <span className="hidden sm:inline">{tr('Panga Kisomi', 'Format')}</span>
           </button>
 
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex flex-wrap items-center gap-1">
+            <div
+              role="group"
+              aria-label={tr('Muonekano wa Slide', 'Presentation mode')}
+              className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => onChangePresentationMode('standard')}
+                className={`min-h-[26px] rounded px-2 text-[10px] font-bold transition-colors ${
+                  presentationMode === 'standard'
+                    ? 'bg-[#075E54] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tr('Kawaida', 'Standard')}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangePresentationMode('pptx')}
+                className={`inline-flex min-h-[26px] items-center gap-1 rounded px-2 text-[10px] font-bold transition-colors ${
+                  presentationMode === 'pptx'
+                    ? 'bg-[#0E2640] text-[#25D366]'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Presentation className="h-3 w-3" aria-hidden="true" />
+                <span>PPTX</span>
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setShowQuizDrawer((s) => !s)}
@@ -1062,9 +1238,47 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
         </div>
       </div>
 
+      {/* PowerPoint Theme Picker Strip when PPTX Presentation Mode is selected */}
+      {presentationMode === 'pptx' && onChangePptxTheme && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/90 px-3 py-2">
+          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-extrabold text-[#0E2640]">
+            <Presentation className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+            <span>{tr('Chagua Theme ya Microsoft PowerPoint:', 'Select PowerPoint Theme:')}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {PPTX_THEMES.map((th) => {
+              const selected = sanitizeNotePptxTheme(pptxTheme) === th.id;
+              return (
+                <button
+                  key={th.id}
+                  type="button"
+                  onClick={() => onChangePptxTheme(th.id)}
+                  className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-all ${
+                    selected
+                      ? 'border-[#0E2640] bg-[#0E2640] text-white shadow-2xs'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                  }`}
+                >
+                  <span
+                    className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border border-black/15"
+                    style={{
+                      background: `linear-gradient(135deg, ${th.swatchPrimary} 55%, ${th.swatchAccent} 55%)`,
+                    }}
+                  />
+                  <span>{tr(th.labelSw, th.labelEn)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Optional Collapsible Quiz Editor */}
       {showQuizDrawer && (
-        <div className="rounded-2xl border border-emerald-200 bg-white p-3 shadow-xs">
+        <div
+          ref={quizDrawerRef}
+          className="rounded-2xl border border-emerald-200 bg-white p-3 shadow-xs"
+        >
           <NoteQuizBuilderPanel
             compact
             value={quiz}
@@ -1074,6 +1288,15 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
             availableNotes={availableNotes}
             currentNoteId={currentNoteId}
             hasRawText={body.trim().length > 0}
+            noteBody={body}
+            activeCheckpointId={activeCheckpointId}
+            onSelectCheckpointId={setActiveCheckpointId}
+            onInsertCheckpointAtCursor={(chkId) => {
+              const next = [...blocks];
+              const insertAt = Math.min(Math.max(0, activeBlockIdx + 1), next.length);
+              next.splice(insertAt, 0, { type: 'quiz_checkpoint', checkpointId: chkId });
+              commitBlocks(next);
+            }}
             onDetectQuestionsFromText={onDetectQuestionsFromText}
           />
         </div>
@@ -1089,7 +1312,13 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
             )}
           </p>
           <AutoGrowTextarea
+            innerRef={(el) => {
+              fieldElementsRef.current['raw'] = el;
+            }}
             value={body}
+            onFocus={() => setFocusedField({ kind: 'raw' })}
+            onSelect={(e) => updateSelectionCount(e.currentTarget)}
+            onKeyUp={(e) => updateSelectionCount(e.currentTarget)}
             onPaste={onSmartPaste}
             onChange={(e) => onChangeBody(e.target.value)}
             placeholder={tr('Andika au bandika notes hapa...', 'Write or paste notes here...')}
@@ -1147,6 +1376,16 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                   >
                     <Plus className="h-2.5 w-2.5" />
                     <span>{tr('Aya', 'Para')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => insertQuizCheckpointAfter(idx)}
+                    className="inline-flex items-center gap-0.5 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-[#0E2640] hover:bg-amber-100"
+                    title={tr('Weka kituo cha maswali chini ya sehemu hii', 'Insert quiz gate below this block')}
+                  >
+                    <ClipboardList className="h-2.5 w-2.5 text-amber-700" />
+                    <span>{tr('Maswali Hapa', 'Quiz Here')}</span>
                   </button>
                   {(block.type === 'paragraph' || block.type === 'h2' || block.type === 'h3') && (
                     <select
@@ -1759,6 +1998,84 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                       </button>
                     </figcaption>
                   </figure>
+                );
+              }
+
+              if (block.type === 'quiz_checkpoint') {
+                const checkpoints = getQuizCheckpoints(quiz, true);
+                const chkIdx = checkpoints.findIndex((c) => c.id === block.checkpointId);
+                const chk = chkIdx >= 0 ? checkpoints[chkIdx] : null;
+                const qCount = chk?.questions.length || 0;
+                return (
+                  <div
+                    key={`edit-chk-${idx}-${block.checkpointId}`}
+                    className="group/blk my-4 rounded-xl border-2 border-[#0E2640]/25 bg-amber-50/90 p-3.5 shadow-2xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0E2640] text-[#25D366]">
+                          <ClipboardList className="h-4 w-4" aria-hidden="true" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-extrabold text-[#0E2640]">
+                            {chk?.title?.trim() ||
+                              tr(
+                                `Kituo cha Maswali ${chkIdx >= 0 ? chkIdx + 1 : ''} (${block.checkpointId})`,
+                                `Quiz Checkpoint ${chkIdx >= 0 ? chkIdx + 1 : ''} (${block.checkpointId})`
+                              )}
+                          </p>
+                          <p className="text-[11px] font-medium text-amber-950">
+                            {tr(
+                              `Maswali ${qCount} · Maudhui ya chini yatafunguliwa baada ya mwanafunzi kufaulu hapa`,
+                              `${qCount} question(s) · Content below stays hidden until learner passes`
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveCheckpointId(block.checkpointId);
+                            setShowQuizDrawer(true);
+                            window.requestAnimationFrame(() => {
+                              quizDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                            });
+                          }}
+                          className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-[#0E2640] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#163A5F]"
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5 text-[#25D366]" aria-hidden="true" />
+                          <span>{tr('Hariri Maswali Hapa', 'Edit Questions')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveBlock(idx, -1)}
+                          className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:text-[#0E2640] disabled:opacity-30"
+                          title={tr('Pandisha juu', 'Move up')}
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === blocks.length - 1}
+                          onClick={() => moveBlock(idx, 1)}
+                          className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:text-[#0E2640] disabled:opacity-30"
+                          title={tr('Shusha chini', 'Move down')}
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeBlockAt(idx)}
+                          className="rounded border border-red-200 bg-red-50 p-1 text-red-700 hover:bg-red-100"
+                          title={tr('Ondoa kituo hiki kwenye maandishi', 'Remove quiz gate from text')}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 );
               }
 

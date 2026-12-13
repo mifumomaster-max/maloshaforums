@@ -1143,6 +1143,14 @@ export interface MchartGroupReadCursor {
 export type NoteLockTargetMode = 'all' | 'selected';
 export type NoteAccessStatus = 'pending' | 'unlocked' | 'locked';
 export type NoteTitleAlign = 'left' | 'center' | 'right';
+export type NotePresentationMode = 'standard' | 'pptx';
+export type NotePptxThemeId =
+  | 'office_cobalt'
+  | 'facet_emerald'
+  | 'ion_boardroom'
+  | 'integral_teal'
+  | 'wisp_editorial'
+  | 'berlin_dark';
 export type NoteQuizPlacement = 'start' | 'middle' | 'end';
 export type NoteQuizCooldownKey =
   | '5m'
@@ -1180,6 +1188,17 @@ export interface NoteQuizQuestion {
   rubricHint?: string;
 }
 
+export interface NoteQuizCheckpoint {
+  id: string;
+  title?: string;
+  placement: NoteQuizPlacement;
+  passMarks: number;
+  revealAnswerOnWrong: boolean;
+  carryCooldownKey: NoteQuizCooldownKey;
+  maxAttemptsBeforeCarry: number;
+  questions: NoteQuizQuestion[];
+}
+
 export interface NoteQuizConfig {
   enabled: boolean;
   title?: string;
@@ -1189,6 +1208,7 @@ export interface NoteQuizConfig {
   carryCooldownKey: NoteQuizCooldownKey;
   maxAttemptsBeforeCarry: number;
   questions: NoteQuizQuestion[];
+  checkpoints?: NoteQuizCheckpoint[];
 }
 
 export interface NoteQuizQuestionProgress {
@@ -1204,6 +1224,18 @@ export interface NoteQuizQuestionProgress {
   submittedOptionIndex?: number;
   submittedTextAnswer?: string;
   submittedMatchedPairs?: Record<string, string>;
+}
+
+export interface NoteQuizCheckpointProgress {
+  checkpointId: string;
+  status: 'in_progress' | 'passed' | 'failed';
+  rawAttemptMarks: number;
+  certifiedMarks: number;
+  totalPossibleMarks: number;
+  passMarks: number;
+  pendingQuestionCount: number;
+  awaitingTeacherKey: boolean;
+  carryUntilMs: number;
 }
 
 export interface NoteQuizAttemptRecord {
@@ -1224,6 +1256,7 @@ export interface NoteQuizAttemptRecord {
   pendingQuestionCount?: number;
   awaitingTeacherKey?: boolean;
   questionStates: Record<string, NoteQuizQuestionProgress>;
+  checkpointStates?: Record<string, NoteQuizCheckpointProgress>;
   lastAttemptAt: Timestamp | null;
   passedAt: Timestamp | null;
   updatedAt: Timestamp | null;
@@ -1259,6 +1292,8 @@ export interface MchartNote {
   title: string;
   titleAlign?: NoteTitleAlign;
   subtitle?: string;
+  presentationMode?: NotePresentationMode;
+  pptxTheme?: NotePptxThemeId;
   body: string;
   summary: string;
   fileName: string;
@@ -2278,6 +2313,8 @@ export type KijiweniFeedMixStrategy =
   | 'engagement_interleave'
   | 'newest_only';
 
+export type KijiweniPostTypographyScale = 'compact' | 'standard' | 'scholarly';
+
 export interface KijiweniAppearanceSettings {
   enabled: boolean;
   presetId: string;
@@ -2298,6 +2335,8 @@ export interface KijiweniAppearanceSettings {
   actionBarStyle: KijiweniActionBarStyle;
   showReadingBadge: boolean;
   showCategoryPill: boolean;
+  scholarlyEditorialMode?: boolean;
+  postTypographyScale?: KijiweniPostTypographyScale;
   customFeedMixingEnabled?: boolean;
   freshPostPinMinutes?: number;
   feedMixStrategy?: KijiweniFeedMixStrategy;

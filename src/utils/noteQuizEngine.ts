@@ -2,6 +2,8 @@ import {
   CertificateCourseResult,
   MchartNote,
   NoteQuizAttemptRecord,
+  NoteQuizCheckpoint,
+  NoteQuizCheckpointProgress,
   NoteQuizConfig,
   NoteQuizCooldownKey,
   NoteQuizMatchPair,
@@ -85,27 +87,12 @@ export function questionHasAnswerKey(q: NoteQuizQuestion): boolean {
   return pairs.length >= 2 && pairs.every((p) => p.left.trim().length > 0 && p.right.trim().length > 0);
 }
 
-export function sanitizeNoteQuizConfig(raw: unknown): NoteQuizConfig | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Record<string, unknown>;
-  const enabled = Boolean(obj.enabled);
-
-  const placement: NoteQuizPlacement =
-    obj.placement === 'start' || obj.placement === 'middle' || obj.placement === 'end'
-      ? obj.placement
-      : 'end';
-
-  const validKeys = new Set(QUIZ_COOLDOWN_OPTIONS.map((o) => o.key));
-  const carryCooldownKey: NoteQuizCooldownKey =
-    typeof obj.carryCooldownKey === 'string' && validKeys.has(obj.carryCooldownKey as NoteQuizCooldownKey)
-      ? (obj.carryCooldownKey as NoteQuizCooldownKey)
-      : '1h';
-
-  const rawQuestions = Array.isArray(obj.questions) ? obj.questions : [];
+function sanitizeQuestionsArray(rawList: unknown[], idPrefix = 'q', limit = 40): NoteQuizQuestion[] {
   const questions: NoteQuizQuestion[] = [];
+  const seenIds = new Set<string>();
 
-  for (let i = 0; i < Math.min(rawQuestions.length, 30); i++) {
-    const item = rawQuestions[i] as Record<string, unknown> | null;
+  for (let i = 0; i < Math.min(rawList.length, limit); i++) {
+    const item = rawList[i] as Record<string, unknown> | null;
     if (!item || typeof item !== 'object') continue;
     const type: NoteQuizQuestionType =
       item.type === 'short_answer' || item.type === 'matching' || item.type === 'multiple_choice'
@@ -121,9 +108,13 @@ export function sanitizeNoteQuizConfig(raw: unknown): NoteQuizConfig | null {
     const imageUrlRaw = sanitizeTextInput(String(item.imageUrl || ''), 500);
     const imageUrl = imageUrlRaw.startsWith('https://') ? imageUrlRaw : '';
 
-    const id =
-      sanitizeTextInput(String(item.id || `q_${i + 1}`), 64).replace(/[^a-zA-Z0-9_-]/g, '') ||
-      `q_${i + 1}`;
+    let id =
+      sanitizeTextInput(String(item.id || `${idPrefix}_${i + 1}`), 64).replace(/[^a-zA-Z0-9_-]/g, '') ||
+      `${idPrefix}_${i + 1}`;
+    while (seenIds.has(id)) {
+      id = `${id}_${i + 1}`;
+    }
+    seenIds.add(id);
 
     if (type === 'multiple_choice') {
       const optionsRaw = Array.isArray(item.options) ? item.options : [];
@@ -201,8 +192,108 @@ export function sanitizeNoteQuizConfig(raw: unknown): NoteQuizConfig | null {
     }
   }
 
+  return questions;
+}
+
+export function sanitizeNoteQuizConfig(raw: unknown): NoteQuizConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const enabled = Boolean(obj.enabled);
+
+  const placement: NoteQuizPlacement =
+    obj.placement === 'start' || obj.placement === 'middle' || obj.placement === 'end'
+      ? obj.placement
+      : 'end';
+
+  const validKeys = new Set(QUIZ_COOLDOWN_OPTIONS.map((o) => o.key));
+  const carryCooldownKey: NoteQuizCooldownKey =
+    typeof obj.carryCooldownKey === 'string' && validKeys.has(obj.carryCooldownKey as NoteQuizCooldownKey)
+      ? (obj.carryCooldownKey as NoteQuizCooldownKey)
+      : '1h';
+
+  const rawCheckpoints = Array.isArray(obj.checkpoints) ? obj.checkpoints : [];
+  let checkpoints: NoteQuizCheckpoint[] | undefined;
+  let questions: NoteQuizQuestion[] = [];
+
+  if (rawCheckpoints.length > 0) {
+    const cleanCheckpoints: NoteQuizCheckpoint[] = [];
+    const seenChkIds = new Set<string>();
+    const seenQIds = new Set<string>();
+
+    for (let cIdx = 0; cIdx < Math.min(rawCheckpoints.length, 20); cIdx++) {
+      const cRaw = rawCheckpoints[cIdx] as Record<string, unknown> | null;
+      if (!cRaw || typeof cRaw !== 'object') continue;
+      let chkId =
+        sanitizeTextInput(String(cRaw.id || `chk_${cIdx + 1}`), 48).replace(/[^a-zA-Z0-9_-]/g, '') ||
+        `chk_${cIdx + 1}`;
+      while (seenChkIds.has(chkId)) {
+        chkId = `${chkId}_${cIdx + 1}`;
+      }
+      seenChkIds.add(chkId);
+
+      const chkPlacement: NoteQuizPlacement =
+        cRaw.placement === 'start' || cRaw.placement === 'middle' || cRaw.placement === 'end'
+          ? cRaw.placement
+          : placement;
+      const chkKey: NoteQuizCooldownKey =
+        typeof cRaw.carryCooldownKey === 'string' && validKeys.has(cRaw.carryCooldownKey as NoteQuizCooldownKey)
+          ? (cRaw.carryCooldownKey as NoteQuizCooldownKey)
+          : carryCooldownKey;
+
+      const chkQuestions = sanitizeQuestionsArray(
+        Array.isArray(cRaw.questions) ? cRaw.questions : [],
+        `${chkId}_q`,
+        35
+      );
+      const chkTotal = chkQuestions.reduce((sum, q) => sum + q.marks, 0);
+      const rawChkPass = Number(
+        cRaw.passMarks ?? (chkTotal > 0 ? Math.ceil(chkTotal * 0.5) : 0)
+      );
+      const chkPass = Number.isFinite(rawChkPass)
+        ? Math.max(0, Math.min(Math.max(chkTotal, 10000), Math.round(rawChkPass * 100) / 100))
+        : 0;
+
+      cleanCheckpoints.push({
+        id: chkId,
+        title: sanitizeTextInput(String(cRaw.title || ''), 120),
+        placement: chkPlacement,
+        passMarks: chkPass,
+        revealAnswerOnWrong:
+          typeof cRaw.revealAnswerOnWrong === 'boolean'
+            ? cRaw.revealAnswerOnWrong
+            : Boolean(obj.revealAnswerOnWrong),
+        carryCooldownKey: chkKey,
+        maxAttemptsBeforeCarry: 6,
+        questions: chkQuestions,
+      });
+
+      for (const q of chkQuestions) {
+        if (!seenQIds.has(q.id)) {
+          seenQIds.add(q.id);
+          questions.push(q);
+        }
+      }
+    }
+
+    if (cleanCheckpoints.length > 0) {
+      checkpoints = cleanCheckpoints;
+    }
+  }
+
+  if (!checkpoints || checkpoints.length === 0) {
+    const rawQuestions = Array.isArray(obj.questions) ? obj.questions : [];
+    questions = sanitizeQuestionsArray(rawQuestions, 'q', 60);
+  }
+
   const totalPossible = questions.reduce((sum, q) => sum + q.marks, 0);
-  const rawPass = Number(obj.passMarks ?? (totalPossible > 0 ? Math.ceil(totalPossible * 0.5) : 0));
+  const checkpointPassSum = checkpoints
+    ? checkpoints.reduce((sum, c) => sum + (c.questions.length > 0 ? c.passMarks : 0), 0)
+    : undefined;
+  const rawPass = Number(
+    checkpoints && checkpoints.length > 1
+      ? checkpointPassSum
+      : obj.passMarks ?? (totalPossible > 0 ? Math.ceil(totalPossible * 0.5) : 0)
+  );
   const passMarks = Number.isFinite(rawPass)
     ? Math.max(0, Math.min(Math.max(totalPossible, 10000), Math.round(rawPass * 100) / 100))
     : 0;
@@ -210,13 +301,262 @@ export function sanitizeNoteQuizConfig(raw: unknown): NoteQuizConfig | null {
   return {
     enabled: enabled && questions.length > 0,
     title: sanitizeTextInput(String(obj.title || ''), 140),
-    placement,
+    placement: checkpoints && checkpoints.length === 1 ? checkpoints[0].placement : placement,
     passMarks,
     revealAnswerOnWrong: Boolean(obj.revealAnswerOnWrong),
     carryCooldownKey,
     maxAttemptsBeforeCarry: 6,
     questions,
+    ...(checkpoints && checkpoints.length > 0 ? { checkpoints } : {}),
   };
+}
+
+export function getQuizCheckpoints(
+  quiz: NoteQuizConfig | null | undefined,
+  includeEmpty = false
+): NoteQuizCheckpoint[] {
+  if (!quiz) return [];
+  if (Array.isArray(quiz.checkpoints) && quiz.checkpoints.length > 0) {
+    return includeEmpty
+      ? quiz.checkpoints
+      : quiz.checkpoints.filter((c) => Array.isArray(c.questions) && c.questions.length > 0);
+  }
+  if (!includeEmpty && (!quiz.questions || quiz.questions.length === 0)) {
+    return [];
+  }
+  return [
+    {
+      id: 'chk_default',
+      title: quiz.title || '',
+      placement: quiz.placement || 'end',
+      passMarks: quiz.passMarks || 0,
+      revealAnswerOnWrong: Boolean(quiz.revealAnswerOnWrong),
+      carryCooldownKey: quiz.carryCooldownKey || '1h',
+      maxAttemptsBeforeCarry: quiz.maxAttemptsBeforeCarry || 6,
+      questions: quiz.questions || [],
+    },
+  ];
+}
+
+export const INLINE_QUIZ_MARKER_LINE_REGEX = /^\[\[QUIZ(?::([a-zA-Z0-9_-]+))?\]\]$/i;
+export const INLINE_QUIZ_MARKER_ANY_REGEX = /\[\[QUIZ(?::([a-zA-Z0-9_-]+))?\]\]/gi;
+
+export function stripInlineQuizMarkers(body: string): string {
+  return (body || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/^[ \t]*\[\[QUIZ(?::[a-zA-Z0-9_-]+)?\]\][ \t]*$/gim, '')
+    .replace(/\[\[QUIZ(?::[a-zA-Z0-9_-]+)?\]\]/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function splitMarkdownTextAtMidpoint(text: string): [string, string] {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  if (lines.length < 4) return [text, ''];
+  const midTarget = Math.floor(text.length * 0.48);
+  let bestSplitLine = Math.floor(lines.length / 2);
+  let bestDist = Infinity;
+  let runningChars = 0;
+  let inFence = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      inFence = !inFence;
+    }
+    runningChars += lines[i].length + 1;
+    if (!inFence && i >= 1 && i < lines.length - 1 && !trimmed) {
+      const dist = Math.abs(runningChars - midTarget);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestSplitLine = i;
+      }
+    }
+  }
+
+  const top = lines.slice(0, bestSplitLine).join('\n').trim();
+  const bottom = lines.slice(bestSplitLine).join('\n').trim();
+  return [top, bottom];
+}
+
+export type NoteQuizBodySegment =
+  | { kind: 'text'; body: string; segmentIndex: number }
+  | {
+      kind: 'checkpoint';
+      checkpoint: NoteQuizCheckpoint;
+      checkpointIndex: number;
+      isInlineMarker: boolean;
+    };
+
+export function splitNoteBodyByQuizCheckpoints(
+  body: string,
+  quiz: NoteQuizConfig | null | undefined
+): NoteQuizBodySegment[] {
+  const checkpoints = getQuizCheckpoints(quiz, false);
+  const rawBody = (body || '').replace(/\r\n/g, '\n');
+
+  if (!quiz || !quiz.enabled || checkpoints.length === 0) {
+    const cleaned = stripInlineQuizMarkers(rawBody);
+    return cleaned ? [{ kind: 'text', body: cleaned, segmentIndex: 0 }] : [];
+  }
+
+  // Scan body line-by-line (skipping fenced code blocks) to locate explicit [[QUIZ:id]] markers
+  const lines = rawBody.split('\n');
+  const rawSegments: Array<
+    | { kind: 'text'; body: string }
+    | { kind: 'marker'; tokenId: string }
+  > = [];
+
+  let bufferLines: string[] = [];
+  let inFence = false;
+  let fenceDelim = '';
+
+  const flushBuffer = () => {
+    const text = bufferLines.join('\n').trim();
+    if (text) rawSegments.push({ kind: 'text', body: text });
+    bufferLines = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const fenceOpen = trimmed.match(/^(```|~~~)/);
+    if (fenceOpen) {
+      if (!inFence) {
+        inFence = true;
+        fenceDelim = fenceOpen[1];
+      } else if (trimmed.startsWith(fenceDelim)) {
+        inFence = false;
+        fenceDelim = '';
+      }
+      bufferLines.push(line);
+      continue;
+    }
+
+    if (!inFence) {
+      const standaloneMatch = trimmed.match(INLINE_QUIZ_MARKER_LINE_REGEX);
+      if (standaloneMatch) {
+        flushBuffer();
+        rawSegments.push({ kind: 'marker', tokenId: (standaloneMatch[1] || '').trim() });
+        continue;
+      }
+
+      if (/\[\[QUIZ(?::([a-zA-Z0-9_-]+))?\]\]/i.test(line)) {
+        const parts = line.split(/(\[\[QUIZ(?::[a-zA-Z0-9_-]+)?\]\])/gi);
+        for (const part of parts) {
+          const inlineMatch = part.trim().match(INLINE_QUIZ_MARKER_LINE_REGEX);
+          if (inlineMatch) {
+            flushBuffer();
+            rawSegments.push({ kind: 'marker', tokenId: (inlineMatch[1] || '').trim() });
+          } else if (part.trim()) {
+            bufferLines.push(part);
+          }
+        }
+        continue;
+      }
+    }
+
+    bufferLines.push(line);
+  }
+  flushBuffer();
+
+  // Resolve markers -> checkpoints
+  const usedCheckpointIds = new Set<string>();
+  const resolvedList: Array<
+    | { kind: 'text'; body: string }
+    | { kind: 'checkpoint'; checkpoint: NoteQuizCheckpoint; checkpointIndex: number; isInlineMarker: boolean }
+  > = [];
+
+  const findNextUnusedCheckpoint = () =>
+    checkpoints.findIndex((c) => !usedCheckpointIds.has(c.id));
+
+  for (const seg of rawSegments) {
+    if (seg.kind === 'text') {
+      resolvedList.push(seg);
+      continue;
+    }
+    let matchIdx = -1;
+    if (seg.tokenId) {
+      matchIdx = checkpoints.findIndex(
+        (c) => c.id === seg.tokenId && !usedCheckpointIds.has(c.id)
+      );
+    }
+    if (matchIdx < 0) {
+      matchIdx = findNextUnusedCheckpoint();
+    }
+    if (matchIdx >= 0) {
+      const chk = checkpoints[matchIdx];
+      usedCheckpointIds.add(chk.id);
+      resolvedList.push({
+        kind: 'checkpoint',
+        checkpoint: chk,
+        checkpointIndex: matchIdx,
+        isInlineMarker: true,
+      });
+    }
+  }
+
+  // Handle checkpoints without an explicit inline marker
+  const unplaced = checkpoints
+    .map((chk, idx) => ({ chk, idx }))
+    .filter(({ chk }) => !usedCheckpointIds.has(chk.id));
+
+  const startUnplaced = unplaced.filter((u) => u.chk.placement === 'start');
+  const middleUnplaced = unplaced.filter((u) => u.chk.placement === 'middle');
+  const endUnplaced = unplaced.filter((u) => u.chk.placement === 'end');
+
+  // If there's an unplaced 'middle' checkpoint and at least one text block, split the first text block cleanly
+  if (middleUnplaced.length > 0) {
+    const firstTextIdx = resolvedList.findIndex((s) => s.kind === 'text');
+    if (firstTextIdx >= 0) {
+      const targetText = (resolvedList[firstTextIdx] as { kind: 'text'; body: string }).body;
+      const [topHalf, bottomHalf] = splitMarkdownTextAtMidpoint(targetText);
+      const midItems = middleUnplaced.map((m) => ({
+        kind: 'checkpoint' as const,
+        checkpoint: m.chk,
+        checkpointIndex: m.idx,
+        isInlineMarker: false,
+      }));
+      const replacement: typeof resolvedList = [];
+      if (topHalf) replacement.push({ kind: 'text', body: topHalf });
+      replacement.push(...midItems);
+      if (bottomHalf) replacement.push({ kind: 'text', body: bottomHalf });
+      resolvedList.splice(firstTextIdx, 1, ...replacement);
+    } else {
+      middleUnplaced.forEach((m) =>
+        resolvedList.push({
+          kind: 'checkpoint',
+          checkpoint: m.chk,
+          checkpointIndex: m.idx,
+          isInlineMarker: false,
+        })
+      );
+    }
+  }
+
+  const finalRaw = [
+    ...startUnplaced.map((u) => ({
+      kind: 'checkpoint' as const,
+      checkpoint: u.chk,
+      checkpointIndex: u.idx,
+      isInlineMarker: false,
+    })),
+    ...resolvedList,
+    ...endUnplaced.map((u) => ({
+      kind: 'checkpoint' as const,
+      checkpoint: u.chk,
+      checkpointIndex: u.idx,
+      isInlineMarker: false,
+    })),
+  ];
+
+  // Assign contiguous text segment indices
+  let textIdx = 0;
+  return finalRaw.map((item) => {
+    if (item.kind === 'text') {
+      return { kind: 'text', body: item.body, segmentIndex: textIdx++ };
+    }
+    return item;
+  });
 }
 
 export interface StudentQuestionDraftResponse {
@@ -337,6 +677,7 @@ export interface QuestionEvaluationFeedback {
 
 export interface QuizSubmissionGradeResult {
   questionStates: Record<string, NoteQuizQuestionProgress>;
+  checkpointStates?: Record<string, NoteQuizCheckpointProgress>;
   feedbackByQuestion: Record<string, QuestionEvaluationFeedback>;
   rawAttemptMarks: number;
   certifiedMarks: number;
@@ -888,21 +1229,31 @@ export function regradeAttemptWithUpdatedQuiz(
   certifiedMarks = Math.min(rawAttemptMarks, Math.round(certifiedMarks * 100) / 100);
   totalPossibleMarks = Math.round(totalPossibleMarks * 100) / 100;
 
-  const effectivePassMarks = Math.min(quiz.passMarks, totalPossibleMarks);
+  const checkpoints = getQuizCheckpoints(quiz, false);
+  const chkSummary =
+    checkpoints.length > 0
+      ? summarizeCheckpointStatesFromQuestionStates(checkpoints, nextStates)
+      : null;
+
+  const effectivePassMarks = chkSummary
+    ? chkSummary.passMarks
+    : Math.min(quiz.passMarks, totalPossibleMarks);
   const awaitingTeacherKey = pendingQuestionCount > 0;
   const allKeyedSolved = keyedQuestionCount > 0 && solvedKeyedCount === keyedQuestionCount;
-  const passed =
+  const legacyPassed =
     !awaitingTeacherKey &&
     quiz.questions.length > 0 &&
     (totalPossibleMarks > 0 ? rawAttemptMarks >= effectivePassMarks : allKeyedSolved);
 
-  const status: 'in_progress' | 'passed' | 'failed' = passed
+  const finalPassed = chkSummary ? chkSummary.allPassed : legacyPassed;
+  const finalStatus: 'in_progress' | 'passed' | 'failed' = finalPassed
     ? 'passed'
-    : awaitingTeacherKey
+    : awaitingTeacherKey && !(chkSummary ? chkSummary.anyFailed : false)
       ? 'in_progress'
-      : Object.values(nextStates).some((s) => s.wrongCount > 0 && !s.answeredCorrectly)
+      : (chkSummary ? chkSummary.anyFailed : Object.values(nextStates).some((s) => s.wrongCount > 0 && !s.answeredCorrectly))
         ? 'failed'
         : 'in_progress';
+  const checkpointStates = chkSummary ? chkSummary.checkpointStates : undefined;
 
   for (const q of quiz.questions) {
     const st = nextStates[q.id];
@@ -922,35 +1273,243 @@ export function regradeAttemptWithUpdatedQuiz(
     };
   }
 
-  const changed =
-    anyChanged ||
-    rawAttemptMarks !== attempt.rawAttemptMarks ||
-    certifiedMarks !== attempt.certifiedMarks ||
-    totalPossibleMarks !== attempt.totalPossibleMarks ||
-    effectivePassMarks !== attempt.passMarks ||
-    status !== attempt.status ||
-    pendingQuestionCount !== (attempt.pendingQuestionCount ?? 0) ||
-    awaitingTeacherKey !== Boolean(attempt.awaitingTeacherKey);
-
   return {
-    changed,
+    changed:
+      anyChanged ||
+      rawAttemptMarks !== attempt.rawAttemptMarks ||
+      certifiedMarks !== attempt.certifiedMarks ||
+      totalPossibleMarks !== attempt.totalPossibleMarks ||
+      effectivePassMarks !== attempt.passMarks ||
+      finalStatus !== attempt.status ||
+      pendingQuestionCount !== (attempt.pendingQuestionCount ?? 0) ||
+      awaitingTeacherKey !== Boolean(attempt.awaitingTeacherKey) ||
+      JSON.stringify(checkpointStates || {}) !== JSON.stringify(attempt.checkpointStates || {}),
     gradeResult: {
       questionStates: nextStates,
+      ...(checkpointStates ? { checkpointStates } : {}),
       feedbackByQuestion,
       rawAttemptMarks,
       certifiedMarks,
       totalPossibleMarks,
       passMarks: effectivePassMarks,
-      passed,
-      status,
-      unlockedMidway: passed,
-      unlockedBody: passed || quiz.placement !== 'start',
+      passed: finalPassed,
+      status: finalStatus,
+      unlockedMidway: finalPassed,
+      unlockedBody: finalPassed || quiz.placement !== 'start',
       carryUntilMs: globalCarryUntilMs,
       newlyTriggeredCarry: false,
       pendingQuestionCount,
       awaitingTeacherKey,
       collectedPendingNowCount: 0,
     },
+  };
+}
+
+function summarizeCheckpointStatesFromQuestionStates(
+  checkpoints: NoteQuizCheckpoint[],
+  questionStates: Record<string, NoteQuizQuestionProgress>
+): {
+  checkpointStates: Record<string, NoteQuizCheckpointProgress>;
+  rawAttemptMarks: number;
+  certifiedMarks: number;
+  totalPossibleMarks: number;
+  passMarks: number;
+  pendingQuestionCount: number;
+  awaitingTeacherKey: boolean;
+  carryUntilMs: number;
+  allPassed: boolean;
+  anyFailed: boolean;
+} {
+  const checkpointStates: Record<string, NoteQuizCheckpointProgress> = {};
+  let rawAttemptMarks = 0;
+  let certifiedMarks = 0;
+  let totalPossibleMarks = 0;
+  let totalPassMarks = 0;
+  let pendingQuestionCount = 0;
+  let carryUntilMs = 0;
+  let allPassed = checkpoints.length > 0;
+  let anyFailed = false;
+
+  for (const chk of checkpoints) {
+    let chkRaw = 0;
+    let chkCert = 0;
+    let chkTotal = 0;
+    let chkPending = 0;
+    let chkKeyed = 0;
+    let chkSolved = 0;
+    let chkCarry = 0;
+    let chkHasWrong = false;
+
+    for (const q of chk.questions) {
+      const qMarks = Math.max(0, Number(q.marks) || 0);
+      chkTotal += qMarks;
+      const st = questionStates[q.id];
+      const hasKey = questionHasAnswerKey(q);
+      if (hasKey) chkKeyed += 1;
+      else chkPending += 1;
+
+      if (st?.carryUntilMs && st.carryUntilMs > chkCarry) {
+        chkCarry = st.carryUntilMs;
+      }
+      if (hasKey && st?.answeredCorrectly) {
+        chkSolved += 1;
+        chkRaw += st.rawEarnedMarks ?? qMarks;
+        chkCert += st.certifiedEarnedMarks ?? (st.hadWrongAttempt ? Math.round(qMarks * 0.5 * 100) / 100 : qMarks);
+      } else if (st && st.wrongCount > 0 && !st.answeredCorrectly) {
+        chkHasWrong = true;
+      }
+    }
+
+    chkRaw = Math.round(chkRaw * 100) / 100;
+    chkCert = Math.min(chkRaw, Math.round(chkCert * 100) / 100);
+    chkTotal = Math.round(chkTotal * 100) / 100;
+    const chkPass = Math.min(chk.passMarks, chkTotal);
+    const chkAwaiting = chkPending > 0;
+    const allKeyedSolved = chkKeyed > 0 && chkSolved === chkKeyed;
+    const chkPassed =
+      !chkAwaiting &&
+      chk.questions.length > 0 &&
+      (chkTotal > 0 ? chkRaw >= chkPass : allKeyedSolved);
+
+    const chkStatus: 'in_progress' | 'passed' | 'failed' = chkPassed
+      ? 'passed'
+      : chkAwaiting && !chkHasWrong
+        ? 'in_progress'
+        : chkHasWrong
+          ? 'failed'
+          : 'in_progress';
+
+    if (!chkPassed) allPassed = false;
+    if (chkStatus === 'failed') anyFailed = true;
+
+    checkpointStates[chk.id] = {
+      checkpointId: chk.id,
+      status: chkStatus,
+      rawAttemptMarks: chkRaw,
+      certifiedMarks: chkCert,
+      totalPossibleMarks: chkTotal,
+      passMarks: chkPass,
+      pendingQuestionCount: chkPending,
+      awaitingTeacherKey: chkAwaiting,
+      carryUntilMs: chkCarry,
+    };
+
+    rawAttemptMarks += chkRaw;
+    certifiedMarks += chkCert;
+    totalPossibleMarks += chkTotal;
+    totalPassMarks += chkPass;
+    pendingQuestionCount += chkPending;
+    carryUntilMs = Math.max(carryUntilMs, chkCarry);
+  }
+
+  return {
+    checkpointStates,
+    rawAttemptMarks: Math.round(rawAttemptMarks * 100) / 100,
+    certifiedMarks: Math.round(certifiedMarks * 100) / 100,
+    totalPossibleMarks: Math.round(totalPossibleMarks * 100) / 100,
+    passMarks: Math.round(totalPassMarks * 100) / 100,
+    pendingQuestionCount,
+    awaitingTeacherKey: pendingQuestionCount > 0,
+    carryUntilMs,
+    allPassed,
+    anyFailed,
+  };
+}
+
+export function isCheckpointPassed(
+  checkpoint: NoteQuizCheckpoint,
+  attempt: NoteQuizAttemptRecord | null | undefined,
+  fullQuiz?: NoteQuizConfig | null
+): boolean {
+  if (!attempt) return false;
+  const saved = attempt.checkpointStates?.[checkpoint.id];
+  if (saved) return saved.status === 'passed';
+
+  // Legacy single-checkpoint attempts (created before checkpointStates existed)
+  const checkpoints = getQuizCheckpoints(fullQuiz, false);
+  if (checkpoints.length <= 1) {
+    return attempt.status === 'passed';
+  }
+
+  const summary = summarizeCheckpointStatesFromQuestionStates([checkpoint], attempt.questionStates || {});
+  return summary.allPassed;
+}
+
+export function areAllCheckpointsPassed(
+  quiz: NoteQuizConfig | null | undefined,
+  attempt: NoteQuizAttemptRecord | null | undefined
+): boolean {
+  const checkpoints = getQuizCheckpoints(quiz, false);
+  if (checkpoints.length === 0) return true;
+  return checkpoints.every((c) => isCheckpointPassed(c, attempt, quiz));
+}
+
+export function checkpointToSubQuizConfig(
+  checkpoint: NoteQuizCheckpoint,
+  parentQuiz: NoteQuizConfig
+): NoteQuizConfig {
+  return {
+    enabled: parentQuiz.enabled && checkpoint.questions.length > 0,
+    title: checkpoint.title || parentQuiz.title || '',
+    placement: checkpoint.placement,
+    passMarks: checkpoint.passMarks,
+    revealAnswerOnWrong: checkpoint.revealAnswerOnWrong,
+    carryCooldownKey: checkpoint.carryCooldownKey,
+    maxAttemptsBeforeCarry: checkpoint.maxAttemptsBeforeCarry || 6,
+    questions: checkpoint.questions,
+  };
+}
+
+export function gradeCheckpointSubmission(
+  fullQuiz: NoteQuizConfig,
+  checkpointId: string,
+  existingAttempt: NoteQuizAttemptRecord | null,
+  responses: Record<string, StudentQuestionDraftResponse>,
+  nowMs = Date.now()
+): QuizSubmissionGradeResult {
+  const checkpoints = getQuizCheckpoints(fullQuiz, false);
+  const targetChk = checkpoints.find((c) => c.id === checkpointId) || checkpoints[0];
+  if (!targetChk) {
+    return gradeQuizSubmission(fullQuiz, existingAttempt, responses, nowMs);
+  }
+
+  const subQuiz = checkpointToSubQuizConfig(targetChk, fullQuiz);
+  const subResult = gradeQuizSubmission(subQuiz, existingAttempt, responses, nowMs);
+
+  const mergedQuestionStates: Record<string, NoteQuizQuestionProgress> = {
+    ...(existingAttempt?.questionStates || {}),
+    ...subResult.questionStates,
+  };
+
+  const summary = summarizeCheckpointStatesFromQuestionStates(checkpoints, mergedQuestionStates);
+  const overallStatus: 'in_progress' | 'passed' | 'failed' = summary.allPassed
+    ? 'passed'
+    : summary.anyFailed
+      ? 'failed'
+      : 'in_progress';
+
+  const firstStartChk = checkpoints.find((c) => c.placement === 'start');
+  const unlockedBody = firstStartChk
+    ? summary.checkpointStates[firstStartChk.id]?.status === 'passed'
+    : true;
+
+  return {
+    questionStates: mergedQuestionStates,
+    checkpointStates: summary.checkpointStates,
+    feedbackByQuestion: subResult.feedbackByQuestion,
+    rawAttemptMarks: summary.rawAttemptMarks,
+    certifiedMarks: summary.certifiedMarks,
+    totalPossibleMarks: summary.totalPossibleMarks,
+    passMarks: summary.passMarks,
+    passed: summary.allPassed,
+    status: overallStatus,
+    unlockedMidway: summary.allPassed,
+    unlockedBody,
+    carryUntilMs: Math.max(subResult.carryUntilMs, summary.carryUntilMs),
+    newlyTriggeredCarry: subResult.newlyTriggeredCarry,
+    pendingQuestionCount: summary.pendingQuestionCount,
+    awaitingTeacherKey: summary.awaitingTeacherKey,
+    collectedPendingNowCount: subResult.collectedPendingNowCount,
   };
 }
 
@@ -980,6 +1539,7 @@ export function sanitizeNoteTitleAlign(align?: string): NoteTitleAlign {
 
 export interface ParsedNotesQuizResult {
   questions: NoteQuizQuestion[];
+  checkpoints: NoteQuizCheckpoint[];
   cleanNotesBody: string;
   detectedCount: number;
 }
@@ -1088,9 +1648,30 @@ export function parseQuizQuestionsFromRawNotes(rawText: string): ParsedNotesQuiz
   };
 
   let insideQuizSection = false;
+  let lastSectionHeading = '';
+  let currentGroupIdx = -1;
+  const groups: Array<{
+    title: string;
+    questions: NoteQuizQuestion[];
+  }> = [];
+
+  const ensureActiveGroup = (): number => {
+    if (currentGroupIdx < 0) {
+      groups.push({
+        title: lastSectionHeading
+          ? `Maswali: ${lastSectionHeading}`.slice(0, 120)
+          : `Kituo cha Maswali ${groups.length + 1}`,
+        questions: [],
+      });
+      currentGroupIdx = groups.length - 1;
+      keptLines.push(`__MCHART_QUIZ_GROUP_${currentGroupIdx}__`);
+    }
+    return currentGroupIdx;
+  };
+
   let i = 0;
 
-  while (i < lines.length && questions.length < 30) {
+  while (i < lines.length && questions.length < 60) {
     const line = lines[i];
     const trimmed = line.trim();
 
@@ -1100,14 +1681,19 @@ export function parseQuizQuestionsFromRawNotes(rawText: string): ParsedNotesQuiz
       continue;
     }
 
-    // Also allow standalone "Maswali:" check even after blank lines; exit section only if a clear markdown ## prose heading appears
-    if (/^#{2,3}\s+/.test(trimmed) && !isQuizSectionHeader(trimmed)) {
+    // Also allow exiting a quiz section when a clear markdown prose heading appears
+    if (/^#{1,3}\s+/.test(trimmed) && !isQuizSectionHeader(trimmed)) {
       insideQuizSection = false;
+      lastSectionHeading = trimmed.replace(/^#{1,3}\s+/, '').trim();
+    } else if (
+      trimmed.length >= 4 &&
+      trimmed.length <= 75 &&
+      /^(sehemu|somo|chapter|part|unit|module|topic|mada)\b/i.test(trimmed)
+    ) {
+      lastSectionHeading = trimmed.replace(/:$/, '').trim();
     }
 
     const qStart = matchQuestionStart(line, insideQuizSection);
-    // For numbered items outside a quiz header, only treat them as quiz questions if they end with '?'
-    // OR have MCQ options / Jibu line / matching pairs immediately following!
     if (qStart) {
       let j = i + 1;
       const collectedOptions: { letter: string; text: string; markedCorrect: boolean }[] = [];
@@ -1117,12 +1703,10 @@ export function parseQuizQuestionsFromRawNotes(rawText: string): ParsedNotesQuiz
       let explicitMarks = 10;
       let sawTrailingAnswerOrPair = false;
 
-      // Consume up to 14 lookahead lines belonging to this question
       while (j < lines.length) {
         const nextLine = lines[j];
         const nextTrim = nextLine.trim();
         if (!nextTrim) {
-          // Stop on blank line if we already collected options/pairs/answer
           if (collectedOptions.length > 0 || collectedPairs.length > 0 || sawTrailingAnswerOrPair) {
             j++;
             break;
@@ -1164,7 +1748,6 @@ export function parseQuizQuestionsFromRawNotes(rawText: string): ParsedNotesQuiz
           continue;
         }
 
-        // Next question starts
         if (matchQuestionStart(nextLine, insideQuizSection)) {
           break;
         }
@@ -1180,7 +1763,8 @@ export function parseQuizQuestionsFromRawNotes(rawText: string): ParsedNotesQuiz
         !sawTrailingAnswerOrPair;
 
       if (!looksLikeExplicitNumberedOutside) {
-        const qId = `q_auto_${questions.length + 1}_${Date.now().toString().slice(-4)}`;
+        const gIdx = ensureActiveGroup();
+        const qId = `q_auto_${gIdx + 1}_${questions.length + 1}_${Date.now().toString().slice(-4)}`;
         const inlineMarksMatch = qStart.prompt.match(/\[(\d+)\s*(?:marks?|alama)\]\s*$/i);
         if (inlineMarksMatch) {
           explicitMarks = Math.max(1, Number(inlineMarksMatch[1]));
@@ -1207,7 +1791,7 @@ export function parseQuizQuestionsFromRawNotes(rawText: string): ParsedNotesQuiz
           }
           const awaitingKey = correctOptionIndex < 0;
 
-          questions.push({
+          const parsedQ: NoteQuizQuestion = {
             id: qId,
             type: 'multiple_choice',
             prompt: cleanPrompt,
@@ -1215,13 +1799,15 @@ export function parseQuizQuestionsFromRawNotes(rawText: string): ParsedNotesQuiz
             awaitingAnswerKey: awaitingKey,
             options: collectedOptions.map((o) => o.text),
             correctOptionIndex: awaitingKey ? -1 : correctOptionIndex,
-          });
+          };
+          questions.push(parsedQ);
+          groups[gIdx].questions.push(parsedQ);
           i = j;
           continue;
         }
 
         if (collectedPairs.length >= 2) {
-          questions.push({
+          const parsedQ: NoteQuizQuestion = {
             id: qId,
             type: 'matching',
             prompt: cleanPrompt || 'Oanisha vipengele vifuatavyo kwa usahihi:',
@@ -1232,7 +1818,9 @@ export function parseQuizQuestionsFromRawNotes(rawText: string): ParsedNotesQuiz
               left: p.left,
               right: p.right,
             })),
-          });
+          };
+          questions.push(parsedQ);
+          groups[gIdx].questions.push(parsedQ);
           i = j;
           continue;
         }
@@ -1248,7 +1836,7 @@ export function parseQuizQuestionsFromRawNotes(rawText: string): ParsedNotesQuiz
           const keywords = extraKeywords.length > 0 ? extraKeywords : [];
           const awaitingKey = acceptableAnswers.length === 0 && keywords.length === 0;
 
-          questions.push({
+          const parsedQ: NoteQuizQuestion = {
             id: qId,
             type: 'short_answer',
             prompt: cleanPrompt,
@@ -1257,24 +1845,80 @@ export function parseQuizQuestionsFromRawNotes(rawText: string): ParsedNotesQuiz
             acceptableAnswers,
             explanationKeywords: keywords,
             rubricHint: awaitingKey ? 'Andika jibu fupi la ufafanuzi.' : '',
-          });
+          };
+          questions.push(parsedQ);
+          groups[gIdx].questions.push(parsedQ);
           i = j;
           continue;
         }
       }
     }
 
+    // Any real non-empty prose line closes an active question group so subsequent sections start a fresh checkpoint
+    if (trimmed) {
+      currentGroupIdx = -1;
+      insideQuizSection = false;
+    }
     keptLines.push(line);
     i++;
   }
 
-  const cleanNotesBody = keptLines
+  const stamp = Date.now().toString().slice(-5);
+  const checkpoints: NoteQuizCheckpoint[] = [];
+  const tokenRegex = /^__MCHART_QUIZ_GROUP_(\d+)__$/;
+  const hasRealContentBefore = (idxInKept: number): boolean =>
+    keptLines
+      .slice(0, idxInKept)
+      .some((l) => l.trim().length > 0 && !tokenRegex.test(l.trim()));
+  const hasRealContentAfter = (idxInKept: number): boolean =>
+    keptLines
+      .slice(idxInKept + 1)
+      .some((l) => l.trim().length > 0 && !tokenRegex.test(l.trim()));
+
+  const finalLines: string[] = [];
+  for (let k = 0; k < keptLines.length; k++) {
+    const trimmedKept = keptLines[k].trim();
+    const tMatch = trimmedKept.match(tokenRegex);
+    if (!tMatch) {
+      finalLines.push(keptLines[k]);
+      continue;
+    }
+    const gIdx = Number(tMatch[1]);
+    const grp = groups[gIdx];
+    if (!grp || grp.questions.length === 0) continue;
+
+    const before = hasRealContentBefore(k);
+    const after = hasRealContentAfter(k);
+    const chkId = `chk_auto_${gIdx + 1}_${stamp}`;
+    const totalGrpMarks = grp.questions.reduce((s, q) => s + q.marks, 0);
+    const placement: NoteQuizPlacement = !before && after ? 'start' : before && !after ? 'end' : 'middle';
+
+    checkpoints.push({
+      id: chkId,
+      title: grp.title,
+      placement,
+      passMarks: totalGrpMarks > 0 ? Math.ceil(totalGrpMarks * 0.5) : 0,
+      revealAnswerOnWrong: false,
+      carryCooldownKey: '1h',
+      maxAttemptsBeforeCarry: 6,
+      questions: grp.questions,
+    });
+
+    if (before && after) {
+      finalLines.push('');
+      finalLines.push(`[[QUIZ:${chkId}]]`);
+      finalLines.push('');
+    }
+  }
+
+  const cleanNotesBody = finalLines
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
   return {
     questions,
+    checkpoints,
     cleanNotesBody,
     detectedCount: questions.length,
   };

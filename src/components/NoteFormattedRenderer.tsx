@@ -16,6 +16,9 @@ interface NoteFormattedRendererProps {
   onCopyCodeSuccess?: (message: string) => void;
   previewMode?: boolean;
   renderSegment?: 'all' | 'first_half' | 'second_half';
+  suppressToc?: boolean;
+  suppressDropCap?: boolean;
+  darkMode?: boolean;
 }
 
 export type NoteBlock =
@@ -29,6 +32,7 @@ export type NoteBlock =
   | { type: 'table'; headers: string[]; rows: string[][] }
   | { type: 'image'; url: string; caption?: string }
   | { type: 'video'; url: string; caption?: string }
+  | { type: 'quiz_checkpoint'; checkpointId: string }
   | { type: 'divider' };
 
 export function extractLineAlignment(raw: string): { align?: NoteTitleAlign; text: string } {
@@ -171,6 +175,18 @@ export function parseNoteBlocks(rawBody: string): NoteBlock[] {
           ...(mediaToken.caption ? { caption: mediaToken.caption } : {}),
         });
       }
+      idx++;
+      continue;
+    }
+
+    // 2b. Inline Quiz Checkpoint Token [[QUIZ:id]]
+    const quizTokenMatch = trimmed.match(/^\[\[QUIZ(?::([a-zA-Z0-9_-]+))?\]\]$/i);
+    if (quizTokenMatch) {
+      flushAll();
+      blocks.push({
+        type: 'quiz_checkpoint',
+        checkpointId: (quizTokenMatch[1] || 'chk_default').trim(),
+      });
       idx++;
       continue;
     }
@@ -333,6 +349,8 @@ export function serializeNoteBlocksToMarkdown(blocks: NoteBlock[]): string {
           const cap = block.caption?.trim();
           return cap ? `@[video|${cap}](${block.url})` : `@[video](${block.url})`;
         }
+        case 'quiz_checkpoint':
+          return `[[QUIZ:${block.checkpointId || 'chk_default'}]]`;
         case 'divider':
           return '---';
       }
@@ -525,6 +543,9 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
   onCopyCodeSuccess,
   previewMode = false,
   renderSegment = 'all',
+  suppressToc = false,
+  suppressDropCap = false,
+  darkMode = false,
 }) => {
   const { tr } = useLanguage();
   const allBlocks = useMemo(() => parseNoteBlocks(body), [body]);
@@ -550,13 +571,14 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
   );
 
   const hasStandfirst =
+    !suppressDropCap &&
     renderSegment !== 'second_half' &&
     blocks.length >= 2 &&
     blocks[0].type === 'paragraph' &&
     blocks[0].text.length <= 360;
 
   const dropCapIndex = useMemo(() => {
-    if (renderSegment === 'second_half') return -1;
+    if (suppressDropCap || renderSegment === 'second_half') return -1;
     const startIdx = hasStandfirst ? 1 : 0;
     return blocks.findIndex(
       (b, idx) =>
@@ -566,7 +588,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
         !b.align &&
         !/^\[(?:color|bg)=/i.test(b.text)
     );
-  }, [blocks, hasStandfirst, renderSegment]);
+  }, [blocks, hasStandfirst, renderSegment, suppressDropCap]);
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -578,7 +600,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
   if (blocks.length === 0) {
     if (renderSegment === 'second_half') return null;
     return (
-      <p className="py-4 text-sm italic text-slate-500">
+      <p className={`py-4 text-sm italic ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
         {tr('Hakuna maudhui bado...', 'No note content yet...')}
       </p>
     );
@@ -587,7 +609,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
   return (
     <div className="mx-auto w-full min-w-0 max-w-[68ch] break-words">
       {/* Scholarly Table of Sections ("Katika Faili Hili") */}
-      {!previewMode && renderSegment !== 'second_half' && headings.length >= 2 && (
+      {!previewMode && !suppressToc && renderSegment !== 'second_half' && headings.length >= 2 && (
         <nav
           aria-label={tr('Katika faili hili', 'In this file')}
           className="mb-5 rounded-xl border border-stone-300 bg-white px-3.5 py-3.5 shadow-2xs sm:mb-6 sm:px-5 sm:py-4"
@@ -634,22 +656,27 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
           }
 
           if (block.type === 'h2') {
-            const alignCls = getAlignClass(block.align);
+            const effectiveAlign = block.align || 'center';
+            const alignCls = getAlignClass(effectiveAlign);
             const barPosCls =
-              block.align === 'center'
+              effectiveAlign === 'center'
                 ? 'mx-auto'
-                : block.align === 'right'
+                : effectiveAlign === 'right'
                 ? 'ml-auto'
                 : '';
             return (
               <h2
                 key={block.id}
                 id={block.id}
-                className={`scroll-mt-24 break-words border-b border-stone-200 pt-5 pb-2 font-display text-[19px] font-bold leading-snug tracking-tight text-[#0E2640] sm:text-[23px] [text-wrap:balance] ${alignCls}`}
+                className={`scroll-mt-24 break-words border-b pt-6 pb-2.5 font-display text-[20px] font-bold leading-snug tracking-tight sm:text-[24px] [text-wrap:balance] ${
+                  darkMode ? 'border-slate-700 text-amber-300' : 'border-stone-200 text-[#0E2640]'
+                } ${alignCls}`}
               >
                 <span
                   aria-hidden="true"
-                  className={`mb-2 block h-[3px] w-10 bg-[#075E54] ${barPosCls}`}
+                  className={`mb-2.5 block h-[3px] w-12 ${
+                    darkMode ? 'bg-amber-400' : 'bg-[#075E54]'
+                  } ${barPosCls}`}
                 />
                 {renderRichNoteInline(block.text, onCopyCodeSuccess)}
               </h2>
@@ -657,23 +684,28 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
           }
 
           if (block.type === 'h3') {
-            const alignCls = getAlignClass(block.align);
+            const effectiveAlign = block.align || 'left';
+            const alignCls = getAlignClass(effectiveAlign);
             return (
               <h3
                 key={block.id}
                 id={block.id}
-                className={`scroll-mt-24 mt-5 mb-1.5 flex min-w-0 items-baseline gap-2 font-sans text-[16px] font-extrabold leading-snug text-[#075E54] sm:text-[18px] [text-wrap:balance] ${alignCls} ${
-                  block.align === 'center'
+                className={`scroll-mt-24 mt-5 mb-2 flex min-w-0 items-baseline gap-2 font-sans text-[16.5px] font-extrabold leading-snug sm:text-[18.5px] [text-wrap:balance] ${
+                  darkMode ? 'text-sky-300' : 'text-[#075E54]'
+                } ${alignCls} ${
+                  effectiveAlign === 'center'
                     ? 'justify-center'
-                    : block.align === 'right'
+                    : effectiveAlign === 'right'
                     ? 'justify-end'
-                    : ''
+                    : 'pl-3.5 border-l-2 border-[#075E54]/70 ml-1 text-left'
                 }`}
               >
                 {!block.align && (
                   <span
                     aria-hidden="true"
-                    className="inline-block h-2 w-2 shrink-0 translate-y-[-1px] bg-[#075E54]"
+                    className={`inline-block h-2 w-2 shrink-0 translate-y-[-1px] ${
+                      darkMode ? 'bg-amber-400' : 'bg-[#075E54]'
+                    }`}
                   />
                 )}
                 <span className="min-w-0 break-words">
@@ -687,13 +719,19 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
             return (
               <div
                 key={`ul-${idx}`}
-                className="my-4 rounded-xl border border-emerald-900/15 bg-white px-4 py-3.5 shadow-2xs sm:px-5 sm:py-4"
+                className={`my-4 rounded-xl border px-4 py-3.5 shadow-2xs sm:px-5 sm:py-4 ${
+                  darkMode
+                    ? 'border-slate-700 bg-slate-800/80'
+                    : 'border-emerald-900/15 bg-white'
+                }`}
               >
-                <ul className={`space-y-2.5 text-slate-800 ${fontSizeClass}`}>
+                <ul className={`space-y-2.5 ${darkMode ? 'text-slate-100' : 'text-slate-800'} ${fontSizeClass}`}>
                   {block.items.map((item, i) => (
                     <li key={i} className="flex min-w-0 items-start gap-2.5 leading-relaxed">
                       <span
-                        className="mt-[0.62em] h-2 w-2 shrink-0 rounded-full bg-[#075E54]"
+                        className={`mt-[0.62em] h-2 w-2 shrink-0 rounded-full ${
+                          darkMode ? 'bg-amber-400' : 'bg-[#075E54]'
+                        }`}
                         aria-hidden="true"
                       />
                       <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
@@ -710,9 +748,15 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
             return (
               <div
                 key={`ol-${idx}`}
-                className="my-4 rounded-xl border border-stone-200 bg-white px-4 py-3.5 shadow-2xs sm:px-5 sm:py-4"
+                className={`my-4 rounded-xl border px-4 py-3.5 shadow-2xs sm:px-5 sm:py-4 ${
+                  darkMode ? 'border-slate-700 bg-slate-800/80' : 'border-stone-200 bg-white'
+                }`}
               >
-                <ol className={`divide-y divide-stone-200/80 text-slate-800 ${fontSizeClass}`}>
+                <ol
+                  className={`divide-y ${
+                    darkMode ? 'divide-slate-700/80 text-slate-100' : 'divide-stone-200/80 text-slate-800'
+                  } ${fontSizeClass}`}
+                >
                   {block.items.map((item, i) => (
                     <li
                       key={i}
@@ -720,7 +764,11 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
                         i > 0 ? 'pt-2.5' : ''
                       } ${i < block.items.length - 1 ? 'pb-2.5' : ''}`}
                     >
-                      <span className="mt-0.5 inline-flex min-w-[24px] shrink-0 items-center justify-center rounded-md bg-[#0E2640] px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
+                      <span
+                        className={`mt-0.5 inline-flex min-w-[24px] shrink-0 items-center justify-center rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                          darkMode ? 'bg-amber-400 text-[#0F172A]' : 'bg-[#0E2640] text-white'
+                        }`}
+                      >
                         {item.num.padStart(2, '0')}
                       </span>
                       <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
@@ -737,15 +785,25 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
             return (
               <blockquote
                 key={`quote-${idx}`}
-                className="my-5 rounded-xl border-y border-l-4 border-stone-300 border-l-[#075E54] bg-white px-4 py-4 shadow-2xs sm:px-7 sm:py-5"
+                className={`my-5 rounded-xl border-y border-l-4 px-4 py-4 shadow-2xs sm:px-7 sm:py-5 ${
+                  darkMode
+                    ? 'border-slate-700 border-l-amber-400 bg-slate-800/90'
+                    : 'border-stone-300 border-l-[#075E54] bg-white'
+                }`}
               >
                 <span
                   aria-hidden="true"
-                  className="block font-display text-3xl leading-none font-bold text-[#075E54]"
+                  className={`block font-display text-3xl leading-none font-bold ${
+                    darkMode ? 'text-amber-400' : 'text-[#075E54]'
+                  }`}
                 >
                   “
                 </span>
-                <div className="mt-1 space-y-2 break-words font-display text-[16px] leading-relaxed font-medium italic text-stone-900 sm:text-lg">
+                <div
+                  className={`mt-1 space-y-2 break-words font-display text-[16px] leading-relaxed font-medium italic sm:text-lg ${
+                    darkMode ? 'text-slate-100' : 'text-stone-900'
+                  }`}
+                >
                   {block.lines.map((line, i) => (
                     <p key={i} className="break-words">
                       {renderRichNoteInline(line, onCopyCodeSuccess)}
@@ -807,22 +865,46 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
 
           if (block.type === 'table') {
             return (
-              <div key={`table-${idx}`} className="my-4 overflow-x-auto rounded-xl border border-slate-300 bg-white shadow-2xs">
+              <div
+                key={`table-${idx}`}
+                className={`my-4 overflow-x-auto rounded-xl border shadow-2xs ${
+                  darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-300 bg-white'
+                }`}
+              >
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="bg-[#0E2640] text-white">
+                    <tr className={darkMode ? 'bg-amber-400 text-[#0F172A]' : 'bg-[#0E2640] text-white'}>
                       {block.headers.map((h, hi) => (
-                        <th key={hi} className="border-b border-slate-300 px-3.5 py-2.5 font-extrabold tracking-wider">
+                        <th
+                          key={hi}
+                          className={`border-b px-3.5 py-2.5 font-extrabold tracking-wider ${
+                            darkMode ? 'border-amber-500/40' : 'border-slate-300'
+                          }`}
+                        >
                           {renderRichNoteInline(h, onCopyCodeSuccess)}
                         </th>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className={`divide-y ${darkMode ? 'divide-slate-700' : 'divide-slate-200'}`}>
                     {block.rows.map((row, ri) => (
-                      <tr key={ri} className={ri % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
+                      <tr
+                        key={ri}
+                        className={
+                          darkMode
+                            ? ri % 2 === 0
+                              ? 'bg-slate-800/80'
+                              : 'bg-slate-900/80'
+                            : ri % 2 === 0
+                              ? 'bg-white'
+                              : 'bg-slate-50/70'
+                        }
+                      >
                         {row.map((cell, ci) => (
-                          <td key={ci} className="px-3.5 py-2.5 text-slate-800">
+                          <td
+                            key={ci}
+                            className={`px-3.5 py-2.5 ${darkMode ? 'text-slate-100' : 'text-slate-800'}`}
+                          >
                             {renderRichNoteInline(cell, onCopyCodeSuccess)}
                           </td>
                         ))}
@@ -834,12 +916,29 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
             );
           }
 
+          if (block.type === 'quiz_checkpoint') {
+            if (!previewMode) return null;
+            return (
+              <div
+                key={`quiz-chk-prev-${idx}`}
+                className="my-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-bold text-[#0E2640]"
+              >
+                {tr(
+                  `Kituo cha Maswali Ndani ya Notes (${block.checkpointId}) — Maudhui yaliyo chini yatafunguliwa baada ya kufaulu.`,
+                  `Inline Quiz Checkpoint (${block.checkpointId}) — Content below unlocks after passing.`
+                )}
+              </div>
+            );
+          }
+
           if (block.type === 'divider') {
             return (
               <div
                 key={`div-${idx}`}
                 aria-hidden="true"
-                className="my-5 flex items-center justify-center gap-3 text-xs tracking-[0.6em] text-[#075E54]"
+                className={`my-5 flex items-center justify-center gap-3 text-xs tracking-[0.6em] ${
+                  darkMode ? 'text-amber-400' : 'text-[#075E54]'
+                }`}
               >
                 <span>•</span>
                 <span>•</span>
@@ -852,7 +951,9 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
             return (
               <p
                 key={`lead-${idx}`}
-                className={`mb-4 break-words border-b border-stone-200 pb-3.5 text-[16px] font-semibold leading-[1.65] text-[#0E2640] sm:text-[17.5px] [overflow-wrap:anywhere] ${getAlignClass(block.align)}`}
+                className={`mb-4 break-words border-b pb-3.5 text-[16px] font-semibold leading-[1.65] sm:text-[17.5px] [overflow-wrap:anywhere] ${
+                  darkMode ? 'border-slate-700 text-amber-200' : 'border-stone-200 text-[#0E2640]'
+                } ${getAlignClass(block.align)}`}
               >
                 {renderRichNoteInline(block.text, onCopyCodeSuccess)}
               </p>
@@ -863,9 +964,13 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
           return (
             <p
               key={`p-${idx}`}
-              className={`my-3 break-words leading-[1.78] text-slate-800 [overflow-wrap:anywhere] ${fontSizeClass} ${getAlignClass(block.align)} ${
+              className={`my-3 break-words leading-[1.78] [overflow-wrap:anywhere] ${
+                darkMode ? 'text-slate-100' : 'text-slate-800'
+              } ${fontSizeClass} ${getAlignClass(block.align)} ${
                 isDropCap
-                  ? 'sm:first-letter:float-left sm:first-letter:mr-3 sm:first-letter:mt-1 sm:first-letter:font-display sm:first-letter:text-5xl sm:first-letter:font-bold sm:first-letter:leading-[0.82] sm:first-letter:text-[#075E54]'
+                  ? `sm:first-letter:float-left sm:first-letter:mr-3 sm:first-letter:mt-1 sm:first-letter:font-display sm:first-letter:text-5xl sm:first-letter:font-bold sm:first-letter:leading-[0.82] ${
+                      darkMode ? 'sm:first-letter:text-amber-400' : 'sm:first-letter:text-[#075E54]'
+                    }`
                   : ''
               }`}
             >

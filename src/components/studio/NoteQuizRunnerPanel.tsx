@@ -31,6 +31,7 @@ import {
   extractDraftsFromAttempt,
   formatRemainingCooldown,
   getQuizCooldownLabel,
+  gradeCheckpointSubmission,
   gradeQuizSubmission,
   questionHasAnswerKey,
   regradeAttemptWithUpdatedQuiz,
@@ -39,6 +40,8 @@ import {
 interface NoteQuizRunnerPanelProps {
   note: MchartNote;
   quiz: NoteQuizConfig;
+  checkpointId?: string;
+  fullQuizForScoring?: NoteQuizConfig;
   currentUser: User | null;
   currentDisplayName: string;
   attempt: NoteQuizAttemptRecord | null;
@@ -100,6 +103,8 @@ const VictoryTrophySvg: React.FC<{ className?: string }> = ({ className = 'h-14 
 export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
   note,
   quiz,
+  checkpointId,
+  fullQuizForScoring,
   currentUser,
   currentDisplayName,
   attempt,
@@ -152,14 +157,14 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
     return () => window.clearTimeout(t);
   }, [burst]);
 
-  // Reset feedback view when switching notes
+  // Reset feedback view when switching notes or checkpoints
   useEffect(() => {
     setFeedbackMap({});
     setBannerState(null);
     setBurst(null);
     setResponses({});
     autoRegradeSigRef.current = '';
-  }, [note.id]);
+  }, [note.id, checkpointId]);
 
   // Hydrate previously submitted answers (including pending unkeyed drafts) when attempt loads
   useEffect(() => {
@@ -182,7 +187,8 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
   // Automatically re-grade saved answers when teacher later supplies answer keys or marks
   useEffect(() => {
     if (!currentUser || !attempt || attempt.noteId !== note.id) return;
-    const { changed, gradeResult } = regradeAttemptWithUpdatedQuiz(quiz, attempt);
+    const effectiveFullQuiz = fullQuizForScoring || quiz;
+    const { changed, gradeResult } = regradeAttemptWithUpdatedQuiz(effectiveFullQuiz, attempt);
     if (!changed) return;
 
     const sig = JSON.stringify({
@@ -211,6 +217,7 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
       pendingQuestionCount: gradeResult.pendingQuestionCount,
       awaitingTeacherKey: gradeResult.awaitingTeacherKey,
       questionStates: gradeResult.questionStates,
+      checkpointStates: gradeResult.checkpointStates,
     })
       .then((saved) => {
         onAttemptUpdated(saved);
@@ -219,7 +226,7 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
       .catch(() => {
         // Ignore silent auto-regrade error; will retry on next open/submit
       });
-  }, [note, quiz, attempt, currentUser, currentDisplayName, onAttemptUpdated]);
+  }, [note, quiz, fullQuizForScoring, attempt, currentUser, currentDisplayName, onAttemptUpdated]);
 
   // Deterministic right-hand options per matching question
   const matchingChoicesByQuestion = useMemo(() => {
@@ -305,7 +312,10 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
 
     const currentMs = Date.now();
     setNowMs(currentMs);
-    const graded = gradeQuizSubmission(quiz, attempt, responses, currentMs);
+    const effectiveFullQuiz = fullQuizForScoring || quiz;
+    const graded = checkpointId
+      ? gradeCheckpointSubmission(effectiveFullQuiz, checkpointId, attempt, responses, currentMs)
+      : gradeQuizSubmission(quiz, attempt, responses, currentMs);
 
     const solvedIds: string[] = [];
     const missedIds: string[] = [];
@@ -333,17 +343,24 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
         pendingQuestionCount: graded.pendingQuestionCount,
         awaitingTeacherKey: graded.awaitingTeacherKey,
         questionStates: graded.questionStates,
+        checkpointStates: graded.checkpointStates,
       });
       onAttemptUpdated(saved);
 
-      if (graded.passed) {
+      const thisChkState = checkpointId ? graded.checkpointStates?.[checkpointId] : undefined;
+      const checkpointJustPassed = thisChkState ? thisChkState.status === 'passed' : graded.passed;
+      const displayRaw = thisChkState ? thisChkState.rawAttemptMarks : graded.rawAttemptMarks;
+      const displayTotal = thisChkState ? thisChkState.totalPossibleMarks : graded.totalPossibleMarks;
+      const displayCert = thisChkState ? thisChkState.certifiedMarks : graded.certifiedMarks;
+
+      if (checkpointJustPassed) {
         setBurst({
           id: Date.now(),
           kind: 'win',
           headline: tr('USHINDI MKUBWA! HONGERA!', 'VICTORY! WELL DONE!'),
           subtext: tr(
-            `Umefaulu mtihani kwa alama ${graded.rawAttemptMarks}/${graded.totalPossibleMarks}!`,
-            `You passed with ${graded.rawAttemptMarks}/${graded.totalPossibleMarks} marks!`
+            `Umefaulu kituo hiki kwa alama ${displayRaw}/${displayTotal}!`,
+            `You passed this section with ${displayRaw}/${displayTotal} marks!`
           ),
           solvedIds,
           missedIds,
@@ -351,8 +368,8 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
         setBannerState({
           kind: 'success',
           text: tr(
-            `Hongera sana! Umefaulu kwa alama ${graded.rawAttemptMarks}/${graded.totalPossibleMarks} (Alama Rasmi za Cheti: ${graded.certifiedMarks}). Sehemu inayofuata sasa iko wazi!`,
-            `Congratulations! You passed with ${graded.rawAttemptMarks}/${graded.totalPossibleMarks} (Official Certified Marks: ${graded.certifiedMarks}). Next content unlocked!`
+            `Hongera sana! Umefaulu kwa alama ${displayRaw}/${displayTotal} (Alama Rasmi za Cheti: ${displayCert}). Maudhui yanayofuata sasa yamefunguliwa!`,
+            `Congratulations! You passed with ${displayRaw}/${displayTotal} (Official Certified Marks: ${displayCert}). Next content is now unlocked!`
           ),
         });
       } else if (
@@ -488,12 +505,15 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
     );
   }
 
-  const isAlreadyPassed = attempt?.status === 'passed';
+  const activeChkState = checkpointId ? attempt?.checkpointStates?.[checkpointId] : undefined;
+  const isAlreadyPassed = activeChkState
+    ? activeChkState.status === 'passed'
+    : attempt?.status === 'passed';
   const placementLabel =
     quiz.placement === 'start'
       ? tr('Sharti la Kwanza · Kabla ya Notes', 'Entry Gate · Before Notes')
       : quiz.placement === 'middle'
-        ? tr('Sharti la Katikati · Kuendelea Sehemu ya 2', 'Mid-Slide Gate · Unlocks Part 2')
+        ? tr('Sharti la Sehemu · Fungua Maudhui Yanayofuata', 'Checkpoint Gate · Unlocks Next Section')
         : tr('Tathmini ya Mwisho · Kuhitimisha', 'Final Assessment');
 
   const progressPct =
@@ -1239,6 +1259,18 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
                   )}
                 </span>
               </div>
+
+              {isGateBlocking && !isAlreadyPassed && (
+                <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-400/50 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100">
+                  <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                  <span>
+                    {tr(
+                      'Maudhui yaliyosalia hapa chini yamefungwa — jibu na ufaulu maswali haya kwanza ili uweze kuendelea kusoma.',
+                      'The remaining content below is locked — answer and pass these questions first to unlock and continue reading.'
+                    )}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 

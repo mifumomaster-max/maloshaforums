@@ -540,6 +540,9 @@ service cloud.firestore {
           (!('titleAlign' in incoming()) || incoming().titleAlign in ['left', 'center', 'right']) &&
           (!('sortOrder' in incoming()) || incoming().sortOrder is number) &&
           (!('prerequisiteNoteId' in incoming()) || (incoming().prerequisiteNoteId is string && incoming().prerequisiteNoteId.size() <= 128)) &&
+          (!('presentationMode' in incoming()) || incoming().presentationMode in ['standard', 'pptx']) &&
+          (!('pptxTheme' in incoming()) || incoming().pptxTheme in ['office_cobalt', 'facet_emerald', 'ion_boardroom', 'integral_teal', 'wisp_editorial', 'berlin_dark']) &&
+          (!('isPinned' in incoming()) || incoming().isPinned is bool) &&
           (!('quiz' in incoming()) || incoming().quiz == null || incoming().quiz is map) &&
           (!('isLocked' in incoming()) || incoming().isLocked == false) &&
           (!('lockPrice' in incoming()) || incoming().lockPrice == 0)
@@ -558,6 +561,9 @@ service cloud.firestore {
           (!('titleAlign' in incoming()) || incoming().titleAlign in ['left', 'center', 'right']) &&
           (!('sortOrder' in incoming()) || incoming().sortOrder is number) &&
           (!('prerequisiteNoteId' in incoming()) || (incoming().prerequisiteNoteId is string && incoming().prerequisiteNoteId.size() <= 128)) &&
+          (!('presentationMode' in incoming()) || incoming().presentationMode in ['standard', 'pptx']) &&
+          (!('pptxTheme' in incoming()) || incoming().pptxTheme in ['office_cobalt', 'facet_emerald', 'ion_boardroom', 'integral_teal', 'wisp_editorial', 'berlin_dark']) &&
+          (!('isPinned' in incoming()) || incoming().isPinned is bool) &&
           (!('quiz' in incoming()) || incoming().quiz == null || incoming().quiz is map) &&
           (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 50000)) &&
           (!('isLocked' in incoming()) || incoming().isLocked == existing().isLocked) &&
@@ -616,7 +622,8 @@ service cloud.firestore {
           && incoming().rawAttemptMarks is number && incoming().rawAttemptMarks >= 0
           && incoming().certifiedMarks is number && incoming().certifiedMarks >= 0
           && incoming().certifiedMarks <= incoming().rawAttemptMarks
-          && incoming().status in ['in_progress', 'passed', 'failed'];
+          && incoming().status in ['in_progress', 'passed', 'failed']
+          && (!('checkpointStates' in incoming()) || incoming().checkpointStates is map);
         allow delete: if isSignedIn() && isValidId(noteId) && isValidId(userId) && (isAdmin() || isOwner(userId));
       }
     }

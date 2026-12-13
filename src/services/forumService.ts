@@ -52,6 +52,7 @@ import {
   MemberDirectoryCandidate,
   MemberIdRecord,
   MemberIdVerificationResult,
+  NotePptxThemeId,
   NoteQuizAttemptRecord,
   NoteQuizConfig,
   NoteQuizQuestionProgress,
@@ -82,6 +83,7 @@ import {
   normalizeVerificationBadge,
 } from '../types';
 import { sanitizeNoteQuizConfig, sanitizeNoteTitleAlign } from '../utils/noteQuizEngine';
+import { sanitizeNotePptxTheme } from '../utils/pptxThemes';
 import {
   DEFAULT_HEADER_THEME_SETTINGS,
   sanitizeHeaderThemeSettings,
@@ -2385,7 +2387,8 @@ export function formatRawTextAsStructuredNote(
     const isMediaToken =
       /^!\[[^\]]*\]\(https:\/\/[^\s)]+\)$/i.test(firstTrim) ||
       /^@\[video(?:\|[^\]]*)?\]\(https:\/\/[^\s)]+\)$/i.test(firstTrim);
-    if (!isFence && !isMediaToken && !isStrongSingleCodeLine(firstTrim)) {
+    const isQuizMarker = /^\[\[QUIZ(?::[a-zA-Z0-9_-]+)?\]\]$/i.test(firstTrim);
+    if (!isFence && !isMediaToken && !isQuizMarker && !isStrongSingleCodeLine(firstTrim)) {
       const firstClean = firstTrim
         .replace(/^#{1,4}\s*/, '')
         .replace(/^(title|kichwa)\s*:\s*/i, '')
@@ -2430,6 +2433,7 @@ export function formatRawTextAsStructuredNote(
       const isMediaToken =
         /^!\[[^\]]*\]\(https:\/\/[^\s)]+\)$/i.test(nextTrim) ||
         /^@\[video(?:\|[^\]]*)?\]\(https:\/\/[^\s)]+\)$/i.test(nextTrim);
+      const isQuizMarker = /^\[\[QUIZ(?::[a-zA-Z0-9_-]+)?\]\]$/i.test(nextTrim);
       const hasMoreAfterSub = lines.slice(cursor + 1).some((l) => l.trim().length > 0);
       if (
         hasMoreAfterSub &&
@@ -2437,6 +2441,7 @@ export function formatRawTextAsStructuredNote(
         !isFence &&
         !isHeading &&
         !isMediaToken &&
+        !isQuizMarker &&
         !isStrongSingleCodeLine(nextTrim) &&
         !extractInlineLabeledCommand(nextTrim) &&
         nextTrim.length >= 10 &&
@@ -2474,6 +2479,18 @@ export function formatRawTextAsStructuredNote(
       /^!\[[^\]]*\]\(https:\/\/[^\s)]+\)$/i.test(trimmed) ||
       /^@\[video(?:\|[^\]]*)?\]\(https:\/\/[^\s)]+\)$/i.test(trimmed)
     ) {
+      if (formattedLines.length > 0 && formattedLines[formattedLines.length - 1] !== '') {
+        formattedLines.push('');
+      }
+      formattedLines.push(trimmed);
+      formattedLines.push('');
+      prevBlank = true;
+      i++;
+      continue;
+    }
+
+    // 0a. Preserve standalone Inline Quiz Checkpoint Token [[QUIZ:id]]
+    if (/^\[\[QUIZ(?::[a-zA-Z0-9_-]+)?\]\]$/i.test(trimmed)) {
       if (formattedLines.length > 0 && formattedLines[formattedLines.length - 1] !== '') {
         formattedLines.push('');
       }
@@ -2664,7 +2681,7 @@ export function formatRawTextAsStructuredNote(
       continue;
     }
 
-    // 6. Auto-detected Section Titles & Subheadings
+    // 6. Auto-detected Section Titles, Subheadings, and Unbulleted Scholarly Lists
     const looksLikeUrl = /https?:\/\//i.test(trimmed);
     const hasInlineMarkup = /^\[(?:color|bg)=/i.test(trimmed) || /^\*\*[^*]+\*\*/.test(trimmed);
     const lettersOnly = trimmed.replace(/[^a-zA-Z]/g, '');
@@ -2672,18 +2689,60 @@ export function formatRawTextAsStructuredNote(
       !hasInlineMarkup &&
       lettersOnly.length >= 3 &&
       lettersOnly === lettersOnly.toUpperCase() &&
-      trimmed.length <= 70;
+      trimmed.length <= 75;
     const isColonHeading =
       !looksLikeUrl &&
       !hasInlineMarkup &&
       trimmed.endsWith(':') &&
       trimmed.length >= 4 &&
-      trimmed.length <= 75;
+      trimmed.length <= 85;
+    const isSubTopicHeading =
+      !hasInlineMarkup &&
+      !looksLikeUrl &&
+      /^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?\.?\s+\S+/.test(trimmed) &&
+      trimmed.length <= 90;
     const isNamedSection =
       !hasInlineMarkup &&
-      /^(sehemu|somo|chapter|part|hatua|muhtasari|utangulizi|hitimisho|kumbuka|zingatia)\b/i.test(
+      /^(sehemu|somo|chapter|part|unit|module|mada|topiki|topic|lesson|hatua|muhtasari|utangulizi|hitimisho|kumbuka|zingatia|faida|hasara|umuhimu|aina|sababu|madhara|utaratibu|vipengele|mifano|maana)\b/i.test(
         trimmed
-      ) && trimmed.length <= 80;
+      ) && trimmed.length <= 85;
+
+    const formatStructuredBulletLine = (candidateLine: string): string => {
+      const cleaned = candidateLine
+        .replace(/^(?:[•·–—▪‣✓✔➢►*-]|\(?[a-zA-Z0-9]{1,2}\)|[a-zA-Z]\.)\s+/, '')
+        .trim();
+      const kv = !/https?:\/\//i.test(cleaned)
+        ? cleaned.match(/^([^:]{2,48}):\s+(.+)$/)
+        : null;
+      if (kv && !kv[1].includes('.')) {
+        return `- **${kv[1].replace(/^\*\*|\*\*$/g, '').trim()}:** ${kv[2].trim()}`;
+      }
+      return `- ${cleaned}`;
+    };
+
+    const isItemizableShortLine = (candidate: string): boolean => {
+      const c = candidate.trim();
+      if (!c || c.length > 165) return false;
+      if (
+        /^#{1,4}\s+/.test(c) ||
+        c.startsWith('```') ||
+        c.startsWith('~~~') ||
+        c.startsWith('>') ||
+        /^\[\[QUIZ/i.test(c) ||
+        /^!\[[^\]]*\]\(https:\/\//i.test(c) ||
+        /^@\[video/i.test(c) ||
+        c.endsWith(':')
+      ) {
+        return false;
+      }
+      if (/^[•·–—▪‣✓✔➢►*-]\s+/.test(c) || /^\d{1,2}[.)]\s+/.test(c) || /^\(?[a-zA-Z]\)\s+/.test(c)) {
+        return true;
+      }
+      // Key: explanation line or concise non-multi-sentence item
+      const sentenceDots = (c.match(/[.!?]\s+[A-Z]/g) || []).length;
+      if (sentenceDots >= 1) return false;
+      return true;
+    };
 
     if (isAllCapsHeading || isNamedSection) {
       if (formattedLines.length > 0 && formattedLines[formattedLines.length - 1] !== '') {
@@ -2694,11 +2753,106 @@ export function formatRawTextAsStructuredNote(
       continue;
     }
 
-    if (isColonHeading) {
+    if (isSubTopicHeading) {
       if (formattedLines.length > 0 && formattedLines[formattedLines.length - 1] !== '') {
         formattedLines.push('');
       }
       formattedLines.push(`### ${trimmed.replace(/:$/, '').trim()}`);
+      i++;
+      continue;
+    }
+
+    if (isColonHeading) {
+      if (formattedLines.length > 0 && formattedLines[formattedLines.length - 1] !== '') {
+        formattedLines.push('');
+      }
+      const cleanHeading = trimmed.replace(/:$/, '').trim();
+      if (cleanHeading.length <= 58) {
+        formattedLines.push(`### ${cleanHeading}`);
+      } else {
+        formattedLines.push(`**${trimmed}**`);
+      }
+      // Check if following lines form an unbulleted itemized list and convert them into bullets
+      let probe = i + 1;
+      while (probe < lines.length && !lines[probe].trim()) probe++;
+      const listRun: string[] = [];
+      let scanIdx = probe;
+      while (scanIdx < lines.length && isItemizableShortLine(lines[scanIdx])) {
+        listRun.push(lines[scanIdx].trim());
+        scanIdx++;
+      }
+      if (listRun.length >= 2) {
+        formattedLines.push('');
+        listRun.forEach((entry) => formattedLines.push(formatStructuredBulletLine(entry)));
+        formattedLines.push('');
+        prevBlank = true;
+        i = scanIdx;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    // 6b. Detect standalone unbulleted list runs (e.g. consecutive "Term: Explanation" or "a) Item" or short standalone phrases)
+    const isLetteredItem = /^\(?[a-hA-H][.)]\s+\S+/.test(trimmed);
+    const isColonKvLine =
+      !looksLikeUrl &&
+      !hasInlineMarkup &&
+      /^([^:.]{2,45}):\s+\S+/.test(trimmed) &&
+      !extractInlineLabeledCommand(trimmed);
+
+    if (isLetteredItem || isColonKvLine) {
+      const kvRun: string[] = [trimmed];
+      let j = i + 1;
+      while (j < lines.length) {
+        const nextT = lines[j].trim();
+        if (!nextT) break;
+        if (
+          /^\(?[a-hA-H][.)]\s+\S+/.test(nextT) ||
+          (!/https?:\/\//i.test(nextT) && /^([^:.]{2,45}):\s+\S+/.test(nextT)) ||
+          /^[•·–—▪‣✓✔➢►*-]\s+/.test(nextT)
+        ) {
+          kvRun.push(nextT);
+          j++;
+        } else {
+          break;
+        }
+      }
+      if (kvRun.length >= 2 || isLetteredItem) {
+        if (formattedLines.length > 0 && formattedLines[formattedLines.length - 1] !== '') {
+          formattedLines.push('');
+        }
+        kvRun.forEach((entry) => formattedLines.push(formatStructuredBulletLine(entry)));
+        formattedLines.push('');
+        prevBlank = true;
+        i = j;
+        continue;
+      }
+    }
+
+    // 6c. Standalone short subheading followed by a longer explanatory paragraph
+    const nextNonEmptyIdx = (() => {
+      let k = i + 1;
+      while (k < lines.length && !lines[k].trim()) k++;
+      return k;
+    })();
+    const nextNonEmpty = nextNonEmptyIdx < lines.length ? lines[nextNonEmptyIdx].trim() : '';
+    const looksLikeStandaloneSubheading =
+      !hasInlineMarkup &&
+      !looksLikeUrl &&
+      trimmed.length >= 4 &&
+      trimmed.length <= 62 &&
+      trimmed.split(/\s+/).length <= 8 &&
+      !/[.,;!?]$/.test(trimmed) &&
+      /^[A-Z0-9"'(]/.test(trimmed) &&
+      nextNonEmpty.length >= trimmed.length + 18 &&
+      !/^[•·–—▪‣✓✔➢►*-]\s+/.test(nextNonEmpty);
+
+    if (looksLikeStandaloneSubheading) {
+      if (formattedLines.length > 0 && formattedLines[formattedLines.length - 1] !== '') {
+        formattedLines.push('');
+      }
+      formattedLines.push(`### ${trimmed}`);
       i++;
       continue;
     }
@@ -2721,6 +2875,7 @@ export function formatRawTextAsStructuredNote(
   body = sanitizeTextInput(body, MAX_FIRESTORE_NOTE_CHARS);
 
   const plainForSummary = body
+    .replace(/\[\[QUIZ(?::[a-zA-Z0-9_-]+)?\]\]/gi, ' ')
     .replace(/!\[[^\]]*\]\(https:\/\/[^\s)]+\)/gi, ' [Picha] ')
     .replace(/@\[video(?:\|[^\]]*)?\]\(https:\/\/[^\s)]+\)/gi, ' [Video] ')
     .replace(/```[\s\S]*?```/g, ' [Code/Amri] ')
@@ -2770,6 +2925,8 @@ export async function createMchartNote(
     title?: string;
     titleAlign?: NoteTitleAlign;
     subtitle?: string;
+    presentationMode?: 'standard' | 'pptx';
+    pptxTheme?: NotePptxThemeId;
     sortOrder?: number;
     prerequisiteNoteId?: string;
     quiz?: NoteQuizConfig | null;
@@ -2881,6 +3038,8 @@ export async function createMchartNote(
       title: formatted.title,
       titleAlign: cleanTitleAlign,
       subtitle: formatted.subtitle,
+      presentationMode: input.presentationMode === 'pptx' ? 'pptx' : 'standard',
+      pptxTheme: sanitizeNotePptxTheme(input.pptxTheme),
       body: isLocked ? lockedPlaceholderBody : formatted.body,
       summary: isLocked ? lockedPlaceholderSummary : formatted.summary,
       fileName: hasPdf && !hasText ? cleanPdfName.slice(0, 120) : formatted.fileName,
@@ -2956,6 +3115,8 @@ export async function updateMchartNote(
     title?: string;
     titleAlign?: NoteTitleAlign;
     subtitle?: string;
+    presentationMode?: 'standard' | 'pptx';
+    pptxTheme?: NotePptxThemeId;
     rawText?: string;
     sortOrder?: number;
     prerequisiteNoteId?: string;
@@ -3049,6 +3210,12 @@ export async function updateMchartNote(
 
     if (updates.titleAlign !== undefined) {
       payload.titleAlign = sanitizeNoteTitleAlign(updates.titleAlign);
+    }
+    if (updates.presentationMode === 'pptx' || updates.presentationMode === 'standard') {
+      payload.presentationMode = updates.presentationMode;
+    }
+    if (updates.pptxTheme !== undefined) {
+      payload.pptxTheme = sanitizeNotePptxTheme(updates.pptxTheme);
     }
     if (updates.sortOrder !== undefined && Number.isFinite(updates.sortOrder)) {
       payload.sortOrder = Math.round(updates.sortOrder);
@@ -3430,6 +3597,8 @@ export async function fetchSingleMchartNoteForShare(
       title: String(d.title || 'Notes za Mafunzo'),
       titleAlign: sanitizeNoteTitleAlign(d.titleAlign),
       subtitle: typeof d.subtitle === 'string' ? d.subtitle : '',
+      presentationMode: d.presentationMode === 'pptx' ? 'pptx' : 'standard',
+      pptxTheme: sanitizeNotePptxTheme(d.pptxTheme),
       body: String(d.body || ''),
       summary: String(d.summary || ''),
       fileName: String(d.fileName || 'malosha-notes.pdf'),
@@ -3474,6 +3643,10 @@ export async function fetchNoteQuizAttempt(
       d.questionStates && typeof d.questionStates === 'object'
         ? (d.questionStates as Record<string, NoteQuizQuestionProgress>)
         : {};
+    const rawCheckpointStates =
+      d.checkpointStates && typeof d.checkpointStates === 'object'
+        ? (d.checkpointStates as Record<string, NoteQuizAttemptRecord['checkpointStates'] extends Record<string, infer V> | undefined ? V : never>)
+        : undefined;
     return {
       id: snap.id,
       noteId: String(d.noteId || noteId),
@@ -3489,7 +3662,10 @@ export async function fetchNoteQuizAttempt(
       unlockedMidway: Boolean(d.unlockedMidway),
       unlockedBody: Boolean(d.unlockedBody),
       carryUntilMs: Number(d.carryUntilMs || 0),
+      pendingQuestionCount: Number(d.pendingQuestionCount || 0),
+      awaitingTeacherKey: Boolean(d.awaitingTeacherKey),
       questionStates: rawStates,
+      ...(rawCheckpointStates ? { checkpointStates: rawCheckpointStates } : {}),
       lastAttemptAt: d.lastAttemptAt || null,
       passedAt: d.passedAt || null,
       updatedAt: d.updatedAt || null,
@@ -3511,7 +3687,10 @@ export async function saveNoteQuizAttemptAndProgress(input: {
   unlockedMidway: boolean;
   unlockedBody: boolean;
   carryUntilMs: number;
+  pendingQuestionCount?: number;
+  awaitingTeacherKey?: boolean;
   questionStates: Record<string, NoteQuizQuestionProgress>;
+  checkpointStates?: NoteQuizAttemptRecord['checkpointStates'];
 }): Promise<NoteQuizAttemptRecord> {
   const { note, user } = input;
   const progressId = `${user.uid}_${note.id}`;
@@ -3522,6 +3701,8 @@ export async function saveNoteQuizAttemptAndProgress(input: {
   const safeCertified = Math.min(safeRaw, Math.max(0, Math.round(input.certifiedMarks * 100) / 100));
   const safeTotal = Math.max(0, Math.round(input.totalPossibleMarks * 100) / 100);
   const safePass = Math.max(0, Math.round(input.passMarks * 100) / 100);
+  const safePending = Math.max(0, Math.floor(input.pendingQuestionCount || 0));
+  const safeAwaiting = Boolean(input.awaitingTeacherKey);
   const nowTs = Timestamp.now();
   const nowMs = Date.now();
 
@@ -3540,7 +3721,10 @@ export async function saveNoteQuizAttemptAndProgress(input: {
       unlockedMidway: Boolean(input.unlockedMidway),
       unlockedBody: Boolean(input.unlockedBody),
       carryUntilMs: Math.max(0, Math.floor(input.carryUntilMs || 0)),
+      pendingQuestionCount: safePending,
+      awaitingTeacherKey: safeAwaiting,
       questionStates: input.questionStates,
+      ...(input.checkpointStates ? { checkpointStates: input.checkpointStates } : {}),
       lastAttemptAt: serverTimestamp(),
       ...(input.status === 'passed' ? { passedAt: serverTimestamp() } : { passedAt: null }),
       updatedAt: serverTimestamp(),
@@ -3561,6 +3745,8 @@ export async function saveNoteQuizAttemptAndProgress(input: {
       unlockedMidway: Boolean(input.unlockedMidway),
       unlockedBody: Boolean(input.unlockedBody),
       carryUntilMs: Math.max(0, Math.floor(input.carryUntilMs || 0)),
+      pendingQuestionCount: safePending,
+      awaitingTeacherKey: safeAwaiting,
       lastAttemptAtMs: nowMs,
       ...(input.status === 'passed' ? { passedAtMs: nowMs } : {}),
       updatedAt: serverTimestamp(),
@@ -3586,7 +3772,10 @@ export async function saveNoteQuizAttemptAndProgress(input: {
       unlockedMidway: Boolean(input.unlockedMidway),
       unlockedBody: Boolean(input.unlockedBody),
       carryUntilMs: Math.max(0, Math.floor(input.carryUntilMs || 0)),
+      pendingQuestionCount: safePending,
+      awaitingTeacherKey: safeAwaiting,
       questionStates: input.questionStates,
+      ...(input.checkpointStates ? { checkpointStates: input.checkpointStates } : {}),
       lastAttemptAt: nowTs,
       passedAt: input.status === 'passed' ? nowTs : null,
       updatedAt: nowTs,
@@ -3613,6 +3802,8 @@ function mapSlideProgressDoc(id: string, d: Record<string, unknown>): SlideProgr
     unlockedMidway: Boolean(d.unlockedMidway),
     unlockedBody: Boolean(d.unlockedBody),
     carryUntilMs: Number(d.carryUntilMs || 0),
+    pendingQuestionCount: Number(d.pendingQuestionCount || 0),
+    awaitingTeacherKey: Boolean(d.awaitingTeacherKey),
     lastAttemptAtMs: Number(d.lastAttemptAtMs || 0),
     passedAtMs: typeof d.passedAtMs === 'number' ? d.passedAtMs : undefined,
     updatedAt: (d.updatedAt as Timestamp | null) || null,
@@ -7037,6 +7228,8 @@ export async function saveKijiweniAppearanceSettings(
     actionBarStyle: clean.actionBarStyle,
     showReadingBadge: clean.showReadingBadge,
     showCategoryPill: clean.showCategoryPill,
+    scholarlyEditorialMode: clean.scholarlyEditorialMode !== false,
+    postTypographyScale: clean.postTypographyScale || 'scholarly',
     customFeedMixingEnabled: Boolean(clean.customFeedMixingEnabled),
     freshPostPinMinutes: clean.freshPostPinMinutes ?? 30,
     feedMixStrategy: clean.feedMixStrategy || 'default_zigzag',

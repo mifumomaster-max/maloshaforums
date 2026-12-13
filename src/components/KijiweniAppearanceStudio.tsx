@@ -38,6 +38,7 @@ import {
   KijiweniPostCardRadius,
   KijiweniPostDensity,
   KijiweniPostGapSize,
+  KijiweniPostTypographyScale,
 } from '../types';
 import {
   DEFAULT_KIJIWENI_APPEARANCE,
@@ -259,23 +260,25 @@ export const KijiweniAppearanceStudio: React.FC<KijiweniAppearanceStudioProps> =
   const previewBackdropClass = getKijiweniImageBackdropClass(draft.imageBackdropStyle);
   const previewIsFullWidth =
     draft.imageFitPresentation === 'full_width_balanced' ||
-    draft.imageFitPresentation === 'full_width_natural';
+    draft.imageFitPresentation === 'full_width_natural' ||
+    draft.imageFitPresentation === 'framed_card';
+  const previewIsScholarly = draft.scholarlyEditorialMode !== false;
   const previewImgHeightClass =
     draft.imageHeightPreset === 'compact'
       ? previewIsFullWidth
-        ? 'h-[120px]'
-        : 'max-h-[125px]'
+        ? 'h-[115px]'
+        : 'max-h-[120px]'
       : draft.imageHeightPreset === 'medium'
         ? previewIsFullWidth
-          ? 'h-[155px]'
-          : 'max-h-[160px]'
+          ? 'h-[145px]'
+          : 'max-h-[150px]'
         : draft.imageHeightPreset === 'tall'
           ? previewIsFullWidth
-            ? 'h-[195px]'
-            : 'max-h-[205px]'
+            ? 'h-[175px]'
+            : 'max-h-[185px]'
           : previewIsFullWidth
-            ? 'h-[235px]'
-            : 'max-h-[250px]';
+            ? 'h-[205px]'
+            : 'max-h-[215px]';
 
   const navPreviewItems = [
     { id: 'kijiweni', label: 'Kijiweni', active: true },
@@ -428,19 +431,25 @@ export const KijiweniAppearanceStudio: React.FC<KijiweniAppearanceStudioProps> =
                   )}
                 </div>
                 <p
-                  className={`mt-1.5 text-[11px] font-semibold text-slate-800 ${
+                  className={`mt-1.5 leading-snug ${
+                    previewIsScholarly
+                      ? 'font-display text-[12px] font-bold text-[#0E2640]'
+                      : 'text-[11px] font-semibold text-slate-800'
+                  } ${
                     draft.postDensity === 'compact' ? 'line-clamp-1' : 'line-clamp-2'
                   }`}
                 >
-                  Hivi ndivyo post ya Kijiweni itaonekana kwa urefu wa wastani bila kukata picha!
+                  {previewIsScholarly
+                    ? 'Uchambuzi wa Kisomi: Mpangilio mzuri na picha full screen bila kukata pembeni.'
+                    : 'Hivi ndivyo post ya Kijiweni itaonekana kwa urefu wa wastani!'}
                 </p>
               </div>
 
-              {/* Simulated Uncropped & Full-Width Preview */}
-              <div className={`mt-1.5 ${previewImgFrame.outerWrapClass}`}>
+              {/* Simulated Full-Width Edge-to-Edge Preview */}
+              <div className={`mt-1.5 ${previewIsFullWidth ? 'px-0 py-0' : previewImgFrame.outerWrapClass}`}>
                 <div
-                  className={`relative overflow-hidden ${previewImgFrame.innerCornerClass} ${
-                    previewIsFullWidth ? 'bg-white' : previewBackdropClass
+                  className={`relative overflow-hidden ${
+                    previewIsFullWidth ? 'rounded-none bg-white' : `${previewImgFrame.innerCornerClass} ${previewBackdropClass}`
                   } flex items-center justify-center`}
                 >
                   {!previewIsFullWidth && draft.imageBackdropStyle === 'blur_ambience' && (
@@ -624,6 +633,7 @@ export const KijiweniAppearanceStudio: React.FC<KijiweniAppearanceStudioProps> =
                 onClick={() =>
                   applyDraftChange((prev) => ({
                     ...prev,
+                    presetId: 'custom',
                     fullScreenFeed: !prev.fullScreenFeed,
                   }))
                 }
@@ -673,9 +683,9 @@ export const KijiweniAppearanceStudio: React.FC<KijiweniAppearanceStudioProps> =
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {(
                   [
-                    { id: 'compact', label: tr('Ndogo (270px)', 'Compact (270px)') },
-                    { id: 'medium', label: tr('Kati Safi (360px)', 'Medium (360px)') },
-                    { id: 'tall', label: tr('Kubwa (460px)', 'Tall (460px)') },
+                    { id: 'compact', label: tr('Ndogo (310px)', 'Compact (310px)') },
+                    { id: 'medium', label: tr('Kati Safi (430px)', 'Medium (430px)') },
+                    { id: 'tall', label: tr('Kubwa (490px)', 'Tall (490px)') },
                     { id: 'natural', label: tr('Asili Yote', 'Natural Full') },
                   ] as { id: KijiweniImageHeightPreset; label: string }[]
                 ).map((opt) => (
@@ -698,7 +708,7 @@ export const KijiweniAppearanceStudio: React.FC<KijiweniAppearanceStudioProps> =
             {/* Image Backdrop */}
             <div>
               <label className="mb-1.5 block text-xs font-bold text-slate-800">
-                {tr('Rangi / Ukungu Nyuma ya Picha', 'Photo Stage Backdrop')}
+                {tr('Rangi / Ukungu Nyuma ya Picha (Kama Picha Ipo Katikati)', 'Photo Stage Backdrop (Contain Mode)')}
               </label>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {(
@@ -730,24 +740,23 @@ export const KijiweniAppearanceStudio: React.FC<KijiweniAppearanceStudioProps> =
               <div>
                 <label className="mb-1.5 block text-xs font-bold text-slate-800">
                   {tr(
-                    'Upana & Mpangilio wa Poster / Picha Kwenye Ukurasa',
-                    'Poster / Photo Page Width & Presentation'
+                    'Upana & Mpangilio wa Picha Kwenye Simu (Mobile View)',
+                    'Photo Width & Presentation (Mobile View)'
                   )}
                 </label>
-                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                   {(
                     [
                       {
                         id: 'full_width_balanced',
-                        label: tr('Full Page (Urefu wa Kati)', 'Full Page (Balanced)'),
+                        label: tr('Full Page Smart (Kulia-Kushoto)', 'Full Page Smart'),
                       },
                       {
                         id: 'full_width_natural',
-                        label: tr('Full Page (Asili Yote)', 'Full Page (Natural)'),
+                        label: tr('Full Page Asili (Bila Kukata)', 'Full Page Natural'),
                       },
-                      { id: 'contain_full', label: tr('Katikati Full', 'Centered Full') },
-                      { id: 'framed_card', label: tr('Frame Laini', 'Framed Center') },
-                      { id: 'gallery_padding', label: tr('Gallery Safi', 'Gallery Padding') },
+                      { id: 'contain_full', label: tr('Katikati + Ukungu', 'Centered + Blur') },
+                      { id: 'gallery_padding', label: tr('Gallery Ndani', 'Gallery Padding') },
                     ] as { id: KijiweniImageFitPresentation; label: string }[]
                   ).map((opt) => (
                     <button
@@ -766,8 +775,8 @@ export const KijiweniAppearanceStudio: React.FC<KijiweniAppearanceStudioProps> =
                 </div>
                 <p className="mt-1 text-[10.5px] text-slate-500">
                   {tr(
-                    'Chagua "Full Page (Urefu wa Kati)" ili poster zijae upana wote wa ukurasa bila nafasi pembeni na bila kuwa ndefu sana.',
-                    'Choose "Full Page (Balanced)" so posters fill the full page width edge-to-edge without side bars or excessive height.'
+                    'Chagua "Full Page Smart" ili picha zote zijae kulia hadi kushoto kwa urefu wa wastani, au "Full Page Asili" kwa urefu kamili wa picha.',
+                    'Choose "Full Page Smart" for 100% edge-to-edge photos at balanced height, or "Full Page Natural" for zero-crop natural height.'
                   )}
                 </p>
               </div>
@@ -888,23 +897,33 @@ export const KijiweniAppearanceStudio: React.FC<KijiweniAppearanceStudioProps> =
             <div>
               <label className="mb-1.5 block text-xs font-bold text-slate-800">
                 {tr(
-                  'Nafasi Pembeni Kulia & Kushoto (Mobile View)',
-                  'Left & Right Edge Spacing (Mobile View)'
+                  'Nafasi Pembeni Kulia & Kushoto (Card Margin - Mobile View)',
+                  'Left & Right Card Margin (Mobile View)'
                 )}
               </label>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {(
                   [
-                    { id: 'none', label: tr('Full Edge (0px)', 'Full Edge') },
-                    { id: 'micro', label: tr('Nafasi Ndogo Sana', 'Micro Margin') },
-                    { id: 'slim', label: tr('Nafasi Wastani', 'Slim Margin') },
-                    { id: 'comfortable', label: tr('Nafasi Kubwa', 'Comfortable') },
+                    { id: 'none', label: tr('Full Edge (0px)', 'Full Edge (0px)') },
+                    { id: 'micro', label: tr('Ndogo (6px Card)', 'Micro (6px Card)') },
+                    { id: 'slim', label: tr('Wastani (10px Card)', 'Slim (10px Card)') },
+                    { id: 'comfortable', label: tr('Kubwa (16px Card)', 'Large (16px Card)') },
                   ] as { id: KijiweniFeedMarginSize; label: string }[]
                 ).map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => updateField('feedHorizontalMargin', opt.id)}
+                    onClick={() =>
+                      applyDraftChange((prev) => ({
+                        ...prev,
+                        presetId: 'custom',
+                        feedHorizontalMargin: opt.id,
+                        postCardRadius:
+                          opt.id !== 'none' && prev.postCardRadius === 'none'
+                            ? 'lg'
+                            : prev.postCardRadius,
+                      }))
+                    }
                     className={`rounded-lg border px-2.5 py-2 text-xs font-bold transition-colors ${
                       draft.feedHorizontalMargin === opt.id
                         ? 'border-[#1D4E89] bg-[#1D4E89] text-white'
@@ -915,6 +934,12 @@ export const KijiweniAppearanceStudio: React.FC<KijiweniAppearanceStudioProps> =
                   </button>
                 ))}
               </div>
+              <p className="mt-1 text-[10.5px] text-slate-500">
+                {tr(
+                  'Chagua Ndogo (6px), Wastani (10px) au Kubwa (16px) ili post zionekane kama card zilizotengana pembeni kulia na kushoto.',
+                  'Pick Micro (6px), Slim (10px), or Large (16px) so posts render as clean separated cards on mobile.'
+                )}
+              </p>
             </div>
 
             {/* Post Density & Gap */}
@@ -979,7 +1004,7 @@ export const KijiweniAppearanceStudio: React.FC<KijiweniAppearanceStudioProps> =
             {/* Card Corner Radius */}
             <div>
               <label className="mb-1.5 block text-xs font-bold text-slate-800">
-                {tr('Kona za Kila Post', 'Post Corner Radius')}
+                {tr('Kona za Kila Post (Card Corners)', 'Post Card Corner Radius')}
               </label>
               <div className="grid grid-cols-4 gap-1.5">
                 {(
@@ -993,7 +1018,17 @@ export const KijiweniAppearanceStudio: React.FC<KijiweniAppearanceStudioProps> =
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => updateField('postCardRadius', opt.id)}
+                    onClick={() =>
+                      applyDraftChange((prev) => ({
+                        ...prev,
+                        presetId: 'custom',
+                        postCardRadius: opt.id,
+                        feedHorizontalMargin:
+                          opt.id !== 'none' && prev.feedHorizontalMargin === 'none'
+                            ? 'micro'
+                            : prev.feedHorizontalMargin,
+                      }))
+                    }
                     className={`rounded-lg border px-2 py-2 text-xs font-bold transition-colors ${
                       draft.postCardRadius === opt.id
                         ? 'border-[#1D4E89] bg-[#1D4E89] text-white'
@@ -1003,6 +1038,77 @@ export const KijiweniAppearanceStudio: React.FC<KijiweniAppearanceStudioProps> =
                     {opt.label}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* Scholarly Typography & Presentation Controls */}
+            <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/45 p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-[#0E2640]">
+                    {tr(
+                      'Post za Kijiweni Zikae Kisomi & Kitaalamu',
+                      'Scholarly Editorial Formatting for Kijiweni Posts'
+                    )}
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-slate-600">
+                    {tr(
+                      'Inapamba vichwa vya habari, aya, nukta na nukuu za post za Kijiweni kwa mtindo safi wa kitaaluma.',
+                      'Applies crisp display headlines, balanced line height, and scholarly editorial polish to Kijiweni posts.'
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={draft.scholarlyEditorialMode !== false}
+                  onClick={() =>
+                    updateField(
+                      'scholarlyEditorialMode',
+                      !(draft.scholarlyEditorialMode !== false)
+                    )
+                  }
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
+                    draft.scholarlyEditorialMode !== false ? 'bg-[#1D4E89]' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                      draft.scholarlyEditorialMode !== false ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-800">
+                  {tr(
+                    'Ukubwa wa Maandishi & Vichwa Kijiweni',
+                    'Post Headline & Body Typography Scale'
+                  )}
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'compact', label: tr('Fupi (Compact)', 'Compact') },
+                      { id: 'standard', label: tr('Wastani', 'Standard') },
+                      { id: 'scholarly', label: tr('Kisomi (Kitaalamu)', 'Scholarly') },
+                    ] as { id: KijiweniPostTypographyScale; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateField('postTypographyScale', opt.id)}
+                      className={`rounded-lg border px-2 py-2 text-[11px] font-bold transition-colors ${
+                        (draft.postTypographyScale || 'scholarly') === opt.id
+                          ? 'border-[#0E2640] bg-[#0E2640] text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </div>

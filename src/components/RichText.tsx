@@ -532,7 +532,7 @@ export const RichText: React.FC<RichTextProps> = ({
       !dropCapApplied &&
       fontStyle !== 'mono' &&
       /^[A-Za-z]/.test(trimmed) &&
-      trimmed.length >= 75;
+      trimmed.length >= 115;
     if (useDropCap) {
       dropCapApplied = true;
     }

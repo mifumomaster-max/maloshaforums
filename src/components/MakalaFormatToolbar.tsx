@@ -5,6 +5,7 @@ import {
   AlignRight,
   AtSign,
   Bold,
+  ClipboardList,
   Code2,
   Heading2,
   Heading3,
@@ -37,6 +38,7 @@ interface MakalaFormatToolbarProps {
   showDividerAction?: boolean;
   showAlignAction?: boolean;
   onOpenTableBuilder?: () => void;
+  onInsertQuizHere?: () => void;
 }
 
 const PUNCTUATION_SYMBOLS = [
@@ -59,6 +61,7 @@ export const MakalaFormatToolbar: React.FC<MakalaFormatToolbarProps> = ({
   showDividerAction = false,
   showAlignAction = true,
   onOpenTableBuilder,
+  onInsertQuizHere,
 }) => {
   const { tr } = useLanguage();
   const [openMenu, setOpenMenu] = useState<'color' | 'bg' | 'case' | 'symbols' | null>(null);
@@ -523,6 +526,22 @@ export const MakalaFormatToolbar: React.FC<MakalaFormatToolbarProps> = ({
           <AtSign className="h-3.5 w-3.5 text-[#B80000]" aria-hidden="true" />
           <span>{tr('Picha / Video', 'Photo / Video')}</span>
         </button>
+
+        {onInsertQuizHere && (
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onInsertQuizHere}
+            title={tr(
+              'Weka kituo cha maswali mahali ulipoweka kishale — maudhui ya chini yatajificha hadi afaulu',
+              'Insert quiz gate at cursor position — remaining content stays hidden until passed'
+            )}
+            className="inline-flex min-h-[30px] items-center gap-1 rounded border border-[#0E2640] bg-[#0E2640]/5 px-2 py-1 text-[11px] font-extrabold text-[#0E2640] hover:bg-[#0E2640] hover:text-white"
+          >
+            <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{tr('Weka Maswali Hapa', 'Insert Quiz Here')}</span>
+          </button>
+        )}
 
         <button
           type="button"

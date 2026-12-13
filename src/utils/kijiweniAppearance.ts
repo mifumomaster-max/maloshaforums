@@ -13,9 +13,10 @@ import {
   KijiweniPostCardRadius,
   KijiweniPostDensity,
   KijiweniPostGapSize,
+  KijiweniPostTypographyScale,
 } from '../types';
 
-export const KIJIWENI_APPEARANCE_CACHE_KEY = 'malosha_kijiweni_appearance_cache_v1';
+export const KIJIWENI_APPEARANCE_CACHE_KEY = 'malosha_kijiweni_appearance_cache_v2';
 
 export const DEFAULT_KIJIWENI_APPEARANCE: KijiweniAppearanceSettings = {
   enabled: true,
@@ -24,8 +25,8 @@ export const DEFAULT_KIJIWENI_APPEARANCE: KijiweniAppearanceSettings = {
   fullScreenFeed: false,
   imageHeightPreset: 'medium',
   imageBackdropStyle: 'blur_ambience',
-  imageCornerStyle: 'lg',
-  imageFitPresentation: 'framed_card',
+  imageCornerStyle: 'none',
+  imageFitPresentation: 'full_width_balanced',
   albumDefaultMode: 'slide',
   albumAutoSlide: true,
   feedHorizontalMargin: 'micro',
@@ -37,6 +38,8 @@ export const DEFAULT_KIJIWENI_APPEARANCE: KijiweniAppearanceSettings = {
   actionBarStyle: 'colored_modern',
   showReadingBadge: true,
   showCategoryPill: true,
+  scholarlyEditorialMode: true,
+  postTypographyScale: 'scholarly',
   customFeedMixingEnabled: false,
   freshPostPinMinutes: 30,
   feedMixStrategy: 'default_zigzag',
@@ -58,18 +61,18 @@ export interface KijiweniAppearancePreset {
 
 export const KIJIWENI_APPEARANCE_PRESETS: KijiweniAppearancePreset[] = [
   {
-    id: 'full_width_posters',
-    labelSw: 'Poster Full Page (Urefu wa Kati)',
-    labelEn: 'Full Page Posters (Balanced)',
-    descSw: 'Picha na poster zinajaa upana wote wa ukurasa bila nafasi pembeni wala urefu mrefu kupita kiasi.',
-    descEn: 'Posters and photos span full page width edge-to-edge with balanced vertical height.',
-    swatchBg: '#EEF4FB',
-    swatchAccent: '#0B3B6E',
+    id: 'scholarly_journal',
+    labelSw: 'Kisomi & Kitaalamu (Card Safi)',
+    labelEn: 'Scholarly Editorial (Card)',
+    descSw: 'Post zinakaa kama card zenye nafasi kidogo kulia na kushoto, kona laini na picha zinazojaa upana wa card.',
+    descEn: 'Authoritative scholarly cards with clean side breathing room, soft corners, and full-width card media.',
+    swatchBg: '#F4F7FB',
+    swatchAccent: '#0E2640',
     settings: {
       enabled: true,
-      presetId: 'full_width_posters',
+      presetId: 'scholarly_journal',
       imageHeightPreset: 'medium',
-      imageBackdropStyle: 'clean_white',
+      imageBackdropStyle: 'soft_slate',
       imageCornerStyle: 'none',
       imageFitPresentation: 'full_width_balanced',
       albumDefaultMode: 'slide',
@@ -80,6 +83,36 @@ export const KIJIWENI_APPEARANCE_PRESETS: KijiweniAppearancePreset[] = [
       cardSurfaceTheme: 'pure_white',
       accentBorderStyle: 'shadow_float',
       postDensity: 'medium',
+      actionBarStyle: 'minimal_split',
+      showReadingBadge: true,
+      showCategoryPill: true,
+      scholarlyEditorialMode: true,
+      postTypographyScale: 'scholarly',
+    },
+  },
+  {
+    id: 'full_width_posters',
+    labelSw: 'Poster Ndani ya Card (Urefu wa Kati)',
+    labelEn: 'Balanced Poster Cards',
+    descSw: 'Kila post inaonekana kama card yenye nafasi ndogo pembeni na picha inajaa upana wa card bila kujikata.',
+    descEn: 'Clean cards with subtle side margins and full-width card media at balanced height.',
+    swatchBg: '#EEF4FB',
+    swatchAccent: '#0B3B6E',
+    settings: {
+      enabled: true,
+      presetId: 'full_width_posters',
+      imageHeightPreset: 'medium',
+      imageBackdropStyle: 'soft_slate',
+      imageCornerStyle: 'none',
+      imageFitPresentation: 'full_width_balanced',
+      albumDefaultMode: 'slide',
+      albumAutoSlide: true,
+      feedHorizontalMargin: 'micro',
+      postGapSize: 'balanced',
+      postCardRadius: 'lg',
+      cardSurfaceTheme: 'pure_white',
+      accentBorderStyle: 'shadow_float',
+      postDensity: 'compact',
       actionBarStyle: 'colored_modern',
       showReadingBadge: true,
       showCategoryPill: true,
@@ -166,7 +199,7 @@ export const KIJIWENI_APPEARANCE_PRESETS: KijiweniAppearancePreset[] = [
       enabled: true,
       presetId: 'edge_stream',
       moveMobileNavUnderHeader: false,
-      fullScreenFeed: false,
+      fullScreenFeed: true,
       imageHeightPreset: 'medium',
       imageBackdropStyle: 'clean_white',
       imageCornerStyle: 'none',
@@ -198,17 +231,17 @@ export const KIJIWENI_APPEARANCE_PRESETS: KijiweniAppearancePreset[] = [
       moveMobileNavUnderHeader: true,
       fullScreenFeed: true,
       imageHeightPreset: 'medium',
-      imageBackdropStyle: 'blur_ambience',
+      imageBackdropStyle: 'soft_slate',
       imageCornerStyle: 'none',
       imageFitPresentation: 'full_width_balanced',
       albumDefaultMode: 'slide',
       albumAutoSlide: true,
-      feedHorizontalMargin: 'micro',
-      postGapSize: 'balanced',
-      postCardRadius: 'lg',
+      feedHorizontalMargin: 'none',
+      postGapSize: 'tight',
+      postCardRadius: 'none',
       cardSurfaceTheme: 'modern_glass',
       accentBorderStyle: 'shadow_float',
-      postDensity: 'medium',
+      postDensity: 'compact',
       actionBarStyle: 'tinted_pills',
       showReadingBadge: true,
       showCategoryPill: true,
@@ -287,6 +320,11 @@ const VALID_ACTION_BAR: KijiweniActionBarStyle[] = [
   'colored_modern',
   'tinted_pills',
   'minimal_split',
+];
+const VALID_TYPOGRAPHY_SCALE: KijiweniPostTypographyScale[] = [
+  'compact',
+  'standard',
+  'scholarly',
 ];
 const VALID_MIX_STRATEGY: KijiweniFeedMixStrategy[] = [
   'default_zigzag',
@@ -383,6 +421,12 @@ export function sanitizeKijiweniAppearance(raw: unknown): KijiweniAppearanceSett
     ),
     showReadingBadge: src.showReadingBadge !== false,
     showCategoryPill: src.showCategoryPill !== false,
+    scholarlyEditorialMode: src.scholarlyEditorialMode !== false,
+    postTypographyScale: pickEnum(
+      src.postTypographyScale,
+      VALID_TYPOGRAPHY_SCALE,
+      'scholarly'
+    ),
     customFeedMixingEnabled: Boolean(src.customFeedMixingEnabled),
     freshPostPinMinutes: clampInt(src.freshPostPinMinutes, 0, 1440, 30),
     feedMixStrategy: pickEnum(
@@ -431,16 +475,16 @@ export function getKijiweniFeedContainerClasses(settings: KijiweniAppearanceSett
     settings.feedHorizontalMargin === 'none'
       ? 'px-0'
       : settings.feedHorizontalMargin === 'micro'
-        ? 'px-1.5 sm:px-3'
+        ? 'px-1.5 sm:px-3.5'
         : settings.feedHorizontalMargin === 'slim'
-          ? 'px-2.5 sm:px-4'
-          : 'px-3.5 sm:px-6';
+          ? 'px-2.5 sm:px-5'
+          : 'px-4 sm:px-6';
 
   const gapClass =
     settings.postGapSize === 'tight'
-      ? 'space-y-1.5'
+      ? 'space-y-2'
       : settings.postGapSize === 'balanced'
-        ? 'space-y-2.5'
+        ? 'space-y-3'
         : 'space-y-4';
 
   const feedBgClass =
@@ -459,8 +503,9 @@ export function getKijiweniCardChromeClasses(
   settings: KijiweniAppearanceSettings,
   options: { isPrivate?: boolean; isPinned?: boolean }
 ): string {
+  const isTrueFullEdge = settings.feedHorizontalMargin === 'none';
   const radiusClass =
-    settings.feedHorizontalMargin === 'none' || settings.postCardRadius === 'none'
+    isTrueFullEdge || settings.postCardRadius === 'none'
       ? 'rounded-none'
       : settings.postCardRadius === 'md'
         ? 'rounded-xl'
@@ -480,8 +525,7 @@ export function getKijiweniCardChromeClasses(
             ? 'bg-white/95 border-slate-200/90 backdrop-blur-xs'
             : 'bg-white border-[#D5DCE4]';
 
-  const borderStyleClass =
-    settings.feedHorizontalMargin === 'none' ? 'border-y' : 'border';
+  const borderStyleClass = isTrueFullEdge ? 'border-y sm:border' : 'border';
 
   const elevationClass =
     settings.accentBorderStyle === 'shadow_float'
@@ -495,19 +539,28 @@ export function getKijiweniCardChromeClasses(
   return `${radiusClass} ${borderStyleClass} ${surfaceClass} ${elevationClass}`;
 }
 
+export function getKijiweniImageFullWidthCoverHeightClass(
+  preset: KijiweniImageHeightPreset
+): string {
+  if (preset === 'compact') return 'h-[310px] sm:h-[360px] object-cover object-center';
+  if (preset === 'medium') return 'h-[430px] sm:h-[490px] object-cover object-center';
+  if (preset === 'tall') return 'h-[490px] sm:h-[550px] object-cover object-center';
+  return 'h-auto object-contain';
+}
+
 export function getKijiweniImageMaxHeightClass(preset: KijiweniImageHeightPreset): string {
-  if (preset === 'compact') return 'max-h-[270px] sm:max-h-[340px]';
-  if (preset === 'medium') return 'max-h-[360px] sm:max-h-[430px]';
-  if (preset === 'tall') return 'max-h-[460px] sm:max-h-[540px]';
-  return '';
+  if (preset === 'compact') return 'max-h-[290px] sm:max-h-[340px]';
+  if (preset === 'medium') return 'max-h-[395px] sm:max-h-[450px]';
+  if (preset === 'tall') return 'max-h-[445px] sm:max-h-[500px]';
+  return 'max-h-[495px] sm:max-h-[560px]';
 }
 
 export function getKijiweniImageFullWidthBalancedClass(
   preset: KijiweniImageHeightPreset
 ): string {
-  if (preset === 'compact') return 'h-[260px] sm:h-[320px] object-cover object-[50%_20%]';
-  if (preset === 'medium') return 'h-[330px] sm:h-[400px] object-cover object-[50%_20%]';
-  if (preset === 'tall') return 'h-[420px] sm:h-[500px] object-cover object-[50%_20%]';
+  if (preset === 'compact') return 'h-auto max-h-[310px] sm:max-h-[360px] object-contain';
+  if (preset === 'medium') return 'h-auto max-h-[430px] sm:max-h-[490px] object-contain';
+  if (preset === 'tall') return 'h-auto max-h-[490px] sm:max-h-[550px] object-contain';
   return 'h-auto object-contain';
 }
 
@@ -529,27 +582,20 @@ export function getKijiweniImageFrameClasses(settings: KijiweniAppearanceSetting
 
   const innerCornerClass =
     settings.imageCornerStyle === 'none' || isFullEdge
-      ? settings.imageCornerStyle === 'none'
-        ? 'rounded-none'
-        : settings.imageFitPresentation === 'full_width_balanced' ||
-            settings.imageFitPresentation === 'full_width_natural'
-          ? 'rounded-none'
-          : settings.imageCornerStyle === 'sm'
-            ? 'rounded-lg'
-            : settings.imageCornerStyle === 'lg'
-              ? 'rounded-xl'
-              : 'rounded-2xl'
-      : settings.imageCornerStyle === 'sm'
-        ? 'rounded-lg'
-        : settings.imageCornerStyle === 'lg'
-          ? 'rounded-xl'
-          : 'rounded-2xl';
+      ? 'rounded-none'
+      : settings.imageFitPresentation === 'gallery_padding'
+        ? settings.imageCornerStyle === 'sm'
+          ? 'rounded-lg'
+          : settings.imageCornerStyle === 'lg'
+            ? 'rounded-xl'
+            : 'rounded-2xl'
+        : 'rounded-none sm:rounded-xl';
 
   const outerWrapClass =
     settings.imageFitPresentation === 'gallery_padding'
       ? 'px-2.5 py-2 sm:px-4 sm:py-2.5'
       : settings.imageFitPresentation === 'framed_card'
-        ? 'px-1.5 py-1 sm:px-3 sm:py-1.5'
+        ? 'px-2 py-1 sm:px-3 sm:py-1.5'
         : 'px-0 py-0';
 
   return { outerWrapClass, innerCornerClass };

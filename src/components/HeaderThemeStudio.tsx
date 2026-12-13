@@ -137,7 +137,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
   const [previewBackdrop, setPreviewBackdrop] = useState<'light' | 'dark'>('light');
   const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
   const [selectedLetterIdx, setSelectedLetterIdx] = useState<number>(0);
-  const [scrollGuardLocked, setScrollGuardLocked] = useState<boolean>(true);
+  const [scrollGuardLocked, setScrollGuardLocked] = useState<boolean>(false);
   const unlockForEditing = () => {
     setScrollGuardLocked(false);
     onToast(

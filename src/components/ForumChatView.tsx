@@ -1588,9 +1588,10 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const shellStyle: React.CSSProperties = viewportMetrics.isMobile
     ? {
         top: `${Math.max(0, viewportMetrics.offsetTop)}px`,
-        height: isKeyboardUp
-          ? `${Math.round(viewportMetrics.height)}px`
-          : `calc(${Math.round(viewportMetrics.height)}px - 60px - env(safe-area-inset-bottom, 0px))`,
+        height:
+          isKeyboardUp || effectiveSubTab === 'notes'
+            ? `${Math.round(viewportMetrics.height)}px`
+            : `calc(${Math.round(viewportMetrics.height)}px - 60px - env(safe-area-inset-bottom, 0px))`,
       }
     : {
         top: 0,

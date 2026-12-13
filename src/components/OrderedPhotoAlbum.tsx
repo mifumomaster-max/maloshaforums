@@ -19,6 +19,7 @@ import {
   getKijiweniImageBackdropClass,
   getKijiweniImageFrameClasses,
   getKijiweniImageFullWidthBalancedClass,
+  getKijiweniImageFullWidthCoverHeightClass,
   getKijiweniImageMaxHeightClass,
 } from '../utils/kijiweniAppearance';
 import { isImagePreloaded } from '../utils/imagePreloader';
@@ -368,10 +369,23 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     ? getKijiweniImageBackdropClass(kijiweniAppearance.imageBackdropStyle)
     : 'bg-black';
   const fitPresentation = kijiweniAppearance?.imageFitPresentation;
+  const isGalleryPadded = fitPresentation === 'gallery_padding';
+  const isExplicitContainMode =
+    fitPresentation === 'contain_full' || fitPresentation === 'gallery_padding';
   const isFullWidthMode =
-    fitPresentation === 'full_width_balanced' || fitPresentation === 'full_width_natural';
+    fitPresentation === 'full_width_balanced' ||
+    fitPresentation === 'full_width_natural' ||
+    !isExplicitContainMode;
   const useStudioBlurAmbience =
-    !isFullWidthMode && kijiweniAppearance?.imageBackdropStyle === 'blur_ambience';
+    kijiweniAppearance?.imageBackdropStyle === 'blur_ambience';
+
+  const shouldRenderAmbienceCanvas = (idx: number): boolean => {
+    if (!isExplicitContainMode) return false;
+    if (kijiweniAppearance?.imageBackdropStyle === 'clean_white') return false;
+    if (useStudioBlurAmbience) return true;
+    const ratio = naturalRatioByIdx[idx];
+    return typeof ratio === 'number' && ratio < 0.96;
+  };
 
   const recordNaturalRatio = (idx: number, imgEl: HTMLImageElement) => {
     if (!imgEl.naturalWidth || !imgEl.naturalHeight) return;
@@ -382,36 +396,34 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   };
 
   const getStageImgClass = (idx: number, isMultiSlide = false): string => {
-    const ratio = naturalRatioByIdx[idx];
-    const isLandscapeOrSquare = typeof ratio === 'number' && ratio >= 0.92;
     if (fitPresentation === 'full_width_natural') {
-      return 'mx-auto block h-auto w-full object-contain select-none';
+      return 'block h-auto w-full object-contain select-none';
     }
-    if (fitPresentation === 'full_width_balanced' && kijiweniAppearance) {
-      if (isLandscapeOrSquare) {
-        return `mx-auto block h-auto w-full object-contain select-none ${studioMaxHeightCls}`;
+    if (!isExplicitContainMode) {
+      const ratio = naturalRatioByIdx[idx];
+      if (typeof ratio === 'number' && ratio < 0.8) {
+        return `block w-full select-none ${getKijiweniImageFullWidthCoverHeightClass(
+          kijiweniAppearance?.imageHeightPreset || 'medium'
+        )}`;
       }
-      return `mx-auto block w-full select-none ${getKijiweniImageFullWidthBalancedClass(
-        kijiweniAppearance.imageHeightPreset
-      )}`;
+      return 'block h-auto w-full object-contain select-none';
     }
     if (isMultiSlide) {
       return `mx-auto block h-auto w-full object-contain select-none ${
-        studioMaxHeightCls || 'max-h-[82vh]'
+        studioMaxHeightCls || getKijiweniImageFullWidthBalancedClass('medium')
       }`;
     }
-    return `mx-auto block w-full select-none ${
-      studioMaxHeightCls
-        ? `h-auto ${studioMaxHeightCls} object-contain`
-        : 'h-auto object-contain'
+    return `mx-auto block h-auto w-full object-contain select-none ${
+      studioMaxHeightCls || 'max-h-[395px] sm:max-h-[460px]'
     }`;
   };
 
-  // Single photo preserves uncropped aspect ratio with optional studio height moderation & backdrop
+  // Single photo preserves uncropped aspect ratio while spanning full screen width edge-to-edge
   if (total === 1) {
     if (failedUrls.has(0)) return null;
     const singleImgSrc = optimizeCloudinaryUrl(images[0], 900, { quality: 'ultra' });
     const singleBlurSrc = optimizeCloudinaryUrl(images[0], 240, { quality: 'eco' });
+    const showSingleBlur = shouldRenderAmbienceCanvas(0);
     return (
       <>
         <div
@@ -419,29 +431,28 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
           className={`${className} relative w-full ${studioFrame ? studioFrame.outerWrapClass : ''}`}
         >
           <div
-            className={`relative overflow-hidden ${
+            className={`relative w-full overflow-hidden ${
               studioFrame
                 ? `${studioFrame.innerCornerClass} ${
-                    (fitPresentation === 'contain_full' || isFullWidthMode) &&
-                    (kijiweniAppearance?.imageCornerStyle === 'none' || isFullWidthMode)
-                      ? 'border-y border-slate-200/80'
-                      : 'border border-slate-200/80 shadow-xs'
-                  } ${isFullWidthMode ? 'bg-white' : studioBackdropCls}`
-                : 'border-y border-slate-200 bg-black'
+                    isGalleryPadded
+                      ? 'border border-slate-200/80 shadow-xs'
+                      : 'border-y border-slate-200/80'
+                  } ${studioBackdropCls}`
+                : 'border-y border-slate-200 bg-slate-100'
             }`}
           >
-            {useStudioBlurAmbience && hasEnteredViewport && (
+            {showSingleBlur && hasEnteredViewport && (
               <>
                 <img
                   src={singleBlurSrc}
                   alt=""
                   aria-hidden="true"
                   referrerPolicy="no-referrer"
-                  className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-55 blur-xl saturate-150 select-none"
+                  className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-80 blur-2xl saturate-125 select-none"
                 />
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-slate-950/25"
+                  className="pointer-events-none absolute inset-0 bg-slate-950/15"
                 />
               </>
             )}
@@ -607,34 +618,32 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                 }
               }}
               className={
-                variant === 'poster_card' && !isFullWidthMode
+                variant === 'poster_card' && isGalleryPadded && !isFullWidthMode
                   ? 'relative w-full overflow-hidden bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/80 p-3 sm:p-4'
                   : `relative w-full overflow-hidden ${studioFrame ? studioFrame.outerWrapClass : ''}`
               }
             >
               <div
                 className={
-                  variant === 'poster_card' && !isFullWidthMode
+                  variant === 'poster_card' && isGalleryPadded && !isFullWidthMode
                     ? 'relative overflow-hidden rounded-xl bg-white shadow-[0_12px_28px_-10px_rgba(15,23,42,0.22)] ring-1 ring-slate-900/10'
                     : studioFrame
-                      ? `relative overflow-hidden ${studioFrame.innerCornerClass} ${
-                          isFullWidthMode ? 'bg-white' : studioBackdropCls
-                        }`
-                      : 'relative bg-slate-100'
+                      ? `relative w-full overflow-hidden ${studioFrame.innerCornerClass} ${studioBackdropCls}`
+                      : 'relative w-full bg-slate-100'
                 }
               >
-              {variant !== 'poster_card' && useStudioBlurAmbience && hasEnteredViewport && currentSlideUrl && !slideFailed && (
+              {shouldRenderAmbienceCanvas(safeSlideIndex) && hasEnteredViewport && currentSlideUrl && !slideFailed && (
                 <>
                   <img
                     src={optimizeCloudinaryUrl(currentSlideUrl, 240, { quality: 'eco' })}
                     alt=""
                     aria-hidden="true"
                     referrerPolicy="no-referrer"
-                    className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-55 blur-xl saturate-150 select-none"
+                    className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-80 blur-2xl saturate-125 select-none"
                   />
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-slate-950/25"
+                    className="pointer-events-none absolute inset-0 bg-slate-950/15"
                   />
                 </>
               )}
@@ -660,9 +669,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                       referrerPolicy="no-referrer"
                       onLoad={(e) => recordNaturalRatio(safeSlideIndex, e.currentTarget)}
                       onError={() => setFailedUrls((prev) => new Set(prev).add(safeSlideIndex))}
-                      className={`${getStageImgClass(safeSlideIndex, true)} ${
-                        variant !== 'poster_card' && studioFrame ? '' : 'bg-slate-100'
-                      }`}
+                      className={`${getStageImgClass(safeSlideIndex, true)}`}
                     />
                   ) : (
                     <div className="aspect-[4/3] w-full bg-slate-100" />
@@ -843,7 +850,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                           decoding="async"
                           referrerPolicy="no-referrer"
                           onError={() => setFailedUrls((prev) => new Set(prev).add(idx))}
-                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                          className="h-full w-full bg-slate-100 object-contain transition-transform duration-200 group-hover:scale-[1.03]"
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center text-[11px] font-medium text-slate-400">
