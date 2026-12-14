@@ -502,6 +502,69 @@ service cloud.firestore {
       allow write: if isNotBanned() && isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
+    // 8a. Mchart Structured Courses (Up to 30 Levels x 5 Vipindi + Level Exam + Final Exam)
+    match /mchart_courses/{courseId} {
+      allow get: if isValidId(courseId) && (
+        isAdmin() ||
+        (
+          isNotSuspended() && (
+            resource == null ||
+            !('visibility' in existing()) ||
+            existing().visibility != 'private' ||
+            existing().authorId == request.auth.uid
+          )
+        ) ||
+        (
+          !isSignedIn() &&
+          resource != null &&
+          (!('visibility' in existing()) || existing().visibility != 'private') &&
+          (!('isArchived' in existing()) || existing().isArchived != true)
+        )
+      );
+
+      allow list: if isAdmin() || (
+        isNotBanned() && (
+          resource.data.visibility == 'public' ||
+          resource.data.authorId == request.auth.uid
+        )
+      );
+
+      allow create: if isValidId(courseId) && isNotSuspended() && (
+        isAdmin() ||
+        (
+          incoming().authorId == request.auth.uid &&
+          incoming().visibility in ['public', 'private'] &&
+          incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160 &&
+          incoming().totalLevels is int && incoming().totalLevels >= 1 && incoming().totalLevels <= 30 &&
+          incoming().sessionsPerLevel is int && incoming().sessionsPerLevel >= 1 && incoming().sessionsPerLevel <= 10 &&
+          (!('code' in incoming()) || (incoming().code is string && incoming().code.size() <= 32)) &&
+          (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 2000)) &&
+          (!('isArchived' in incoming()) || incoming().isArchived is bool)
+        )
+      );
+
+      allow update: if isSignedIn() && isValidId(courseId) && (
+        isAdmin() ||
+        (
+          isNotSuspended() &&
+          existing().authorId == request.auth.uid &&
+          incoming().authorId == existing().authorId &&
+          (!('visibility' in incoming()) || incoming().visibility in ['public', 'private']) &&
+          (!('title' in incoming()) || (incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160)) &&
+          (!('totalLevels' in incoming()) || (incoming().totalLevels is int && incoming().totalLevels >= 1 && incoming().totalLevels <= 30)) &&
+          (!('sessionsPerLevel' in incoming()) || (incoming().sessionsPerLevel is int && incoming().sessionsPerLevel >= 1 && incoming().sessionsPerLevel <= 10)) &&
+          (!('code' in incoming()) || (incoming().code is string && incoming().code.size() <= 32)) &&
+          (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 2000)) &&
+          (!('isArchived' in incoming()) || incoming().isArchived is bool)
+        )
+      );
+
+      allow delete: if isSignedIn() && isValidId(courseId) && (
+        isAdmin() ||
+        (isNotSuspended() && existing().authorId == request.auth.uid)
+      );
+    }
+
     // 8. Mchart Notes & Protected Paid Content (Public/Private member slides + full Owner lock/payment/delete control)
     match /mchart_notes/{noteId} {
       allow get: if isValidId(noteId) && (
@@ -540,6 +603,11 @@ service cloud.firestore {
           (!('titleAlign' in incoming()) || incoming().titleAlign in ['left', 'center', 'right']) &&
           (!('sortOrder' in incoming()) || incoming().sortOrder is number) &&
           (!('prerequisiteNoteId' in incoming()) || (incoming().prerequisiteNoteId is string && incoming().prerequisiteNoteId.size() <= 128)) &&
+          (!('courseId' in incoming()) || (incoming().courseId is string && incoming().courseId.size() <= 128)) &&
+          (!('courseTitle' in incoming()) || (incoming().courseTitle is string && incoming().courseTitle.size() <= 160)) &&
+          (!('levelNumber' in incoming()) || (incoming().levelNumber is int && incoming().levelNumber >= 0 && incoming().levelNumber <= 30)) &&
+          (!('sessionNumber' in incoming()) || (incoming().sessionNumber is int && incoming().sessionNumber >= 0 && incoming().sessionNumber <= 5)) &&
+          (!('lessonSlotKind' in incoming()) || incoming().lessonSlotKind in ['', 'session', 'level_exam', 'final_exam']) &&
           (!('presentationMode' in incoming()) || incoming().presentationMode in ['standard', 'pptx']) &&
           (!('pptxTheme' in incoming()) || incoming().pptxTheme in ['office_cobalt', 'facet_emerald', 'ion_boardroom', 'integral_teal', 'wisp_editorial', 'berlin_dark']) &&
           (!('isPinned' in incoming()) || incoming().isPinned is bool) &&
@@ -561,6 +629,11 @@ service cloud.firestore {
           (!('titleAlign' in incoming()) || incoming().titleAlign in ['left', 'center', 'right']) &&
           (!('sortOrder' in incoming()) || incoming().sortOrder is number) &&
           (!('prerequisiteNoteId' in incoming()) || (incoming().prerequisiteNoteId is string && incoming().prerequisiteNoteId.size() <= 128)) &&
+          (!('courseId' in incoming()) || (incoming().courseId is string && incoming().courseId.size() <= 128)) &&
+          (!('courseTitle' in incoming()) || (incoming().courseTitle is string && incoming().courseTitle.size() <= 160)) &&
+          (!('levelNumber' in incoming()) || (incoming().levelNumber is int && incoming().levelNumber >= 0 && incoming().levelNumber <= 30)) &&
+          (!('sessionNumber' in incoming()) || (incoming().sessionNumber is int && incoming().sessionNumber >= 0 && incoming().sessionNumber <= 5)) &&
+          (!('lessonSlotKind' in incoming()) || incoming().lessonSlotKind in ['', 'session', 'level_exam', 'final_exam']) &&
           (!('presentationMode' in incoming()) || incoming().presentationMode in ['standard', 'pptx']) &&
           (!('pptxTheme' in incoming()) || incoming().pptxTheme in ['office_cobalt', 'facet_emerald', 'ion_boardroom', 'integral_teal', 'wisp_editorial', 'berlin_dark']) &&
           (!('isPinned' in incoming()) || incoming().isPinned is bool) &&
@@ -654,7 +727,13 @@ service cloud.firestore {
         && incoming().certifiedMarks is number && incoming().certifiedMarks >= 0
         && incoming().certifiedMarks <= incoming().rawAttemptMarks
         && incoming().totalPossibleMarks is number && incoming().totalPossibleMarks >= 0
-        && incoming().status in ['in_progress', 'passed', 'failed'];
+        && incoming().status in ['in_progress', 'passed', 'failed']
+        && (!('assessmentRole' in incoming()) || incoming().assessmentRole in ['practice', 'ca_exercise', 'final_exam'])
+        && (!('courseId' in incoming()) || (incoming().courseId is string && incoming().courseId.size() <= 128))
+        && (!('courseTitle' in incoming()) || (incoming().courseTitle is string && incoming().courseTitle.size() <= 160))
+        && (!('levelNumber' in incoming()) || (incoming().levelNumber is int && incoming().levelNumber >= 0 && incoming().levelNumber <= 30))
+        && (!('sessionNumber' in incoming()) || (incoming().sessionNumber is int && incoming().sessionNumber >= 0 && incoming().sessionNumber <= 5))
+        && (!('lessonSlotKind' in incoming()) || incoming().lessonSlotKind in ['', 'session', 'level_exam', 'final_exam']);
       allow delete: if isSignedIn() && isValidId(progressId) && (
         isAdmin() ||
         existing().userId == request.auth.uid

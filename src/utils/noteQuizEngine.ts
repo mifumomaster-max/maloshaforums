@@ -1,11 +1,15 @@
 import {
   CertificateCourseResult,
+  MchartCourse,
   MchartNote,
+  NoteLessonSlotKind,
+  NoteQuizAssessmentRole,
   NoteQuizAttemptRecord,
   NoteQuizCheckpoint,
   NoteQuizCheckpointProgress,
   NoteQuizConfig,
   NoteQuizCooldownKey,
+  NoteQuizExamPaperHeader,
   NoteQuizMatchPair,
   NoteQuizPlacement,
   NoteQuizQuestion,
@@ -298,6 +302,41 @@ export function sanitizeNoteQuizConfig(raw: unknown): NoteQuizConfig | null {
     ? Math.max(0, Math.min(Math.max(totalPossible, 10000), Math.round(rawPass * 100) / 100))
     : 0;
 
+  const assessmentRole: NoteQuizAssessmentRole | undefined =
+    obj.assessmentRole === 'practice' ||
+    obj.assessmentRole === 'ca_exercise' ||
+    obj.assessmentRole === 'final_exam'
+      ? obj.assessmentRole
+      : undefined;
+
+  let examPaperHeader: NoteQuizExamPaperHeader | undefined;
+  if (obj.examPaperHeader && typeof obj.examPaperHeader === 'object') {
+    const hdr = obj.examPaperHeader as Record<string, unknown>;
+    const isNectaStyle = Boolean(hdr.isNectaStyle);
+    const institutionName = sanitizeTextInput(String(hdr.institutionName || ''), 160);
+    const examTitle = sanitizeTextInput(String(hdr.examTitle || ''), 160);
+    const subjectCode = sanitizeTextInput(String(hdr.subjectCode || ''), 60);
+    const timeAllowed = sanitizeTextInput(String(hdr.timeAllowed || ''), 60);
+    const instructions = sanitizeTextInput(String(hdr.instructions || ''), 360);
+    if (
+      isNectaStyle ||
+      institutionName ||
+      examTitle ||
+      subjectCode ||
+      timeAllowed ||
+      instructions
+    ) {
+      examPaperHeader = {
+        isNectaStyle,
+        ...(institutionName ? { institutionName } : {}),
+        ...(examTitle ? { examTitle } : {}),
+        ...(subjectCode ? { subjectCode } : {}),
+        ...(timeAllowed ? { timeAllowed } : {}),
+        ...(instructions ? { instructions } : {}),
+      };
+    }
+  }
+
   return {
     enabled: enabled && questions.length > 0,
     title: sanitizeTextInput(String(obj.title || ''), 140),
@@ -306,6 +345,8 @@ export function sanitizeNoteQuizConfig(raw: unknown): NoteQuizConfig | null {
     revealAnswerOnWrong: Boolean(obj.revealAnswerOnWrong),
     carryCooldownKey,
     maxAttemptsBeforeCarry: 6,
+    ...(assessmentRole ? { assessmentRole } : {}),
+    ...(examPaperHeader ? { examPaperHeader } : {}),
     questions,
     ...(checkpoints && checkpoints.length > 0 ? { checkpoints } : {}),
   };
@@ -1456,6 +1497,8 @@ export function checkpointToSubQuizConfig(
     revealAnswerOnWrong: checkpoint.revealAnswerOnWrong,
     carryCooldownKey: checkpoint.carryCooldownKey,
     maxAttemptsBeforeCarry: checkpoint.maxAttemptsBeforeCarry || 6,
+    ...(parentQuiz.assessmentRole ? { assessmentRole: parentQuiz.assessmentRole } : {}),
+    ...(parentQuiz.examPaperHeader ? { examPaperHeader: parentQuiz.examPaperHeader } : {}),
     questions: checkpoint.questions,
   };
 }
@@ -1989,33 +2032,518 @@ export function computeGpaAndOverallGrade(
   };
 }
 
-export function buildCourseResultsFromProgress(records: SlideProgressSummary[]): {
+export interface CaAndFinalSummary {
+  hasCa: boolean;
+  caCount: number;
+  caEarnedRaw: number;
+  caPossibleRaw: number;
+  caOutOf40: number;
+  hasFinal: boolean;
+  finalCount: number;
+  finalEarnedRaw: number;
+  finalPossibleRaw: number;
+  finalOutOf60: number;
+  totalOutOf100: number;
+  effectivePercent: number;
+  combinedGrade: { grade: string; points: number; remark: string };
+}
+
+export function resolveRecordAssessmentRole(
+  rec: SlideProgressSummary,
+  notesById?: Map<string, MchartNote>
+): NoteQuizAssessmentRole {
+  if (
+    rec.assessmentRole === 'practice' ||
+    rec.assessmentRole === 'ca_exercise' ||
+    rec.assessmentRole === 'final_exam'
+  ) {
+    return rec.assessmentRole;
+  }
+  const matchedNoteRole = notesById?.get(rec.noteId)?.quiz?.assessmentRole;
+  if (
+    matchedNoteRole === 'practice' ||
+    matchedNoteRole === 'ca_exercise' ||
+    matchedNoteRole === 'final_exam'
+  ) {
+    return matchedNoteRole;
+  }
+  return 'ca_exercise';
+}
+
+export function computeCaAndFinalSummary(
+  records: SlideProgressSummary[],
+  notesById?: Map<string, MchartNote>
+): CaAndFinalSummary {
+  let caCount = 0;
+  let caEarnedRaw = 0;
+  let caPossibleRaw = 0;
+  let finalCount = 0;
+  let finalEarnedRaw = 0;
+  let finalPossibleRaw = 0;
+
+  for (const rec of records) {
+    const role = resolveRecordAssessmentRole(rec, notesById);
+    const possible = Math.max(0, Number(rec.totalPossibleMarks) || 0);
+    const earned = Math.min(possible, Math.max(0, Number(rec.certifiedMarks) || 0));
+
+    if (role === 'practice') continue;
+    if (role === 'final_exam') {
+      finalCount += 1;
+      finalEarnedRaw += earned;
+      finalPossibleRaw += possible;
+    } else {
+      caCount += 1;
+      caEarnedRaw += earned;
+      caPossibleRaw += possible;
+    }
+  }
+
+  const hasCa = caCount > 0;
+  const hasFinal = finalCount > 0;
+  const caOutOf40 =
+    caPossibleRaw > 0
+      ? Math.min(40, Math.round((caEarnedRaw / caPossibleRaw) * 400) / 10)
+      : 0;
+  const finalOutOf60 =
+    finalPossibleRaw > 0
+      ? Math.min(60, Math.round((finalEarnedRaw / finalPossibleRaw) * 600) / 10)
+      : 0;
+  const totalOutOf100 = Math.min(100, Math.round((caOutOf40 + finalOutOf60) * 10) / 10);
+
+  let effectivePercent = 0;
+  if (hasCa && hasFinal) {
+    effectivePercent = Math.round(totalOutOf100);
+  } else if (hasFinal) {
+    effectivePercent = Math.round((finalOutOf60 / 60) * 100);
+  } else if (hasCa) {
+    effectivePercent = Math.round((caOutOf40 / 40) * 100);
+  } else {
+    const rawTotalPossible = records.reduce((s, r) => s + (r.totalPossibleMarks || 0), 0);
+    const rawTotalEarned = records.reduce((s, r) => s + (r.certifiedMarks || 0), 0);
+    effectivePercent =
+      rawTotalPossible > 0 ? Math.round((rawTotalEarned / rawTotalPossible) * 100) : 0;
+  }
+
+  return {
+    hasCa,
+    caCount,
+    caEarnedRaw: Math.round(caEarnedRaw * 10) / 10,
+    caPossibleRaw: Math.round(caPossibleRaw * 10) / 10,
+    caOutOf40,
+    hasFinal,
+    finalCount,
+    finalEarnedRaw: Math.round(finalEarnedRaw * 10) / 10,
+    finalPossibleRaw: Math.round(finalPossibleRaw * 10) / 10,
+    finalOutOf60,
+    totalOutOf100,
+    effectivePercent,
+    combinedGrade: percentageToGradeAndPoints(effectivePercent),
+  };
+}
+
+export function buildCourseResultsFromProgress(
+  records: SlideProgressSummary[],
+  notesById?: Map<string, MchartNote>,
+  courseIdFilter?: string
+): {
   courseResults: CertificateCourseResult[];
   gpaText: string;
   gradeText: string;
   gpaValue: number;
+  summary: CaAndFinalSummary;
 } {
-  const courseResults: CertificateCourseResult[] = records.slice(0, 20).map((rec, idx) => {
+  const scopedRecords = courseIdFilter
+    ? records.filter((rec) => {
+        const linked = notesById?.get(rec.noteId);
+        const cid = rec.courseId || linked?.courseId || '';
+        return cid === courseIdFilter;
+      })
+    : records;
+
+  const sortedRecords = [...scopedRecords].sort((a, b) => {
+    const na = notesById?.get(a.noteId);
+    const nb = notesById?.get(b.noteId);
+    const slotA = resolveCurriculumMeta(a, na);
+    const slotB = resolveCurriculumMeta(b, nb);
+    return compareCurriculumSlots(slotA, slotB);
+  });
+
+  const summary = computeCaAndFinalSummary(sortedRecords, notesById);
+
+  const courseResults: CertificateCourseResult[] = sortedRecords.slice(0, 14).map((rec, idx) => {
     const pct =
       rec.totalPossibleMarks > 0
         ? Math.round((rec.certifiedMarks / rec.totalPossibleMarks) * 100)
         : 0;
     const mapped = percentageToGradeAndPoints(pct);
-    const remark = rec.status === 'passed' ? (pct >= 80 ? 'DISTINCTION' : 'PASS') : 'IN PROGRESS';
+    const role = resolveRecordAssessmentRole(rec, notesById);
+    const linked = notesById?.get(rec.noteId);
+    const meta = resolveCurriculumMeta(rec, linked);
+    const slotTag =
+      meta.slotKind === 'final_exam'
+        ? '[FINAL 60] '
+        : meta.slotKind === 'level_exam'
+          ? `[L${meta.levelNumber || 1} EXAM] `
+          : meta.courseId && meta.levelNumber > 0
+            ? `[L${meta.levelNumber}·K${meta.sessionNumber || 1}] `
+            : '';
+    const rolePrefix = role === 'final_exam' ? 'FINAL · ' : role === 'ca_exercise' ? 'CA · ' : '';
+    const baseRemark = rec.status === 'passed' ? (pct >= 80 ? 'DISTINCTION' : 'PASS') : 'IN PROGRESS';
     return {
       id: `course_${idx + 1}`,
-      courseName: (rec.noteTitle || `COURSE ${idx + 1}`).toUpperCase(),
+      courseName: `${slotTag}${rec.noteTitle || `COURSE ${idx + 1}`}`.toUpperCase(),
       grade: mapped.grade,
-      remark,
+      remark: `${rolePrefix}${baseRemark}`,
     };
   });
+
+  if (summary.hasCa || summary.hasFinal) {
+    if (summary.hasCa) {
+      const caPct = Math.round((summary.caOutOf40 / 40) * 100);
+      courseResults.push({
+        id: 'summary_ca_40',
+        courseName: `CONTINUOUS ASSESSMENT (CA ${summary.caOutOf40}/40)`,
+        grade: percentageToGradeAndPoints(caPct).grade,
+        remark: `${summary.caCount} ASSESSMENTS`,
+      });
+    }
+    if (summary.hasFinal) {
+      const finalPct = Math.round((summary.finalOutOf60 / 60) * 100);
+      courseResults.push({
+        id: 'summary_final_60',
+        courseName: `FINAL COURSE EXAMINATION (${summary.finalOutOf60}/60)`,
+        grade: percentageToGradeAndPoints(finalPct).grade,
+        remark: `TOTAL ${summary.totalOutOf100}/100`,
+      });
+    }
+  }
+
   const computed = computeGpaAndOverallGrade(courseResults);
+  if (summary.hasCa && summary.hasFinal) {
+    const cg = summary.combinedGrade;
+    return {
+      courseResults,
+      gpaText: `${cg.points.toFixed(2)} / 4.0`,
+      gradeText: `${cg.grade} (${summary.totalOutOf100}/100 · ${cg.remark})`,
+      gpaValue: cg.points,
+      summary,
+    };
+  }
+
   return {
     courseResults,
     gpaText: computed.gpaText,
     gradeText: computed.gradeText,
     gpaValue: computed.gpaValue,
+    summary,
   };
 }
+
+interface ResolvedCurriculumMeta {
+  courseId: string;
+  courseTitle: string;
+  levelNumber: number;
+  sessionNumber: number;
+  slotKind: NoteLessonSlotKind;
+}
+
+function resolveCurriculumMeta(
+  rec: Pick<
+    SlideProgressSummary,
+    'courseId' | 'courseTitle' | 'levelNumber' | 'sessionNumber' | 'lessonSlotKind' | 'assessmentRole'
+  >,
+  note?: MchartNote
+): ResolvedCurriculumMeta {
+  const courseId = String(note?.courseId || rec.courseId || '').trim();
+  const courseTitle = String(note?.courseTitle || rec.courseTitle || '').trim();
+  const rawKind = note?.lessonSlotKind || rec.lessonSlotKind;
+  const role = note?.quiz?.assessmentRole || rec.assessmentRole;
+  const slotKind: NoteLessonSlotKind =
+    rawKind === 'final_exam' || role === 'final_exam'
+      ? 'final_exam'
+      : rawKind === 'level_exam'
+        ? 'level_exam'
+        : 'session';
+  const rawLevel = Number(note?.levelNumber ?? rec.levelNumber ?? 0);
+  const rawSession = Number(note?.sessionNumber ?? rec.sessionNumber ?? 0);
+  const levelNumber =
+    slotKind === 'final_exam'
+      ? 0
+      : Number.isFinite(rawLevel) && rawLevel >= 1
+        ? Math.min(30, Math.round(rawLevel))
+        : courseId
+          ? 1
+          : 0;
+  const sessionNumber =
+    slotKind === 'session'
+      ? Number.isFinite(rawSession) && rawSession >= 1
+        ? Math.min(10, Math.round(rawSession))
+        : courseId
+          ? 1
+          : 0
+      : 0;
+  return {
+    courseId,
+    courseTitle,
+    levelNumber,
+    sessionNumber,
+    slotKind,
+  };
+}
+
+function compareCurriculumSlots(a: ResolvedCurriculumMeta, b: ResolvedCurriculumMeta): number {
+  const kindWeight = (k: NoteLessonSlotKind) =>
+    k === 'final_exam' ? 2 : k === 'level_exam' ? 1 : 0;
+  const rankA = a.slotKind === 'final_exam' ? 999 : a.levelNumber || 1;
+  const rankB = b.slotKind === 'final_exam' ? 999 : b.levelNumber || 1;
+  if (rankA !== rankB) return rankA - rankB;
+  const kwA = kindWeight(a.slotKind);
+  const kwB = kindWeight(b.slotKind);
+  if (kwA !== kwB) return kwA - kwB;
+  return (a.sessionNumber || 0) - (b.sessionNumber || 0);
+}
+
+export function getCourseNotesOrdered(notes: MchartNote[], courseId: string): MchartNote[] {
+  if (!courseId) return [];
+  return notes
+    .filter((n) => n.courseId === courseId && !n.isArchived)
+    .sort((a, b) => {
+      const slotA = resolveCurriculumMeta({}, a);
+      const slotB = resolveCurriculumMeta({}, b);
+      const cmp = compareCurriculumSlots(slotA, slotB);
+      if (cmp !== 0) return cmp;
+      const aHasOrder = typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder);
+      const bHasOrder = typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder);
+      if (aHasOrder && bHasOrder && a.sortOrder !== b.sortOrder) {
+        return (a.sortOrder as number) - (b.sortOrder as number);
+      }
+      const aMs = a.createdAt ? a.createdAt.toMillis() : 0;
+      const bMs = b.createdAt ? b.createdAt.toMillis() : 0;
+      return aMs - bMs;
+    });
+}
+
+export function getNoteCurriculumSlotLabel(note: MchartNote, isSw: boolean): string {
+  if (!note.courseId) return '';
+  const kind =
+    note.lessonSlotKind ||
+    (note.quiz?.assessmentRole === 'final_exam' ? 'final_exam' : 'session');
+  if (kind === 'final_exam') {
+    return isSw ? 'Mtihani wa Mwisho (60 Marks)' : 'Final Course Exam (60 Marks)';
+  }
+  const lvl = Math.max(1, Number(note.levelNumber) || 1);
+  if (kind === 'level_exam') {
+    return isSw ? `Level ${lvl} · Mtihani wa Level` : `Level ${lvl} · Level Exam`;
+  }
+  const ses = Math.max(1, Number(note.sessionNumber) || 1);
+  return isSw ? `Level ${lvl} · Kipindi ${ses}` : `Level ${lvl} · Session ${ses}`;
+}
+
+export interface NoteCurriculumAccessResult {
+  locked: boolean;
+  blockerNote: MchartNote | null;
+  reasonSw: string;
+  reasonEn: string;
+}
+
+export function evaluateNoteCurriculumAccess(
+  note: MchartNote,
+  allNotes: MchartNote[],
+  passedNoteIds: Set<string>,
+  isBypassed: boolean
+): NoteCurriculumAccessResult {
+  if (isBypassed) {
+    return { locked: false, blockerNote: null, reasonSw: '', reasonEn: '' };
+  }
+
+  // 1. Explicit prerequisite note check
+  if (note.prerequisiteNoteId && !passedNoteIds.has(note.prerequisiteNoteId)) {
+    const explicitBlocker = allNotes.find((n) => n.id === note.prerequisiteNoteId) || null;
+    if (explicitBlocker) {
+      return {
+        locked: true,
+        blockerNote: explicitBlocker,
+        reasonSw: `Jibu na ufaulu "${explicitBlocker.title}" kwanza ndipo ufungue hatua hii.`,
+        reasonEn: `Pass "${explicitBlocker.title}" first to unlock this lesson.`,
+      };
+    }
+  }
+
+  // 2. Dynamic Course Level -> Session -> Level Exam -> Final Exam sequential check
+  if (!note.courseId) {
+    return { locked: false, blockerNote: null, reasonSw: '', reasonEn: '' };
+  }
+
+  const ordered = getCourseNotesOrdered(allNotes, note.courseId);
+  const targetIdx = ordered.findIndex((n) => n.id === note.id);
+  const currentMeta = resolveCurriculumMeta({}, note);
+
+  const priorNotes =
+    targetIdx >= 0
+      ? ordered.slice(0, targetIdx)
+      : ordered.filter((candidate) => compareCurriculumSlots(resolveCurriculumMeta({}, candidate), currentMeta) < 0);
+
+  // Any earlier session/level exam within the same course that carries a quiz must be passed first
+  for (const prev of priorNotes) {
+    const hasQuiz = Boolean(prev.quiz?.enabled && prev.quiz.questions.length > 0);
+    if (!hasQuiz) continue;
+    if (!passedNoteIds.has(prev.id)) {
+      const slotSw = getNoteCurriculumSlotLabel(prev, true);
+      const slotEn = getNoteCurriculumSlotLabel(prev, false);
+      const isLevelExam = prev.lessonSlotKind === 'level_exam';
+      return {
+        locked: true,
+        blockerNote: prev,
+        reasonSw: isLevelExam
+          ? `Faulu ${slotSw} ("${prev.title}") kwanza ili kufungua Level inayofuata.`
+          : `Jibu na ufaulu maswali ya ${slotSw} ("${prev.title}") ili kwenda hatua inayofuata.`,
+        reasonEn: isLevelExam
+          ? `Pass ${slotEn} ("${prev.title}") first to unlock the next level.`
+          : `Complete and pass ${slotEn} ("${prev.title}") to unlock the next step.`,
+      };
+    }
+  }
+
+  return { locked: false, blockerNote: null, reasonSw: '', reasonEn: '' };
+}
+
+export interface CourseTranscriptItem {
+  rec: SlideProgressSummary;
+  note?: MchartNote;
+  levelNumber: number;
+  sessionNumber: number;
+  slotKind: NoteLessonSlotKind;
+  role: NoteQuizAssessmentRole;
+}
+
+export interface CourseTranscriptLevelGroup {
+  levelNumber: number;
+  items: CourseTranscriptItem[];
+  levelExam?: CourseTranscriptItem;
+}
+
+export interface CourseTranscriptGroup {
+  courseId: string;
+  courseTitle: string;
+  courseCode: string;
+  totalLevels: number;
+  levels: CourseTranscriptLevelGroup[];
+  finalExams: CourseTranscriptItem[];
+  allRecords: SlideProgressSummary[];
+  summary: CaAndFinalSummary;
+  gpaText: string;
+  gradeText: string;
+}
+
+export function groupProgressByCourse(
+  records: SlideProgressSummary[],
+  notesById: Map<string, MchartNote>,
+  coursesById?: Map<string, MchartCourse>
+): {
+  courseGroups: CourseTranscriptGroup[];
+  standaloneRecords: SlideProgressSummary[];
+} {
+  const byCourse = new Map<
+    string,
+    {
+      courseTitle: string;
+      courseCode: string;
+      totalLevels: number;
+      items: CourseTranscriptItem[];
+    }
+  >();
+  const standaloneRecords: SlideProgressSummary[] = [];
+
+  for (const rec of records) {
+    const linked = notesById.get(rec.noteId);
+    const meta = resolveCurriculumMeta(rec, linked);
+    if (!meta.courseId) {
+      standaloneRecords.push(rec);
+      continue;
+    }
+
+    const courseObj = coursesById?.get(meta.courseId);
+    const group = byCourse.get(meta.courseId) || {
+      courseTitle: courseObj?.title || meta.courseTitle || 'Academic Course',
+      courseCode: courseObj?.code || '',
+      totalLevels: courseObj?.totalLevels || Math.max(1, meta.levelNumber),
+      items: [],
+    };
+    if (meta.levelNumber > group.totalLevels) {
+      group.totalLevels = meta.levelNumber;
+    }
+    group.items.push({
+      rec,
+      note: linked,
+      levelNumber: meta.levelNumber,
+      sessionNumber: meta.sessionNumber,
+      slotKind: meta.slotKind,
+      role: resolveRecordAssessmentRole(rec, notesById),
+    });
+    byCourse.set(meta.courseId, group);
+  }
+
+  const courseGroups: CourseTranscriptGroup[] = Array.from(byCourse.entries()).map(
+    ([courseId, grp]) => {
+      const sortedItems = [...grp.items].sort((a, b) => compareCurriculumSlots(
+        {
+          courseId,
+          courseTitle: grp.courseTitle,
+          levelNumber: a.levelNumber,
+          sessionNumber: a.sessionNumber,
+          slotKind: a.slotKind,
+        },
+        {
+          courseId,
+          courseTitle: grp.courseTitle,
+          levelNumber: b.levelNumber,
+          sessionNumber: b.sessionNumber,
+          slotKind: b.slotKind,
+        }
+      ));
+
+      const levelsMap = new Map<number, CourseTranscriptLevelGroup>();
+      const finalExams: CourseTranscriptItem[] = [];
+
+      for (const item of sortedItems) {
+        if (item.slotKind === 'final_exam') {
+          finalExams.push(item);
+          continue;
+        }
+        const lvlNum = Math.max(1, item.levelNumber || 1);
+        const lvlGroup = levelsMap.get(lvlNum) || {
+          levelNumber: lvlNum,
+          items: [],
+        };
+        if (item.slotKind === 'level_exam') {
+          lvlGroup.levelExam = item;
+        } else {
+          lvlGroup.items.push(item);
+        }
+        levelsMap.set(lvlNum, lvlGroup);
+      }
+
+      const allRecords = sortedItems.map((i) => i.rec);
+      const academic = buildCourseResultsFromProgress(allRecords, notesById);
+
+      return {
+        courseId,
+        courseTitle: grp.courseTitle,
+        courseCode: grp.courseCode,
+        totalLevels: grp.totalLevels,
+        levels: Array.from(levelsMap.values()).sort((a, b) => a.levelNumber - b.levelNumber),
+        finalExams,
+        allRecords,
+        summary: academic.summary,
+        gpaText: academic.gpaText,
+        gradeText: academic.gradeText,
+      };
+    }
+  );
+
+  courseGroups.sort((a, b) => a.courseTitle.localeCompare(b.courseTitle));
+  return { courseGroups, standaloneRecords };
+}
+
 
 

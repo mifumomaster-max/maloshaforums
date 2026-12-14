@@ -10,21 +10,19 @@ import {
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   Camera,
   CheckCircle2,
   Crop,
-  Download,
   Eye,
   EyeOff,
   KeyRound,
   Lock,
-  Mail,
   Phone,
   User as UserIcon,
   X,
 } from 'lucide-react';
 import { auth, signInWithGooglePopup } from '../firebase';
-import { usePWAInstall } from '../hooks/usePWAInstall';
 import { uploadImageToCloudinary } from '../services/cloudinaryService';
 import {
   clearPendingRegistrationMeta,
@@ -111,7 +109,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
   onSuccess,
 }) => {
   const { tr } = useLanguage();
-  const { isInstalled, isIOS, installing, install } = usePWAInstall();
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [fullName, setFullName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -130,17 +127,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
     url: '',
   });
 
-  // Letter-by-letter "Malosha Forums" Typewriter State
-  const [visibleChars, setVisibleChars] = useState<number>(() => {
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return BRAND_TITLE_FULL.length;
-    }
-    return 1;
-  });
-
   const [googleBusy, setGoogleBusy] = useState(false);
   const [formBusy, setFormBusy] = useState(false);
   const [uploadStageLabel, setUploadStageLabel] = useState('');
@@ -155,44 +141,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
   }>({ height: null, keyboardInset: 0 });
 
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
-
-  const handleDirectInstall = async () => {
-    setErrorMsg('');
-    const outcome = await install();
-    if (outcome === 'accepted') {
-      setInfoMsg(
-        tr(
-          'App ya Mforum imepakuliwa na kusakinishwa kwenye simu yako!',
-          'Mforum app has been downloaded and installed on your device!'
-        )
-      );
-      return;
-    }
-    if (outcome === 'dismissed') {
-      return;
-    }
-    if (isIOS) {
-      setInfoMsg(
-        tr(
-          'Kwenye iPhone/iPad, gusa Share kisha chagua "Add to Home Screen" kuweka Mforum.',
-          'On iPhone/iPad, tap Share then choose "Add to Home Screen" to add Mforum.'
-        )
-      );
-      return;
-    }
-    const insideIframe = typeof window !== 'undefined' && window.self !== window.top;
-    setInfoMsg(
-      insideIframe
-        ? tr(
-            'Fungua ukurasa huu moja kwa moja kwenye kivinjari cha simu ili upakue Mforum papo hapo.',
-            'Open this page directly in your phone browser to install Mforum immediately.'
-          )
-        : tr(
-            'Kivinjari kinaandaa usakinishaji wa moja kwa moja — subiri sekunde chache kisha gusa tena.',
-            'Browser is preparing direct installation — wait a moment and tap again.'
-          )
-    );
-  };
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -240,30 +188,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
     const t2 = window.setTimeout(scrollTargetIntoView, 280);
     focusScrollTimersRef.current.push(t1, t2);
   };
-
-  // Clean letter-by-letter reveal for "Malosha Forums" (loops gracefully after resting)
-  useEffect(() => {
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    ) {
-      setVisibleChars(BRAND_TITLE_FULL.length);
-      return;
-    }
-
-    let timerId = 0;
-    if (visibleChars < BRAND_TITLE_FULL.length) {
-      timerId = window.setTimeout(() => {
-        setVisibleChars((prev) => prev + 1);
-      }, 115);
-    } else {
-      timerId = window.setTimeout(() => {
-        setVisibleChars(1);
-      }, 3400);
-    }
-
-    return () => window.clearTimeout(timerId);
-  }, [visibleChars]);
 
   // Keep preview URL clean
   useEffect(() => {
@@ -609,8 +533,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
             ? tr('Ingia au jisajili kuchapisha mada mpya.', 'Sign in or sign up to create a post.')
             : null;
 
-  const isTypingTitle = visibleChars < BRAND_TITLE_FULL.length;
-
   const keyboardOpen = viewportState.keyboardInset > 90;
 
   return (
@@ -621,14 +543,14 @@ export const AuthView: React.FC<AuthViewProps> = ({
         scrollPaddingTop: '24px',
         scrollPaddingBottom: keyboardOpen ? '120px' : '32px',
       }}
-      className="w-full overflow-y-auto overscroll-y-contain bg-gradient-to-br from-[#061527] via-[#0C2544] to-[#133863] px-0 py-0 sm:px-6 sm:py-6 flex flex-col items-center"
+      className="bg-login-doodle-portal w-full overflow-x-hidden overflow-y-auto overscroll-y-contain px-2.5 py-4 sm:px-6 flex flex-col items-center justify-center"
     >
       <section
-        style={keyboardOpen ? { paddingBottom: '56px' } : undefined}
-        className="relative min-h-full w-full max-w-none overflow-hidden rounded-none border-0 sm:my-auto sm:min-h-0 sm:max-w-[460px] sm:rounded-3xl sm:border sm:border-sky-200/75 bg-gradient-to-b from-[#EAF3FF] via-[#F2F8FF] to-[#E8F7F2] shadow-[0_22px_55px_rgba(3,12,28,0.52)] flex flex-col justify-between"
+        style={keyboardOpen ? { paddingBottom: '48px' } : undefined}
+        className="relative my-auto w-full max-w-[460px] overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-[0_14px_38px_rgba(15,23,42,0.16)] flex flex-col"
       >
         {pendingCropPhoto ? (
-          <div className="min-h-[520px] max-h-[86dvh] flex flex-col">
+          <div className="min-h-[500px] max-h-[86dvh] flex flex-col">
             <ImageResizeModal
               inline
               file={pendingCropPhoto}
@@ -650,470 +572,296 @@ export const AuthView: React.FC<AuthViewProps> = ({
             />
           </div>
         ) : (
-          <>
-            {/* Multi-Colored Rotating World Globe Watermark Layer */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none select-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden pt-20"
-            >
-              <div className="relative h-[300px] w-[300px] sm:h-[340px] sm:w-[340px] opacity-[0.17]">
-                <svg
-                  viewBox="0 0 240 240"
-                  fill="none"
-                  className="h-full w-full animate-malosha-globe-spin"
-                >
-                  <defs>
-                    <radialGradient id="maloshaOceanGrad" cx="38%" cy="34%" r="68%">
-                      <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.52" />
-                      <stop offset="55%" stopColor="#0284C7" stopOpacity="0.32" />
-                      <stop offset="100%" stopColor="#1D4E89" stopOpacity="0.38" />
-                    </radialGradient>
-                  </defs>
-                  <circle
-                    cx="120"
-                    cy="120"
-                    r="88"
-                    fill="url(#maloshaOceanGrad)"
-                    stroke="#0284C7"
-                    strokeWidth="2.4"
-                  />
-                  <path
-                    d="M72 62C84 55 98 61 103 73C107 82 95 92 98 102C101 112 114 114 112 126C110 138 97 148 92 162C88 172 78 168 74 156C69 142 62 132 66 118C70 105 56 96 58 82C60 72 64 67 72 62Z"
-                    fill="#10B981"
-                    fillOpacity="0.62"
-                    stroke="#059669"
-                    strokeWidth="1.2"
-                  />
-                  <path
-                    d="M126 56C145 52 167 64 176 80C184 95 174 114 164 122C156 128 159 144 151 156C142 168 128 162 126 146C124 132 132 122 126 112C118 98 115 80 120 66C122 61 124 58 126 56Z"
-                    fill="#10B981"
-                    fillOpacity="0.6"
-                    stroke="#059669"
-                    strokeWidth="1.2"
-                  />
-                  <path
-                    d="M158 148C168 144 182 152 183 163C184 172 173 182 162 178C152 174 150 153 158 148Z"
-                    fill="#34D399"
-                    fillOpacity="0.65"
-                    stroke="#059669"
-                    strokeWidth="1.1"
-                  />
-                  <ellipse cx="120" cy="120" rx="88" ry="26" stroke="#0284C7" strokeWidth="1.5" />
-                  <ellipse
-                    cx="120"
-                    cy="120"
-                    rx="80"
-                    ry="56"
-                    stroke="#0EA5E9"
-                    strokeWidth="1.35"
-                    strokeDasharray="4 4"
-                  />
-                  <line x1="34" y1="86" x2="206" y2="86" stroke="#0284C7" strokeWidth="1.2" />
-                  <line x1="34" y1="154" x2="206" y2="154" stroke="#0284C7" strokeWidth="1.2" />
-                  <line x1="32" y1="120" x2="208" y2="120" stroke="#F59E0B" strokeWidth="1.9" />
-                  <ellipse cx="120" cy="120" rx="28" ry="88" stroke="#0284C7" strokeWidth="1.5" />
-                  <ellipse cx="120" cy="120" rx="58" ry="88" stroke="#0EA5E9" strokeWidth="1.4" />
-                  <line x1="120" y1="32" x2="120" y2="208" stroke="#0284C7" strokeWidth="1.7" />
-                  <ellipse
-                    cx="120"
-                    cy="120"
-                    rx="106"
-                    ry="34"
-                    transform="rotate(-24 120 120)"
-                    stroke="#F59E0B"
-                    strokeWidth="1.8"
-                    strokeDasharray="6 5"
-                  />
-                  <circle cx="120" cy="32" r="4" fill="#F59E0B" />
-                  <circle cx="208" cy="120" r="4" fill="#10B981" />
-                  <circle cx="120" cy="208" r="4" fill="#0EA5E9" />
-                  <circle cx="32" cy="120" r="4" fill="#F43F5E" />
-                </svg>
-                <svg
-                  viewBox="0 0 240 240"
-                  fill="none"
-                  className="animate-malosha-globe-orbit absolute inset-0 h-full w-full"
-                >
-                  <circle
-                    cx="120"
-                    cy="120"
-                    r="112"
-                    stroke="#6366F1"
-                    strokeWidth="1.4"
-                    strokeDasharray="4 8"
-                  />
-                  <circle cx="120" cy="8" r="4.2" fill="#F59E0B" />
-                  <circle cx="120" cy="232" r="3.8" fill="#10B981" />
-                </svg>
+          <div className="px-5 pt-6 pb-5 sm:px-8">
+            {/* Emblem Logo + Title (Matches Reference Layout) */}
+            <div className="mx-auto flex flex-col items-center text-center">
+              <div className="h-[88px] w-[88px] flex items-center justify-center rounded-full bg-gradient-to-br from-[#075E54] via-[#0B3534] to-[#0E2640] p-1.5 shadow-sm ring-2 ring-amber-400/70">
+                <img
+                  src="/icon.svg"
+                  alt="Malosha Forums"
+                  className="h-full w-full rounded-full bg-white object-cover"
+                />
               </div>
+
+              <h1 className="mt-3.5 text-[18px] leading-snug font-normal text-slate-800">
+                {mode === 'register' ? (
+                  <>
+                    {tr('Jisajili kwenye ', 'Create your ')}
+                    <strong className="font-bold text-slate-900">Malosha Forums</strong>
+                    {tr(' akaunti', ' account')}
+                  </>
+                ) : mode === 'forgot' ? (
+                  <>
+                    {tr('Rejesha nenosiri la ', 'Reset your ')}
+                    <strong className="font-bold text-slate-900">Malosha Forums</strong>
+                  </>
+                ) : (
+                  <>
+                    Login to your <strong className="font-bold text-slate-900">Malosha Forums</strong> account
+                  </>
+                )}
+              </h1>
+              <p className="mt-1 text-[12px] font-medium text-slate-500">
+                {mode === 'register'
+                  ? tr('Jaza taarifa zako hapa chini', 'Fill in your details below')
+                  : mode === 'forgot'
+                    ? tr('Weka barua pepe yako kupata link mpya', 'Enter your email to reset password')
+                    : 'Your credentials'}
+              </p>
             </div>
 
-            {/* Brand Header: Large Circular Fade-Animated Logo + Letter-by-Letter "Malosha Forums" */}
-            <div className="relative z-10 shrink-0 overflow-hidden bg-gradient-to-br from-[#091D33] via-[#0E2A4A] to-[#174678] px-5 pt-5 pb-4 sm:px-6 text-center text-white">
-              <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-[#10B981] via-[#F59E0B] to-[#38BDF8]" />
-
-              {!isInstalled && (
-                <button
-                  type="button"
-                  disabled={installing}
-                  onClick={() => {
-                    void handleDirectInstall();
-                  }}
-                  aria-label={tr(
-                    'Pakua na sakinisha app ya Mforum moja kwa moja',
-                    'Download and install Mforum app directly'
-                  )}
-                  title={tr('Pakua App ya Mforum', 'Download Mforum App')}
-                  className="animate-malosha-download-pulse group absolute top-3.5 right-3.5 z-20 flex items-center gap-2 overflow-hidden rounded-2xl border border-emerald-300/65 bg-gradient-to-br from-[#10B981] via-[#059669] to-[#047857] px-2.5 py-2 text-left text-white shadow-lg transition-transform hover:brightness-110 active:scale-95 disabled:opacity-65 sm:px-3"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="animate-malosha-download-shimmer pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/30 to-transparent"
-                  />
-                  <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-white/18 ring-1 ring-white/30">
-                    <Download
-                      className="animate-malosha-download-arrow h-4 w-4 text-amber-200"
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <span className="relative flex flex-col leading-tight">
-                    <span className="text-[11px] font-extrabold tracking-wide whitespace-nowrap">
-                      {installing ? tr('Inapakua...', 'Installing...') : tr('Pakua App', 'Install App')}
+            {/* Full-width Form Column */}
+            <div className="mx-auto mt-5 w-full space-y-3">
+              {mode === 'forgot' && (
+                <div className="flex items-center justify-between gap-2 rounded border border-sky-200 bg-sky-50/70 px-3 py-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-[#009CE6]" aria-hidden="true" />
+                    <span className="truncate text-xs font-bold text-slate-800">
+                      {tr('Badilisha Nenosiri', 'Reset Password')}
                     </span>
-                    <span className="text-[9.5px] font-bold text-emerald-100 whitespace-nowrap">
-                      Mforum
-                    </span>
-                  </span>
-                </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('login');
+                      setErrorMsg('');
+                      setInfoMsg('');
+                    }}
+                    className="shrink-0 text-xs font-semibold text-[#009CE6] hover:underline"
+                  >
+                    {tr('Rudi Kuingia', 'Back to Login')}
+                  </button>
+                </div>
               )}
 
-              <div className="mx-auto flex flex-col items-center">
-                <div className="animate-malosha-logo-fade h-[84px] w-[84px] sm:h-[90px] sm:w-[90px] rounded-full bg-gradient-to-br from-amber-300 via-sky-300 to-emerald-400 p-[3px] shadow-[0_0_26px_rgba(56,189,248,0.38)] ring-2 ring-white/25">
-                  <img
-                    src="/icon.svg"
-                    alt="Malosha Forums"
-                    className="h-full w-full rounded-full bg-[#091C32] object-cover"
-                  />
+              {mode === 'register' && (
+                <div className="flex items-center justify-between gap-2 rounded border border-emerald-200 bg-emerald-50/70 px-3 py-1.5">
+                  <span className="text-xs font-bold text-emerald-900">
+                    {tr('Usajili Mpya', 'New Registration')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('login');
+                      setErrorMsg('');
+                      setInfoMsg('');
+                    }}
+                    className="text-xs font-semibold text-[#009CE6] hover:underline"
+                  >
+                    {tr('Nina akaunti (Login)', 'Back to Login')}
+                  </button>
                 </div>
+              )}
 
-                <h1
-                  aria-label="Malosha Forums"
-                  className="mt-3 grid place-items-center font-display text-[25px] sm:text-[27px] font-extrabold tracking-tight leading-tight"
+              {/* Alerts */}
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-snug text-rose-900"
                 >
-                  <span aria-hidden="true" className="invisible col-start-1 row-start-1 whitespace-nowrap">
-                    Malosha Forums
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className="col-start-1 row-start-1 justify-self-start whitespace-nowrap"
-                  >
-                    {BRAND_TITLE_FULL.slice(0, visibleChars)
-                      .split('')
-                      .map((ch, idx) => (
-                        <span
-                          key={`${idx}-${ch}`}
-                          className={idx >= 8 ? 'text-amber-300' : 'text-white'}
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+                  <p className="break-words">{errorMsg}</p>
+                </div>
+              )}
+
+              {infoMsg && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs leading-snug text-emerald-900"
+                >
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                  <p>{infoMsg}</p>
+                </div>
+              )}
+
+              <form
+                onSubmit={handleSubmitForm}
+                onFocusCapture={handleFormFocusCapture}
+                autoComplete="on"
+                method="post"
+                action="#"
+                className="space-y-3"
+              >
+                {mode === 'register' && (
+                  <>
+                    {/* Profile Picture + Resize Row */}
+                    <div className="flex items-center gap-3 rounded border border-slate-200 bg-slate-50/70 p-2.5">
+                      <input
+                        ref={photoInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        onChange={handlePickProfilePhoto}
+                        className="hidden"
+                      />
+
+                      <div className="relative shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => photoInputRef.current?.click()}
+                          aria-label={tr('Weka picha ya wasifu', 'Upload profile picture')}
+                          className="group relative flex h-14 w-14 items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-[#009CE6] bg-white text-slate-700"
                         >
-                          {ch}
-                        </span>
-                      ))}
-                    <span
-                      className={`ml-0.5 inline-block h-[0.86em] w-[2px] align-middle bg-amber-300 ${
-                        isTypingTitle ? 'opacity-100' : 'opacity-0 transition-opacity duration-300'
-                      }`}
-                    />
-                  </span>
-                </h1>
+                          {profilePhotoPreviewUrl ? (
+                            <img
+                              src={profilePhotoPreviewUrl}
+                              alt={tr('Picha ya wasifu', 'Profile preview')}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <Camera className="h-5 w-5 text-[#009CE6]" aria-hidden="true" />
+                          )}
+                        </button>
 
-                <p className="mt-1.5 max-w-[340px] text-xs font-medium text-sky-100/90 leading-snug line-clamp-2">
-                  {promptHintText ||
-                    tr(
-                      'Mijadala, Makala, Fursa, Video, Mchat & Mpoll.',
-                      'Forums, Articles, Opportunities, Video, Mchat & Mpoll.'
-                    )}
-                </p>
-              </div>
-            </div>
+                        {profilePhotoFile && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProfilePhotoFile(null);
+                              setRawSelectedPhoto(null);
+                              uploadedPhotoCacheRef.current = { file: null, url: '' };
+                            }}
+                            aria-label={tr('Ondoa picha', 'Remove photo')}
+                            className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-white bg-rose-600 text-white shadow-sm"
+                          >
+                            <X className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
 
-            {/* Full-Width Mobile Body (Easy to Tap & Keyboard-Safe) */}
-            <div className="relative z-10 flex flex-1 flex-col justify-center px-5 py-6 sm:px-7 sm:py-6">
-              <div className="mx-auto w-full max-w-none sm:max-w-[368px] space-y-4">
-                {/* Keep Strictly Two Tabs: Sign In (1st) & Register (2nd) */}
-                {mode === 'forgot' ? (
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-200 bg-white/90 px-3.5 py-2.5 shadow-2xs">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <KeyRound className="h-4 w-4 shrink-0 text-[#0284C7]" aria-hidden="true" />
-                      <span className="truncate text-xs sm:text-sm font-extrabold text-[#0E2640]">
-                        {tr('Badilisha Nenosiri', 'Reset Password')}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMode('login');
-                        setErrorMsg('');
-                        setInfoMsg('');
-                      }}
-                      className="shrink-0 whitespace-nowrap text-xs sm:text-sm font-bold text-[#0284C7] hover:underline"
-                    >
-                      {tr('Rudi Kuingia', 'Back to Sign In')}
-                    </button>
-                  </div>
-                ) : (
-                  <div
-                    role="tablist"
-                    aria-label={tr('Chagua njia ya akaunti', 'Choose account mode')}
-                    className="grid grid-cols-2 gap-1.5 rounded-2xl border border-sky-200/90 bg-white/80 p-1.5 shadow-2xs"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={mode === 'login'}
-                      onClick={() => {
-                        setMode('login');
-                        setErrorMsg('');
-                        setInfoMsg('');
-                      }}
-                      className={`min-h-[46px] rounded-xl px-3 py-2 text-sm font-extrabold transition-all whitespace-nowrap ${
-                        mode === 'login'
-                          ? 'bg-gradient-to-r from-[#0E2640] to-[#1D4E89] text-white shadow-sm'
-                          : 'text-slate-700 hover:text-[#0E2640]'
-                      }`}
-                    >
-                      {tr('Ingia', 'Sign In')}
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={mode === 'register'}
-                      onClick={() => {
-                        setMode('register');
-                        setErrorMsg('');
-                        setInfoMsg('');
-                      }}
-                      className={`min-h-[46px] rounded-xl px-3 py-2 text-sm font-extrabold transition-all whitespace-nowrap ${
-                        mode === 'register'
-                          ? 'bg-gradient-to-r from-[#0284C7] to-[#0D9488] text-white shadow-sm'
-                          : 'text-slate-700 hover:text-[#0E2640]'
-                      }`}
-                    >
-                      {tr('Jisajili', 'Register')}
-                    </button>
-                  </div>
-                )}
-
-                {/* Alerts */}
-                {errorMsg && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/95 px-3.5 py-2.5 text-xs leading-snug text-rose-900"
-                  >
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
-                    <p className="break-words">{errorMsg}</p>
-                  </div>
-                )}
-
-                {infoMsg && (
-                  <div
-                    role="status"
-                    className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/95 px-3.5 py-2.5 text-xs leading-snug text-emerald-900"
-                  >
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-                    <p>{infoMsg}</p>
-                  </div>
-                )}
-
-                {/* Main Auth Form with Large Touch Inputs & Keyboard Auto-Scroll */}
-                <form
-                  onSubmit={handleSubmitForm}
-                  onFocusCapture={handleFormFocusCapture}
-                  autoComplete="on"
-                  method="post"
-                  action="#"
-                  className="space-y-3.5"
-                >
-                  {mode === 'register' && (
-                    <>
-                      {/* Registration Profile Picture + Resize + Name/Phone Row */}
-                      <div className="flex items-center gap-3.5 rounded-2xl border border-sky-200/80 bg-white/90 p-3 shadow-2xs">
-                        <input
-                          ref={photoInputRef}
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp,image/gif"
-                          onChange={handlePickProfilePhoto}
-                          className="hidden"
-                        />
-
-                        <div className="relative shrink-0">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <p className="text-[11px] font-bold text-slate-700 leading-tight">
+                          {tr('Picha ya Wasifu (Hiari)', 'Profile Photo (Optional)')}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => photoInputRef.current?.click()}
-                            aria-label={tr('Weka picha ya wasifu', 'Upload profile picture')}
-                            className="group relative flex h-[68px] w-[68px] items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-[#0284C7] bg-gradient-to-br from-sky-100 to-emerald-100 text-[#0E2640] shadow-xs transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                            className="inline-flex min-h-[28px] items-center gap-1 rounded bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-[#0369A1]"
                           >
-                            {profilePhotoPreviewUrl ? (
-                              <img
-                                src={profilePhotoPreviewUrl}
-                                alt={tr('Picha ya wasifu', 'Profile preview')}
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex flex-col items-center justify-center text-center">
-                                <Camera className="h-5 w-5 text-[#0284C7]" aria-hidden="true" />
-                                <span className="mt-0.5 text-[10px] font-extrabold text-[#0E2640]">
-                                  {tr('Picha', 'Photo')}
-                                </span>
-                              </div>
-                            )}
+                            <Camera className="h-3 w-3" aria-hidden="true" />
+                            <span>
+                              {profilePhotoFile ? tr('Badilisha', 'Change') : tr('Chagua', 'Choose')}
+                            </span>
                           </button>
-
                           {profilePhotoFile && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setProfilePhotoFile(null);
-                                setRawSelectedPhoto(null);
-                                uploadedPhotoCacheRef.current = { file: null, url: '' };
-                              }}
-                              aria-label={tr('Ondoa picha', 'Remove photo')}
-                              className="absolute -top-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border border-white bg-rose-600 text-white shadow-sm hover:bg-rose-700"
+                              onClick={() => setPendingCropPhoto(rawSelectedPhoto || profilePhotoFile)}
+                              className="inline-flex min-h-[28px] items-center gap-1 rounded bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-900"
                             >
-                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                              <Crop className="h-3 w-3" aria-hidden="true" />
+                              <span>Resize</span>
                             </button>
                           )}
                         </div>
-
-                        <div className="min-w-0 flex-1 space-y-2">
-                          <p className="text-xs font-extrabold text-[#0E2640] leading-tight">
-                            {tr('Picha ya Wasifu (Hiari)', 'Profile Photo (Optional)')}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => photoInputRef.current?.click()}
-                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#0284C7]/12 px-3 py-1.5 text-xs font-bold text-[#0369A1] hover:bg-[#0284C7]/20 whitespace-nowrap"
-                            >
-                              <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>
-                                {profilePhotoFile
-                                  ? tr('Badilisha', 'Change')
-                                  : tr('Chagua Picha', 'Choose')}
-                              </span>
-                            </button>
-                            {profilePhotoFile && (
-                              <button
-                                type="button"
-                                onClick={() => setPendingCropPhoto(rawSelectedPhoto || profilePhotoFile)}
-                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-500/25 whitespace-nowrap"
-                              >
-                                <Crop className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>{tr('Resize', 'Resize')}</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
                       </div>
+                    </div>
 
-                      {/* Name & Phone Inputs (Full-Width Stack on Mobile) */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label
-                            htmlFor="auth-page-fullname"
-                            className="block text-xs font-bold text-indigo-950"
-                          >
-                            {tr('Jina Kamili', 'Full Name')}
-                          </label>
-                          <div className="relative mt-1">
-                            <UserIcon
-                              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-indigo-600"
-                              aria-hidden="true"
-                            />
-                            <input
-                              id="auth-page-fullname"
-                              name="name"
-                              type="text"
-                              required
-                              minLength={2}
-                              maxLength={80}
-                              autoComplete="name"
-                              value={fullName}
-                              onChange={(e) => setFullName(e.target.value)}
-                              placeholder={tr('Asha Juma', 'Full name')}
-                              className="min-h-[48px] w-full rounded-xl border border-indigo-300 bg-[#F5F3FF] pr-3 pl-9.5 text-[16px] sm:text-sm font-medium text-[#0A1F36] placeholder:text-sm placeholder:text-indigo-400 shadow-2xs focus:border-indigo-600 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-colors"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor="auth-page-phone"
-                            className="block text-xs font-bold text-emerald-950"
-                          >
-                            {tr('Simu (Hiari)', 'Phone (Opt.)')}
-                          </label>
-                          <div className="relative mt-1">
-                            <Phone
-                              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-emerald-600"
-                              aria-hidden="true"
-                            />
-                            <input
-                              id="auth-page-phone"
-                              name="tel"
-                              type="tel"
-                              maxLength={30}
-                              autoComplete="tel"
-                              value={phoneNumber}
-                              onChange={(e) => setPhoneNumber(e.target.value)}
-                              placeholder="0712..."
-                              className="min-h-[48px] w-full rounded-xl border border-emerald-300 bg-[#ECFDF5] pr-3 pl-9.5 text-[16px] sm:text-sm font-medium text-[#0A1F36] placeholder:text-sm placeholder:text-emerald-600/60 shadow-2xs focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none transition-colors"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </>
-                  )}
-
-                  {/* Full-Width Email Input */}
-                  <div>
-                    <label
-                      htmlFor="auth-page-email"
-                      className="block text-xs font-bold text-[#0E2640]"
-                    >
-                      {tr('Barua Pepe (Email)', 'Email Address')}
-                    </label>
-                    <div className="relative mt-1">
-                      <Mail
-                        className="pointer-events-none absolute top-1/2 left-3.5 h-4.5 w-4.5 -translate-y-1/2 text-[#0284C7]"
+                    {/* Full Name */}
+                    <div className="relative">
+                      <UserIcon
+                        className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
                         aria-hidden="true"
                       />
                       <input
-                        id="auth-page-email"
-                        name="email"
-                        type="email"
-                        inputMode="email"
+                        id="auth-page-fullname"
+                        name="name"
+                        type="text"
                         required
-                        autoComplete={mode === 'register' ? 'email' : 'username'}
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="jina@mfano.com"
-                        className="min-h-[50px] w-full rounded-xl border border-sky-300 bg-[#FFFFFF] pr-3.5 pl-10.5 text-[16px] sm:text-sm font-medium text-[#0A1F36] placeholder:text-sm placeholder:text-sky-600/55 shadow-2xs focus:border-[#0284C7] focus:ring-2 focus:ring-sky-500/25 focus:outline-none transition-colors"
+                        minLength={2}
+                        maxLength={80}
+                        autoComplete="name"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder={tr('Jina Kamili', 'Full Name')}
+                        className="h-[42px] w-full rounded-[4px] border border-slate-300 bg-white pr-3 pl-9 text-[15px] sm:text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#009CE6] focus:ring-1 focus:ring-[#009CE6] focus:outline-none"
                       />
                     </div>
-                  </div>
 
-                  {/* Full-Width Password Input */}
-                  {mode !== 'forgot' && (
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <label
-                          htmlFor="auth-page-password"
-                          className="block text-xs font-bold text-[#0E2640]"
-                        >
-                          {tr('Nenosiri (Password)', 'Password')}
-                        </label>
+                    {/* Phone */}
+                    <div className="relative">
+                      <Phone
+                        className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="auth-page-phone"
+                        name="tel"
+                        type="tel"
+                        maxLength={30}
+                        autoComplete="tel"
+                        value={phoneNumber}
+                        onChange={(e) => setPhoneNumber(e.target.value)}
+                        placeholder={tr('Namba ya Simu (Hiari)', 'Phone (Optional)')}
+                        className="h-[42px] w-full rounded-[4px] border border-slate-300 bg-white pr-3 pl-9 text-[15px] sm:text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#009CE6] focus:ring-1 focus:ring-[#009CE6] focus:outline-none"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {/* Username / Email Input (Exact Clean White Input with Left Gray Icon) */}
+                <div className="relative">
+                  <UserIcon
+                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="auth-page-email"
+                    name="email"
+                    type="email"
+                    inputMode="email"
+                    required
+                    autoComplete={mode === 'register' ? 'email' : 'username'}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder={tr('Username/Email', 'Username/Email')}
+                    className="h-[42px] w-full rounded-[4px] border border-slate-300 bg-white pr-3 pl-9 text-[15px] sm:text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#009CE6] focus:ring-1 focus:ring-[#009CE6] focus:outline-none transition-colors"
+                  />
+                </div>
+
+                {/* Password Input + Eye Toggle */}
+                {mode !== 'forgot' && (
+                  <div className="space-y-2">
+                    <div className="relative">
+                      <Lock
+                        className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="auth-page-password"
+                        name="password"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={mode === 'register' ? tr('Nenosiri (herufi 6+)', 'Password (6+ chars)') : 'Password'}
+                        className="h-[42px] w-full rounded-[4px] border border-slate-300 bg-white pr-10 pl-9 text-[15px] sm:text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#009CE6] focus:ring-1 focus:ring-[#009CE6] focus:outline-none transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((p) => !p)}
+                        aria-label={
+                          showPassword
+                            ? tr('Ficha nenosiri', 'Hide password')
+                            : tr('Onyesha nenosiri', 'Show password')
+                        }
+                        className="absolute top-1/2 right-1 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded text-slate-400 hover:text-slate-700"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+
+                    {mode === 'login' && (
+                      <div className="flex justify-end pt-0.5">
                         <button
                           type="button"
                           disabled={formBusy}
@@ -1122,124 +870,110 @@ export const AuthView: React.FC<AuthViewProps> = ({
                             setErrorMsg('');
                             setInfoMsg('');
                           }}
-                          className="text-xs font-bold text-[#0284C7] hover:underline whitespace-nowrap"
+                          className="text-xs font-medium text-[#009CE6] hover:underline"
                         >
-                          {tr('Umesahau nenosiri?', 'Forgot password?')}
+                          Forgot password?
                         </button>
                       </div>
-                      <div className="relative mt-1">
-                        <Lock
-                          className="pointer-events-none absolute top-1/2 left-3.5 h-4.5 w-4.5 -translate-y-1/2 text-[#B45309]"
-                          aria-hidden="true"
-                        />
-                        <input
-                          id="auth-page-password"
-                          name="password"
-                          type={showPassword ? 'text' : 'password'}
-                          required
-                          minLength={6}
-                          autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder={tr('Angalau herufi 6', 'At least 6 characters')}
-                          className="min-h-[50px] w-full rounded-xl border border-amber-300/90 bg-[#FFFDF5] pr-12 pl-10.5 text-[16px] sm:text-sm font-medium text-[#0A1F36] placeholder:text-sm placeholder:text-amber-700/50 shadow-2xs focus:border-[#D97706] focus:bg-white focus:ring-2 focus:ring-amber-400/25 focus:outline-none transition-colors"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((p) => !p)}
-                          aria-label={
-                            showPassword
-                              ? tr('Ficha nenosiri', 'Hide password')
-                              : tr('Onyesha nenosiri', 'Show password')
-                          }
-                          className="absolute top-1/2 right-1.5 flex h-[40px] w-[40px] -translate-y-1/2 items-center justify-center rounded-lg text-[#0E2640] hover:bg-amber-100/75 transition-colors"
-                        >
-                          {showPassword ? (
-                            <EyeOff className="h-4.5 w-4.5" aria-hidden="true" />
-                          ) : (
-                            <Eye className="h-4.5 w-4.5" aria-hidden="true" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Full-Width Primary Submit Button */}
-                  <div className="pt-1">
-                    <button
-                      type="submit"
-                      disabled={formBusy || googleBusy}
-                      className={`flex min-h-[50px] w-full items-center justify-center rounded-xl px-5 text-sm font-extrabold text-white shadow-sm transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-60 whitespace-nowrap ${
-                        mode === 'register'
-                          ? 'bg-gradient-to-r from-[#0284C7] to-[#0D9488]'
-                          : 'bg-gradient-to-r from-[#0E2640] to-[#1D4E89]'
-                      }`}
-                    >
-                      {formBusy
-                        ? uploadStageLabel ||
-                          (mode === 'forgot'
-                            ? tr('Inatuma ujumbe...', 'Sending reset email...')
-                            : mode === 'register'
-                              ? tr('Inasajili...', 'Creating account...')
-                              : tr('Inaingia...', 'Signing in...'))
-                        : mode === 'forgot'
-                          ? tr('Tuma Ujumbe Kwenye Email', 'Send Reset Link')
-                          : mode === 'register'
-                            ? tr('Jisajili Sasa', 'Create Account')
-                            : tr('Ingia Kwenye Akaunti', 'Sign In')}
-                    </button>
-                  </div>
-                </form>
-
-                {/* Divider */}
-                {!hideGoogleSignIn && (
-                  <div className="relative flex items-center">
-                    <div className="flex-1 border-t border-sky-200/80" />
-                    <span className="px-3 text-xs font-bold uppercase tracking-wider text-slate-500">
-                      {tr('au', 'or')}
-                    </span>
-                    <div className="flex-1 border-t border-sky-200/80" />
+                    )}
                   </div>
                 )}
 
-                {/* Google Sign-In & Bottom Go Back Button */}
-                <div className="flex flex-col items-stretch gap-2.5">
-                  {!hideGoogleSignIn && (
-                    <button
-                      type="button"
-                      disabled={formBusy || googleBusy}
-                      onClick={() => {
-                        void handleGoogleSignIn();
-                      }}
-                      className="flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-xl border border-sky-200 bg-white px-4 text-sm font-bold text-slate-900 shadow-2xs transition-colors hover:bg-sky-50 active:scale-[0.98] disabled:opacity-60 whitespace-nowrap"
-                    >
-                      <GoogleGIcon />
-                      <span>{googleBusy ? 'Connecting...' : 'Continue with Google'}</span>
-                    </button>
-                  )}
+                {/* Primary Sky-Blue Login / Submit Button */}
+                <div className="pt-1">
+                  <button
+                    type="submit"
+                    disabled={formBusy || googleBusy}
+                    className={`flex h-[42px] w-full items-center justify-center gap-2 rounded-[4px] px-4 text-sm font-semibold text-white shadow-xs transition-all hover:brightness-95 active:scale-[0.99] disabled:opacity-60 ${
+                      mode === 'register' ? 'bg-[#43A047]' : 'bg-[#009CE6]'
+                    }`}
+                  >
+                    {formBusy ? (
+                      <span>
+                        {uploadStageLabel ||
+                          (mode === 'forgot'
+                            ? tr('Inatuma...', 'Sending...')
+                            : mode === 'register'
+                              ? tr('Inasajili...', 'Creating account...')
+                              : tr('Inaingia...', 'Signing in...'))}
+                      </span>
+                    ) : mode === 'forgot' ? (
+                      <span>{tr('Tuma Link Kwenye Email', 'Send Reset Link')}</span>
+                    ) : mode === 'register' ? (
+                      <>
+                        <span>{tr('Jisajili Sasa', 'Sign up')}</span>
+                        <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                      </>
+                    ) : (
+                      <>
+                        <span>Login</span>
+                        <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+
+              {/* "Don't have an account?" + Green Sign Up Button (Matches Reference Layout) */}
+              {mode === 'login' && (
+                <>
+                  <div className="relative flex items-center pt-1">
+                    <div className="flex-1 border-t border-slate-200" />
+                    <span className="px-3 text-xs font-normal text-slate-500">
+                      Don&apos;t have an account?
+                    </span>
+                    <div className="flex-1 border-t border-slate-200" />
+                  </div>
 
                   <button
                     type="button"
-                    onClick={onBack}
-                    aria-label={tr('Rudi Nyuma Kwenye Jukwaa', 'Go Back to Forum')}
-                    className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300/90 bg-white/80 px-4 text-sm font-bold text-[#0E2640] transition-colors hover:bg-white active:scale-[0.98] whitespace-nowrap"
+                    disabled={formBusy || googleBusy}
+                    onClick={() => {
+                      setMode('register');
+                      setErrorMsg('');
+                      setInfoMsg('');
+                    }}
+                    className="flex h-[42px] w-full items-center justify-center rounded-[4px] bg-[#43A047] px-4 text-sm font-semibold text-white shadow-xs transition-all hover:bg-[#388E3C] active:scale-[0.99] disabled:opacity-60"
                   >
-                    <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>{tr('Rudi Nyuma', 'Go Back')}</span>
+                    Sign up
                   </button>
-                </div>
+                </>
+              )}
+
+              {/* Optional Continue with Google (Strictly Follows Admin Settings) */}
+              {!hideGoogleSignIn && (
+                <button
+                  type="button"
+                  disabled={formBusy || googleBusy}
+                  onClick={() => {
+                    void handleGoogleSignIn();
+                  }}
+                  className="flex h-[40px] w-full items-center justify-center gap-2 rounded-[4px] border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 active:scale-[0.99] disabled:opacity-60"
+                >
+                  <GoogleGIcon />
+                  <span>{googleBusy ? 'Connecting...' : 'Continue with Google'}</span>
+                </button>
+              )}
+
+              {/* Reference Disclaimer Text + Bottom Back Home Link */}
+              <div className="pt-2 text-center space-y-2.5">
+                <p className="text-[11px] leading-relaxed text-slate-500">
+                  By continuing, you&apos;re confirming that you&apos;ve read our{' '}
+                  <span className="text-[#009CE6]">Terms &amp; Conditions</span> and{' '}
+                  <span className="text-[#009CE6]">Privacy Policy</span>.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#0E2640] transition-colors"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Rudi Nyumbani', 'Back Home')}</span>
+                </button>
               </div>
             </div>
-
-            {/* Bottom-most Card Ownership Footer */}
-            <div className="relative z-10 shrink-0 border-t border-sky-200/75 bg-white/70 px-4 py-3 text-center backdrop-blur-[2px]">
-              <p className="text-[11px] sm:text-xs font-semibold text-slate-600 leading-snug">
-                Jukwaa hili limetengenezwa na{' '}
-                <span className="font-extrabold text-[#0E2640]">David Malosha Amos</span>,{' '}
-                Mkurugenzi Mkuu wa <span className="font-extrabold text-[#1D4E89]">MBT</span>.
-              </p>
-            </div>
-          </>
+          </div>
         )}
       </section>
     </div>

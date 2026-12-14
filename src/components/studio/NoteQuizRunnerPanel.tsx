@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -100,6 +101,46 @@ const VictoryTrophySvg: React.FC<{ className?: string }> = ({ className = 'h-14 
   </svg>
 );
 
+const toRomanNumeral = (num: number): string => {
+  const romans: Array<[number, string]> = [
+    [10, 'x'],
+    [9, 'ix'],
+    [5, 'v'],
+    [4, 'iv'],
+    [1, 'i'],
+  ];
+  let n = Math.max(1, Math.floor(num));
+  let res = '';
+  for (const [val, sym] of romans) {
+    while (n >= val) {
+      res += sym;
+      n -= val;
+    }
+  }
+  return res;
+};
+
+const FALLING_PETALS = [
+  { glyph: '🌸', left: '5%', delay: '0ms', duration: '3100ms', size: 'text-2xl' },
+  { glyph: '✿', left: '11%', delay: '220ms', duration: '3400ms', size: 'text-3xl text-amber-300' },
+  { glyph: '🌺', left: '18%', delay: '420ms', duration: '2900ms', size: 'text-2xl' },
+  { glyph: '🌼', left: '25%', delay: '100ms', duration: '3600ms', size: 'text-xl' },
+  { glyph: '🌷', left: '32%', delay: '540ms', duration: '3200ms', size: 'text-2xl' },
+  { glyph: '✨', left: '39%', delay: '180ms', duration: '2800ms', size: 'text-xl text-amber-200' },
+  { glyph: '🌸', left: '46%', delay: '680ms', duration: '3500ms', size: 'text-3xl' },
+  { glyph: '✿', left: '53%', delay: '60ms', duration: '3000ms', size: 'text-2xl text-emerald-300' },
+  { glyph: '🌺', left: '60%', delay: '480ms', duration: '3300ms', size: 'text-2xl' },
+  { glyph: '🌼', left: '67%', delay: '280ms', duration: '3700ms', size: 'text-2xl' },
+  { glyph: '🌷', left: '74%', delay: '760ms', duration: '3100ms', size: 'text-xl' },
+  { glyph: '✨', left: '81%', delay: '150ms', duration: '2950ms', size: 'text-2xl text-amber-300' },
+  { glyph: '🌸', left: '88%', delay: '390ms', duration: '3450ms', size: 'text-2xl' },
+  { glyph: '✿', left: '94%', delay: '620ms', duration: '3250ms', size: 'text-3xl text-rose-300' },
+  { glyph: '🌺', left: '15%', delay: '920ms', duration: '3100ms', size: 'text-xl' },
+  { glyph: '🌼', left: '49%', delay: '860ms', duration: '2950ms', size: 'text-2xl' },
+  { glyph: '🌸', left: '72%', delay: '1020ms', duration: '3350ms', size: 'text-2xl' },
+  { glyph: '🌷', left: '85%', delay: '950ms', duration: '3050ms', size: 'text-2xl' },
+];
+
 export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
   note,
   quiz,
@@ -148,12 +189,12 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
     return () => window.clearInterval(timer);
   }, [hasActiveCarry]);
 
-  // Auto-dismiss floating burst animation cleanly
+  // Auto-dismiss centered celebration popup cleanly
   useEffect(() => {
     if (!burst) return;
     const t = window.setTimeout(() => {
       setBurst(null);
-    }, 3200);
+    }, 4500);
     return () => window.clearTimeout(t);
   }, [burst]);
 
@@ -948,74 +989,147 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
                   </div>
                 )}
 
-                {q.type === 'matching' && (
-                  <div className="space-y-2 rounded-xl border border-emerald-200/80 bg-emerald-50/25 p-2.5 sm:p-3">
-                    <div className="hidden grid-cols-12 gap-3 px-2 text-[10px] font-extrabold tracking-wider text-slate-500 uppercase sm:grid">
-                      <div className="col-span-5">{tr('Kipengele (Kushoto)', 'Item (Left)')}</div>
-                      <div className="col-span-1 text-center" />
-                      <div className="col-span-6">{tr('Jibu Linalooana (Kulia)', 'Matching Pair (Right)')}</div>
-                    </div>
-                    {(q.matchPairs || []).map((pair) => {
-                      const selectedVal = responses[q.id]?.matchedPairs?.[pair.id] || '';
-                      const choices = matchingChoicesByQuestion[q.id] || [];
-                      return (
-                        <div
-                          key={pair.id}
-                          className="grid grid-cols-1 items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 sm:grid-cols-12 sm:gap-2.5"
-                        >
-                          <div className="text-xs font-bold text-[#0E2640] sm:col-span-5">
-                            {pair.left}
-                          </div>
-                          <div className="hidden justify-center text-slate-400 sm:col-span-1 sm:flex">
-                            <ArrowRight className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
-                          </div>
-                          <div className="sm:col-span-6">
-                            {choices.length > 0 ? (
-                              <select
-                                disabled={!currentUser || isSolved}
-                                value={selectedVal}
-                                onChange={(e) => {
-                                  const prevMap = responses[q.id]?.matchedPairs || {};
-                                  setQuestionResponse(q.id, {
-                                    matchedPairs: {
-                                      ...prevMap,
-                                      [pair.id]: e.target.value,
-                                    },
-                                  });
-                                }}
-                                className="min-h-[38px] w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-[#075E54] focus:bg-white disabled:bg-slate-100"
-                              >
-                                <option value="">{tr('— Chagua jozi sahihi —', '— Select match —')}</option>
-                                {choices.map((c, cIdx) => (
-                                  <option key={cIdx} value={c}>
-                                    {c}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <input
-                                type="text"
-                                disabled={!currentUser || isSolved}
-                                value={selectedVal}
-                                onChange={(e) => {
-                                  const prevMap = responses[q.id]?.matchedPairs || {};
-                                  setQuestionResponse(q.id, {
-                                    matchedPairs: {
-                                      ...prevMap,
-                                      [pair.id]: e.target.value,
-                                    },
-                                  });
-                                }}
-                                placeholder={tr('Andika jibu la kuoanisha...', 'Write matching answer...')}
-                                className="min-h-[38px] w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-[#075E54] focus:bg-white disabled:bg-slate-100"
-                              />
-                            )}
-                          </div>
+                {q.type === 'matching' && (() => {
+                  const pairs = q.matchPairs || [];
+                  const choices = matchingChoicesByQuestion[q.id] || [];
+                  return (
+                    <div className="space-y-3 rounded-xl border border-slate-300 bg-white p-2.5 sm:p-4">
+                      {/* NECTA Two-Column Matching Table: LIST A (i, ii, iii...) | LIST B (A, B, C...) */}
+                      <div className="overflow-x-auto rounded-lg border border-slate-300">
+                        <table className="min-w-full border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-slate-300 bg-[#0E2640] text-[11px] font-extrabold tracking-wider text-white uppercase">
+                              <th scope="col" className="w-1/2 border-r border-white/20 px-3 py-2">
+                                {tr('LIST A (Vipengele)', 'LIST A (Items)')}
+                              </th>
+                              <th scope="col" className="w-1/2 px-3 py-2">
+                                {tr('LIST B (Majibu / Chaguzi)', 'LIST B (Responses)')}
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {Array.from({ length: Math.max(pairs.length, choices.length) }).map((_, rowIdx) => {
+                              const pair = pairs[rowIdx];
+                              const choice = choices[rowIdx];
+                              const roman = toRomanNumeral(rowIdx + 1);
+                              const letter = String.fromCharCode(65 + rowIdx);
+                              return (
+                                <tr key={pair?.id || `row_${rowIdx}`} className={rowIdx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}>
+                                  <td className="border-r border-slate-200 px-3 py-2 align-top font-semibold text-[#0E2640]">
+                                    {pair ? (
+                                      <div className="flex items-start gap-2">
+                                        <span className="inline-flex min-w-[24px] shrink-0 font-mono font-black text-[#075E54]">
+                                          ({roman})
+                                        </span>
+                                        <span className="leading-snug">{pair.left}</span>
+                                      </div>
+                                    ) : null}
+                                  </td>
+                                  <td className="px-3 py-2 align-top font-medium text-slate-800">
+                                    {choice ? (
+                                      <div className="flex items-start gap-2">
+                                        <span className="inline-flex min-w-[22px] shrink-0 font-mono font-black text-[#0E2640]">
+                                          {letter}.
+                                        </span>
+                                        <span className="leading-snug">{choice}</span>
+                                      </div>
+                                    ) : null}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* NECTA Horizontal Exam Answer Box Grid */}
+                      <div className="rounded-lg border border-[#0E2640]/20 bg-[#F8FAFC] p-2.5 sm:p-3">
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] font-black tracking-wider text-[#0E2640] uppercase">
+                            {tr('JEDWALI LA MAJIBU (CHAGUA HERUFI YA LIST B)', 'ANSWER GRID (MATCH LIST A TO LIST B)')}
+                          </span>
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            {tr('Chagua herufi sahihi kwa kila namba', 'Select letter for each item')}
+                          </span>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
+
+                        {choices.length > 0 ? (
+                          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 md:grid-cols-5">
+                            {pairs.map((pair, pIdx) => {
+                              const roman = toRomanNumeral(pIdx + 1);
+                              const selectedVal = responses[q.id]?.matchedPairs?.[pair.id] || '';
+                              return (
+                                <div
+                                  key={pair.id}
+                                  className="overflow-hidden rounded-lg border border-slate-300 bg-white"
+                                >
+                                  <div className="border-b border-slate-200 bg-[#0E2640]/5 px-2 py-1 text-center font-mono text-[11px] font-black text-[#0E2640]">
+                                    ({roman})
+                                  </div>
+                                  <div className="p-1.5">
+                                    <select
+                                      aria-label={`Item (${roman})`}
+                                      disabled={!currentUser || isSolved}
+                                      value={selectedVal}
+                                      onChange={(e) => {
+                                        const prevMap = responses[q.id]?.matchedPairs || {};
+                                        setQuestionResponse(q.id, {
+                                          matchedPairs: {
+                                            ...prevMap,
+                                            [pair.id]: e.target.value,
+                                          },
+                                        });
+                                      }}
+                                      className="min-h-[34px] w-full rounded border border-slate-300 bg-slate-50 px-1.5 py-1 text-center font-mono text-xs font-extrabold text-[#0E2640] outline-none focus:border-[#075E54] focus:bg-white disabled:bg-slate-100"
+                                    >
+                                      <option value="">—</option>
+                                      {choices.map((c, cIdx) => {
+                                        const letter = String.fromCharCode(65 + cIdx);
+                                        return (
+                                          <option key={cIdx} value={c}>
+                                            {letter} — {c}
+                                          </option>
+                                        );
+                                      })}
+                                    </select>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {pairs.map((pair, pIdx) => {
+                              const roman = toRomanNumeral(pIdx + 1);
+                              const selectedVal = responses[q.id]?.matchedPairs?.[pair.id] || '';
+                              return (
+                                <div key={pair.id} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2">
+                                  <span className="font-mono text-xs font-black text-[#0E2640]">({roman})</span>
+                                  <input
+                                    type="text"
+                                    disabled={!currentUser || isSolved}
+                                    value={selectedVal}
+                                    onChange={(e) => {
+                                      const prevMap = responses[q.id]?.matchedPairs || {};
+                                      setQuestionResponse(q.id, {
+                                        matchedPairs: {
+                                          ...prevMap,
+                                          [pair.id]: e.target.value,
+                                        },
+                                      });
+                                    }}
+                                    placeholder={tr('Andika jibu...', 'Write match...')}
+                                    className="min-h-[34px] w-full rounded border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 outline-none focus:border-[#075E54] focus:bg-white disabled:bg-slate-100"
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </>
             )}
           </div>
@@ -1088,89 +1202,94 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
 
   return (
     <section className="relative my-2 overflow-hidden rounded-none border-x-0 border-y border-slate-200 bg-[#F8FAFC] shadow-sm sm:my-5 sm:rounded-2xl sm:border">
-      {/* Rising Celebration (Kombe + Stars) OR Rising Miss Markers + Motivational Words */}
-      {burst && (
-        <div
-          key={burst.id}
-          aria-live="polite"
-          className="pointer-events-none fixed inset-x-0 bottom-8 z-50 flex flex-col items-center justify-end px-4"
-        >
-          {/* Floating Confetti / Emblems rising upwards */}
-          <div className="relative flex w-full max-w-md items-center justify-center">
-            {burst.kind === 'win' ? (
-              <>
-                <span
-                  style={{ animationDelay: '0ms' }}
-                  className="animate-quiz-confetti-rise absolute -left-2 bottom-2 text-2xl font-black text-amber-400 drop-shadow"
-                >
-                  ★
-                </span>
-                <span
-                  style={{ animationDelay: '140ms' }}
-                  className="animate-quiz-confetti-rise absolute left-10 bottom-0 text-xl font-black text-[#25D366] drop-shadow"
-                >
-                  ✦
-                </span>
-                <span
-                  style={{ animationDelay: '90ms' }}
-                  className="animate-quiz-confetti-rise absolute right-10 bottom-1 text-2xl font-black text-amber-300 drop-shadow"
-                >
-                  ★
-                </span>
-                <span
-                  style={{ animationDelay: '210ms' }}
-                  className="animate-quiz-confetti-rise absolute -right-2 bottom-0 text-xl font-black text-sky-400 drop-shadow"
-                >
-                  ✦
-                </span>
-                <div className="animate-quiz-trophy-rise flex flex-col items-center">
-                  <div className="rounded-full border-2 border-amber-300 bg-[#0E2640]/95 p-3 shadow-xl">
-                    <VictoryTrophySvg className="h-14 w-14" />
-                  </div>
-                  <div className="mt-2 rounded-2xl border-2 border-amber-300 bg-[#0E2640] px-5 py-2.5 text-center shadow-xl">
-                    <div className="flex items-center justify-center gap-1.5 font-display text-sm font-black tracking-wide text-amber-300">
-                      <Sparkles className="h-4 w-4 text-[#25D366]" aria-hidden="true" />
-                      <span>{burst.headline}</span>
-                      <Sparkles className="h-4 w-4 text-[#25D366]" aria-hidden="true" />
-                    </div>
-                    <p className="mt-0.5 text-xs font-semibold text-white">{burst.subtext}</p>
-                  </div>
+      {/* Dead-Center Viewport Portal Celebration Popup with Falling Flowers */}
+      {burst && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              key={burst.id}
+              role="dialog"
+              aria-modal="true"
+              aria-live="polite"
+              onClick={() => setBurst(null)}
+              className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+            >
+              {/* Full-Screen Falling Flowers & Petals */}
+              {burst.kind === 'win' && (
+                <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+                  {FALLING_PETALS.map((p, idx) => (
+                    <span
+                      key={idx}
+                      style={{
+                        left: p.left,
+                        animationDelay: p.delay,
+                        animationDuration: p.duration,
+                      }}
+                      className={`animate-quiz-flower-fall absolute -top-10 select-none drop-shadow-md ${p.size}`}
+                    >
+                      {p.glyph}
+                    </span>
+                  ))}
                 </div>
-              </>
-            ) : (
-              <>
-                <span
-                  style={{ animationDelay: '0ms' }}
-                  className="animate-quiz-miss-rise absolute left-4 bottom-2 flex h-7 w-7 items-center justify-center rounded-full bg-red-600 text-sm font-black text-white shadow"
-                >
-                  ✗
-                </span>
-                <span
-                  style={{ animationDelay: '150ms' }}
-                  className="animate-quiz-miss-rise absolute right-6 bottom-1 flex h-7 w-7 items-center justify-center rounded-full bg-amber-500 text-sm font-black text-[#0E2640] shadow"
-                >
-                  !
-                </span>
-                <span
-                  style={{ animationDelay: '220ms' }}
-                  className="animate-quiz-miss-rise absolute left-16 bottom-6 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-black text-red-800 shadow"
-                >
-                  {tr('USIKATE TAMAA', 'KEEP TRYING')}
-                </span>
-                <div className="animate-quiz-miss-rise flex flex-col items-center">
-                  <div className="rounded-2xl border-2 border-red-400 bg-[#7F1D1D] px-5 py-3 text-center shadow-xl">
-                    <div className="flex items-center justify-center gap-1.5 font-display text-sm font-black tracking-wide text-amber-200">
-                      <AlertTriangle className="h-4 w-4 text-amber-300" aria-hidden="true" />
-                      <span>{burst.headline}</span>
+              )}
+
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="relative z-10 flex w-full max-w-sm flex-col items-center"
+              >
+                {burst.kind === 'win' ? (
+                  <div className="animate-quiz-trophy-rise flex w-full flex-col items-center">
+                    <div className="-mb-7 z-10 rounded-full border-4 border-amber-300 bg-[#0E2640] p-3.5 shadow-2xl">
+                      <VictoryTrophySvg className="h-14 w-14" />
                     </div>
-                    <p className="mt-0.5 text-xs font-semibold text-white">{burst.subtext}</p>
+                    <div className="w-full rounded-2xl border-2 border-amber-300 bg-[#0E2640] px-6 pt-10 pb-5 text-center shadow-2xl">
+                      <div className="flex items-center justify-center gap-2 font-display text-base font-black tracking-wide text-amber-300 sm:text-lg">
+                        <Sparkles className="h-5 w-5 shrink-0 text-[#25D366]" aria-hidden="true" />
+                        <span>{burst.headline}</span>
+                        <Sparkles className="h-5 w-5 shrink-0 text-[#25D366]" aria-hidden="true" />
+                      </div>
+                      <p className="mt-2 text-xs leading-relaxed font-semibold text-white sm:text-sm">
+                        {burst.subtext}
+                      </p>
+                      <p className="mt-2 text-[11px] font-bold text-[#25D366]">
+                        {tr(
+                          'Hongera sana! Endelea na bidii hii ya kitaaluma!',
+                          'Congratulations! Keep up this scholarly excellence!'
+                        )}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setBurst(null)}
+                        className="mt-4 inline-flex min-h-[38px] items-center justify-center rounded-xl bg-amber-400 px-5 py-1.5 text-xs font-black text-[#0E2640] shadow hover:bg-amber-300"
+                      >
+                        {tr('Sawa · Endelea', 'OK · Continue')}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
+                ) : (
+                  <div className="animate-quiz-miss-rise w-full rounded-2xl border-2 border-red-400 bg-[#7F1D1D] px-6 py-5 text-center shadow-2xl">
+                    <div className="mx-auto mb-2.5 flex h-12 w-12 items-center justify-center rounded-full border-2 border-amber-300 bg-red-900/80 text-amber-300">
+                      <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <div className="font-display text-base font-black tracking-wide text-amber-200">
+                      {burst.headline}
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed font-semibold text-white">
+                      {burst.subtext}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setBurst(null)}
+                      className="mt-4 inline-flex min-h-[36px] items-center justify-center rounded-xl bg-white px-5 py-1.5 text-xs font-extrabold text-[#7F1D1D] shadow hover:bg-amber-50"
+                    >
+                      {tr('Jaribu Tena', 'Try Again')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
 
       {/* Decorative Academic Assessment Masthead */}
       <div className="relative overflow-hidden bg-[#0E2640] px-3 py-4 text-white sm:px-7 sm:py-5">
@@ -1313,6 +1432,64 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
 
       {/* National Examination Paper Body Container */}
       <div className="px-0 py-3 sm:p-6">
+        {/* Official NECTA-Style Exam Paper Masthead when Final Exam or NECTA Format is enabled */}
+        {(quiz.examPaperHeader?.isNectaStyle ||
+          quiz.assessmentRole === 'final_exam' ||
+          quiz.assessmentRole === 'ca_exercise') && (
+          <div className="mx-2.5 mb-3.5 overflow-hidden rounded-xl border-2 border-[#0E2640] bg-white px-4 py-3.5 text-center shadow-xs sm:mx-0 sm:px-6 sm:py-4">
+            <p className="font-mono text-[11px] font-black tracking-widest text-[#0E2640] uppercase">
+              {quiz.examPaperHeader?.institutionName?.trim() ||
+                tr(
+                  'BARAZA LA MITIHANI · MALOSHA FORUMS ACADEMIC BOARD',
+                  'NATIONAL EXAMINATIONS FORMAT · MALOSHA ACADEMIC BOARD'
+                )}
+            </p>
+            <h4 className="mt-1 font-display text-base font-black tracking-wide text-[#0E2640] uppercase sm:text-lg">
+              {quiz.examPaperHeader?.examTitle?.trim() ||
+                (quiz.assessmentRole === 'final_exam'
+                  ? tr('MTIHANI WA MWISHO (FINAL EXAM)', 'FINAL NATIONAL EXAMINATION')
+                  : tr('ZOEZI LA KUENDELEA (CONTINUOUS ASSESSMENT)', 'CONTINUOUS ASSESSMENT EXERCISE'))}
+            </h4>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-y border-slate-300 py-1.5 font-mono text-[11px] font-bold text-slate-700">
+              <span>
+                {tr('CODE:', 'CODE:')}{' '}
+                <strong className="text-[#0E2640]">
+                  {quiz.examPaperHeader?.subjectCode?.trim() || 'MLF-01'}
+                </strong>
+              </span>
+              <span aria-hidden="true">|</span>
+              <span>
+                {tr('MUDA:', 'TIME:')}{' '}
+                <strong className="text-[#0E2640]">
+                  {quiz.examPaperHeader?.timeAllowed?.trim() ||
+                    (quiz.assessmentRole === 'final_exam' ? '2:30 Hours' : '45 Minutes')}
+                </strong>
+              </span>
+              <span aria-hidden="true">|</span>
+              <span className={quiz.assessmentRole === 'final_exam' ? 'text-rose-700' : 'text-[#075E54]'}>
+                {quiz.assessmentRole === 'final_exam'
+                  ? tr('UZITO: ALAMA 60 (MTIHANI WA MWISHO)', 'WEIGHT: 60 MARKS (FINAL EXAM)')
+                  : tr('UZITO: ALAMA 40 (SEHEMU YA CA)', 'WEIGHT: 40 MARKS (CA POOL)')}
+              </span>
+            </div>
+            {(quiz.examPaperHeader?.instructions?.trim() || quiz.assessmentRole === 'final_exam') && (
+              <div className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-left text-[11px] leading-relaxed text-slate-700">
+                <strong className="text-[#0E2640] uppercase">
+                  {tr('Maelekezo kwa Mtahiniwa:', 'Instructions to Candidates:')}{' '}
+                </strong>
+                <span>
+                  {quiz.examPaperHeader?.instructions?.trim() ||
+                    tr(
+                      'Jibu maswali yote kwa umakini. Mtahiniwa:',
+                      'Answer all questions carefully. Candidate:'
+                    )}{' '}
+                  <strong>{currentDisplayName || tr('Mwanafunzi', 'Student')}</strong>
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="mx-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-600 sm:mx-0 sm:px-4">
           <strong className="text-[#0E2640]">{tr('Kanuni ya Cheti:', 'Certificate Rule:')}</strong>{' '}
           {tr(

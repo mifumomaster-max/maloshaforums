@@ -22,11 +22,20 @@ import {
   listUserSlideProgress,
   setCertificateReleaseStatus,
 } from '../../services/forumService';
-import { SlideProgressSummary, TrainingCertificateData } from '../../types';
+import {
+  MchartCourse,
+  MchartNote,
+  SlideProgressSummary,
+  TrainingCertificateData,
+} from '../../types';
 import {
   buildCourseResultsFromProgress,
+  computeCaAndFinalSummary,
   formatRemainingCooldown,
+  getNoteCurriculumSlotLabel,
+  groupProgressByCourse,
   percentageToGradeAndPoints,
+  resolveRecordAssessmentRole,
 } from '../../utils/noteQuizEngine';
 import {
   CertificatePrefillDraft,
@@ -37,6 +46,8 @@ interface StudentProgressPanelProps {
   currentUserId: string;
   currentDisplayName: string;
   isAdmin: boolean;
+  notes?: MchartNote[];
+  courses?: MchartCourse[];
   onClose: () => void;
   onOpenNoteById?: (noteId: string) => void;
   onIssueCertificateForStudent?: (draft: CertificatePrefillDraft) => void;
@@ -57,6 +68,8 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
   currentUserId,
   currentDisplayName,
   isAdmin,
+  notes = [],
+  courses = [],
   onClose,
   onOpenNoteById,
   onIssueCertificateForStudent,
@@ -106,6 +119,21 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
     };
   }, [currentUserId, isAdmin]);
 
+  const notesById = useMemo(
+    () => new Map(notes.map((n) => [n.id, n])),
+    [notes]
+  );
+
+  const coursesById = useMemo(
+    () => new Map(courses.map((c) => [c.id, c])),
+    [courses]
+  );
+
+  const groupedMine = useMemo(
+    () => groupProgressByCourse(myProgress, notesById, coursesById),
+    [myProgress, notesById, coursesById]
+  );
+
   const myStats = useMemo(() => {
     const totalCertified = myProgress.reduce((s, r) => s + r.certifiedMarks, 0);
     const totalRaw = myProgress.reduce((s, r) => s + r.rawAttemptMarks, 0);
@@ -113,13 +141,13 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
     const passed = myProgress.filter((r) => r.status === 'passed').length;
     const carries = myProgress.filter((r) => r.carryUntilMs > nowMs).length;
     const pct = totalPossible > 0 ? Math.round((totalCertified / totalPossible) * 100) : 0;
-    const academic = buildCourseResultsFromProgress(myProgress);
+    const academic = buildCourseResultsFromProgress(myProgress, notesById);
     const standing =
       carries > 0
         ? tr('Inasubiri Carry', 'Active Carry')
-        : pct >= 80 && passed > 0
+        : academic.summary.effectivePercent >= 80 && passed > 0
           ? tr('Bora Zaidi (Distinction)', 'Distinction')
-          : passed > 0 && pct >= 50
+          : passed > 0 && academic.summary.effectivePercent >= 50
             ? tr('Amefaulu (Good Standing)', 'Good Standing')
             : myProgress.length > 0
               ? tr('Anaendelea', 'In Progress')
@@ -134,8 +162,9 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
       standing,
       gpaText: academic.gpaText,
       gradeText: academic.gradeText,
+      caSummary: academic.summary,
     };
-  }, [myProgress, nowMs, tr]);
+  }, [myProgress, notesById, nowMs, tr]);
 
   const studentTranscripts = useMemo<AggregatedStudentTranscript[]>(() => {
     const byStudent = new Map<string, AggregatedStudentTranscript>();
@@ -199,27 +228,27 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
       // Scholarly Header Band
       pdf.setFillColor(14, 38, 64);
       pdf.rect(0, 0, W, 34, 'F');
-      pdf.setFillColor(37, 211, 102);
+      pdf.setFillColor(184, 134, 45);
       pdf.rect(0, 34, W, 1.5, 'F');
 
       pdf.setTextColor(255, 255, 255);
       pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(15);
-      pdf.text('MALOSHA FORUMS · ACADEMIC TRANSCRIPT', margin, 15);
+      pdf.setFontSize(14.5);
+      pdf.text('MALOSHA FORUMS · OFFICIAL ACADEMIC TRANSCRIPT', margin, 15);
       pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(9.5);
+      pdf.setFontSize(9);
       pdf.setTextColor(215, 226, 238);
-      pdf.text('TRANSCRIPT RASMI YA MATOKEO YA KITAALUMA (SLIDE ASSESSMENTS)', margin, 23);
+      pdf.text('SENATE & ACADEMIC REGISTRAR · CONTINUOUS ASSESSMENT (40) + FINAL EXAM (60)', margin, 23);
 
       // Student Details Box
       pdf.setFillColor(248, 250, 252);
       pdf.setDrawColor(203, 213, 225);
-      pdf.roundedRect(margin, 42, W - margin * 2, 26, 2, 2, 'FD');
+      pdf.roundedRect(margin, 41, W - margin * 2, 26, 2, 2, 'FD');
 
       pdf.setTextColor(14, 38, 64);
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(10.5);
-      pdf.text(`Mwanafunzi / Student: ${currentDisplayName || 'Mwanafunzi'}`, margin + 4, 50);
+      pdf.text(`Mwanafunzi / Student: ${currentDisplayName || 'Mwanafunzi'}`, margin + 4, 49);
 
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(9);
@@ -229,53 +258,64 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
         month: 'short',
         year: 'numeric',
       });
-      pdf.text(`Tarehe / Date: ${todayStr}`, margin + 4, 57);
-      pdf.text(`Hali ya Taaluma / Standing: ${myStats.standing}`, margin + 4, 63);
+      pdf.text(`Tarehe / Date: ${todayStr}`, margin + 4, 56);
+      pdf.text(`Hali ya Taaluma / Standing: ${myStats.standing}`, margin + 4, 62);
 
       pdf.setFont('helvetica', 'bold');
       pdf.setTextColor(7, 94, 84);
       pdf.text(
         `GPA: ${myStats.gpaText} · Grade: ${myStats.gradeText}`,
         W - margin - 4,
-        50,
+        49,
         { align: 'right' }
       );
       pdf.setFont('helvetica', 'normal');
       pdf.setTextColor(51, 65, 85);
       pdf.text(
-        `Alama: ${myStats.totalCertified}/${myStats.totalPossible} (${myStats.pct}%) · Zilizofaulu: ${myStats.passed}`,
+        `CA: ${myStats.caSummary.caOutOf40}/40 · Final: ${myStats.caSummary.hasFinal ? `${myStats.caSummary.finalOutOf60}/60` : '-/60'} · Jumla: ${myStats.caSummary.totalOutOf100}/100`,
         W - margin - 4,
-        57,
+        56,
+        { align: 'right' }
+      );
+      pdf.text(
+        `Alama Ghafi: ${myStats.totalCertified}/${myStats.totalPossible} · Zilizofaulu: ${myStats.passed}`,
+        W - margin - 4,
+        62,
         { align: 'right' }
       );
 
-      // Table Header
-      let y = 78;
-      pdf.setFillColor(14, 38, 64);
-      pdf.rect(margin, y, W - margin * 2, 8.5, 'F');
-      pdf.setTextColor(255, 255, 255);
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(8.5);
-      pdf.text('#', margin + 3, y + 5.7);
-      pdf.text('SLIDE / SOMO', margin + 11, y + 5.7);
-      pdf.text('CHETI', margin + 104, y + 5.7);
-      pdf.text('GRADE', margin + 126, y + 5.7);
-      pdf.text('%', margin + 148, y + 5.7);
-      pdf.text('HALI', margin + 163, y + 5.7);
-      y += 8.5;
-
-      pdf.setFont('helvetica', 'normal');
-      myProgress.forEach((rec, index) => {
-        if (y > 268) {
+      let y = 75;
+      const ensureSpace = (needed: number) => {
+        if (y + needed > 272) {
           pdf.addPage();
-          y = 20;
+          y = 18;
         }
-        if (index % 2 === 1) {
+      };
+
+      const renderTableHeader = () => {
+        ensureSpace(10);
+        pdf.setFillColor(14, 38, 64);
+        pdf.rect(margin, y, W - margin * 2, 7.5, 'F');
+        pdf.setTextColor(255, 255, 255);
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(8);
+        pdf.text('#', margin + 2.5, y + 5);
+        pdf.text('HATUA / SOMO', margin + 10, y + 5);
+        pdf.text('CHETI', margin + 106, y + 5);
+        pdf.text('GRADE', margin + 128, y + 5);
+        pdf.text('%', margin + 148, y + 5);
+        pdf.text('HALI', margin + 163, y + 5);
+        y += 7.5;
+      };
+
+      const renderRecordRow = (rec: SlideProgressSummary, rowIdx: number, prefix: string) => {
+        ensureSpace(8.5);
+        if (rowIdx % 2 === 1) {
           pdf.setFillColor(248, 250, 252);
-          pdf.rect(margin, y, W - margin * 2, 8, 'F');
+          pdf.rect(margin, y, W - margin * 2, 7.5, 'F');
         }
         pdf.setDrawColor(226, 232, 240);
-        pdf.line(margin, y + 8, W - margin, y + 8);
+        pdf.line(margin, y + 7.5, W - margin, y + 7.5);
 
         const rowPct =
           rec.totalPossibleMarks > 0
@@ -295,22 +335,76 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
                 : 'In Progress';
 
         pdf.setTextColor(15, 23, 42);
-        pdf.setFontSize(8.5);
-        pdf.text(String(index + 1), margin + 3, y + 5.4);
-        const titleTrim =
-          rec.noteTitle.length > 46 ? `${rec.noteTitle.slice(0, 44)}...` : rec.noteTitle;
-        pdf.text(titleTrim, margin + 11, y + 5.4);
-        pdf.text(`${rec.certifiedMarks}/${rec.totalPossibleMarks}`, margin + 104, y + 5.4);
-        pdf.text(rowGrade, margin + 126, y + 5.4);
-        pdf.text(`${rowPct}%`, margin + 148, y + 5.4);
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(8);
+        pdf.text(String(rowIdx + 1), margin + 2.5, y + 5);
+        const fullTitle = `${prefix}${rec.noteTitle}`;
+        const titleTrim = fullTitle.length > 48 ? `${fullTitle.slice(0, 46)}...` : fullTitle;
+        pdf.text(titleTrim, margin + 10, y + 5);
+        pdf.text(`${rec.certifiedMarks}/${rec.totalPossibleMarks}`, margin + 106, y + 5);
+        pdf.text(rowGrade, margin + 128, y + 5);
+        pdf.text(`${rowPct}%`, margin + 148, y + 5);
         pdf.setTextColor(
           rec.status === 'passed' ? 7 : 180,
           rec.status === 'passed' ? 94 : 83,
           rec.status === 'passed' ? 84 : 9
         );
-        pdf.text(statusStr, margin + 163, y + 5.4);
-        y += 8;
-      });
+        pdf.text(statusStr, margin + 163, y + 5);
+        y += 7.5;
+      };
+
+      // Course-grouped sections
+      for (const cg of groupedMine.courseGroups) {
+        ensureSpace(22);
+        pdf.setFillColor(236, 244, 241);
+        pdf.setDrawColor(180, 210, 198);
+        pdf.roundedRect(margin, y, W - margin * 2, 12, 1.5, 1.5, 'FD');
+        pdf.setTextColor(14, 38, 64);
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(9.5);
+        const headerLabel = cg.courseCode ? `${cg.courseCode} · ${cg.courseTitle}` : cg.courseTitle;
+        pdf.text(headerLabel.slice(0, 58), margin + 3, y + 5);
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(8);
+        pdf.setTextColor(7, 94, 84);
+        pdf.text(
+          `CA ${cg.summary.caOutOf40}/40 · Final ${cg.summary.hasFinal ? `${cg.summary.finalOutOf60}/60` : '-/60'} · Total ${cg.summary.totalOutOf100}/100 · GPA ${cg.gpaText}`,
+          margin + 3,
+          y + 10
+        );
+        y += 14;
+
+        renderTableHeader();
+        let seq = 0;
+        for (const lvl of cg.levels) {
+          for (const item of lvl.items) {
+            renderRecordRow(item.rec, seq++, `[L${lvl.levelNumber}·K${item.sessionNumber || 1}] `);
+          }
+          if (lvl.levelExam) {
+            renderRecordRow(lvl.levelExam.rec, seq++, `[L${lvl.levelNumber} EXAM] `);
+          }
+        }
+        for (const fin of cg.finalExams) {
+          renderRecordRow(fin.rec, seq++, '[FINAL 60] ');
+        }
+        y += 5;
+      }
+
+      // Standalone slides outside courses
+      if (groupedMine.standaloneRecords.length > 0) {
+        ensureSpace(18);
+        pdf.setTextColor(14, 38, 64);
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(9.5);
+        pdf.text('MAFAILI MENGINE (NJE YA COURSE)', margin, y + 4);
+        y += 7;
+        renderTableHeader();
+        groupedMine.standaloneRecords.forEach((rec, idx) => {
+          const role = resolveRecordAssessmentRole(rec, notesById);
+          const roleTag = role === 'final_exam' ? '[FINAL 60] ' : role === 'ca_exercise' ? '[CA 40] ' : '';
+          renderRecordRow(rec, idx, roleTag);
+        });
+      }
 
       if (myProgress.length === 0) {
         pdf.setTextColor(100, 116, 139);
@@ -322,7 +416,7 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
       pdf.setTextColor(100, 116, 139);
       pdf.setFontSize(8);
       pdf.text(
-        'Hati hii ni Transcript rasmi ya maendeleo; cheti kamili cha A4 hutolewa baada ya uhakiki na ruhusa ya mmiliki.',
+        'Hati hii ni Transcript rasmi ya kitaaluma; cheti kamili cha chuo cha A4 hutolewa baada ya uhakiki na ruhusa ya mmiliki.',
         margin,
         283
       );
@@ -365,6 +459,79 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
     }
   };
 
+  const renderTranscriptTableRows = (recordsList: SlideProgressSummary[]) =>
+    recordsList.map((rec) => {
+      const isCarried = rec.carryUntilMs > nowMs;
+      const isPendingTeacher = Boolean(
+        rec.awaitingTeacherKey || (rec.pendingQuestionCount || 0) > 0
+      );
+      const rowPct =
+        rec.totalPossibleMarks > 0
+          ? Math.round((rec.certifiedMarks / rec.totalPossibleMarks) * 100)
+          : 0;
+      const role = resolveRecordAssessmentRole(rec, notesById);
+      const linkedNote = notesById.get(rec.noteId);
+      const slotBadge = linkedNote ? getNoteCurriculumSlotLabel(linkedNote, isSw) : '';
+      return (
+        <tr key={rec.progressId} className="hover:bg-slate-50/70">
+          <td className="max-w-[280px] px-3.5 py-2.5 font-bold text-[#0E2640]">
+            <div className="truncate">{rec.noteTitle}</div>
+            <div className="mt-0.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-400">
+              {slotBadge ? `${slotBadge} · ` : ''}
+              {role === 'final_exam'
+                ? tr('Mtihani wa Mwisho (60)', 'Final Exam (60)')
+                : role === 'ca_exercise'
+                  ? tr('Zoezi la CA (40)', 'CA Pool (40)')
+                  : tr('Mazoezi', 'Practice')}
+            </div>
+          </td>
+          <td className="px-3.5 py-2.5 text-right font-mono font-bold text-[#075E54] tabular-nums">
+            {rec.certifiedMarks}/{rec.totalPossibleMarks}
+          </td>
+          <td className="px-3.5 py-2.5 text-right font-mono text-slate-600 tabular-nums">
+            {rec.rawAttemptMarks}/{rec.totalPossibleMarks}
+          </td>
+          <td className="px-3.5 py-2.5 text-right font-mono font-semibold text-slate-700 tabular-nums">
+            {rowPct}%
+          </td>
+          <td className="px-3.5 py-2.5">
+            {rec.status === 'passed' ? (
+              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                <span>{tr('Amefaulu', 'Passed')}</span>
+              </span>
+            ) : isCarried ? (
+              <span className="inline-flex items-center gap-1 rounded-md bg-red-50 px-2 py-0.5 font-mono text-[11px] font-bold text-red-700 tabular-nums">
+                <Clock className="h-3 w-3" aria-hidden="true" />
+                <span>CARRY · {formatRemainingCooldown(rec.carryUntilMs, nowMs, isSw)}</span>
+              </span>
+            ) : isPendingTeacher ? (
+              <span className="inline-flex items-center gap-1 rounded-md bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-800">
+                <Clock className="h-3 w-3" aria-hidden="true" />
+                <span>{tr('Inasubiri Mwalimu', 'Awaiting Key')}</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                <span>{tr('Anaendelea', 'In Progress')}</span>
+              </span>
+            )}
+          </td>
+          {onOpenNoteById && (
+            <td className="px-3.5 py-2.5 text-right">
+              <button
+                type="button"
+                onClick={() => onOpenNoteById(rec.noteId)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-[#0E2640] hover:border-[#075E54]"
+              >
+                {tr('Fungua', 'Open')}
+              </button>
+            </td>
+          )}
+        </tr>
+      );
+    });
+
   return (
     <div className="space-y-5 rounded-none border-x-0 border-y border-slate-200 bg-white px-2.5 py-4 shadow-sm sm:rounded-2xl sm:border sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
@@ -379,8 +546,8 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
             <p className="text-xs text-slate-500">
               {currentDisplayName} —{' '}
               {tr(
-                'Matokeo rasmi ya kitaaluma, Carry, na vyeti vilivyoruhusiwa na mmiliki',
-                'Official scholarly transcript, Carry status & owner-released A4 certificates'
+                'Matokeo rasmi ya Course, Levels, Vipindi na vyeti vilivyoruhusiwa na mmiliki',
+                'Official Course, Level & Session transcript plus owner-released A4 certificates'
               )}
             </p>
           </div>
@@ -432,38 +599,45 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
           <span>{tr('Inapakia transcript na vyeti...', 'Loading transcript & certificates...')}</span>
         </div>
       ) : tab === 'owner_students' && isAdmin ? (
-        <div className="space-y-3.5">
+        <div className="space-y-4">
           {studentTranscripts.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-xs text-slate-500">
               {tr('Hakuna mwanafunzi aliyefanya mitihani ya Slide bado.', 'No student Slide quiz attempts recorded yet.')}
             </div>
           ) : (
             studentTranscripts.map((st) => {
-              const pct =
-                st.totalPossibleMarks > 0
-                  ? Math.round((st.totalCertifiedMarks / st.totalPossibleMarks) * 100)
-                  : 0;
+              const stSummary = computeCaAndFinalSummary(st.records, notesById);
+              const stGrouped = groupProgressByCourse(st.records, notesById, coursesById);
               const passedTitles = st.records
                 .filter((r) => r.status === 'passed')
                 .map((r) => r.noteTitle)
                 .slice(0, 3);
               const studentCerts = certsByRecipientUid.get(st.userId) || [];
+              const shortUidCode = st.userId
+                .replace(/[^a-zA-Z0-9]/g, '')
+                .toUpperCase()
+                .slice(-6)
+                .padStart(4, '0');
 
               return (
                 <div
                   key={st.userId}
-                  className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4"
+                  className="space-y-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="font-display text-sm font-bold text-[#0E2640]">{st.userName}</h3>
                       <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600 tabular-nums">
-                        <span className="font-bold text-[#075E54]">
-                          {tr('Cheti:', 'Certified:')} {st.totalCertifiedMarks}/{st.totalPossibleMarks} ({pct}%)
+                        <span className="font-bold text-[#0E2640]">
+                          CA: {stSummary.caOutOf40}/40
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span>
-                          {tr('Mazoezi:', 'Practice:')} {st.totalRawMarks}/{st.totalPossibleMarks}
+                        <span className="font-bold text-rose-700">
+                          {tr('Mtihani:', 'Final:')} {stSummary.hasFinal ? `${stSummary.finalOutOf60}/60` : '—/60'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-bold text-[#075E54]">
+                          {tr('Jumla:', 'Total:')} {stSummary.totalOutOf100}/100 ({stSummary.combinedGrade.grade})
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>
@@ -498,27 +672,24 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            const academic = buildCourseResultsFromProgress(st.records);
-                            const shortUidCode = st.userId
-                              .replace(/[^a-zA-Z0-9]/g, '')
-                              .toUpperCase()
-                              .slice(-6)
-                              .padStart(4, '0');
+                            const academic = buildCourseResultsFromProgress(st.records, notesById);
                             onIssueCertificateForStudent({
                               certificateFormat: 'academic_transcript',
                               recipientUid: st.userId,
                               recipientName: st.userName.toUpperCase(),
                               indexNumber: `MLF-${new Date().getFullYear()}-${shortUidCode}`,
                               courseTitle:
-                                passedTitles.length > 0
-                                  ? passedTitles.join(' · ')
-                                  : tr('Mafunzo ya Mifumo · Malosha', 'Malosha Academic Program'),
+                                stGrouped.courseGroups.length === 1
+                                  ? stGrouped.courseGroups[0].courseTitle
+                                  : passedTitles.length > 0
+                                    ? passedTitles.join(' · ')
+                                    : tr('Mafunzo ya Mifumo · Malosha', 'Malosha Academic Program'),
                               gpaText: academic.gpaText,
                               gradeText: academic.gradeText,
                               courseResults: academic.courseResults,
                               courseDetails: tr(
-                                `Amekamilisha kozi ${st.records.length} katika jukwaa la Malosha Forums kwa GPA ya ${academic.gpaText} (${academic.gradeText}).`,
-                                `Completed ${st.records.length} courses on Malosha Forums with GPA ${academic.gpaText} (${academic.gradeText}).`
+                                `CA: ${academic.summary.caOutOf40}/40 · Mtihani wa Mwisho: ${academic.summary.finalOutOf60}/60 · Jumla: ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}.`,
+                                `CA: ${academic.summary.caOutOf40}/40 · Final Exam: ${academic.summary.finalOutOf60}/60 · Total: ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}.`
                               ),
                             });
                           }}
@@ -531,22 +702,107 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {st.records.map((rec) => (
-                      <div
-                        key={rec.progressId}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-                      >
-                        <span className="truncate font-bold text-slate-800">{rec.noteTitle}</span>
-                        <span
-                          className={`shrink-0 font-mono font-bold tabular-nums ${
-                            rec.status === 'passed' ? 'text-emerald-700' : 'text-amber-700'
-                          }`}
+                  {/* Per-Course Summary Cards & Dedicated Course A4 Issuance */}
+                  {stGrouped.courseGroups.length > 0 && (
+                    <div className="space-y-2">
+                      {stGrouped.courseGroups.map((cg) => (
+                        <div
+                          key={cg.courseId}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white px-3.5 py-2.5"
                         >
-                          {rec.certifiedMarks}/{rec.totalPossibleMarks}
-                        </span>
-                      </div>
-                    ))}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {cg.courseCode && (
+                                <span className="font-mono text-[10px] font-bold uppercase text-emerald-800">
+                                  {cg.courseCode}
+                                </span>
+                              )}
+                              <span className="truncate font-display text-xs font-bold text-[#0E2640]">
+                                {cg.courseTitle}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600 tabular-nums">
+                              <span>
+                                {tr('Levels zilizoguswa:', 'Active Levels:')} {cg.levels.length}/{cg.totalLevels}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-bold text-[#0E2640]">CA {cg.summary.caOutOf40}/40</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-bold text-rose-700">
+                                Final {cg.summary.hasFinal ? `${cg.summary.finalOutOf60}/60` : '—/60'}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-bold text-[#075E54]">
+                                {cg.summary.totalOutOf100}/100 ({cg.gpaText})
+                              </span>
+                            </div>
+                          </div>
+                          {onIssueCertificateForStudent && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const academic = buildCourseResultsFromProgress(
+                                  st.records,
+                                  notesById,
+                                  cg.courseId
+                                );
+                                onIssueCertificateForStudent({
+                                  certificateFormat: 'academic_transcript',
+                                  recipientUid: st.userId,
+                                  recipientName: st.userName.toUpperCase(),
+                                  indexNumber: `MLF-${new Date().getFullYear()}-${shortUidCode}`,
+                                  courseTitle: cg.courseTitle,
+                                  gpaText: academic.gpaText,
+                                  gradeText: academic.gradeText,
+                                  courseResults: academic.courseResults,
+                                  courseDetails: tr(
+                                    `${cg.courseTitle}: CA ${academic.summary.caOutOf40}/40 · Mtihani wa Mwisho ${academic.summary.finalOutOf60}/60 · Jumla ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}.`,
+                                    `${cg.courseTitle}: CA ${academic.summary.caOutOf40}/40 · Final Exam ${academic.summary.finalOutOf60}/60 · Total ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}.`
+                                  ),
+                                });
+                              }}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-600 bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-[#075E54] hover:bg-emerald-100"
+                            >
+                              <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{tr('Toa Cheti (Course)', 'Issue Course A4')}</span>
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {st.records.map((rec) => {
+                      const role = resolveRecordAssessmentRole(rec, notesById);
+                      const linked = notesById.get(rec.noteId);
+                      const slotLabel = linked ? getNoteCurriculumSlotLabel(linked, isSw) : '';
+                      return (
+                        <div
+                          key={rec.progressId}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-bold text-slate-800">{rec.noteTitle}</div>
+                            <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                              {slotLabel ? `${slotLabel} · ` : ''}
+                              {role === 'final_exam'
+                                ? tr('Mtihani (60)', 'Final Exam (60)')
+                                : role === 'ca_exercise'
+                                  ? tr('Zoezi (CA 40)', 'CA Exercise (40)')
+                                  : tr('Mazoezi', 'Practice')}
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 font-mono font-bold tabular-nums ${
+                              rec.status === 'passed' ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {rec.certifiedMarks}/{rec.totalPossibleMarks}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               );
@@ -586,11 +842,11 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
               </button>
             </div>
 
-            {/* Summary KPI Strip */}
-            <div className="grid grid-cols-2 gap-3 border-b border-slate-200 bg-white p-4 sm:grid-cols-4">
+            {/* Summary KPI Strip — Continuous Assessment (40) + Final Exam (60) = Total (100) */}
+            <div className="grid grid-cols-2 gap-3 border-b border-slate-200 bg-white p-4 sm:grid-cols-5">
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
                 <div className="text-[10px] font-bold tracking-wide text-emerald-800 uppercase">
-                  {tr('GPA & Daraja (Grade)', 'GPA & Grade')}
+                  {tr('GPA & Daraja', 'GPA & Grade')}
                 </div>
                 <div className="mt-1 font-mono text-lg font-black text-emerald-950 tabular-nums">
                   {myStats.gpaText}
@@ -598,27 +854,48 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
                 <div className="text-[11px] font-bold text-emerald-700">{myStats.gradeText}</div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <div className="text-[10px] font-bold tracking-wide text-slate-500 uppercase">
-                  {tr('Alama za Cheti', 'Certified Marks')}
+              <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3">
+                <div className="text-[10px] font-bold tracking-wide text-sky-900 uppercase">
+                  {tr('Mazoezi (CA / 40)', 'CA Exercises (/40)')}
                 </div>
                 <div className="mt-1 font-mono text-lg font-black text-[#0E2640] tabular-nums">
-                  {myStats.totalCertified}
-                  <span className="text-xs font-bold text-slate-500">/{myStats.totalPossible}</span>
-                  <span className="ml-1.5 text-xs font-bold text-[#075E54]">({myStats.pct}%)</span>
+                  {myStats.caSummary.caOutOf40}
+                  <span className="text-xs font-bold text-slate-500">/40</span>
+                </div>
+                <div className="text-[11px] font-bold text-sky-800">
+                  {tr(`Mazoezi ${myStats.caSummary.caCount}`, `${myStats.caSummary.caCount} Exercises`)}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3">
+                <div className="text-[10px] font-bold tracking-wide text-rose-900 uppercase">
+                  {tr('Mtihani wa Mwisho (/60)', 'Final Exam (/60)')}
+                </div>
+                <div className="mt-1 font-mono text-lg font-black text-[#0E2640] tabular-nums">
+                  {myStats.caSummary.hasFinal ? myStats.caSummary.finalOutOf60 : '—'}
+                  <span className="text-xs font-bold text-slate-500">/60</span>
+                </div>
+                <div className="text-[11px] font-bold text-rose-800">
+                  {myStats.caSummary.hasFinal
+                    ? tr('Mtihani wa Course', 'Final Exam')
+                    : tr('Bado Hujafanya', 'Not Taken Yet')}
                 </div>
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <div className="text-[10px] font-bold tracking-wide text-slate-500 uppercase">
-                  {tr('Kozi Zilizofaulu', 'Passed Courses')}
+                  {tr('Jumla (/100)', 'Total (/100)')}
                 </div>
                 <div className="mt-1 font-mono text-lg font-black text-[#0E2640] tabular-nums">
-                  {myStats.passed}
+                  {myStats.caSummary.totalOutOf100}
+                  <span className="text-xs font-bold text-slate-500">/100</span>
+                  <span className="ml-1.5 text-xs font-bold text-[#075E54]">
+                    ({myStats.caSummary.effectivePercent}%)
+                  </span>
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="col-span-2 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:col-span-1">
                 <div className="text-[10px] font-bold tracking-wide text-slate-500 uppercase">
                   {tr('Carry Zinazosubiri', 'Active Carries')}
                 </div>
@@ -628,11 +905,11 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
               </div>
             </div>
 
-            {/* Structured Transcript Table */}
-            <div className="p-4">
-              <h4 className="mb-3 flex items-center gap-1.5 text-xs font-extrabold tracking-wide text-[#0E2640] uppercase">
+            {/* Structured Transcript Breakdown (Grouped by Course -> Level -> Vipindi/Level Exam -> Final Exam) */}
+            <div className="space-y-5 p-4">
+              <h4 className="flex items-center gap-1.5 text-xs font-extrabold tracking-wide text-[#0E2640] uppercase">
                 <FileCheck2 className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
-                <span>{tr('Jedwali la Matokeo kwa Kila Somo / Slide', 'Coursework & Assessment Breakdown')}</span>
+                <span>{tr('Matokeo Kwa Kila Course, Level na Kipindi', 'Results by Course, Level & Session')}</span>
               </h4>
 
               {myProgress.length === 0 ? (
@@ -640,83 +917,111 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
                   {tr('Bado hujajibu maswali yoyote ya Slide.', 'You have not attempted any Slide quiz yet.')}
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                  <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                    <thead className="bg-slate-50 text-[11px] font-extrabold tracking-wide text-slate-600 uppercase">
-                      <tr>
-                        <th scope="col" className="px-3.5 py-2.5">{tr('Slide / Somo', 'Slide / Module')}</th>
-                        <th scope="col" className="px-3.5 py-2.5 text-right tabular-nums">{tr('Alama za Cheti', 'Certified')}</th>
-                        <th scope="col" className="px-3.5 py-2.5 text-right tabular-nums">{tr('Mazoezi', 'Practice')}</th>
-                        <th scope="col" className="px-3.5 py-2.5 text-right tabular-nums">%</th>
-                        <th scope="col" className="px-3.5 py-2.5">{tr('Hali', 'Status')}</th>
-                        {onOpenNoteById && (
-                          <th scope="col" className="px-3.5 py-2.5 text-right">{tr('Hatua', 'Action')}</th>
+                <div className="space-y-5">
+                  {groupedMine.courseGroups.map((cg) => (
+                    <div
+                      key={cg.courseId}
+                      className="overflow-hidden rounded-xl border border-slate-200 bg-white"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
+                        <div>
+                          {cg.courseCode && (
+                            <span className="mr-2 font-mono text-[10px] font-extrabold uppercase text-[#075E54]">
+                              {cg.courseCode}
+                            </span>
+                          )}
+                          <span className="font-display text-sm font-bold text-[#0E2640]">
+                            {cg.courseTitle}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold tabular-nums">
+                          <span className="text-[#0E2640]">CA {cg.summary.caOutOf40}/40</span>
+                          <span className="text-slate-300" aria-hidden="true">·</span>
+                          <span className="text-rose-700">
+                            Final {cg.summary.hasFinal ? `${cg.summary.finalOutOf60}/60` : '—/60'}
+                          </span>
+                          <span className="text-slate-300" aria-hidden="true">·</span>
+                          <span className="text-[#075E54]">
+                            {cg.summary.totalOutOf100}/100 ({cg.gpaText})
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="divide-y divide-slate-200">
+                        {cg.levels.map((lvl) => (
+                          <div key={lvl.levelNumber}>
+                            <div className="bg-slate-50/70 px-4 py-1.5 text-[11px] font-extrabold tracking-wide text-slate-700 uppercase">
+                              Level {lvl.levelNumber}
+                            </div>
+                            <div className="overflow-x-auto">
+                              <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
+                                <thead className="bg-white text-[10px] font-extrabold tracking-wide text-slate-400 uppercase">
+                                  <tr>
+                                    <th scope="col" className="px-3.5 py-2">{tr('Kipindi / Mtihani', 'Session / Exam')}</th>
+                                    <th scope="col" className="px-3.5 py-2 text-right tabular-nums">{tr('Alama za Cheti', 'Certified')}</th>
+                                    <th scope="col" className="px-3.5 py-2 text-right tabular-nums">{tr('Mazoezi', 'Practice')}</th>
+                                    <th scope="col" className="px-3.5 py-2 text-right tabular-nums">%</th>
+                                    <th scope="col" className="px-3.5 py-2">{tr('Hali', 'Status')}</th>
+                                    {onOpenNoteById && (
+                                      <th scope="col" className="px-3.5 py-2 text-right">{tr('Hatua', 'Action')}</th>
+                                    )}
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {renderTranscriptTableRows([
+                                    ...lvl.items.map((it) => it.rec),
+                                    ...(lvl.levelExam ? [lvl.levelExam.rec] : []),
+                                  ])}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        ))}
+
+                        {cg.finalExams.length > 0 && (
+                          <div>
+                            <div className="bg-rose-50/60 px-4 py-1.5 text-[11px] font-extrabold tracking-wide text-rose-900 uppercase">
+                              {tr('Mtihani wa Mwisho wa Course (60 Marks)', 'Final Course Examination (60 Marks)')}
+                            </div>
+                            <div className="overflow-x-auto">
+                              <table className="min-w-full divide-y divide-slate-100 text-left text-xs">
+                                <tbody className="divide-y divide-slate-100">
+                                  {renderTranscriptTableRows(cg.finalExams.map((f) => f.rec))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
                         )}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {myProgress.map((rec) => {
-                        const isCarried = rec.carryUntilMs > nowMs;
-                        const isPendingTeacher = Boolean(
-                          rec.awaitingTeacherKey || (rec.pendingQuestionCount || 0) > 0
-                        );
-                        const rowPct =
-                          rec.totalPossibleMarks > 0
-                            ? Math.round((rec.certifiedMarks / rec.totalPossibleMarks) * 100)
-                            : 0;
-                        return (
-                          <tr key={rec.progressId} className="hover:bg-slate-50/70">
-                            <td className="max-w-[260px] px-3.5 py-2.5 font-bold text-[#0E2640]">
-                              <div className="truncate">{rec.noteTitle}</div>
-                            </td>
-                            <td className="px-3.5 py-2.5 text-right font-mono font-bold text-[#075E54] tabular-nums">
-                              {rec.certifiedMarks}/{rec.totalPossibleMarks}
-                            </td>
-                            <td className="px-3.5 py-2.5 text-right font-mono text-slate-600 tabular-nums">
-                              {rec.rawAttemptMarks}/{rec.totalPossibleMarks}
-                            </td>
-                            <td className="px-3.5 py-2.5 text-right font-mono font-semibold text-slate-700 tabular-nums">
-                              {rowPct}%
-                            </td>
-                            <td className="px-3.5 py-2.5">
-                              {rec.status === 'passed' ? (
-                                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                                  <span>{tr('Amefaulu', 'Passed')}</span>
-                                </span>
-                              ) : isCarried ? (
-                                <span className="inline-flex items-center gap-1 rounded-md bg-red-50 px-2 py-0.5 font-mono text-[11px] font-bold text-red-700 tabular-nums">
-                                  <Clock className="h-3 w-3" aria-hidden="true" />
-                                  <span>CARRY · {formatRemainingCooldown(rec.carryUntilMs, nowMs, isSw)}</span>
-                                </span>
-                              ) : isPendingTeacher ? (
-                                <span className="inline-flex items-center gap-1 rounded-md bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-800">
-                                  <Clock className="h-3 w-3" aria-hidden="true" />
-                                  <span>{tr('Inasubiri Mwalimu', 'Awaiting Key')}</span>
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
-                                  <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                                  <span>{tr('Anaendelea', 'In Progress')}</span>
-                                </span>
-                              )}
-                            </td>
+                      </div>
+                    </div>
+                  ))}
+
+                  {groupedMine.standaloneRecords.length > 0 && (
+                    <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                      {groupedMine.courseGroups.length > 0 && (
+                        <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-[11px] font-extrabold tracking-wide text-slate-600 uppercase">
+                          {tr('Mafaili Mengine (Nje ya Course)', 'Standalone Slides')}
+                        </div>
+                      )}
+                      <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                        <thead className="bg-slate-50 text-[11px] font-extrabold tracking-wide text-slate-600 uppercase">
+                          <tr>
+                            <th scope="col" className="px-3.5 py-2.5">{tr('Slide / Somo', 'Slide / Module')}</th>
+                            <th scope="col" className="px-3.5 py-2.5 text-right tabular-nums">{tr('Alama za Cheti', 'Certified')}</th>
+                            <th scope="col" className="px-3.5 py-2.5 text-right tabular-nums">{tr('Mazoezi', 'Practice')}</th>
+                            <th scope="col" className="px-3.5 py-2.5 text-right tabular-nums">%</th>
+                            <th scope="col" className="px-3.5 py-2.5">{tr('Hali', 'Status')}</th>
                             {onOpenNoteById && (
-                              <td className="px-3.5 py-2.5 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenNoteById(rec.noteId)}
-                                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-[#0E2640] hover:border-[#075E54]"
-                                >
-                                  {tr('Fungua', 'Open')}
-                                </button>
-                              </td>
+                              <th scope="col" className="px-3.5 py-2.5 text-right">{tr('Hatua', 'Action')}</th>
                             )}
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {renderTranscriptTableRows(groupedMine.standaloneRecords)}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

@@ -357,11 +357,6 @@ export const TopicList: React.FC<TopicListProps> = ({
     return map;
   }, [topics]);
 
-  const totalReplies = useMemo(
-    () => topics.reduce((sum, t) => sum + t.repliesCount, 0),
-    [topics]
-  );
-
   const myPrivatePostsCount = useMemo(() => {
     if (!userUid) return 0;
     return topics.filter((t) => t.authorId === userUid && t.status === 'private').length;
@@ -1114,7 +1109,7 @@ export const TopicList: React.FC<TopicListProps> = ({
             >
               <NavSectionIcon section="all" className="h-4 w-4 shrink-0" />
               <span>
-                {tr('Zote', 'All')} ({categoryCounts.all})
+                {tr('Zote', 'All')}
               </span>
             </button>
             {FORUM_BOARDS.map((board) => {
@@ -1137,7 +1132,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                     className="h-4 w-4 shrink-0"
                   />
                   <span>
-                    {getBoardLabel(board.id)} ({categoryCounts[board.id] ?? 0})
+                    {getBoardLabel(board.id)}
                   </span>
                   {unread > 0 && (
                     <span className="flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[#E11D48] px-1 text-[10px] font-bold leading-none text-white tabular-nums">
@@ -1835,9 +1830,6 @@ export const TopicList: React.FC<TopicListProps> = ({
                   <NavSectionIcon section="all" className="h-4 w-4 shrink-0" />
                   <span>{tr('Mada Zote', 'All Topics')}</span>
                 </span>
-                <span className="font-mono tabular-nums text-slate-500">
-                  {categoryCounts.all}
-                </span>
               </button>
               {FORUM_BOARDS.map((board) => {
                 const active = effectiveCategory === board.id;
@@ -1860,16 +1852,11 @@ export const TopicList: React.FC<TopicListProps> = ({
                       />
                       <span className="truncate">{getBoardLabel(board.id)}</span>
                     </span>
-                    <span className="flex items-center gap-1.5 shrink-0">
-                      {unread > 0 && (
-                        <span className="flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[#E11D48] px-1 text-[10px] font-bold leading-none text-white tabular-nums">
-                          {unread > 99 ? '99+' : unread}
-                        </span>
-                      )}
-                      <span className="font-mono tabular-nums text-slate-500">
-                        {categoryCounts[board.id] ?? 0}
+                    {unread > 0 && (
+                      <span className="flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[#E11D48] px-1 text-[10px] font-bold leading-none text-white tabular-nums">
+                        {unread > 99 ? '99+' : unread}
                       </span>
-                    </span>
+                    )}
                   </button>
                 );
               })}
@@ -1915,28 +1902,6 @@ export const TopicList: React.FC<TopicListProps> = ({
                 </button>
               </div>
             )}
-          </div>
-
-          <div className="bg-white">
-            <div className="bg-[#163A5F] px-4 py-2.5 text-white">
-              <h3 className="text-xs font-semibold tracking-wide uppercase">
-                {tr('Takwimu za Malosha Forums', 'Malosha Forums Stats')}
-              </h3>
-            </div>
-            <div className="grid grid-cols-2 divide-x divide-slate-200 p-4 text-center tabular-nums">
-              <div>
-                <span className="block font-mono text-lg font-bold text-slate-900">
-                  {topics.length}
-                </span>
-                <span className="text-xs text-slate-500">{tr('Machapisho', 'Posts')}</span>
-              </div>
-              <div>
-                <span className="block font-mono text-lg font-bold text-slate-900">
-                  {totalReplies}
-                </span>
-                <span className="text-xs text-slate-500">{tr('Maoni', 'Comments')}</span>
-              </div>
-            </div>
           </div>
         </aside>
       </div>

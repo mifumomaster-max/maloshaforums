@@ -4,12 +4,14 @@ import {
   ArrowUp,
   CheckCircle2,
   ClipboardList,
+  GraduationCap,
   ImagePlus,
   Loader2,
   Lock,
   Plus,
   ScanSearch,
   ShieldAlert,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -17,15 +19,19 @@ import { useLanguage } from '../../context/LanguageContext';
 import { uploadImageToCloudinary } from '../../services/cloudinaryService';
 import {
   MchartNote,
+  NoteQuizAssessmentRole,
   NoteQuizCheckpoint,
   NoteQuizConfig,
   NoteQuizCooldownKey,
+  NoteQuizExamPaperHeader,
   NoteQuizMatchPair,
   NoteQuizPlacement,
   NoteQuizQuestion,
   NoteQuizQuestionType,
 } from '../../types';
 import { QUIZ_COOLDOWN_OPTIONS, getQuizCheckpoints } from '../../utils/noteQuizEngine';
+
+const ROMAN_NUMERALS = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'];
 
 interface NoteQuizBuilderPanelProps {
   value: NoteQuizConfig | null;
@@ -76,6 +82,7 @@ export function createEmptyQuizConfig(): NoteQuizConfig {
     revealAnswerOnWrong: false,
     carryCooldownKey: '1h',
     maxAttemptsBeforeCarry: 6,
+    assessmentRole: 'ca_exercise',
     questions: firstChk.questions,
     checkpoints: [firstChk],
   };
@@ -313,6 +320,66 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
     }
   };
 
+  const currentRole: NoteQuizAssessmentRole = quiz?.assessmentRole || 'ca_exercise';
+
+  const handleChangeAssessmentRole = (nextRole: NoteQuizAssessmentRole) => {
+    if (!quiz) return;
+    const prevHeader = quiz.examPaperHeader || {};
+    const shouldDefaultNecta = nextRole === 'final_exam';
+    const nextHeader: NoteQuizExamPaperHeader | undefined = shouldDefaultNecta
+      ? {
+          isNectaStyle: true,
+          institutionName:
+            prevHeader.institutionName ||
+            'THE UNITED REPUBLIC OF TANZANIA · MALOSHA EXAMINATIONS',
+          examTitle:
+            prevHeader.examTitle ||
+            quiz.title ||
+            'MTIHANI WA MWISHO WA MUHULA (FINAL EXAMINATION)',
+          subjectCode: prevHeader.subjectCode || 'CODE: MLF-101',
+          timeAllowed: prevHeader.timeAllowed || 'MUDA: SAA 2:00',
+          instructions:
+            prevHeader.instructions ||
+            'Jibu maswali yote katika Sehemu A, B na C kwa umakini.',
+        }
+      : quiz.examPaperHeader;
+
+    onChange({
+      ...quiz,
+      assessmentRole: nextRole,
+      ...(nextHeader ? { examPaperHeader: nextHeader } : {}),
+    });
+  };
+
+  const handleUpdateExamHeader = (patch: Partial<NoteQuizExamPaperHeader>) => {
+    if (!quiz) return;
+    onChange({
+      ...quiz,
+      examPaperHeader: {
+        ...(quiz.examPaperHeader || {}),
+        ...patch,
+      },
+    });
+  };
+
+  const handleScaleMarksToTarget = (targetTotal: 40 | 60) => {
+    if (!activeCheckpoint || activeCheckpoint.questions.length === 0) return;
+    const count = activeCheckpoint.questions.length;
+    const baseMark = Math.floor(targetTotal / count);
+    const remainder = targetTotal - baseMark * count;
+    updateActiveCheckpoint((chk) => {
+      const scaled = chk.questions.map((q, idx) => ({
+        ...q,
+        marks: baseMark + (idx < remainder ? 1 : 0),
+      }));
+      return {
+        ...chk,
+        questions: scaled,
+        passMarks: Math.ceil(targetTotal * 0.5),
+      };
+    });
+  };
+
   const handleTriggerImageUpload = (questionId: string) => {
     pendingUploadQIdRef.current = questionId;
     setUploadError(null);
@@ -446,7 +513,180 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
 
       {quiz?.enabled && activeCheckpoint && (
         <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-2.5 sm:p-3">
-          {/* Checkpoint Tabs Bar (allows independent per-section quizzes!) */}
+          {/* Assessment Role (CA 40 Marks vs NECTA Final Exam 60 Marks) & NECTA Heading */}
+          <div className="space-y-2.5 rounded-xl border border-[#0E2640]/15 bg-[#F8FAFC] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <GraduationCap className="h-4 w-4 text-[#0E2640]" />
+                <span className="text-xs font-extrabold text-[#0E2640]">
+                  {tr('Aina ya Mtihani / Hesabu ya Cheti (CA 40 + Final 60)', 'Exam Weighting & NECTA Mode')}
+                </span>
+              </div>
+              {activeQuestions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleScaleMarksToTarget(currentRole === 'final_exam' ? 60 : 40)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-[#075E54] hover:bg-emerald-100"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>
+                    {currentRole === 'final_exam'
+                      ? tr('Sawazisha Alama Zote Kuwa 60', 'Auto-Scale Total to 60 Marks')
+                      : tr('Sawazisha Alama Kuwa 40', 'Auto-Scale Total to 40 Marks')}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+              <button
+                type="button"
+                onClick={() => handleChangeAssessmentRole('ca_exercise')}
+                className={`rounded-lg border px-2.5 py-2 text-left transition-all ${
+                  currentRole === 'ca_exercise'
+                    ? 'border-[#075E54] bg-[#075E54] text-white shadow-xs'
+                    : 'border-slate-300 bg-white text-slate-800 hover:border-[#075E54]'
+                }`}
+              >
+                <div className="text-[11px] font-extrabold">
+                  {tr('Zoezi / CA (Marks 40)', 'CA Exercise (40 Marks)')}
+                </div>
+                <div className={`text-[10px] ${currentRole === 'ca_exercise' ? 'text-emerald-100' : 'text-slate-500'}`}>
+                  {tr('Mazoezi yote hukusanywa /40', 'All exercises scale to /40')}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleChangeAssessmentRole('final_exam')}
+                className={`rounded-lg border px-2.5 py-2 text-left transition-all ${
+                  currentRole === 'final_exam'
+                    ? 'border-[#0E2640] bg-[#0E2640] text-white shadow-xs'
+                    : 'border-slate-300 bg-white text-slate-800 hover:border-[#0E2640]'
+                }`}
+              >
+                <div className="text-[11px] font-extrabold">
+                  {tr('Mtihani wa Mwisho · NECTA (60)', 'Final Exam · NECTA (60)')}
+                </div>
+                <div className={`text-[10px] ${currentRole === 'final_exam' ? 'text-amber-200' : 'text-slate-500'}`}>
+                  {tr('Mtihani rasmi wenye marks 60', 'Official 60-mark exam paper')}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleChangeAssessmentRole('practice')}
+                className={`rounded-lg border px-2.5 py-2 text-left transition-all ${
+                  currentRole === 'practice'
+                    ? 'border-amber-600 bg-amber-600 text-white shadow-xs'
+                    : 'border-slate-300 bg-white text-slate-800 hover:border-amber-500'
+                }`}
+              >
+                <div className="text-[11px] font-extrabold">
+                  {tr('Mazoezi ya Kawaida Tu', 'Practice Only (Unweighted)')}
+                </div>
+                <div className={`text-[10px] ${currentRole === 'practice' ? 'text-amber-100' : 'text-slate-500'}`}>
+                  {tr('Haliingii kwenye CA 40 / 60', 'Excluded from CA/Final GPA')}
+                </div>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#0E2640]">
+                <input
+                  type="checkbox"
+                  checked={Boolean(quiz.examPaperHeader?.isNectaStyle)}
+                  onChange={(e) =>
+                    handleUpdateExamHeader({
+                      isNectaStyle: e.target.checked,
+                      institutionName:
+                        quiz.examPaperHeader?.institutionName ||
+                        'THE UNITED REPUBLIC OF TANZANIA · MALOSHA EXAMINATIONS',
+                      examTitle:
+                        quiz.examPaperHeader?.examTitle ||
+                        quiz.title ||
+                        (currentRole === 'final_exam'
+                          ? 'MTIHANI WA MWISHO WA MUHULA (FINAL EXAMINATION)'
+                          : 'JARIBIO LA KITAALUMA (CONTINUOUS ASSESSMENT)'),
+                    })
+                  }
+                  className="h-4 w-4 accent-[#0E2640]"
+                />
+                <span>
+                  {tr('Weka Kichwa Rasmi cha Mtihani (NECTA Paper Heading)', 'Show Official NECTA Exam Paper Heading')}
+                </span>
+              </label>
+            </div>
+
+            {quiz.examPaperHeader?.isNectaStyle && (
+              <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-white p-2.5 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label className="mb-0.5 block text-[10px] font-bold text-slate-600 uppercase">
+                    {tr('Jina la Mamlaka / Baraza / Shule (Top Header)', 'Institution / Council Header')}
+                  </label>
+                  <input
+                    type="text"
+                    value={quiz.examPaperHeader.institutionName || ''}
+                    onChange={(e) => handleUpdateExamHeader({ institutionName: e.target.value })}
+                    placeholder="THE UNITED REPUBLIC OF TANZANIA · MALOSHA EXAMINATIONS"
+                    className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-[#0E2640] focus:bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-[10px] font-bold text-slate-600 uppercase">
+                    {tr('Kichwa cha Mtihani (Exam Title)', 'Exam Paper Title')}
+                  </label>
+                  <input
+                    type="text"
+                    value={quiz.examPaperHeader.examTitle || ''}
+                    onChange={(e) => handleUpdateExamHeader({ examTitle: e.target.value })}
+                    placeholder="MTIHANI WA MWISHO WA MUHULA"
+                    className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-[#0E2640] focus:bg-white"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-0.5 block text-[10px] font-bold text-slate-600 uppercase">
+                      {tr('Msimbo (Code)', 'Subject Code')}
+                    </label>
+                    <input
+                      type="text"
+                      value={quiz.examPaperHeader.subjectCode || ''}
+                      onChange={(e) => handleUpdateExamHeader({ subjectCode: e.target.value })}
+                      placeholder="CODE: MLF-101"
+                      className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 outline-none focus:border-[#0E2640] focus:bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10px] font-bold text-slate-600 uppercase">
+                      {tr('Muda (Time)', 'Time Allowed')}
+                    </label>
+                    <input
+                      type="text"
+                      value={quiz.examPaperHeader.timeAllowed || ''}
+                      onChange={(e) => handleUpdateExamHeader({ timeAllowed: e.target.value })}
+                      placeholder="MUDA: SAA 2:00"
+                      className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-[#0E2640] focus:bg-white"
+                    />
+                  </div>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-0.5 block text-[10px] font-bold text-slate-600 uppercase">
+                    {tr('Maelekezo kwa Watahiniwa (Instructions)', 'Candidate Instructions')}
+                  </label>
+                  <input
+                    type="text"
+                    value={quiz.examPaperHeader.instructions || ''}
+                    onChange={(e) => handleUpdateExamHeader({ instructions: e.target.value })}
+                    placeholder="Jibu maswali yote katika Sehemu A, B na C kwa usahihi."
+                    className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#0E2640] focus:bg-white"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Checkpoint Tabs Bar (allows independent per-section quizzes, each holding multiple mixed questions!) */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {checkpoints.map((chk, chkIdx) => {
@@ -495,10 +735,11 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
               <button
                 type="button"
                 onClick={handleAddCheckpoint}
-                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-dashed border-[#075E54] bg-emerald-50/70 px-2.5 py-1 text-[11px] font-extrabold text-[#075E54] hover:bg-emerald-100"
+                title={tr('Tumia hii tu kama unataka sehemu nyingine tofauti ndani ya notes', 'Only add another checkpoint for a separate section gate')}
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-dashed border-slate-400 bg-slate-50 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:border-[#075E54] hover:text-[#075E54]"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>{tr('Ongeza Kituo Kipya', 'New Section Quiz')}</span>
+                <span>{tr('Kituo Kingine (Sehemu Mpya)', 'Add Separate Section')}</span>
               </button>
             </div>
 
@@ -672,6 +913,42 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
             </span>
           </div>
 
+          {/* Quick Multi-Question Strip Inside This Same Checkpoint */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2">
+            <div className="text-[11px] font-extrabold text-[#0E2640]">
+              {tr(
+                `Maswali Ndani ya Kituo Hiki (${activeQuestions.length}) — Ongeza maswali mengi ya aina tofauti hapa:`,
+                `Questions in This Checkpoint (${activeQuestions.length}) — Mix unlimited question types:`
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleAddQuestion('multiple_choice')}
+                className="inline-flex items-center gap-1 rounded-md border border-[#0E2640] bg-white px-2 py-1 text-[11px] font-extrabold text-[#0E2640] hover:bg-slate-50"
+              >
+                <Plus className="h-3 w-3" />
+                <span>{tr('Multiple Choice', 'Multiple Choice')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAddQuestion('matching')}
+                className="inline-flex items-center gap-1 rounded-md border border-amber-600 bg-white px-2 py-1 text-[11px] font-extrabold text-amber-800 hover:bg-amber-50"
+              >
+                <Plus className="h-3 w-3" />
+                <span>{tr('Matching Items', 'Matching Items')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAddQuestion('short_answer')}
+                className="inline-flex items-center gap-1 rounded-md border border-[#075E54] bg-white px-2 py-1 text-[11px] font-extrabold text-[#075E54] hover:bg-emerald-50"
+              >
+                <Plus className="h-3 w-3" />
+                <span>{tr('Kujieleza', 'Short Answer')}</span>
+              </button>
+            </div>
+          </div>
+
           {/* Questions List */}
           <div className="space-y-3">
             {activeQuestions.map((q, qIndex) => (
@@ -701,7 +978,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                     >
                       <option value="multiple_choice">{tr('Multiple Choice', 'Multiple Choice')}</option>
                       <option value="short_answer">{tr('Swali la Kujieleza', 'Written Short Answer')}</option>
-                      <option value="matching">{tr('Matching Items (Oanisha)', 'Matching Items')}</option>
+                      <option value="matching">{tr('Matching Items (Jedwali NECTA)', 'Matching Items (Exam Table)')}</option>
                     </select>
                   </div>
 
@@ -735,7 +1012,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => handleMoveQuestion(qIndex, 1)}
-                      disabled={qIndex === quiz.questions.length - 1}
+                      disabled={qIndex === activeQuestions.length - 1}
                       className="rounded border border-slate-300 bg-white p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
                       title={tr('Shusha chini', 'Move down')}
                     >
@@ -979,14 +1256,18 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                   </div>
                 )}
 
-                {/* Matching Items Editor */}
+                {/* Matching Items Editor (NECTA List A & List B) */}
                 {q.type === 'matching' && (
                   <div className="space-y-1.5 rounded-lg border border-slate-200 bg-white p-2.5">
-                    <div className="text-[11px] font-bold text-slate-700">
-                      {tr('Jozi za Kuoanisha (Kushoto ↔ Kulia Sahihi):', 'Matching Pairs (Left ↔ Correct Right):')}
+                    <div className="grid grid-cols-2 gap-2 border-b border-slate-200 pb-1 text-[10px] font-extrabold tracking-wider text-slate-600 uppercase">
+                      <span>{tr('COLUMN A (i, ii, iii...)', 'COLUMN A (i, ii, iii...)')}</span>
+                      <span>{tr('COLUMN B (Jibu Sahihi linalooana)', 'COLUMN B (Correct Match)')}</span>
                     </div>
                     {(q.matchPairs || []).map((pair, pIdx) => (
-                      <div key={pair.id} className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1fr_1fr_auto]">
+                      <div key={pair.id} className="grid grid-cols-1 gap-1.5 sm:grid-cols-[auto_1fr_1fr_auto] items-center">
+                        <span className="hidden sm:inline-flex h-7 w-7 items-center justify-center rounded bg-[#0E2640]/10 font-serif text-xs font-extrabold text-[#0E2640]">
+                          {ROMAN_NUMERALS[pIdx] || `${pIdx + 1}`}.
+                        </span>
                         <input
                           type="text"
                           value={pair.left}
@@ -1002,7 +1283,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                               };
                             })
                           }
-                          placeholder={tr(`Kipengele A${pIdx + 1}`, `Item A${pIdx + 1}`)}
+                          placeholder={tr(`(${ROMAN_NUMERALS[pIdx] || pIdx + 1}) Swali / Kipengele`, `(${ROMAN_NUMERALS[pIdx] || pIdx + 1}) List A Item`)}
                           className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#075E54] focus:bg-white"
                         />
                         <input
@@ -1020,7 +1301,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                               };
                             })
                           }
-                          placeholder={tr(`Jibu B${pIdx + 1}`, `Match B${pIdx + 1}`)}
+                          placeholder={tr(`(${String.fromCharCode(65 + pIdx)}) Jibu sahihi la ${ROMAN_NUMERALS[pIdx] || pIdx + 1}`, `Correct Match B${pIdx + 1}`)}
                           className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#075E54] focus:bg-white"
                         />
                         {(q.matchPairs || []).length > 2 && (
@@ -1032,7 +1313,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                                 matchPairs: (prev.matchPairs || []).filter((_, idx) => idx !== pIdx),
                               }))
                             }
-                            className="rounded border border-slate-200 px-2 text-slate-500 hover:text-red-600"
+                            className="rounded border border-slate-200 px-2 py-1.5 text-slate-500 hover:text-red-600"
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>

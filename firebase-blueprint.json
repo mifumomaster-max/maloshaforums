@@ -206,9 +206,28 @@
         "isDeleted", "createdAt", "updatedAt"
       ]
     },
+    "MchartCourse": {
+      "title": "MchartCourse",
+      "description": "Structured academic/college course container organizing up to 30 sequential levels, 5 sessions (vipindi) per level, level progression exams, and a 60-mark final exam inside Mchat Slide.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "code": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "totalLevels": { "type": "integer" },
+        "sessionsPerLevel": { "type": "integer" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "isArchived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "totalLevels", "sessionsPerLevel", "authorId", "authorName", "visibility", "isArchived", "createdAt", "updatedAt"]
+    },
     "MchartNote": {
       "title": "MchartNote",
-      "description": "Structured community study/announcement note published by the platform owner inside Mchart.",
+      "description": "Structured community study/announcement note published by the platform owner or members inside Mchart, optionally attached to a Course Level & Session.",
       "type": "object",
       "properties": {
         "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -222,6 +241,11 @@
         "wordCount": { "type": "integer" },
         "sortOrder": { "type": "integer" },
         "prerequisiteNoteId": { "type": "string", "maxLength": 128 },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "courseTitle": { "type": "string", "maxLength": 160 },
+        "levelNumber": { "type": "integer" },
+        "sessionNumber": { "type": "integer" },
+        "lessonSlotKind": { "type": "string", "enum": ["session", "level_exam", "final_exam"] },
         "quiz": { "type": "object", "description": "Optional gated quiz configuration supporting multi-section inline checkpoints ([[QUIZ:chk_id]]), start/middle/end placement, pass marks, 6-fail carry cooldown, and question items." },
         "isArchived": { "type": "boolean" },
         "isPinned": { "type": "boolean" },
@@ -324,6 +348,12 @@
         "carryUntilMs": { "type": "integer" },
         "pendingQuestionCount": { "type": "integer" },
         "awaitingTeacherKey": { "type": "boolean" },
+        "assessmentRole": { "type": "string", "enum": ["practice", "ca_exercise", "final_exam"] },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "courseTitle": { "type": "string", "maxLength": 160 },
+        "levelNumber": { "type": "integer" },
+        "sessionNumber": { "type": "integer" },
+        "lessonSlotKind": { "type": "string", "enum": ["session", "level_exam", "final_exam"] },
         "lastAttemptAtMs": { "type": "integer" },
         "passedAtMs": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -1382,9 +1412,13 @@
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Shared community group chat messages."
     },
+    "/mchart_courses/{courseId}": {
+      "schema": { "$ref": "#/entities/MchartCourse" },
+      "description": "Structured college/academy courses containing up to 30 sequential levels, 5 vipindi per level, level exams, and final 60-mark exam."
+    },
     "/mchart_notes/{noteId}": {
       "schema": { "$ref": "#/entities/MchartNote" },
-      "description": "Public and private formatted notes/slides created by owner or members, with owner lock/payment/delete governance."
+      "description": "Public and private formatted notes/slides created by owner or members, with owner lock/payment/delete governance and optional Course Level/Session linkage."
     },
     "/mchart_notes/{noteId}/content/{docId}": {
       "schema": { "$ref": "#/entities/MchartNoteContent" },

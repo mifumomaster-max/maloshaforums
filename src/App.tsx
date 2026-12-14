@@ -2861,6 +2861,21 @@ function ForumShell() {
             : undefined,
         prerequisiteNoteId:
           typeof data.prerequisiteNoteId === 'string' ? data.prerequisiteNoteId : '',
+        ...(typeof data.courseId === 'string' && data.courseId ? { courseId: data.courseId } : {}),
+        ...(typeof data.courseTitle === 'string' && data.courseTitle
+          ? { courseTitle: data.courseTitle }
+          : {}),
+        ...(typeof data.levelNumber === 'number' && data.levelNumber >= 1
+          ? { levelNumber: data.levelNumber }
+          : {}),
+        ...(typeof data.sessionNumber === 'number' && data.sessionNumber >= 1
+          ? { sessionNumber: data.sessionNumber }
+          : {}),
+        ...(data.lessonSlotKind === 'session' ||
+        data.lessonSlotKind === 'level_exam' ||
+        data.lessonSlotKind === 'final_exam'
+          ? { lessonSlotKind: data.lessonSlotKind }
+          : {}),
         quiz: data.quiz ? sanitizeNoteQuizConfig(data.quiz) : null,
         authorId: String(data.authorId || ''),
         authorName: String(data.authorName || 'Mmiliki'),
@@ -8290,7 +8305,7 @@ function ForumShell() {
           hidden={
             mobileKeyboardOpen ||
             (moveMobileNavUnderHeader && !isVideoView) ||
-            (isMchartView && mchartSubTab === 'notes')
+            (isMchartView && (mchartSubTab === 'notes' || mchartSubTab === 'diary'))
           }
           darkTheme={isVideoView}
           hideVideoTab={hideVideoTabForCurrentUser}

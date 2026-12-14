@@ -792,6 +792,31 @@
   animation: quiz-confetti-rise 2.6s cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
 }
 
+@keyframes quiz-flower-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14vh, 0) rotate(0deg) scale(0.85);
+  }
+  12% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(20px, 50vh, 0) rotate(185deg) scale(1.06);
+  }
+  88% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-18px, 110vh, 0) rotate(360deg) scale(0.88);
+  }
+}
+
+.animate-quiz-flower-fall {
+  animation: quiz-flower-fall 2.9s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+}
+
 .animate-quiz-miss-rise {
   animation: quiz-miss-rise 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
@@ -848,6 +873,7 @@
   .animate-malosha-business-notify,
   .animate-quiz-trophy-rise,
   .animate-quiz-confetti-rise,
+  .animate-quiz-flower-fall,
   .animate-quiz-miss-rise,
   .animate-quiz-card-shake {
     animation: none;
@@ -863,5 +889,11 @@
 .bg-id-watermark {
   background-color: #FFFFFF;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='190' height='110' viewBox='0 0 190 110'%3E%3Cg transform='rotate(-20 95 55)' fill='%230E2640' fill-opacity='0.045' font-family='system-ui, -apple-system, sans-serif' font-size='10' font-weight='700' letter-spacing='1'%3E%3Ctext x='8' y='32'%3Emalosha forums%3C/text%3E%3Ctext x='74' y='82'%3Emalosha forums%3C/text%3E%3C/g%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+
+.bg-login-doodle-portal {
+  background-color: #DCE4EA;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240'%3E%3Cg fill='none' stroke='%2394A3B8' stroke-opacity='0.34' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 46L62 18V54H22Z'/%3E%3Ccircle cx='106' cy='40' r='16'/%3E%3Crect x='146' y='18' width='24' height='32' rx='3' transform='rotate(-12 158 34)'/%3E%3Cpath d='M196 42c6-12 20-12 24 0-2 11-10 18-12 18s-10-7-12-18z'/%3E%3Cpath d='M208 26c2-5 6-7 9-6'/%3E%3Crect x='26' y='98' width='44' height='28' rx='3'/%3E%3Cpath d='M20 130h56l-5 6H25z'/%3E%3Cpath d='M104 92c12-4 22-4 32 0v32c-10-4-20-4-32 0zm32 0c10-4 20-4 32 0v32c-12-4-22-4-32 0z'/%3E%3Ccircle cx='206' cy='108' r='16'/%3E%3Cpath d='M190 108h32M206 92c5 6 5 26 0 32M206 92c-5 6-5 26 0 32'/%3E%3Crect x='28' y='168' width='34' height='42' rx='3'/%3E%3Cpath d='M36 180h18M36 190h18M36 200h12'/%3E%3Ccircle cx='116' cy='186' r='14'/%3E%3Cpath d='M110 180l12 12M122 180l-12 12'/%3E%3Cpath d='M168 172l36-10 6 22-36 10z'/%3E%3Cpath d='M178 170v8M188 167v8M198 164v8'/%3E%3C/g%3E%3C/svg%3E");
   background-repeat: repeat;
 }

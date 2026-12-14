@@ -43,6 +43,7 @@ import {
   KijiweniAppearanceSettings,
   KijiweniFontStyle,
   MAKALA_COVERS,
+  MchartCourse,
   MchartGroupReadCursor,
   MchartGroupSettings,
   MchartNote,
@@ -52,6 +53,7 @@ import {
   MemberDirectoryCandidate,
   MemberIdRecord,
   MemberIdVerificationResult,
+  NoteLessonSlotKind,
   NotePptxThemeId,
   NoteQuizAttemptRecord,
   NoteQuizConfig,
@@ -2917,6 +2919,252 @@ export function formatRawTextAsStructuredNote(
   };
 }
 
+function sanitizeCourseSlotMeta(input: {
+  courseId?: string;
+  courseTitle?: string;
+  levelNumber?: number;
+  sessionNumber?: number;
+  lessonSlotKind?: NoteLessonSlotKind | '';
+}) {
+  const courseId = sanitizeTextInput(input.courseId || '', 128);
+  const courseTitle = sanitizeTextInput(input.courseTitle || '', 160);
+  const rawLevel = Number(input.levelNumber || 0);
+  const levelNumber =
+    courseId && Number.isFinite(rawLevel) && rawLevel >= 1
+      ? Math.min(30, Math.floor(rawLevel))
+      : 0;
+  const lessonSlotKind: NoteLessonSlotKind | '' =
+    courseId &&
+    (input.lessonSlotKind === 'session' ||
+      input.lessonSlotKind === 'level_exam' ||
+      input.lessonSlotKind === 'final_exam')
+      ? input.lessonSlotKind
+      : courseId
+        ? 'session'
+        : '';
+  const rawSession = Number(input.sessionNumber || 0);
+  const sessionNumber =
+    courseId && lessonSlotKind === 'session' && Number.isFinite(rawSession) && rawSession >= 1
+      ? Math.min(5, Math.floor(rawSession))
+      : 0;
+
+  return {
+    courseId,
+    courseTitle: courseId ? courseTitle : '',
+    levelNumber: lessonSlotKind === 'final_exam' ? 0 : levelNumber,
+    sessionNumber,
+    lessonSlotKind,
+  };
+}
+
+function mapMchartCourseDoc(id: string, d: Record<string, unknown>): MchartCourse {
+  const rawLevels = Number(d.totalLevels || 5);
+  const totalLevels = Number.isFinite(rawLevels) ? Math.max(1, Math.min(30, Math.floor(rawLevels))) : 5;
+  const rawSessions = Number(d.sessionsPerLevel || 5);
+  const sessionsPerLevel = Number.isFinite(rawSessions)
+    ? Math.max(1, Math.min(10, Math.floor(rawSessions)))
+    : 5;
+  return {
+    id,
+    title: String(d.title || 'Course'),
+    code: typeof d.code === 'string' ? d.code : '',
+    description: typeof d.description === 'string' ? d.description : '',
+    totalLevels,
+    sessionsPerLevel,
+    authorId: String(d.authorId || ''),
+    authorName: String(d.authorName || 'Mwalimu'),
+    visibility: d.visibility === 'private' ? 'private' : 'public',
+    isArchived: Boolean(d.isArchived),
+    createdAt: (d.createdAt as Timestamp | null) || null,
+    updatedAt: (d.updatedAt as Timestamp | null) || null,
+  };
+}
+
+export function subscribeMchartCourses(
+  userId: string | null | undefined,
+  isAdmin: boolean,
+  onUpdate: (courses: MchartCourse[]) => void
+): () => void {
+  const path = 'mchart_courses';
+  if (!userId) {
+    onUpdate([]);
+    return () => {};
+  }
+
+  if (isAdmin) {
+    const qAdmin = query(collection(db, path), orderBy('createdAt', 'desc'), limit(80));
+    return onSnapshot(
+      qAdmin,
+      (snap) => {
+        onUpdate(snap.docs.map((docSnap) => mapMchartCourseDoc(docSnap.id, docSnap.data())));
+      },
+      () => {
+        onUpdate([]);
+      }
+    );
+  }
+
+  let publicCourses: MchartCourse[] = [];
+  let ownCourses: MchartCourse[] = [];
+  let pubReady = false;
+  let ownReady = false;
+
+  const publish = () => {
+    if (!pubReady && !ownReady) return;
+    const byId = new Map<string, MchartCourse>();
+    publicCourses.forEach((c) => byId.set(c.id, c));
+    ownCourses.forEach((c) => byId.set(c.id, c));
+    const list = Array.from(byId.values()).sort((a, b) => {
+      const ma = a.createdAt ? a.createdAt.toMillis() : Number.MAX_SAFE_INTEGER;
+      const mb = b.createdAt ? b.createdAt.toMillis() : Number.MAX_SAFE_INTEGER;
+      return mb - ma;
+    });
+    onUpdate(list);
+  };
+
+  const unsubPub = onSnapshot(
+    query(collection(db, path), where('visibility', '==', 'public')),
+    (snap) => {
+      publicCourses = snap.docs.map((docSnap) => mapMchartCourseDoc(docSnap.id, docSnap.data()));
+      pubReady = true;
+      publish();
+    },
+    () => {
+      pubReady = true;
+      publish();
+    }
+  );
+
+  const unsubOwn = onSnapshot(
+    query(collection(db, path), where('authorId', '==', userId)),
+    (snap) => {
+      ownCourses = snap.docs.map((docSnap) => mapMchartCourseDoc(docSnap.id, docSnap.data()));
+      ownReady = true;
+      publish();
+    },
+    () => {
+      ownReady = true;
+      publish();
+    }
+  );
+
+  return () => {
+    unsubPub();
+    unsubOwn();
+  };
+}
+
+export async function createMchartCourse(
+  user: User,
+  displayName: string,
+  input: {
+    title: string;
+    code?: string;
+    description?: string;
+    totalLevels?: number;
+    visibility?: 'public' | 'private';
+  }
+): Promise<MchartCourse> {
+  const cleanTitle = sanitizeTextInput(input.title || '', 160);
+  if (cleanTitle.length < 2) {
+    throw new Error('Jina la Course lazima liwe na herufi angalau 2.');
+  }
+  const cleanCode = sanitizeTextInput(input.code || '', 32).toUpperCase();
+  const cleanDesc = sanitizeTextInput(input.description || '', 2000);
+  const rawLevels = Number(input.totalLevels || 5);
+  const totalLevels = Number.isFinite(rawLevels) ? Math.max(1, Math.min(30, Math.floor(rawLevels))) : 5;
+  const visibility: 'public' | 'private' = input.visibility === 'private' ? 'private' : 'public';
+  const safeAuthor = sanitizeTextInput(displayName || user.displayName || 'Mwalimu', 80) || 'Mwalimu';
+
+  const ref = doc(collection(db, 'mchart_courses'));
+  const path = `mchart_courses/${ref.id}`;
+  try {
+    await setDoc(ref, {
+      title: cleanTitle,
+      code: cleanCode,
+      description: cleanDesc,
+      totalLevels,
+      sessionsPerLevel: 5,
+      authorId: user.uid,
+      authorName: safeAuthor,
+      visibility,
+      isArchived: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const nowTs = Timestamp.now();
+    return {
+      id: ref.id,
+      title: cleanTitle,
+      code: cleanCode,
+      description: cleanDesc,
+      totalLevels,
+      sessionsPerLevel: 5,
+      authorId: user.uid,
+      authorName: safeAuthor,
+      visibility,
+      isArchived: false,
+      createdAt: nowTs,
+      updatedAt: nowTs,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateMchartCourse(
+  courseId: string,
+  updates: {
+    title?: string;
+    code?: string;
+    description?: string;
+    totalLevels?: number;
+    visibility?: 'public' | 'private';
+    isArchived?: boolean;
+  }
+): Promise<void> {
+  const path = `mchart_courses/${courseId}`;
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (updates.title !== undefined) {
+    const cleanTitle = sanitizeTextInput(updates.title, 160);
+    if (cleanTitle.length < 2) {
+      throw new Error('Jina la Course lazima liwe na herufi angalau 2.');
+    }
+    payload.title = cleanTitle;
+  }
+  if (updates.code !== undefined) {
+    payload.code = sanitizeTextInput(updates.code, 32).toUpperCase();
+  }
+  if (updates.description !== undefined) {
+    payload.description = sanitizeTextInput(updates.description, 2000);
+  }
+  if (updates.totalLevels !== undefined && Number.isFinite(updates.totalLevels)) {
+    payload.totalLevels = Math.max(1, Math.min(30, Math.floor(updates.totalLevels)));
+  }
+  if (updates.visibility === 'public' || updates.visibility === 'private') {
+    payload.visibility = updates.visibility;
+  }
+  if (updates.isArchived !== undefined) {
+    payload.isArchived = Boolean(updates.isArchived);
+  }
+  try {
+    await updateDoc(doc(db, 'mchart_courses', courseId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteMchartCourse(courseId: string): Promise<void> {
+  const path = `mchart_courses/${courseId}`;
+  try {
+    await deleteDoc(doc(db, 'mchart_courses', courseId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function createMchartNote(
   user: User,
   displayName: string,
@@ -2929,6 +3177,11 @@ export async function createMchartNote(
     pptxTheme?: NotePptxThemeId;
     sortOrder?: number;
     prerequisiteNoteId?: string;
+    courseId?: string;
+    courseTitle?: string;
+    levelNumber?: number;
+    sessionNumber?: number;
+    lessonSlotKind?: NoteLessonSlotKind | '';
     quiz?: NoteQuizConfig | null;
     isPinned?: boolean;
     isArchived?: boolean;
@@ -3029,6 +3282,13 @@ export async function createMchartNote(
     typeof input.sortOrder === 'number' && Number.isFinite(input.sortOrder)
       ? Math.round(input.sortOrder)
       : Date.now();
+  const cleanCourseMeta = sanitizeCourseSlotMeta({
+    courseId: input.courseId,
+    courseTitle: input.courseTitle,
+    levelNumber: input.levelNumber,
+    sessionNumber: input.sessionNumber,
+    lessonSlotKind: input.lessonSlotKind,
+  });
 
   try {
     await setDoc(noteRef, {
@@ -3046,6 +3306,11 @@ export async function createMchartNote(
       wordCount: formatted.wordCount,
       sortOrder: cleanSortOrder,
       ...(cleanPrereqId ? { prerequisiteNoteId: cleanPrereqId } : { prerequisiteNoteId: '' }),
+      courseId: cleanCourseMeta.courseId,
+      courseTitle: cleanCourseMeta.courseTitle,
+      levelNumber: cleanCourseMeta.levelNumber,
+      sessionNumber: cleanCourseMeta.sessionNumber,
+      lessonSlotKind: cleanCourseMeta.lessonSlotKind,
       ...(cleanQuiz ? { quiz: cleanQuiz } : { quiz: null }),
       isArchived: Boolean(input.isArchived),
       isPinned: Boolean(input.isPinned),
@@ -3120,6 +3385,11 @@ export async function updateMchartNote(
     rawText?: string;
     sortOrder?: number;
     prerequisiteNoteId?: string;
+    courseId?: string;
+    courseTitle?: string;
+    levelNumber?: number;
+    sessionNumber?: number;
+    lessonSlotKind?: NoteLessonSlotKind | '';
     quiz?: NoteQuizConfig | null;
     isArchived?: boolean;
     isPinned?: boolean;
@@ -3223,6 +3493,26 @@ export async function updateMchartNote(
     if (updates.prerequisiteNoteId !== undefined) {
       const cleanPrereq = sanitizeTextInput(updates.prerequisiteNoteId, 128);
       payload.prerequisiteNoteId = cleanPrereq === noteId ? '' : cleanPrereq;
+    }
+    if (
+      updates.courseId !== undefined ||
+      updates.courseTitle !== undefined ||
+      updates.levelNumber !== undefined ||
+      updates.sessionNumber !== undefined ||
+      updates.lessonSlotKind !== undefined
+    ) {
+      const cleanCourseMeta = sanitizeCourseSlotMeta({
+        courseId: updates.courseId,
+        courseTitle: updates.courseTitle,
+        levelNumber: updates.levelNumber,
+        sessionNumber: updates.sessionNumber,
+        lessonSlotKind: updates.lessonSlotKind,
+      });
+      payload.courseId = cleanCourseMeta.courseId;
+      payload.courseTitle = cleanCourseMeta.courseTitle;
+      payload.levelNumber = cleanCourseMeta.levelNumber;
+      payload.sessionNumber = cleanCourseMeta.sessionNumber;
+      payload.lessonSlotKind = cleanCourseMeta.lessonSlotKind;
     }
     if (updates.quiz !== undefined) {
       payload.quiz = updates.quiz ? sanitizeNoteQuizConfig(updates.quiz) : null;
@@ -3605,6 +3895,13 @@ export async function fetchSingleMchartNoteForShare(
       wordCount: Number(d.wordCount || 0),
       sortOrder: typeof d.sortOrder === 'number' ? d.sortOrder : undefined,
       prerequisiteNoteId: typeof d.prerequisiteNoteId === 'string' ? d.prerequisiteNoteId : '',
+      ...(typeof d.courseId === 'string' && d.courseId ? { courseId: d.courseId } : {}),
+      ...(typeof d.courseTitle === 'string' && d.courseTitle ? { courseTitle: d.courseTitle } : {}),
+      ...(typeof d.levelNumber === 'number' && d.levelNumber >= 1 ? { levelNumber: d.levelNumber } : {}),
+      ...(typeof d.sessionNumber === 'number' && d.sessionNumber >= 1 ? { sessionNumber: d.sessionNumber } : {}),
+      ...(d.lessonSlotKind === 'session' || d.lessonSlotKind === 'level_exam' || d.lessonSlotKind === 'final_exam'
+        ? { lessonSlotKind: d.lessonSlotKind }
+        : {}),
       quiz: d.quiz ? sanitizeNoteQuizConfig(d.quiz) : null,
       isArchived: Boolean(d.isArchived),
       isPinned: Boolean(d.isPinned),
@@ -3664,6 +3961,11 @@ export async function fetchNoteQuizAttempt(
       carryUntilMs: Number(d.carryUntilMs || 0),
       pendingQuestionCount: Number(d.pendingQuestionCount || 0),
       awaitingTeacherKey: Boolean(d.awaitingTeacherKey),
+      ...(d.assessmentRole === 'practice' ||
+      d.assessmentRole === 'ca_exercise' ||
+      d.assessmentRole === 'final_exam'
+        ? { assessmentRole: d.assessmentRole }
+        : {}),
       questionStates: rawStates,
       ...(rawCheckpointStates ? { checkpointStates: rawCheckpointStates } : {}),
       lastAttemptAt: d.lastAttemptAt || null,
@@ -3707,6 +4009,13 @@ export async function saveNoteQuizAttemptAndProgress(input: {
   const nowMs = Date.now();
 
   try {
+    const resolvedRole =
+      note.quiz?.assessmentRole === 'practice' ||
+      note.quiz?.assessmentRole === 'ca_exercise' ||
+      note.quiz?.assessmentRole === 'final_exam'
+        ? note.quiz.assessmentRole
+        : 'ca_exercise';
+
     const attemptPayload = {
       noteId: note.id,
       noteTitle: safeTitle,
@@ -3723,12 +4032,21 @@ export async function saveNoteQuizAttemptAndProgress(input: {
       carryUntilMs: Math.max(0, Math.floor(input.carryUntilMs || 0)),
       pendingQuestionCount: safePending,
       awaitingTeacherKey: safeAwaiting,
+      assessmentRole: resolvedRole,
       questionStates: input.questionStates,
       ...(input.checkpointStates ? { checkpointStates: input.checkpointStates } : {}),
       lastAttemptAt: serverTimestamp(),
       ...(input.status === 'passed' ? { passedAt: serverTimestamp() } : { passedAt: null }),
       updatedAt: serverTimestamp(),
     };
+
+    const courseMeta = sanitizeCourseSlotMeta({
+      courseId: note.courseId,
+      courseTitle: note.courseTitle,
+      levelNumber: note.levelNumber,
+      sessionNumber: note.sessionNumber,
+      lessonSlotKind: note.lessonSlotKind,
+    });
 
     const summaryPayload = {
       progressId,
@@ -3747,6 +4065,12 @@ export async function saveNoteQuizAttemptAndProgress(input: {
       carryUntilMs: Math.max(0, Math.floor(input.carryUntilMs || 0)),
       pendingQuestionCount: safePending,
       awaitingTeacherKey: safeAwaiting,
+      assessmentRole: resolvedRole,
+      ...(courseMeta.courseId ? { courseId: courseMeta.courseId } : {}),
+      ...(courseMeta.courseTitle ? { courseTitle: courseMeta.courseTitle } : {}),
+      ...(courseMeta.levelNumber >= 1 ? { levelNumber: courseMeta.levelNumber } : {}),
+      ...(courseMeta.sessionNumber >= 1 ? { sessionNumber: courseMeta.sessionNumber } : {}),
+      ...(courseMeta.lessonSlotKind ? { lessonSlotKind: courseMeta.lessonSlotKind } : {}),
       lastAttemptAtMs: nowMs,
       ...(input.status === 'passed' ? { passedAtMs: nowMs } : {}),
       updatedAt: serverTimestamp(),
@@ -3774,6 +4098,7 @@ export async function saveNoteQuizAttemptAndProgress(input: {
       carryUntilMs: Math.max(0, Math.floor(input.carryUntilMs || 0)),
       pendingQuestionCount: safePending,
       awaitingTeacherKey: safeAwaiting,
+      assessmentRole: resolvedRole,
       questionStates: input.questionStates,
       ...(input.checkpointStates ? { checkpointStates: input.checkpointStates } : {}),
       lastAttemptAt: nowTs,
@@ -3804,6 +4129,18 @@ function mapSlideProgressDoc(id: string, d: Record<string, unknown>): SlideProgr
     carryUntilMs: Number(d.carryUntilMs || 0),
     pendingQuestionCount: Number(d.pendingQuestionCount || 0),
     awaitingTeacherKey: Boolean(d.awaitingTeacherKey),
+    ...(d.assessmentRole === 'practice' ||
+    d.assessmentRole === 'ca_exercise' ||
+    d.assessmentRole === 'final_exam'
+      ? { assessmentRole: d.assessmentRole }
+      : {}),
+    ...(typeof d.courseId === 'string' && d.courseId ? { courseId: d.courseId } : {}),
+    ...(typeof d.courseTitle === 'string' && d.courseTitle ? { courseTitle: d.courseTitle } : {}),
+    ...(typeof d.levelNumber === 'number' && d.levelNumber >= 1 ? { levelNumber: d.levelNumber } : {}),
+    ...(typeof d.sessionNumber === 'number' && d.sessionNumber >= 1 ? { sessionNumber: d.sessionNumber } : {}),
+    ...(d.lessonSlotKind === 'session' || d.lessonSlotKind === 'level_exam' || d.lessonSlotKind === 'final_exam'
+      ? { lessonSlotKind: d.lessonSlotKind }
+      : {}),
     lastAttemptAtMs: Number(d.lastAttemptAtMs || 0),
     passedAtMs: typeof d.passedAtMs === 'number' ? d.passedAtMs : undefined,
     updatedAt: (d.updatedAt as Timestamp | null) || null,
@@ -7256,5 +7593,467 @@ export async function resetKijiweniAppearanceSettings(
   ownerUid: string
 ): Promise<KijiweniAppearanceSettings> {
   return saveKijiweniAppearanceSettings(ownerUid, { ...DEFAULT_KIJIWENI_APPEARANCE });
+}
+
+export interface OwnerPlatformStatsSnapshot {
+  fetchedAtMs: number;
+  users: {
+    total: number;
+    verified: number;
+    suspended: number;
+    banned: number;
+    createdMs: number[];
+  };
+  topics: {
+    exactTotal: number | null;
+    kijiweniPosts: number;
+    kijiweniPhotoPosts: number;
+    kijiweniTotalPhotos: number;
+    kijiweniViews: number;
+    kijiweniLikes: number;
+    kijiweniComments: number;
+    kijiweniShares: number;
+    fursaPosts: number;
+    fursaViews: number;
+    fursaLikes: number;
+    fursaComments: number;
+    makalaPosts: number;
+    makalaViews: number;
+    makalaLikes: number;
+    makalaComments: number;
+    kijiweniCreatedMs: number[];
+    kijiweniPhotosByPost: { ts: number; photos: number }[];
+    fursaCreatedMs: number[];
+    makalaCreatedMs: number[];
+  };
+  videos: {
+    exactTotal: number | null;
+    sampledCount: number;
+    views: number;
+    likes: number;
+    comments: number;
+    shares: number;
+    createdMs: number[];
+  };
+  polls: {
+    total: number;
+    openCount: number;
+    closedCount: number;
+    totalBallots: number;
+    commentsCount: number;
+    createdMs: number[];
+  };
+  mchart: {
+    chatMessagesExactTotal: number | null;
+    chatMessagesSampled: number;
+    chatCreatedMs: number[];
+    notesTotal: number;
+    notesPublic: number;
+    notesPrivate: number;
+    notesLocked: number;
+    notesCreatedMs: number[];
+    statusesTotal: number;
+    statusesCreatedMs: number[];
+  };
+  reports: {
+    total: number;
+    pending: number;
+    reviewed: number;
+    dismissed: number;
+    createdMs: number[];
+  };
+  businessAds: {
+    total: number;
+    active: number;
+    createdMs: number[];
+  };
+  warnings: string[];
+}
+
+function extractDocMillis(value: unknown): number | null {
+  if (!value) return null;
+  if (value instanceof Timestamp) {
+    return value.toMillis();
+  }
+  if (typeof value === 'object' && value !== null) {
+    const maybe = value as { toMillis?: () => number; seconds?: number };
+    if (typeof maybe.toMillis === 'function') {
+      try {
+        const ms = maybe.toMillis();
+        return Number.isFinite(ms) && ms > 0 ? ms : null;
+      } catch {
+        return null;
+      }
+    }
+    if (typeof maybe.seconds === 'number' && Number.isFinite(maybe.seconds)) {
+      return maybe.seconds * 1000;
+    }
+  }
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
+export async function fetchOwnerPlatformStatistics(): Promise<OwnerPlatformStatsSnapshot> {
+  const warnings: string[] = [];
+
+  const safeQueryDocs = async (
+    label: string,
+    primaryQuery: ReturnType<typeof query>,
+    fallbackQuery?: ReturnType<typeof query>
+  ) => {
+    try {
+      return await getDocs(primaryQuery);
+    } catch (err) {
+      if (fallbackQuery) {
+        try {
+          return await getDocs(fallbackQuery);
+        } catch {
+          warnings.push(label);
+          return null;
+        }
+      }
+      if (!isTransientFirestoreError(err)) {
+        warnings.push(label);
+      } else {
+        warnings.push(label);
+      }
+      return null;
+    }
+  };
+
+  const safeCount = async (targetQuery: ReturnType<typeof query>): Promise<number | null> => {
+    try {
+      const snap = await getCountFromServer(targetQuery);
+      return snap.data().count;
+    } catch {
+      return null;
+    }
+  };
+
+  const topicsBaseQuery = query(collection(db, 'topics'), where('status', 'in', ['open', 'locked']));
+  const pollsBaseQuery = query(collection(db, 'polls'), where('status', 'in', ['open', 'closed']));
+
+  const [
+    usersSnap,
+    topicsExactTotal,
+    topicsSnap,
+    videosExactTotal,
+    videosSnap,
+    pollsSnap,
+    notesSnap,
+    chatExactTotal,
+    chatSnap,
+    statusesSnap,
+    reportsSnap,
+    adsSnap,
+  ] = await Promise.all([
+    safeQueryDocs('users', query(collection(db, 'users'), limit(3000))),
+    safeCount(topicsBaseQuery),
+    safeQueryDocs(
+      'topics',
+      query(topicsBaseQuery, orderBy('createdAt', 'desc'), limit(2500)),
+      query(topicsBaseQuery, limit(2500))
+    ),
+    safeCount(query(collection(db, 'videos'))),
+    safeQueryDocs(
+      'videos',
+      query(collection(db, 'videos'), orderBy('createdAt', 'desc'), limit(1500)),
+      query(collection(db, 'videos'), limit(1500))
+    ),
+    safeQueryDocs('polls', query(pollsBaseQuery, limit(1000))),
+    safeQueryDocs('mchart_notes', query(collection(db, 'mchart_notes'), limit(1500))),
+    safeCount(query(collection(db, 'forum_chat_messages'))),
+    safeQueryDocs(
+      'forum_chat_messages',
+      query(collection(db, 'forum_chat_messages'), orderBy('createdAt', 'desc'), limit(2000)),
+      query(collection(db, 'forum_chat_messages'), limit(2000))
+    ),
+    safeQueryDocs('mchart_statuses', query(collection(db, 'mchart_statuses'), limit(1000))),
+    safeQueryDocs('reports', query(collection(db, 'reports'), limit(1000))),
+    safeQueryDocs('business_ads', query(collection(db, 'business_ads'), limit(500))),
+  ]);
+
+  // Users
+  let usersTotal = 0;
+  let usersVerified = 0;
+  let usersSuspended = 0;
+  let usersBanned = 0;
+  const usersCreatedMs: number[] = [];
+  if (usersSnap) {
+    usersTotal = usersSnap.size;
+    usersSnap.forEach((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      const badge = normalizeVerificationBadge(data.verificationBadge);
+      if (badge !== 'none') usersVerified += 1;
+      const st = normalizeAccountStatus(data.accountStatus);
+      if (st === 'suspended') usersSuspended += 1;
+      if (st === 'banned') usersBanned += 1;
+      const ts = extractDocMillis(data.createdAt);
+      if (ts) usersCreatedMs.push(ts);
+    });
+  }
+
+  // Topics breakdown (Kijiweni, Fursa, Makala) + total Kijiweni photos
+  let kijiweniPosts = 0;
+  let kijiweniPhotoPosts = 0;
+  let kijiweniTotalPhotos = 0;
+  let kijiweniViews = 0;
+  let kijiweniLikes = 0;
+  let kijiweniComments = 0;
+  let kijiweniShares = 0;
+  let fursaPosts = 0;
+  let fursaViews = 0;
+  let fursaLikes = 0;
+  let fursaComments = 0;
+  let makalaPosts = 0;
+  let makalaViews = 0;
+  let makalaLikes = 0;
+  let makalaComments = 0;
+  const kijiweniCreatedMs: number[] = [];
+  const kijiweniPhotosByPost: { ts: number; photos: number }[] = [];
+  const fursaCreatedMs: number[] = [];
+  const makalaCreatedMs: number[] = [];
+
+  if (topicsSnap) {
+    topicsSnap.forEach((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      const board = normalizeBoardCategory(typeof data.category === 'string' ? data.category : 'Kijiweni');
+      const views = typeof data.viewsCount === 'number' ? data.viewsCount : 0;
+      const likes = typeof data.upvotesCount === 'number' ? data.upvotesCount : 0;
+      const comments = typeof data.repliesCount === 'number' ? data.repliesCount : 0;
+      const shares = typeof data.sharesCount === 'number' ? data.sharesCount : 0;
+      const ts = extractDocMillis(data.createdAt);
+
+      if (board === 'Fursa') {
+        fursaPosts += 1;
+        fursaViews += views;
+        fursaLikes += likes;
+        fursaComments += comments;
+        if (ts) fursaCreatedMs.push(ts);
+      } else if (board === 'Makala') {
+        makalaPosts += 1;
+        makalaViews += views;
+        makalaLikes += likes;
+        makalaComments += comments;
+        if (ts) makalaCreatedMs.push(ts);
+      } else {
+        kijiweniPosts += 1;
+        kijiweniViews += views;
+        kijiweniLikes += likes;
+        kijiweniComments += comments;
+        kijiweniShares += shares;
+        const arr = Array.isArray(data.images)
+          ? data.images.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          : [];
+        const cover = typeof data.coverImage === 'string' && data.coverImage.trim().length > 0 ? data.coverImage.trim() : '';
+        const photoCount = arr.length > 0 ? arr.length : cover ? 1 : 0;
+        if (photoCount > 0) {
+          kijiweniPhotoPosts += 1;
+          kijiweniTotalPhotos += photoCount;
+        }
+        if (ts) {
+          kijiweniCreatedMs.push(ts);
+          if (photoCount > 0) {
+            kijiweniPhotosByPost.push({ ts, photos: photoCount });
+          }
+        }
+      }
+    });
+  }
+
+  // Videos
+  let videosSampledCount = 0;
+  let videosViews = 0;
+  let videosLikes = 0;
+  let videosComments = 0;
+  let videosShares = 0;
+  const videosCreatedMs: number[] = [];
+  if (videosSnap) {
+    videosSampledCount = videosSnap.size;
+    videosSnap.forEach((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      videosViews += typeof data.viewsCount === 'number' ? data.viewsCount : 0;
+      videosLikes += typeof data.likesCount === 'number' ? data.likesCount : 0;
+      videosComments += typeof data.commentsCount === 'number' ? data.commentsCount : 0;
+      videosShares += typeof data.sharesCount === 'number' ? data.sharesCount : 0;
+      const ts = extractDocMillis(data.createdAt);
+      if (ts) videosCreatedMs.push(ts);
+    });
+  }
+
+  // Polls
+  let pollsTotal = 0;
+  let pollsOpen = 0;
+  let pollsClosed = 0;
+  let pollsBallots = 0;
+  let pollsComments = 0;
+  const pollsCreatedMs: number[] = [];
+  if (pollsSnap) {
+    pollsTotal = pollsSnap.size;
+    pollsSnap.forEach((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      if (data.status === 'closed') pollsClosed += 1;
+      else pollsOpen += 1;
+      pollsBallots += typeof data.totalBallots === 'number' ? data.totalBallots : 0;
+      pollsComments += typeof data.commentsCount === 'number' ? data.commentsCount : 0;
+      const ts = extractDocMillis(data.createdAt);
+      if (ts) pollsCreatedMs.push(ts);
+    });
+  }
+
+  // Mchart notes / slides
+  let notesTotal = 0;
+  let notesPublic = 0;
+  let notesPrivate = 0;
+  let notesLocked = 0;
+  const notesCreatedMs: number[] = [];
+  if (notesSnap) {
+    notesTotal = notesSnap.size;
+    notesSnap.forEach((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      if (data.visibility === 'private') notesPrivate += 1;
+      else notesPublic += 1;
+      if (data.isLocked === true) notesLocked += 1;
+      const ts = extractDocMillis(data.createdAt);
+      if (ts) notesCreatedMs.push(ts);
+    });
+  }
+
+  // Mchart messages
+  let chatMessagesSampled = 0;
+  const chatCreatedMs: number[] = [];
+  if (chatSnap) {
+    chatMessagesSampled = chatSnap.size;
+    chatSnap.forEach((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      const ts = extractDocMillis(data.createdAt);
+      if (ts) chatCreatedMs.push(ts);
+    });
+  }
+
+  // Statuses
+  let statusesTotal = 0;
+  const statusesCreatedMs: number[] = [];
+  if (statusesSnap) {
+    statusesTotal = statusesSnap.size;
+    statusesSnap.forEach((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      const ts = extractDocMillis(data.createdAt);
+      if (ts) statusesCreatedMs.push(ts);
+    });
+  }
+
+  // Reports
+  let reportsTotal = 0;
+  let reportsPending = 0;
+  let reportsReviewed = 0;
+  let reportsDismissed = 0;
+  const reportsCreatedMs: number[] = [];
+  if (reportsSnap) {
+    reportsTotal = reportsSnap.size;
+    reportsSnap.forEach((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      if (data.status === 'reviewed') reportsReviewed += 1;
+      else if (data.status === 'dismissed') reportsDismissed += 1;
+      else reportsPending += 1;
+      const ts = extractDocMillis(data.createdAt);
+      if (ts) reportsCreatedMs.push(ts);
+    });
+  }
+
+  // Business Ads
+  let adsTotal = 0;
+  let adsActive = 0;
+  const adsCreatedMs: number[] = [];
+  if (adsSnap) {
+    adsTotal = adsSnap.size;
+    adsSnap.forEach((docSnap) => {
+      const data = docSnap.data() as Record<string, unknown>;
+      if (data.isActive !== false) adsActive += 1;
+      const ts = extractDocMillis(data.createdAt);
+      if (ts) adsCreatedMs.push(ts);
+    });
+  }
+
+  return {
+    fetchedAtMs: Date.now(),
+    users: {
+      total: usersTotal,
+      verified: usersVerified,
+      suspended: usersSuspended,
+      banned: usersBanned,
+      createdMs: usersCreatedMs,
+    },
+    topics: {
+      exactTotal: topicsExactTotal,
+      kijiweniPosts,
+      kijiweniPhotoPosts,
+      kijiweniTotalPhotos,
+      kijiweniViews,
+      kijiweniLikes,
+      kijiweniComments,
+      kijiweniShares,
+      fursaPosts,
+      fursaViews,
+      fursaLikes,
+      fursaComments,
+      makalaPosts,
+      makalaViews,
+      makalaLikes,
+      makalaComments,
+      kijiweniCreatedMs,
+      kijiweniPhotosByPost,
+      fursaCreatedMs,
+      makalaCreatedMs,
+    },
+    videos: {
+      exactTotal: videosExactTotal,
+      sampledCount: videosSampledCount,
+      views: videosViews,
+      likes: videosLikes,
+      comments: videosComments,
+      shares: videosShares,
+      createdMs: videosCreatedMs,
+    },
+    polls: {
+      total: pollsTotal,
+      openCount: pollsOpen,
+      closedCount: pollsClosed,
+      totalBallots: pollsBallots,
+      commentsCount: pollsComments,
+      createdMs: pollsCreatedMs,
+    },
+    mchart: {
+      chatMessagesExactTotal: chatExactTotal,
+      chatMessagesSampled,
+      chatCreatedMs,
+      notesTotal,
+      notesPublic,
+      notesPrivate,
+      notesLocked,
+      notesCreatedMs,
+      statusesTotal,
+      statusesCreatedMs,
+    },
+    reports: {
+      total: reportsTotal,
+      pending: reportsPending,
+      reviewed: reportsReviewed,
+      dismissed: reportsDismissed,
+      createdMs: reportsCreatedMs,
+    },
+    businessAds: {
+      total: adsTotal,
+      active: adsActive,
+      createdMs: adsCreatedMs,
+    },
+    warnings,
+  };
 }
 

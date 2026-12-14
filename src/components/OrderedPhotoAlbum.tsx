@@ -82,7 +82,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     return true;
   });
   const [isPausedByPointer, setIsPausedByPointer] = useState(false);
-  const firstFeedUrl = optimizeCloudinaryUrl(images[0] || '', 900, { quality: 'ultra' });
+  const firstFeedUrl = optimizeCloudinaryUrl(images[0] || '', 720, { quality: 'good' });
   const [hasEnteredViewport, setHasEnteredViewport] = useState(
     () => eagerLoad || isImagePreloaded(firstFeedUrl) || typeof IntersectionObserver === 'undefined'
   );
@@ -116,7 +116,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
           nearObserver.disconnect();
         }
       },
-      { rootMargin: '80px 0px' }
+      { rootMargin: '24px 0px' }
     );
     nearObserver.observe(el);
 
@@ -421,8 +421,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   // Single photo preserves uncropped aspect ratio while spanning full screen width edge-to-edge
   if (total === 1) {
     if (failedUrls.has(0)) return null;
-    const singleImgSrc = optimizeCloudinaryUrl(images[0], 900, { quality: 'ultra' });
-    const singleBlurSrc = optimizeCloudinaryUrl(images[0], 240, { quality: 'eco' });
+    const singleImgSrc = optimizeCloudinaryUrl(images[0], 720, { quality: 'good' });
     const showSingleBlur = shouldRenderAmbienceCanvas(0);
     return (
       <>
@@ -442,19 +441,10 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
             }`}
           >
             {showSingleBlur && hasEnteredViewport && (
-              <>
-                <img
-                  src={singleBlurSrc}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-80 blur-2xl saturate-125 select-none"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-slate-950/15"
-                />
-              </>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-900/10 via-slate-950/15 to-slate-900/10"
+              />
             )}
             <button
               type="button"
@@ -633,19 +623,10 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                 }
               >
               {shouldRenderAmbienceCanvas(safeSlideIndex) && hasEnteredViewport && currentSlideUrl && !slideFailed && (
-                <>
-                  <img
-                    src={optimizeCloudinaryUrl(currentSlideUrl, 240, { quality: 'eco' })}
-                    alt=""
-                    aria-hidden="true"
-                    referrerPolicy="no-referrer"
-                    className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-80 blur-2xl saturate-125 select-none"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-slate-950/15"
-                  />
-                </>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-900/10 via-slate-950/15 to-slate-900/10"
+                />
               )}
               {!slideFailed ? (
                 <button
@@ -659,8 +640,8 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                 >
                   {hasEnteredViewport ? (
                     <img
-                      src={optimizeCloudinaryUrl(currentSlideUrl, 900, {
-                        quality: 'ultra',
+                      src={optimizeCloudinaryUrl(currentSlideUrl, 720, {
+                        quality: 'good',
                       })}
                       alt={`${altBase} #${safeSlideIndex + 1}`}
                       loading={priorityLoad || eagerLoad ? 'eager' : 'lazy'}
@@ -782,9 +763,9 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                         : 'border-slate-200 opacity-75 hover:opacity-100'
                     }`}
                   >
-                    {!failed && Math.abs(idx - safeSlideIndex) <= 3 ? (
+                    {!failed && Math.abs(idx - safeSlideIndex) <= 1 ? (
                       <img
-                        src={optimizeCloudinaryUrl(url, 96, { quality: 'eco' })}
+                        src={optimizeCloudinaryUrl(url, 80, { quality: 'eco' })}
                         alt={`#${idx + 1}`}
                         loading="lazy"
                         decoding="async"
@@ -844,7 +825,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                     >
                       {!failed && hasEnteredViewport ? (
                         <img
-                          src={optimizeCloudinaryUrl(url, 720, { quality: 'good' })}
+                          src={optimizeCloudinaryUrl(url, 400, { quality: 'good' })}
                           alt={`${altBase} #${idx + 1}`}
                           loading="lazy"
                           decoding="async"

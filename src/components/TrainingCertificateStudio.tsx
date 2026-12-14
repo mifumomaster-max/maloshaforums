@@ -221,17 +221,17 @@ function createInitialCertificate(ownerDisplayName = 'Mmiliki wa Malosha'): Cert
     orientation: 'portrait',
     theme: 'emerald_gold',
     institutionName: 'MALOSHA FORUMS · SYSTEM ACADEMY',
-    institutionSubtitle: 'JUKWAA LA ELIMU YA MIFUMO, TEKNOLOJIA NA UJASIRIAMALI · TANZANIA',
+    institutionSubtitle: 'OFFICE OF THE ACADEMIC REGISTRAR · SENATE AUTHORITY · TANZANIA',
     institutionLogoUrl: '',
     kickerText: 'THE UNITED REPUBLIC OF TANZANIA',
-    certificateTitle: 'Certificate of Academic Achievement',
-    certificateSubtitle: 'OFFICIAL TRAINING & PERFORMANCE TRANSCRIPT CERTIFICATE',
-    introLine: 'This is to certify that',
+    certificateTitle: 'Official Academic Certificate & Transcript',
+    certificateSubtitle: 'CONFERRED BY AUTHORITY OF THE ACADEMIC BOARD AND SENATE',
+    introLine: 'By the authority of the Academic Senate, this is to certify that',
     recipientUid: '',
     recipientName: 'NEEMA SAMWEL MASAWE',
     recipientPhotoUrl: '',
     indexNumber: `MLF-${new Date().getFullYear()}-0018`,
-    completionLine: 'completed the accredited system training and assessment program',
+    completionLine: 'having fulfilled all coursework, level assessments, and final examination requirements at',
     courseTitle: 'DIPLOMA IN FULL-STACK SYSTEM DEVELOPMENT',
     courseDetails:
       'Amekamilisha mafunzo kamili ya vitendo katika kubuni, kutengeneza, na kusimamia mifumo ya kidijitali, hifadhidata na usalama wa mifumo ndani ya saa zote zilizopangwa chini ya Malosha Forums.',
@@ -242,17 +242,17 @@ function createInitialCertificate(ownerDisplayName = 'Mmiliki wa Malosha'): Cert
     issueDateText: getTodayFormatted(),
     issueLocation: 'Dar es Salaam, Tanzania',
     signatory1Name: ownerDisplayName || 'Mifumo Master',
-    signatory1Title: 'Director / Chairperson',
+    signatory1Title: 'Rector / Principal',
     signatory1SigText: 'Mifumo Master',
     signatory1SigPath:
       'M16 58 C34 16, 68 14, 52 54 C74 40, 108 20, 146 42 C170 56, 206 24, 248 38 M24 68 Q138 54 270 60',
     showSignatory2: true,
     signatory2Name: 'Dk. Amina J. Mwinyi',
-    signatory2Title: 'Executive Secretary / Registrar',
+    signatory2Title: 'Academic Registrar',
     signatory2SigText: 'A. J. Mwinyi',
     signatory2SigPath: 'M18 52 C42 22, 76 62, 104 34 C132 14, 158 58, 198 32 C226 18, 250 48, 272 34',
-    sealText: 'MALOSHA FORUMS · TANZANIA',
-    watermarkText: 'MALOSHA FORUMS · OFFICIAL RECORD',
+    sealText: 'MALOSHA FORUMS · SENATE',
+    watermarkText: 'MALOSHA FORUMS · OFFICIAL ACADEMIC RECORD',
     isReleasedToStudent: false,
   };
 }
@@ -1245,8 +1245,10 @@ function drawGoldFoilSealCanvas(
 }
 
 /**
- * Academic Transcript Certificate Renderer (NECTA-inspired archival portrait/landscape layout
- * with top-right candidate passport photo, formal GPA & Grade citation, and Course/Grade table).
+ * Prestigious University / College A4 Academic Certificate & Official Transcript Renderer.
+ * Architectural border framing, upright Cinzel academic typography, Senate citation,
+ * Academic Metric Strip (GPA, Grade, Date, Assessment Scheme), structured Transcript table,
+ * Dual Signatories flanking an embossed gold medallion seal with satin ribbons, and QR verification.
  */
 function drawAcademicTranscriptCertificateScene(
   ctx: CanvasRenderingContext2D,
@@ -1268,60 +1270,27 @@ function drawAcademicTranscriptCertificateScene(
   const rgbaFrom = (baseRgbPrefix: string, alpha: number) =>
     baseRgbPrefix.replace(/,\s*1\)$/, `, ${Math.min(0.22, alpha * wmScale).toFixed(3)})`);
 
-  // 1. Archival Security Security-Paper Base (cool sage/ivory parchment wash)
-  const tintMap: Record<CertificateTheme, { topBand: string; topBandEnd: string; baseCenter: string; baseEdge: string }> = {
-    emerald_gold: {
-      topBand: '#D8EAE2',
-      topBandEnd: '#CFE3DB',
-      baseCenter: '#FAFDFB',
-      baseEdge: '#EBF3EE',
-    },
-    navy_gold: {
-      topBand: '#DCE5F0',
-      topBandEnd: '#D1DDEC',
-      baseCenter: '#FAFBFD',
-      baseEdge: '#EDF2F7',
-    },
-    bronze_gold: {
-      topBand: '#ECE1D6',
-      topBandEnd: '#E5D6C7',
-      baseCenter: '#FEFDF9',
-      baseEdge: '#F4EDE4',
-    },
-    burgundy_gold: {
-      topBand: '#ECDAE0',
-      topBandEnd: '#E4CDD5',
-      baseCenter: '#FDFBFC',
-      baseEdge: '#F5ECEF',
-    },
-  };
-  const paperPalette = tintMap[targetCert.theme] || tintMap.emerald_gold;
-
-  const baseGrad = ctx.createRadialGradient(W / 2, H * 0.48, W * 0.12, W / 2, H / 2, H * 0.78);
-  baseGrad.addColorStop(0, paperPalette.baseCenter);
-  baseGrad.addColorStop(0.7, paperPalette.baseCenter);
-  baseGrad.addColorStop(1, paperPalette.baseEdge);
-  ctx.fillStyle = baseGrad;
+  // 1. Archival Vellum Security-Paper Base
+  const paperGrad = ctx.createRadialGradient(W / 2, H * 0.45, W * 0.1, W / 2, H / 2, H * 0.8);
+  paperGrad.addColorStop(0, pal.paperCenter);
+  paperGrad.addColorStop(0.68, pal.paperCenter);
+  paperGrad.addColorStop(1, pal.paperEdge);
+  ctx.fillStyle = paperGrad;
   ctx.fillRect(0, 0, W, H);
 
-  // Top Full-Bleed Tinted Header Band
-  const headerBandH = isLand ? 336 : 430;
-  const bandGrad = ctx.createLinearGradient(0, 0, W, headerBandH);
-  bandGrad.addColorStop(0, paperPalette.topBand);
-  bandGrad.addColorStop(1, paperPalette.topBandEnd);
-  ctx.fillStyle = bandGrad;
-  ctx.fillRect(0, 0, W, headerBandH);
+  // Subtle Royal Header Wash inside inner frame
+  const outerMargin = 34;
+  const innerPad = 62;
+  const headerTop = innerPad;
+  const headerBandH = isLand ? 290 : 374;
 
-  // Subtle horizontal hairline divider under top band
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(0, headerBandH);
-  ctx.lineTo(W, headerBandH);
-  ctx.stroke();
+  const goldGrad = ctx.createLinearGradient(0, 0, W, H);
+  goldGrad.addColorStop(0, pal.goldDark);
+  goldGrad.addColorStop(0.32, pal.goldLight);
+  goldGrad.addColorStop(0.68, pal.gold);
+  goldGrad.addColorStop(1, pal.goldDark);
 
-  // 2. Fine Security Watermarks (Guilloche, Rosette/Floral Emblem, Micro-Codes, Custom Logo)
-  const innerPad = 36;
+  // 2. Fine Security Watermarks (clipped to inner frame)
   ctx.save();
   ctx.beginPath();
   ctx.rect(innerPad, innerPad, W - innerPad * 2, H - innerPad * 2);
@@ -1335,7 +1304,7 @@ function drawAcademicTranscriptCertificateScene(
       W - innerPad * 2,
       H - innerPad * 2,
       rgbaFrom(pal.watermarkColor, 0.022),
-      rgbaFrom(pal.watermarkSecondary, 0.03)
+      rgbaFrom(pal.watermarkSecondary, 0.032)
     );
   }
 
@@ -1343,38 +1312,38 @@ function drawAcademicTranscriptCertificateScene(
     drawKilimanjaroForestWatermark(
       ctx,
       innerPad,
-      headerBandH + 20,
+      headerTop + headerBandH,
       W - innerPad * 2,
-      H - headerBandH - innerPad - 20,
+      H - headerTop - headerBandH - innerPad,
       targetCert.watermarkText,
       pal,
-      wmScale * 0.78
+      wmScale * 0.72
     );
   }
 
   if (wmOptions.showCodes) {
     ctx.save();
     ctx.fillStyle = rgbaFrom(pal.watermarkColor, 0.035);
-    ctx.font = '700 14px "JetBrains Mono", monospace';
+    ctx.font = '700 13px "JetBrains Mono", monospace';
     ctx.rotate((-24 * Math.PI) / 180);
     const wmCodeLine = `${(targetCert.watermarkText || 'MALOSHA FORUMS').toUpperCase()} · ${targetCert.serialNumber} · ${targetChecksum}`;
-    for (let y = -H; y < H * 2; y += 195) {
-      for (let x = -W; x < W * 2; x += 1080) {
+    for (let y = -H; y < H * 2; y += 200) {
+      for (let x = -W; x < W * 2; x += 1120) {
         ctx.fillText(wmCodeLine, x, y);
       }
     }
     ctx.restore();
   }
 
-  const centerStageY = isLand ? H * 0.54 : H * 0.48;
+  const centerStageY = isLand ? H * 0.56 : H * 0.5;
   if (wmOptions.showRosette) {
     drawExecutiveGuillocheRosette(
       ctx,
       W / 2,
       centerStageY,
-      Math.min(W, H) * 0.25,
+      Math.min(W, H) * 0.27,
       rgbaFrom(pal.watermarkColor, 0.045),
-      rgbaFrom(pal.watermarkSecondary, 0.055)
+      rgbaFrom(pal.watermarkSecondary, 0.06)
     );
   }
 
@@ -1382,7 +1351,7 @@ function drawAcademicTranscriptCertificateScene(
     ctx.save();
     ctx.translate(W / 2, centerStageY);
     const wmSize = Math.min(W, H) * 0.24;
-    ctx.globalAlpha = Math.min(0.12, 0.068 * wmScale);
+    ctx.globalAlpha = Math.min(0.11, 0.062 * wmScale);
     ctx.beginPath();
     ctx.arc(0, 0, wmSize / 2, 0, Math.PI * 2);
     ctx.clip();
@@ -1391,54 +1360,157 @@ function drawAcademicTranscriptCertificateScene(
   }
   ctx.restore();
 
-  // Crisp Double Hairline Security Frame
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.24)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(28, 28, W - 56, H - 56);
-  ctx.strokeStyle = 'rgba(184, 134, 45, 0.45)';
-  ctx.lineWidth = 1.2;
-  ctx.strokeRect(38, 38, W - 76, H - 76);
+  // 3. ARCHITECTURAL COLLEGIATE FRAME (Deep outer border + woven trim + gold inner rule + corner filigree)
+  ctx.strokeStyle = pal.borderDeep;
+  ctx.lineWidth = 10;
+  ctx.strokeRect(outerMargin, outerMargin, W - outerMargin * 2, H - outerMargin * 2);
 
-  // 3. TOP HEADER: Calligraphic Institution Name + Centered Emblem + Top-Right Passport Photo
-  const marginX = isLand ? 120 : 108;
+  // Subtle woven hairline band between outer and inner rules
+  ctx.strokeStyle = pal.borderLight;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(outerMargin + 13, outerMargin + 13, W - (outerMargin + 13) * 2, H - (outerMargin + 13) * 2);
+
+  ctx.strokeStyle = goldGrad;
+  ctx.lineWidth = 3.2;
+  ctx.strokeRect(innerPad - 4, innerPad - 4, W - (innerPad - 4) * 2, H - (innerPad - 4) * 2);
+
+  ctx.strokeStyle = pal.borderMid;
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(innerPad + 3, innerPad + 3, W - (innerPad + 3) * 2, H - (innerPad + 3) * 2);
+
+  // Corner Filigree L-Brackets + Gold Diamond Finials
+  const cornerArm = 46;
+  const corners: Array<[number, number, number, number]> = [
+    [innerPad - 4, innerPad - 4, 1, 1],
+    [W - innerPad + 4, innerPad - 4, -1, 1],
+    [innerPad - 4, H - innerPad + 4, 1, -1],
+    [W - innerPad + 4, H - innerPad + 4, -1, -1],
+  ];
+  corners.forEach(([cx, cy, sx, sy]) => {
+    ctx.save();
+    ctx.strokeStyle = pal.borderDeep;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(cx + sx * cornerArm, cy + sy * 14);
+    ctx.lineTo(cx + sx * 14, cy + sy * 14);
+    ctx.lineTo(cx + sx * 14, cy + sy * cornerArm);
+    ctx.stroke();
+
+    ctx.fillStyle = goldGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx + sx * 14, cy + sy * 4);
+    ctx.lineTo(cx + sx * 24, cy + sy * 14);
+    ctx.lineTo(cx + sx * 14, cy + sy * 24);
+    ctx.lineTo(cx + sx * 4, cy + sy * 14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // Top Royal Parchment Tint Band inside Frame
+  const topTintGrad = ctx.createLinearGradient(0, innerPad + 4, 0, headerTop + headerBandH);
+  topTintGrad.addColorStop(0, pal.cardFill.replace('0.035', '0.09').replace('0.055', '0.10'));
+  topTintGrad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = topTintGrad;
+  ctx.fillRect(innerPad + 4, innerPad + 4, W - (innerPad + 4) * 2, headerBandH - 4);
+
+  // Double gold-and-navy divider below header band
+  ctx.strokeStyle = goldGrad;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(innerPad + 24, headerTop + headerBandH);
+  ctx.lineTo(W - innerPad - 24, headerTop + headerBandH);
+  ctx.stroke();
+
+  // 4. UNIVERSITY SENATE HEADER (Left Flag + Centered Crest/Title + Right Passport Photo)
+  const contentMarginX = isLand ? 128 : 118;
   const centerX = W / 2;
+  const maxContentW = W - contentMarginX * 2;
   ctx.textBaseline = 'middle';
 
-  const instTitle = targetCert.institutionName || 'MALOSHA FORUMS · SYSTEM ACADEMY';
-  const instFontSize = fitTrackedFontSize(
-    ctx,
-    instTitle,
-    'italic 700',
-    '"Playfair Display", "Cormorant Garamond", Georgia, serif',
-    isLand ? 54 : 56,
-    28,
-    W - 160,
-    0.5
+  // Top-Left: Flag + Accreditation Kicker
+  const flagW = isLand ? 114 : 122;
+  const flagH = Math.round(flagW * 0.64);
+  const flagX = contentMarginX;
+  const flagY = headerTop + (isLand ? 48 : 66);
+  drawTanzaniaNationalFlag(ctx, flagX, flagY, flagW, flagH, goldGrad);
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.fillStyle = pal.primaryDark;
+  ctx.font = '800 11.5px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(
+    (targetCert.kickerText || 'THE UNITED REPUBLIC OF TANZANIA').toUpperCase().slice(0, 32),
+    flagX,
+    flagY + flagH + 22
   );
-  ctx.fillStyle = '#1E293B';
-  ctx.font = `italic 700 ${instFontSize}px "Playfair Display", "Cormorant Garamond", Georgia, serif`;
-  fillTrackedText(ctx, instTitle, centerX, isLand ? 84 : 96, 0.5, 'center');
+  ctx.fillStyle = '#475569';
+  ctx.font = '700 11px "JetBrains Mono", monospace';
+  ctx.fillText(`REF: ${targetCert.serialNumber}`, flagX, flagY + flagH + 40);
+  ctx.restore();
 
-  if (targetCert.institutionSubtitle.trim()) {
-    const subUpper = targetCert.institutionSubtitle.trim().toUpperCase();
-    const subSize = fitTrackedFontSize(
-      ctx,
-      subUpper,
-      '700',
-      '"Plus Jakarta Sans", sans-serif',
-      14,
-      10,
-      W - 440,
-      1.6
-    );
+  // Top-Right: Gold-Matted Student Passport Photo (or Senate Registry Crest Card when absent)
+  const photoW = isLand ? 186 : 210;
+  const photoH = isLand ? 222 : 254;
+  const photoX = W - contentMarginX - photoW;
+  const photoY = headerTop + (isLand ? 34 : 52);
+
+  if (recipientPhotoImg) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(13, 23, 48, 0.18)';
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 5;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(photoX - 8, photoY - 8, photoW + 16, photoH + 16);
+    ctx.restore();
+
+    ctx.strokeStyle = goldGrad;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(photoX - 8, photoY - 8, photoW + 16, photoH + 16);
+    ctx.strokeStyle = pal.primary;
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(photoX - 2, photoY - 2, photoW + 4, photoH + 4);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(photoX, photoY, photoW, photoH);
+    ctx.clip();
+    const scale = Math.max(photoW / recipientPhotoImg.width, photoH / recipientPhotoImg.height);
+    const drawW = recipientPhotoImg.width * scale;
+    const drawH = recipientPhotoImg.height * scale;
+    const drawX = photoX + (photoW - drawW) / 2;
+    const drawY = photoY + (photoH - drawH) * 0.22;
+    ctx.drawImage(recipientPhotoImg, drawX, drawY, drawW, drawH);
+    ctx.restore();
+  } else {
+    // Symmetric Academic Senate Verification Stamp Card in Top-Right when no passport photo provided
+    ctx.save();
+    drawRoundedRectPath(ctx, photoX + 18, photoY + 12, photoW - 22, 118, 8);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.fill();
+    ctx.strokeStyle = goldGrad;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    const stampCx = photoX + 18 + (photoW - 22) / 2;
+    ctx.fillStyle = pal.primary;
+    ctx.font = '800 11px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('SENATE REGISTRY', stampCx, photoY + 40);
+    ctx.fillStyle = pal.goldDark;
+    ctx.font = '700 13px "JetBrains Mono", monospace';
+    ctx.fillText(targetChecksum, stampCx, photoY + 68);
     ctx.fillStyle = '#475569';
-    ctx.font = `700 ${subSize}px "Plus Jakarta Sans", sans-serif`;
-    fillTrackedText(ctx, subUpper, centerX, isLand ? 132 : 148, 1.6, 'center');
+    ctx.font = '700 10.5px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('VERIFIED TRANSCRIPT', stampCx, photoY + 96);
+    ctx.restore();
   }
 
-  // Centered Emblem inside top band
-  const emblemY = isLand ? 228 : 280;
-  const emblemR = isLand ? 68 : 88;
+  // Centered Emblem + Upright Collegiate Institution Name (strictly fitted between flanks)
+  const flankReserve = Math.max(flagW, photoW) + 54;
+  const centerAvailW = Math.max(460, maxContentW - flankReserve * 2);
+
+  const emblemY = headerTop + (isLand ? 92 : 114);
+  const emblemR = isLand ? 58 : 74;
   if (customLogoImg) {
     ctx.save();
     ctx.beginPath();
@@ -1452,8 +1524,8 @@ function drawAcademicTranscriptCertificateScene(
       emblemR * 2
     );
     ctx.restore();
-    ctx.strokeStyle = pal.gold;
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = goldGrad;
+    ctx.lineWidth = 4.5;
     ctx.beginPath();
     ctx.arc(centerX, emblemY, emblemR + 2, 0, Math.PI * 2);
     ctx.stroke();
@@ -1469,235 +1541,233 @@ function drawAcademicTranscriptCertificateScene(
     );
   }
 
-  // Top-Left Subtle National Flag Badge (if no photo conflict, balanced symmetry)
-  const flagW = isLand ? 120 : 136;
-  const flagH = Math.round(flagW * 0.64);
-  const goldGrad = ctx.createLinearGradient(0, 0, W, H);
-  goldGrad.addColorStop(0, pal.goldDark);
-  goldGrad.addColorStop(0.5, pal.gold);
-  goldGrad.addColorStop(1, pal.goldDark);
-  drawTanzaniaNationalFlag(ctx, marginX, emblemY - flagH / 2, flagW, flagH, goldGrad);
-  if (targetCert.kickerText.trim()) {
-    ctx.save();
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#334155';
-    ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(targetCert.kickerText.trim().toUpperCase().slice(0, 34), marginX, emblemY + flagH / 2 + 22);
-    ctx.restore();
-  }
+  const instUpper = (targetCert.institutionName || 'MALOSHA FORUMS · SYSTEM ACADEMY').toUpperCase();
+  const instFontSize = fitTrackedFontSize(
+    ctx,
+    instUpper,
+    '800',
+    '"Cinzel", "Playfair Display", Georgia, serif',
+    isLand ? 38 : 40,
+    20,
+    centerAvailW + 120,
+    1.8
+  );
+  const instY = emblemY + emblemR + (isLand ? 40 : 48);
+  ctx.fillStyle = pal.primaryDark;
+  ctx.font = `800 ${instFontSize}px "Cinzel", "Playfair Display", Georgia, serif`;
+  fillTrackedText(ctx, instUpper, centerX, instY, 1.8, 'center');
 
-  // Top-Right Student Passport Photo Box (matching screenshot placement)
-  const photoW = isLand ? 200 : 230;
-  const photoH = isLand ? 236 : 276;
-  const photoX = W - marginX - photoW;
-  const photoY = isLand ? 78 : 132;
+  const subUpper = (
+    targetCert.institutionSubtitle.trim() ||
+    'OFFICE OF THE ACADEMIC REGISTRAR · SENATE AUTHORITY · TANZANIA'
+  ).toUpperCase();
+  const subSize = fitTrackedFontSize(
+    ctx,
+    subUpper,
+    '700',
+    '"Plus Jakarta Sans", sans-serif',
+    13.5,
+    9.5,
+    centerAvailW + 140,
+    1.8
+  );
+  ctx.fillStyle = pal.secondaryAccent;
+  ctx.font = `700 ${subSize}px "Plus Jakarta Sans", sans-serif`;
+  fillTrackedText(ctx, subUpper, centerX, instY + (isLand ? 32 : 38), 1.8, 'center');
 
-  if (recipientPhotoImg) {
-    ctx.save();
-    ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
-    ctx.shadowBlur = 14;
-    ctx.shadowOffsetY = 4;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(photoX - 6, photoY - 6, photoW + 12, photoH + 12);
-    ctx.restore();
-
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(photoX - 6, photoY - 6, photoW + 12, photoH + 12);
-
-    // Aspect-fill portrait crop
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(photoX, photoY, photoW, photoH);
-    ctx.clip();
-    const scale = Math.max(photoW / recipientPhotoImg.width, photoH / recipientPhotoImg.height);
-    const drawW = recipientPhotoImg.width * scale;
-    const drawH = recipientPhotoImg.height * scale;
-    const drawX = photoX + (photoW - drawW) / 2;
-    const drawY = photoY + (photoH - drawH) * 0.22; // bias slightly toward face/head
-    ctx.drawImage(recipientPhotoImg, drawX, drawY, drawW, drawH);
-    ctx.restore();
-  }
-
-  // 4. DOCUMENT CALLIGRAPHIC HEADING
-  let cursorY = headerBandH + (isLand ? 58 : 82);
-  const docTitle = targetCert.certificateTitle || 'Certificate of Academic Achievement';
+  // 5. DOCUMENT BANNER HEADING + ORNAMENTAL DOUBLE WAVE DIVIDER
+  let cursorY = headerTop + headerBandH + (isLand ? 48 : 66);
+  const docTitle = (
+    targetCert.certificateTitle || 'Official Academic Certificate & Transcript'
+  ).toUpperCase();
   const docTitleSize = fitTrackedFontSize(
     ctx,
     docTitle,
-    'italic 600',
-    '"Playfair Display", Georgia, serif',
-    isLand ? 48 : 54,
-    26,
-    W - marginX * 2,
-    0.4
+    '800',
+    '"Cinzel", "Playfair Display", Georgia, serif',
+    isLand ? 36 : 40,
+    22,
+    maxContentW - 40,
+    2.2
   );
-  ctx.fillStyle = '#334155';
-  ctx.font = `italic 600 ${docTitleSize}px "Playfair Display", Georgia, serif`;
-  fillTrackedText(ctx, docTitle, centerX, cursorY, 0.4, 'center');
-
-  // 5. FORMAL CITATION BLOCK (Left-aligned classic archival layout)
-  cursorY += isLand ? 68 : 90;
-  const maxBodyW = W - marginX * 2;
-  ctx.textBaseline = 'alphabetic';
-  ctx.textAlign = 'left';
-
-  const drawLabelValueLine = (
-    label: string,
-    value: string,
-    y: number,
-    valueFontSize = 27,
-    valueColor = '#0F172A'
-  ) => {
-    ctx.fillStyle = '#1E293B';
-    ctx.font = `500 ${isLand ? 24 : 27}px "Lora", Georgia, serif`;
-    ctx.fillText(label, marginX, y);
-    const labelW = ctx.measureText(label).width;
-    ctx.fillStyle = valueColor;
-    ctx.font = `700 ${valueFontSize}px "JetBrains Mono", monospace`;
-    const availW = Math.max(160, maxBodyW - labelW - 10);
-    let fitted = valueFontSize;
-    while (fitted > 16 && ctx.measureText(value).width > availW) {
-      fitted -= 1.5;
-      ctx.font = `700 ${fitted}px "JetBrains Mono", monospace`;
-    }
-    ctx.fillText(value, marginX + labelW + 10, y);
-  };
-
-  // Line 1: This is to certify that NAME
-  const introLabel = `${(targetCert.introLine || 'This is to certify that').trim()} `;
-  const upperRecipient = (targetCert.recipientName || 'MWANACHAMA WA MALOSHA').toUpperCase();
-  drawLabelValueLine(introLabel, upperRecipient, cursorY, isLand ? 26 : 30, pal.primaryDark);
-
-  // Line 2: Index No. XXXXX
-  cursorY += isLand ? 46 : 64;
-  const idxCode = (targetCert.indexNumber || targetCert.serialNumber || 'MLF-0001').toUpperCase();
-  drawLabelValueLine('Index No.  ', idxCode, cursorY, isLand ? 23 : 26, '#0F172A');
-
-  // Line 3: Completion line
-  cursorY += isLand ? 42 : 56;
-  ctx.fillStyle = '#1E293B';
-  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
-  const compLines = wrapCanvasText(
-    ctx,
-    targetCert.completionLine || 'completed the accredited training and assessment program',
-    maxBodyW
-  ).slice(0, 2);
-  compLines.forEach((ln, idx) => {
-    ctx.fillText(ln, marginX, cursorY + idx * (isLand ? 32 : 36));
-  });
-  cursorY += (compLines.length - 1) * (isLand ? 32 : 36);
-
-  // Line 4: at INSTITUTION    in    DATE
-  cursorY += isLand ? 42 : 56;
-  ctx.fillStyle = '#1E293B';
-  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
-  ctx.fillText('at ', marginX, cursorY);
-  const atW = ctx.measureText('at ').width;
-
-  const instShort = (targetCert.institutionName || 'MALOSHA ACADEMY').toUpperCase();
-  const dateShort = (targetCert.issueDateText || getTodayFormatted()).toUpperCase();
-  const rightDateLabel = 'in  ';
-  ctx.font = `700 ${isLand ? 21 : 23}px "JetBrains Mono", monospace`;
-  const dateValW = ctx.measureText(dateShort).width;
-  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
-  const inW = ctx.measureText(rightDateLabel).width;
-  const dateGroupX = W - marginX - (inW + dateValW + 8);
-  const instMaxW = Math.max(220, dateGroupX - (marginX + atW + 30));
-
-  let instValSize = isLand ? 21 : 23;
-  ctx.font = `700 ${instValSize}px "JetBrains Mono", monospace`;
-  while (instValSize > 14 && ctx.measureText(instShort).width > instMaxW) {
-    instValSize -= 1.5;
-    ctx.font = `700 ${instValSize}px "JetBrains Mono", monospace`;
-  }
-  ctx.fillStyle = '#0F172A';
-  ctx.fillText(instShort, marginX + atW + 6, cursorY);
-
-  ctx.fillStyle = '#1E293B';
-  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
-  ctx.fillText(rightDateLabel, dateGroupX, cursorY);
-  ctx.fillStyle = '#0F172A';
-  ctx.font = `700 ${isLand ? 21 : 23}px "JetBrains Mono", monospace`;
-  ctx.fillText(dateShort, dateGroupX + inW + 4, cursorY);
-
-  // Line 5: and qualified for the award of a
-  cursorY += isLand ? 42 : 56;
-  ctx.fillStyle = '#1E293B';
-  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
-  ctx.fillText('and qualified for the award of a', marginX, cursorY);
-
-  // Line 6: PROGRAM / COURSE TITLE
-  cursorY += isLand ? 44 : 58;
-  const awardUpper = (targetCert.courseTitle || 'ACADEMIC TRAINING PROGRAM').toUpperCase();
-  let awardFont = isLand ? 28 : 31;
-  ctx.font = `700 ${awardFont}px "Cinzel", "Playfair Display", Georgia, serif`;
-  const awardLines = wrapCanvasText(ctx, awardUpper, maxBodyW).slice(0, 2);
   ctx.fillStyle = pal.primaryDark;
-  awardLines.forEach((ln, idx) => {
-    ctx.fillText(ln, marginX, cursorY + idx * (isLand ? 36 : 40));
-  });
-  cursorY += (awardLines.length - 1) * (isLand ? 36 : 40);
+  ctx.font = `800 ${docTitleSize}px "Cinzel", "Playfair Display", Georgia, serif`;
+  fillTrackedText(ctx, docTitle, centerX, cursorY, 2.2, 'center');
 
-  // Line 7: GPA & GRADE ONLY (strictly NO Division)
-  cursorY += isLand ? 44 : 58;
+  cursorY += isLand ? 30 : 36;
+  drawDoubleWaveDivider(ctx, centerX, cursorY, isLand ? 360 : 320, pal.primary, pal.gold);
+
+  // 6. ACADEMIC SENATE CITATION BLOCK
+  cursorY += isLand ? 40 : 50;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+
+  ctx.fillStyle = '#475569';
+  ctx.font = `700 ${isLand ? 14 : 15}px "Plus Jakarta Sans", sans-serif`;
+  const introUpper = (
+    targetCert.introLine || 'BY THE AUTHORITY OF THE ACADEMIC SENATE, THIS IS TO CERTIFY THAT'
+  ).toUpperCase();
+  fillTrackedText(ctx, introUpper, centerX, cursorY, 1.5, 'center');
+
+  // Candidate Full Name in Regal Cinzel
+  cursorY += isLand ? 46 : 58;
+  const upperRecipient = (targetCert.recipientName || 'MWANACHAMA WA MALOSHA').toUpperCase();
+  const nameSize = fitTrackedFontSize(
+    ctx,
+    upperRecipient,
+    '800',
+    '"Cinzel", "Playfair Display", Georgia, serif',
+    isLand ? 48 : 54,
+    28,
+    maxContentW - 60,
+    2.4
+  );
+  ctx.fillStyle = pal.primaryDark;
+  ctx.font = `800 ${nameSize}px "Cinzel", "Playfair Display", Georgia, serif`;
+  fillTrackedText(ctx, upperRecipient, centerX, cursorY, 2.4, 'center');
+
+  // Engraved Gold Underline Rule under Candidate Name
+  const nameLineW = Math.min(maxContentW - 140, Math.max(460, measureTrackedTextWidth(ctx, upperRecipient, 2.4) + 90));
+  ctx.strokeStyle = goldGrad;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(centerX - nameLineW / 2, cursorY + (isLand ? 28 : 34));
+  ctx.lineTo(centerX + nameLineW / 2, cursorY + (isLand ? 28 : 34));
+  ctx.stroke();
+
+  // Registration / Index Number
+  cursorY += isLand ? 48 : 58;
+  const idxCode = (targetCert.indexNumber || targetCert.serialNumber || 'MLF-0001').toUpperCase();
+  ctx.fillStyle = pal.primary;
+  ctx.font = `700 ${isLand ? 17 : 19}px "JetBrains Mono", monospace`;
+  fillTrackedText(ctx, `INDEX / REGISTRATION NO:  ${idxCode}`, centerX, cursorY, 1.0, 'center');
+
+  // Academic Conferral Prose
+  cursorY += isLand ? 38 : 48;
+  ctx.fillStyle = '#1E293B';
+  ctx.font = `500 ${isLand ? 19 : 21}px "Lora", Georgia, serif`;
+  const compProse = `${(targetCert.completionLine || 'having fulfilled all coursework, level assessments, and final examination requirements').trim()} · qualified for the conferral of`;
+  const compLines = wrapCanvasText(ctx, compProse, maxContentW - 80).slice(0, 2);
+  compLines.forEach((ln, idx) => {
+    ctx.fillText(ln, centerX, cursorY + idx * (isLand ? 26 : 30));
+  });
+  cursorY += compLines.length * (isLand ? 26 : 30);
+
+  // Framed Award / Program Title Banner
+  cursorY += isLand ? 28 : 36;
+  const awardUpper = (targetCert.courseTitle || 'ACADEMIC TRAINING PROGRAM').toUpperCase();
+  const awardBoxH = isLand ? 60 : 72;
+  const awardBoxW = Math.min(maxContentW, isLand ? 1480 : 1280);
+  const awardBoxX = centerX - awardBoxW / 2;
+  const awardBoxY = cursorY - awardBoxH / 2;
+
+  ctx.save();
+  drawRoundedRectPath(ctx, awardBoxX, awardBoxY, awardBoxW, awardBoxH, 10);
+  ctx.fillStyle = pal.primary;
+  ctx.fill();
+  ctx.strokeStyle = goldGrad;
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+  ctx.restore();
+
+  const awardSize = fitTrackedFontSize(
+    ctx,
+    awardUpper,
+    '800',
+    '"Cinzel", "Playfair Display", Georgia, serif',
+    isLand ? 27 : 30,
+    16,
+    awardBoxW - 60,
+    1.5
+  );
+  ctx.fillStyle = '#FFFDF5';
+  ctx.font = `800 ${awardSize}px "Cinzel", "Playfair Display", Georgia, serif`;
+  fillTrackedText(ctx, awardUpper, centerX, cursorY + 1, 1.5, 'center');
+
+  // 7. INSTITUTIONAL ACADEMIC METRIC STRIP (4 Equal Framed Boxes: GPA | GRADE | DATE | SCHEME)
+  cursorY += awardBoxH / 2 + (isLand ? 26 : 34);
   const courses = Array.isArray(targetCert.courseResults) ? targetCert.courseResults : [];
   const autoComputed = computeGpaAndOverallGrade(courses);
   const gpaDisplay = (targetCert.gpaText || autoComputed.gpaText || '3.75 / 4.0').toUpperCase();
   const gradeDisplay = (targetCert.gradeText || autoComputed.gradeText || 'A (DISTINCTION)').toUpperCase();
+  const dateDisplay = (targetCert.issueDateText || getTodayFormatted()).toUpperCase();
 
-  ctx.fillStyle = '#1E293B';
-  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
-  ctx.fillText('with GPA  ', marginX, cursorY);
-  let xCursor = marginX + ctx.measureText('with GPA  ').width;
+  const stripH = isLand ? 78 : 88;
+  const stripCols = [
+    { label: 'CUMULATIVE GPA', value: gpaDisplay, accent: pal.primary },
+    { label: 'OVERALL STANDING', value: gradeDisplay, accent: pal.secondaryAccent },
+    { label: 'DATE OF AWARD', value: dateDisplay, accent: pal.primaryDark },
+    { label: 'ASSESSMENT SCHEME', value: 'CA 40% + FINAL 60%', accent: pal.primaryDark },
+  ];
 
-  ctx.fillStyle = pal.primary;
-  ctx.font = `800 ${isLand ? 24 : 27}px "JetBrains Mono", monospace`;
-  ctx.fillText(gpaDisplay, xCursor, cursorY);
-  xCursor += ctx.measureText(gpaDisplay).width + 26;
-
-  ctx.fillStyle = '#1E293B';
-  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
-  ctx.fillText('Grade  ', xCursor, cursorY);
-  xCursor += ctx.measureText('Grade  ').width;
-
-  ctx.fillStyle = pal.primaryDark;
-  ctx.font = `800 ${isLand ? 24 : 27}px "JetBrains Mono", monospace`;
-  const remW = Math.max(120, W - marginX - xCursor);
-  let gradeFont = isLand ? 24 : 27;
-  while (gradeFont > 15 && ctx.measureText(gradeDisplay).width > remW) {
-    gradeFont -= 1.5;
-    ctx.font = `800 ${gradeFont}px "JetBrains Mono", monospace`;
-  }
-  ctx.fillText(gradeDisplay, xCursor, cursorY);
-
-  // Line 8: after attaining the following performance:-
-  cursorY += isLand ? 42 : 56;
-  ctx.fillStyle = '#1E293B';
-  ctx.font = `500 ${isLand ? 23 : 26}px "Lora", Georgia, serif`;
-  ctx.fillText('after attaining the following performance:-', marginX, cursorY);
-
-  // 6. COURSES & PERFORMANCE TABLE (Subject / Course vs Grade)
-  const tableTop = cursorY + (isLand ? 22 : 28);
-  const footerReserveTop = H - (isLand ? 320 : 390);
-  const tableHeaderH = isLand ? 50 : 58;
-
-  // Header Box (Matching gray tinted rectangular header in screenshot)
   ctx.save();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.085)';
-  ctx.fillRect(marginX, tableTop, maxBodyW, tableHeaderH);
-  ctx.strokeStyle = '#475569';
+  drawRoundedRectPath(ctx, contentMarginX, cursorY, maxContentW, stripH, 8);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.fill();
+  ctx.strokeStyle = pal.borderMid;
   ctx.lineWidth = 1.6;
-  ctx.strokeRect(marginX, tableTop, maxBodyW, tableHeaderH);
+  ctx.stroke();
+
+  const colW = maxContentW / stripCols.length;
+  stripCols.forEach((col, i) => {
+    const cx = contentMarginX + colW * i + colW / 2;
+    if (i > 0) {
+      ctx.strokeStyle = pal.borderLight;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(contentMarginX + colW * i, cursorY + 10);
+      ctx.lineTo(contentMarginX + colW * i, cursorY + stripH - 10);
+      ctx.stroke();
+    }
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#64748B';
+    ctx.font = '800 11.5px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(col.label, cx, cursorY + (isLand ? 24 : 26));
+
+    const valSize = fitTrackedFontSize(
+      ctx,
+      col.value,
+      '800',
+      '"JetBrains Mono", monospace',
+      isLand ? 19 : 21,
+      12,
+      colW - 24,
+      0.3
+    );
+    ctx.fillStyle = col.accent;
+    ctx.font = `800 ${valSize}px "JetBrains Mono", monospace`;
+    ctx.fillText(col.value, cx, cursorY + (isLand ? 54 : 59));
+  });
   ctx.restore();
 
+  // 8. SCHOLARLY TRANSCRIPT PERFORMANCE TABLE
+  const tableTop = cursorY + stripH + (isLand ? 24 : 32);
+  const footerReserveTop = H - (isLand ? 336 : 418);
+  const tableHeaderH = isLand ? 48 : 54;
+
+  // Royal Header Bar
+  ctx.save();
+  drawRoundedRectPath(ctx, contentMarginX, tableTop, maxContentW, tableHeaderH, 6);
+  ctx.fillStyle = pal.primary;
+  ctx.fill();
+  ctx.strokeStyle = goldGrad;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(contentMarginX, tableTop + tableHeaderH);
+  ctx.lineTo(contentMarginX + maxContentW, tableTop + tableHeaderH);
+  ctx.stroke();
+  ctx.restore();
+
+  const gradeColX = W - contentMarginX - 310;
+  const remarkColX = W - contentMarginX - 210;
+
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#1E293B';
-  ctx.font = `600 ${isLand ? 24 : 27}px "Lora", Georgia, serif`;
+  ctx.fillStyle = '#FFFDF5';
+  ctx.font = `800 ${isLand ? 15 : 16.5}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'left';
-  ctx.fillText('Course / Subject', marginX + 46, tableTop + tableHeaderH / 2);
-  ctx.textAlign = 'right';
-  ctx.fillText('Grade', W - marginX - 110, tableTop + tableHeaderH / 2);
+  ctx.fillText('LEVEL / MODULE & ASSESSMENT RECORD', contentMarginX + 24, tableTop + tableHeaderH / 2);
+  ctx.fillText('GRADE', gradeColX, tableTop + tableHeaderH / 2);
+  ctx.fillText('STANDING', remarkColX, tableTop + tableHeaderH / 2);
 
   // Rows
   const effectiveCourses: CertificateCourseResult[] =
@@ -1708,32 +1778,35 @@ function drawAcademicTranscriptCertificateScene(
             id: 'fallback_1',
             courseName: awardUpper,
             grade: gradeDisplay.split(' ')[0] || 'A',
-            remark: 'PASS',
+            remark: 'DISTINCTION',
           },
         ];
 
   const availableRowsH = Math.max(120, footerReserveTop - (tableTop + tableHeaderH + 46));
-  const maxVisibleRows = Math.min(effectiveCourses.length, isLand ? 10 : 14);
-  const rowStep = Math.min(isLand ? 40 : 48, Math.max(28, Math.floor(availableRowsH / Math.max(1, maxVisibleRows))));
-  const rowFontSize = rowStep >= 42 ? 21 : rowStep >= 34 ? 18 : 15.5;
+  const maxVisibleRows = Math.min(effectiveCourses.length, isLand ? 11 : 15);
+  const rowStep = Math.min(
+    isLand ? 38 : 44,
+    Math.max(25, Math.floor(availableRowsH / Math.max(1, maxVisibleRows)))
+  );
+  const rowFontSize = rowStep >= 40 ? 18.5 : rowStep >= 32 ? 16 : 14;
+  const nameMaxW = Math.max(260, gradeColX - (contentMarginX + 42));
 
-  const gradeColX = W - marginX - 245;
-  const remarkColX = W - marginX - 195;
-  const nameMaxW = Math.max(260, gradeColX - (marginX + 36));
-
-  let rowY = tableTop + tableHeaderH + rowStep * 0.72;
-  ctx.textBaseline = 'middle';
+  let rowY = tableTop + tableHeaderH + rowStep * 0.56;
   for (let i = 0; i < maxVisibleRows; i++) {
     const item = effectiveCourses[i];
     const courseUpper = item.courseName.trim().toUpperCase();
     const gradeUpper = (item.grade || 'C').trim().toUpperCase();
     const remarkUpper = (item.remark || 'PASS').trim().toUpperCase().replace(/[()]/g, '');
 
-    // Subtle alternating row wash for easy scanning
-    if (i % 2 === 1) {
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.025)';
-      ctx.fillRect(marginX, rowY - rowStep / 2, maxBodyW, rowStep);
-    }
+    ctx.fillStyle = i % 2 === 1 ? 'rgba(15, 23, 42, 0.032)' : 'rgba(255, 255, 255, 0.55)';
+    ctx.fillRect(contentMarginX, rowY - rowStep / 2, maxContentW, rowStep);
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(contentMarginX, rowY + rowStep / 2);
+    ctx.lineTo(contentMarginX + maxContentW, rowY + rowStep / 2);
+    ctx.stroke();
 
     ctx.fillStyle = '#0F172A';
     ctx.font = `700 ${rowFontSize}px "JetBrains Mono", monospace`;
@@ -1743,31 +1816,44 @@ function drawAcademicTranscriptCertificateScene(
     while (trimmedName.length > 10 && ctx.measureText(trimmedName).width > nameMaxW) {
       trimmedName = `${trimmedName.slice(0, -4)}...`;
     }
-    ctx.fillText(trimmedName, marginX + 26, rowY);
+    ctx.fillText(trimmedName, contentMarginX + 24, rowY);
 
-    ctx.textAlign = 'left';
     ctx.fillStyle = pal.primaryDark;
+    ctx.font = `800 ${rowFontSize}px "JetBrains Mono", monospace`;
     ctx.fillText(gradeUpper, gradeColX, rowY);
 
-    ctx.fillStyle = '#334155';
-    ctx.font = `600 ${Math.max(13, rowFontSize - 1)}px "JetBrains Mono", monospace`;
-    ctx.fillText(`(${remarkUpper})`, remarkColX, rowY);
+    ctx.fillStyle = pal.secondaryAccent;
+    ctx.font = `700 ${Math.max(12, rowFontSize - 1.5)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillText(remarkUpper.slice(0, 22), remarkColX, rowY);
 
     rowY += rowStep;
   }
 
-  // Classic Security Asterisk Stopper Line directly beneath last course
-  ctx.fillStyle = '#334155';
-  ctx.font = `700 ${Math.max(14, rowFontSize - 1)}px "JetBrains Mono", monospace`;
-  ctx.textAlign = 'left';
-  let stars = '******************************************************';
-  while (ctx.measureText(stars + '*').width < gradeColX - marginX - 18) {
-    stars += '*';
-  }
-  ctx.fillText(stars, marginX + 26, rowY - 2);
+  // Dignified Double-Rule Transcript Closing Indicator
+  const endRuleY = rowY + 8;
+  ctx.strokeStyle = goldGrad;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(contentMarginX + 40, endRuleY);
+  ctx.lineTo(centerX - 230, endRuleY);
+  ctx.moveTo(centerX + 230, endRuleY);
+  ctx.lineTo(contentMarginX + maxContentW - 40, endRuleY);
+  ctx.stroke();
 
-  // 7. FOOTER: Signatures (Left & Right) + Subtle Center Embossed Mark + Security Micro-Notice + Serial & Emblem Stamp
-  const sigY = H - (isLand ? 225 : 272);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = pal.primary;
+  ctx.font = '800 12.5px "Plus Jakarta Sans", sans-serif';
+  fillTrackedText(
+    ctx,
+    '— END OF OFFICIAL ACADEMIC TRANSCRIPT —',
+    centerX,
+    endRuleY + 1,
+    1.8,
+    'center'
+  );
+
+  // 9. FOOTER AUTHORITY BAND: Dual Signatories Flanking Embossed Gold Foil Medallion Seal + Satin Ribbons
+  const sigY = H - (isLand ? 228 : 276);
   const drawTranscriptSignatory = (
     sx: number,
     sy: number,
@@ -1778,9 +1864,9 @@ function drawAcademicTranscriptCertificateScene(
   ) => {
     if (sigPath.trim()) {
       ctx.save();
-      ctx.translate(sx - 135, sy - 92);
-      ctx.scale(270 / 300, 76 / 90);
-      ctx.strokeStyle = '#1E293B';
+      ctx.translate(sx - 130, sy - 92);
+      ctx.scale(260 / 300, 74 / 90);
+      ctx.strokeStyle = pal.primaryDark;
       ctx.lineWidth = 3.2;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -1792,106 +1878,132 @@ function drawAcademicTranscriptCertificateScene(
       ctx.restore();
     } else if (sigText.trim()) {
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#1E293B';
-      ctx.font = '52px "Great Vibes", cursive';
+      ctx.fillStyle = pal.primaryDark;
+      ctx.font = '50px "Great Vibes", cursive';
       ctx.fillText(sigText, sx, sy - 34);
     }
 
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = pal.primary;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(sx - 165, sy);
     ctx.lineTo(sx + 165, sy);
     ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#1E293B';
-    ctx.font = '700 17px "Lora", Georgia, serif';
-    ctx.fillText(title || name, sx, sy + 24);
+    ctx.fillStyle = pal.primaryDark;
+    ctx.font = '800 16px "Cinzel", "Lora", Georgia, serif';
+    ctx.fillText((title || name).toUpperCase(), sx, sy + 24);
     if (name.trim() && title.trim()) {
       ctx.fillStyle = '#475569';
-      ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
+      ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
       ctx.fillText(name.toUpperCase(), sx, sy + 46);
     }
   };
 
   drawTranscriptSignatory(
-    marginX + 185,
+    contentMarginX + 190,
     sigY,
     targetCert.signatory1Name,
-    targetCert.signatory1Title || 'Chairperson / Director',
+    targetCert.signatory1Title || 'Rector / Principal',
     targetCert.signatory1SigText,
     targetCert.signatory1SigPath
   );
 
-  // Subtle Embossed Institution Mark Between Signatures (like NECTA mark in screenshot)
-  ctx.save();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.13)';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '800 50px "Plus Jakarta Sans", sans-serif';
-  const centerSealWord = (targetCert.sealText.split('·')[0] || 'MALOSHA').trim().toUpperCase().slice(0, 12);
-  fillTrackedText(ctx, centerSealWord, centerX, sigY - 22, 6, 'center');
-  ctx.restore();
+  // Embossed Gold Medallion Seal with Flowing Ribbons Centered Between Signatories
+  const sealYear = new Date().getFullYear().toString();
+  drawGoldFoilSealCanvas(
+    ctx,
+    centerX,
+    sigY - 12,
+    isLand ? 78 : 88,
+    targetCert.sealText || 'MALOSHA FORUMS · SENATE',
+    sealYear,
+    pal.primary,
+    pal.secondaryAccent,
+    pal.gold,
+    pal.goldLight
+  );
 
   if (targetCert.showSignatory2 && targetCert.signatory2Name.trim()) {
     drawTranscriptSignatory(
-      W - marginX - 185,
+      W - contentMarginX - 190,
       sigY,
       targetCert.signatory2Name,
-      targetCert.signatory2Title || 'Executive Secretary / Registrar',
+      targetCert.signatory2Title || 'Academic Registrar',
       targetCert.signatory2SigText,
       targetCert.signatory2SigPath
     );
+  } else {
+    drawTranscriptSignatory(
+      W - contentMarginX - 190,
+      sigY,
+      'ACADEMIC SENATE',
+      'ACADEMIC REGISTRAR',
+      '',
+      ''
+    );
   }
 
-  // Bottom-Left: Compact Verification QR + Code
-  const qrCell = 5.0;
-  const qrTop = H - 166;
+  // Bottom Verification & Security Strip inside Inner Frame
+  const bottomStripY = H - (isLand ? 132 : 148);
+  ctx.strokeStyle = pal.borderLight;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(contentMarginX, bottomStripY - 18);
+  ctx.lineTo(W - contentMarginX, bottomStripY - 18);
+  ctx.stroke();
+
+  // Bottom-Left: Verification QR Matrix + Checksum + Location
+  const qrCell = 4.6;
+  const qrTop = bottomStripY - 4;
   ctx.save();
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(marginX - 4, qrTop - 4, qrCell * 9 + 8, qrCell * 9 + 8);
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
+  ctx.fillRect(contentMarginX - 4, qrTop - 4, qrCell * 9 + 8, qrCell * 9 + 8);
+  ctx.strokeStyle = pal.borderMid;
   ctx.lineWidth = 1.2;
-  ctx.strokeRect(marginX - 4, qrTop - 4, qrCell * 9 + 8, qrCell * 9 + 8);
+  ctx.strokeRect(contentMarginX - 4, qrTop - 4, qrCell * 9 + 8, qrCell * 9 + 8);
   ctx.fillStyle = pal.primary;
   targetMatrix.forEach((row, r) => {
     row.forEach((on, c) => {
-      if (on) ctx.fillRect(marginX + c * qrCell, qrTop + r * qrCell, qrCell - 0.6, qrCell - 0.6);
+      if (on) ctx.fillRect(contentMarginX + c * qrCell, qrTop + r * qrCell, qrCell - 0.5, qrCell - 0.5);
     });
   });
   ctx.restore();
 
   ctx.textAlign = 'left';
+  ctx.fillStyle = pal.primaryDark;
+  ctx.font = '800 12px "JetBrains Mono", monospace';
+  ctx.fillText(targetChecksum, contentMarginX + qrCell * 9 + 14, qrTop + 14);
   ctx.fillStyle = '#475569';
-  ctx.font = '700 12px "JetBrains Mono", monospace';
-  ctx.fillText(targetChecksum, marginX + qrCell * 9 + 14, qrTop + 16);
-  ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(targetCert.issueLocation || 'DAR ES SALAAM, TZ', marginX + qrCell * 9 + 14, qrTop + 36);
+  ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText((targetCert.issueLocation || 'DAR ES SALAAM, TZ').toUpperCase(), contentMarginX + qrCell * 9 + 14, qrTop + 34);
 
-  // Bottom-Center: Security Micro-Text Notice (matching screenshot)
-  const noticeY = H - 154;
+  // Bottom-Center: Official Security Notice
   ctx.textAlign = 'center';
   ctx.fillStyle = '#334155';
-  ctx.font = '600 13px "Lora", Georgia, serif';
-  [
-    'This is a secure document using special inks and archival security paper.',
-    'Verify the institutional watermark and serial registry via Malosha Forums.',
-    'Any alteration or unauthorized amendment to this document invalidates it.',
-  ].forEach((line, idx) => {
-    ctx.fillText(line, centerX, noticeY + idx * 18);
-  });
+  ctx.font = '600 12px "Lora", Georgia, serif';
+  ctx.fillText(
+    'Issued by authority of the Senate on archival security paper. Any unauthorized alteration invalidates this record.',
+    centerX,
+    qrTop + 14
+  );
+  ctx.fillStyle = '#64748B';
+  ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(
+    'Verify institutional seal, cryptographic checksum & serial registry via Malosha Forums.',
+    centerX,
+    qrTop + 34
+  );
 
-  // Bottom-Right: Serial Number + Round Official Seal Emblem
-  const sealR = 46;
-  const sealCx = W - marginX - sealR;
-  const sealCy = H - 122;
-  drawInstitutionalCrestCanvas(ctx, sealCx, sealCy, sealR, pal.primary, pal.gold, pal.goldLight);
-
+  // Bottom-Right: Official Serial Badge
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#1E293B';
-  ctx.font = '700 24px "JetBrains Mono", monospace';
-  ctx.fillText(targetCert.serialNumber, sealCx - sealR - 22, sealCy + 4);
+  ctx.fillStyle = pal.primary;
+  ctx.font = '800 11px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('OFFICIAL REGISTRY SERIAL', W - contentMarginX, qrTop + 12);
+  ctx.fillStyle = pal.primaryDark;
+  ctx.font = '800 19px "JetBrains Mono", monospace';
+  ctx.fillText(targetCert.serialNumber, W - contentMarginX, qrTop + 34);
 }
 
 /**

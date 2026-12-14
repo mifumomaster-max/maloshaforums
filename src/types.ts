@@ -1166,6 +1166,16 @@ export type NoteQuizCooldownKey =
   | '6m'
   | '12m';
 export type NoteQuizQuestionType = 'multiple_choice' | 'short_answer' | 'matching';
+export type NoteQuizAssessmentRole = 'practice' | 'ca_exercise' | 'final_exam';
+
+export interface NoteQuizExamPaperHeader {
+  isNectaStyle?: boolean;
+  institutionName?: string;
+  examTitle?: string;
+  subjectCode?: string;
+  timeAllowed?: string;
+  instructions?: string;
+}
 
 export interface NoteQuizMatchPair {
   id: string;
@@ -1207,6 +1217,8 @@ export interface NoteQuizConfig {
   revealAnswerOnWrong: boolean;
   carryCooldownKey: NoteQuizCooldownKey;
   maxAttemptsBeforeCarry: number;
+  assessmentRole?: NoteQuizAssessmentRole;
+  examPaperHeader?: NoteQuizExamPaperHeader;
   questions: NoteQuizQuestion[];
   checkpoints?: NoteQuizCheckpoint[];
 }
@@ -1255,10 +1267,28 @@ export interface NoteQuizAttemptRecord {
   carryUntilMs: number;
   pendingQuestionCount?: number;
   awaitingTeacherKey?: boolean;
+  assessmentRole?: NoteQuizAssessmentRole;
   questionStates: Record<string, NoteQuizQuestionProgress>;
   checkpointStates?: Record<string, NoteQuizCheckpointProgress>;
   lastAttemptAt: Timestamp | null;
   passedAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export type NoteLessonSlotKind = 'session' | 'level_exam' | 'final_exam';
+
+export interface MchartCourse {
+  id: string;
+  title: string;
+  code: string;
+  description: string;
+  totalLevels: number; // 1..30
+  sessionsPerLevel: number; // default 5
+  authorId: string;
+  authorName: string;
+  visibility: 'public' | 'private';
+  isArchived: boolean;
+  createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
 
@@ -1280,6 +1310,12 @@ export interface SlideProgressSummary {
   carryUntilMs: number;
   pendingQuestionCount?: number;
   awaitingTeacherKey?: boolean;
+  assessmentRole?: NoteQuizAssessmentRole;
+  courseId?: string;
+  courseTitle?: string;
+  levelNumber?: number;
+  sessionNumber?: number;
+  lessonSlotKind?: NoteLessonSlotKind;
   lastAttemptAtMs: number;
   passedAtMs?: number;
   updatedAt: Timestamp | null;
@@ -1300,6 +1336,11 @@ export interface MchartNote {
   wordCount: number;
   sortOrder?: number;
   prerequisiteNoteId?: string;
+  courseId?: string;
+  courseTitle?: string;
+  levelNumber?: number;
+  sessionNumber?: number;
+  lessonSlotKind?: NoteLessonSlotKind;
   quiz?: NoteQuizConfig | null;
   isArchived: boolean;
   isPinned: boolean;

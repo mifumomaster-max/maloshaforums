@@ -12,6 +12,7 @@ import {
   AtSign,
   Award,
   Banknote,
+  BarChart3,
   BellRing,
   Calendar,
   Camera,
@@ -141,6 +142,9 @@ const TrainingCertificateStudio = lazy(() =>
 );
 const OwnerBusinessAdsManager = lazy(() =>
   import('./OwnerBusinessAdsManager').then((m) => ({ default: m.OwnerBusinessAdsManager }))
+);
+const OwnerStatisticsPanel = lazy(() =>
+  import('./OwnerStatisticsPanel').then((m) => ({ default: m.OwnerStatisticsPanel }))
 );
 const KijiweniAppearanceStudio = lazy(() =>
   import('./KijiweniAppearanceStudio').then((m) => ({ default: m.KijiweniAppearanceStudio }))
@@ -3090,6 +3094,64 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Accordion 7A-STATS (Owner): Platform Statistics & Growth Dashboard */}
+          {userUid && isAdmin && (
+            <section className="overflow-hidden rounded-xl border border-emerald-300 bg-white">
+              <button
+                type="button"
+                aria-expanded={Boolean(openAccordions.admin_platform_stats)}
+                onClick={() => toggleAccordion('admin_platform_stats')}
+                className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-emerald-50/50 sm:px-5"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300">
+                    <BarChart3 className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="truncate font-display text-sm font-bold text-slate-900 sm:text-base">
+                        {tr(
+                          'Takwimu za Jukwaa & Mwenendo (Mmiliki)',
+                          'Platform Statistics & Growth Trends (Owner)'
+                        )}
+                      </h2>
+                      <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10.5px] font-extrabold text-emerald-900 uppercase">
+                        {tr('Siku · Wiki · Mwezi · Mwaka', 'Day · Week · Month · Year')}
+                      </span>
+                    </div>
+                    <p className="truncate text-xs text-slate-500">
+                      {tr(
+                        'Kagua kupanda au kushuka kwa watumiaji, Kijiweni, picha zote, Video, Mchat, Slide na Mpoll',
+                        'Track growth or decline across users, Kijiweni, all photos, Video, Mchat, Slides & Polls'
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-5 w-5 shrink-0 text-slate-500 transition-transform duration-200 ${
+                    openAccordions.admin_platform_stats ? 'rotate-180 text-[#0E2640]' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {openAccordions.admin_platform_stats && (
+                <div className="border-t border-slate-100 p-4 sm:p-5">
+                  <Suspense
+                    fallback={
+                      <div className="flex items-center justify-center gap-2 py-8 text-xs font-semibold text-slate-500">
+                        <Loader2 className="h-4 w-4 animate-spin text-[#1D4E89]" />
+                        <span>{tr('Inapakia takwimu za jukwaa...', 'Loading platform statistics...')}</span>
+                      </div>
+                    }
+                  >
+                    <OwnerStatisticsPanel />
+                  </Suspense>
                 </div>
               )}
             </section>
