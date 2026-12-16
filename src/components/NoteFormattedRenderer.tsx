@@ -199,54 +199,118 @@ export function parseNoteBlocks(rawBody: string): NoteBlock[] {
       continue;
     }
 
-    const { align: lineAlign, text: alignedText } = extractLineAlignment(trimmed);
-
-    // 4. Headings (## / ###)
-    const hMatch = alignedText.match(/^(#{1,4})\s+(.+)$/);
-    if (hMatch) {
-      flushAll();
-      const level = hMatch[1].length;
-      const text = hMatch[2].trim();
-      if (level <= 2) {
-        blocks.push({ type: 'h2', id: slugifyNoteHeading(text, headingIdx++), text, align: lineAlign });
+    // Normalize tight or inline multiple bullets outside code blocks & URLs
+    let expandedLines = [trimmed];
+    if (!/https?:\/\//i.test(trimmed)) {
+      const inlineBulletSplit = trimmed.match(/\s+[•▪◦●‣▫]\s*/g);
+      if (inlineBulletSplit && inlineBulletSplit.length >= 1) {
+        expandedLines = trimmed
+          .split(/\s+(?=[•▪◦●‣▫])/)
+          .map((p) => p.trim())
+          .filter(Boolean);
       } else {
-        blocks.push({ type: 'h3', id: slugifyNoteHeading(text, headingIdx++), text, align: lineAlign });
+        const colonDashMatch = trimmed.match(/^([^:\n]{3,60}:)\s*(-\s+.+)$/);
+        if (colonDashMatch) {
+          const restItems = colonDashMatch[2]
+            .split(/\s+(?=-\s+\S)/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (restItems.length >= 2) {
+            expandedLines = [colonDashMatch[1].trim(), ...restItems];
+          }
+        }
       }
-      idx++;
-      continue;
     }
 
-    // 5. Blockquote (>)
-    if (alignedText.startsWith('>')) {
-      const qText = alignedText.replace(/^>\s*/, '').trim();
-      if (qText) {
-        flushBullets();
-        flushNumbered();
-        quoteLines.push(qText);
-        idx++;
+    let singleLineHandled = false;
+    let lastAlignedText = trimmed;
+    let lastLineAlign: NoteTitleAlign | undefined;
+
+    for (const partRaw of expandedLines) {
+      let part = partRaw;
+      if (/^[•▪◦●‣▫✓✔➢➤→·][^\s]/.test(part)) {
+        part = `${part[0]} ${part.slice(1).trim()}`;
+      } else if (/^-[^\s\-0-9]/.test(part)) {
+        part = `- ${part.slice(1).trim()}`;
+      } else if (/^\+[^\s+]/.test(part)) {
+        part = `+ ${part.slice(1).trim()}`;
+      } else if (/^\*[^\s*]/.test(part) && !/^\*[^*]+\*$/.test(part)) {
+        part = `* ${part.slice(1).trim()}`;
+      }
+
+      const { align: lineAlign, text: alignedText } = extractLineAlignment(part);
+      lastAlignedText = alignedText;
+      lastLineAlign = lineAlign;
+
+      // 4. Headings (## / ###)
+      const hMatch = alignedText.match(/^(#{1,4})\s+(.+)$/);
+      if (hMatch) {
+        flushAll();
+        const level = hMatch[1].length;
+        const text = hMatch[2].trim();
+        if (level <= 2) {
+          blocks.push({ type: 'h2', id: slugifyNoteHeading(text, headingIdx++), text, align: lineAlign });
+        } else {
+          blocks.push({ type: 'h3', id: slugifyNoteHeading(text, headingIdx++), text, align: lineAlign });
+        }
+        singleLineHandled = true;
         continue;
       }
+
+      // 5. Blockquote (>)
+      if (alignedText.startsWith('>')) {
+        const qText = alignedText.replace(/^>\s*/, '').trim();
+        if (qText) {
+          flushBullets();
+          flushNumbered();
+          quoteLines.push(qText);
+          singleLineHandled = true;
+          continue;
+        }
+      }
+
+      // 6. Bullet List Item (-, *, +, •, ▪, ✓, ✔, ➢, ➤, →, ·, –, —)
+      const isMarkdownEmphasisOrRule =
+        /^(?:\*{2,}|-{2,}|_{2,})/.test(alignedText) || /^\*[^*\s][^*]*\*(?:$|[\s.,;:!?])/.test(alignedText);
+      const bulletMatch = !isMarkdownEmphasisOrRule
+        ? alignedText.match(/^(?:[-*+•▪‣◦●▫✓✔➢➤→·–—])\s+(.+)$/)
+        : null;
+      if (bulletMatch) {
+        flushNumbered();
+        flushQuote();
+        bulletItems.push(bulletMatch[1].trim());
+        singleLineHandled = true;
+        continue;
+      }
+
+      // 7. Numbered List Item (1. text, 1) text, (1) text, or tight 1.Text without decimal break)
+      const parenNumMatch = alignedText.match(/^\((\d{1,2})\)\s*(.+)$/);
+      const numMatch =
+        parenNumMatch ||
+        alignedText.match(/^(\d{1,2})[.)]\s+(.+)$/) ||
+        alignedText.match(/^(\d{1,2})[.)]\s*([^\d\s.].*)$/);
+      if (numMatch) {
+        flushBullets();
+        flushQuote();
+        numberedItems.push({ num: numMatch[1], text: numMatch[2].trim() });
+        singleLineHandled = true;
+        continue;
+      }
+
+      // If we expanded multiple inline lines and one is plain prose, push it as paragraph
+      if (expandedLines.length > 1) {
+        flushAll();
+        blocks.push({ type: 'paragraph', text: alignedText, align: lineAlign });
+      }
     }
 
-    // 6. Bullet List Item (-, *, •, ▪, etc.)
-    const bulletMatch = alignedText.match(/^(?:[-*•▪‣◦●]|–(?=\s))\s+(.+)$/);
-    if (bulletMatch) {
-      flushNumbered();
-      flushQuote();
-      bulletItems.push(bulletMatch[1].trim());
+    if (expandedLines.length > 1 || singleLineHandled) {
       idx++;
       continue;
     }
 
-    // 7. Numbered List Item
-    const numMatch = alignedText.match(/^(\d{1,2})[.)]\s+(.+)$/);
-    if (numMatch) {
-      flushBullets();
-      flushQuote();
-      numberedItems.push({ num: numMatch[1], text: numMatch[2].trim() });
-      idx++;
-      continue;
-    }
+    const alignedText = lastAlignedText;
+    const lineAlign = lastLineAlign;
 
     // 8. Markdown Table Block
     if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
@@ -435,7 +499,7 @@ export function renderScholarlyListText(
     ) {
       return (
         <>
-          <strong className="font-bold text-slate-950">{renderLinkedInline(prefix)}:</strong>{' '}
+          <strong className="font-bold text-[#0E2640]">{renderLinkedInline(prefix)}:</strong>{' '}
           <span>{renderRichNoteInline(rest, onCopyCodeSuccess)}</span>
         </>
       );
@@ -607,31 +671,49 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
   }
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[68ch] break-words">
-      {/* Scholarly Table of Sections ("Katika Faili Hili") */}
+    <div className="w-full min-w-0">
+      {/* Scholarly Section Outline ("Katika Faili Hili") */}
       {!previewMode && !suppressToc && renderSegment !== 'second_half' && headings.length >= 2 && (
         <nav
           aria-label={tr('Katika faili hili', 'In this file')}
-          className="mb-5 rounded-xl border border-stone-300 bg-white px-3.5 py-3.5 shadow-2xs sm:mb-6 sm:px-5 sm:py-4"
+          className={`mb-7 rounded-xl border px-4 py-3.5 sm:px-5 ${
+            darkMode
+              ? 'border-slate-700 bg-slate-800/50'
+              : 'border-emerald-200/85 bg-gradient-to-r from-emerald-50/80 via-teal-50/40 to-amber-50/45'
+          }`}
         >
-          <div className="mb-2 flex items-center gap-2 text-[11px] font-black tracking-widest text-[#075E54] uppercase">
+          <div
+            className={`mb-2.5 flex items-center gap-2 text-[11px] font-bold tracking-widest uppercase ${
+              darkMode ? 'text-amber-300' : 'text-[#075E54]'
+            }`}
+          >
             <ListTree className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{tr('Katika Faili Hili', 'In This Study File')}</span>
           </div>
-          <ol className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
+          <ol className="grid grid-cols-1 gap-x-8 gap-y-1.5 sm:grid-cols-2">
             {headings.map((h, i) => (
               <li key={h.id} className="min-w-0">
                 <button
                   type="button"
                   onClick={() => scrollToSection(h.id)}
-                  className={`flex min-h-[32px] w-full min-w-0 items-baseline gap-2 py-0.5 text-left text-[13px] leading-snug transition-colors hover:text-[#075E54] sm:text-xs ${
-                    h.type === 'h2' ? 'font-bold text-[#0E2640]' : 'pl-2.5 font-medium text-slate-700'
+                  className={`flex min-h-[28px] w-full min-w-0 items-baseline gap-2.5 py-0.5 text-left text-[13px] leading-snug transition-colors ${
+                    darkMode
+                      ? h.type === 'h2'
+                        ? 'font-bold text-slate-100 hover:text-amber-300'
+                        : 'pl-3 font-medium text-slate-300 hover:text-amber-300'
+                      : h.type === 'h2'
+                        ? 'font-bold text-[#0E2640] hover:text-[#075E54]'
+                        : 'pl-3 font-medium text-slate-700 hover:text-[#075E54]'
                   }`}
                 >
-                  <span className="shrink-0 font-mono text-[11px] font-bold text-[#075E54] tabular-nums">
+                  <span
+                    className={`shrink-0 font-mono text-[11px] font-bold tabular-nums ${
+                      darkMode ? 'text-amber-400' : 'text-[#075E54]'
+                    }`}
+                  >
                     {String(i + 1).padStart(2, '0')}
                   </span>
-                  <span className="min-w-0 flex-1 break-words underline-offset-2 hover:underline">
+                  <span className="min-w-0 flex-1 whitespace-normal underline-offset-2 hover:underline">
                     {h.text}
                   </span>
                 </button>
@@ -656,28 +738,18 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
           }
 
           if (block.type === 'h2') {
-            const effectiveAlign = block.align || 'center';
+            const effectiveAlign = block.align || 'left';
             const alignCls = getAlignClass(effectiveAlign);
-            const barPosCls =
-              effectiveAlign === 'center'
-                ? 'mx-auto'
-                : effectiveAlign === 'right'
-                ? 'ml-auto'
-                : '';
             return (
               <h2
                 key={block.id}
                 id={block.id}
-                className={`scroll-mt-24 break-words border-b pt-6 pb-2.5 font-display text-[20px] font-bold leading-snug tracking-tight sm:text-[24px] [text-wrap:balance] ${
-                  darkMode ? 'border-slate-700 text-amber-300' : 'border-stone-200 text-[#0E2640]'
+                className={`scroll-mt-24 mt-8 mb-3 block w-full border-b-2 pb-2 font-display text-[21px] font-bold leading-snug tracking-tight whitespace-normal [word-break:normal] sm:text-[24px] ${
+                  darkMode
+                    ? 'border-amber-400/35 text-amber-300'
+                    : 'border-[#075E54]/25 text-[#0E2640]'
                 } ${alignCls}`}
               >
-                <span
-                  aria-hidden="true"
-                  className={`mb-2.5 block h-[3px] w-12 ${
-                    darkMode ? 'bg-amber-400' : 'bg-[#075E54]'
-                  } ${barPosCls}`}
-                />
                 {renderRichNoteInline(block.text, onCopyCodeSuccess)}
               </h2>
             );
@@ -690,94 +762,69 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
               <h3
                 key={block.id}
                 id={block.id}
-                className={`scroll-mt-24 mt-5 mb-2 flex min-w-0 items-baseline gap-2 font-sans text-[16.5px] font-extrabold leading-snug sm:text-[18.5px] [text-wrap:balance] ${
-                  darkMode ? 'text-sky-300' : 'text-[#075E54]'
-                } ${alignCls} ${
-                  effectiveAlign === 'center'
-                    ? 'justify-center'
-                    : effectiveAlign === 'right'
-                    ? 'justify-end'
-                    : 'pl-3.5 border-l-2 border-[#075E54]/70 ml-1 text-left'
-                }`}
+                className={`scroll-mt-24 mt-6 mb-2 block w-full border-b pb-1 font-sans text-[16.5px] font-bold leading-snug whitespace-normal [word-break:normal] sm:text-[18px] ${
+                  darkMode
+                    ? 'border-slate-700 text-sky-300'
+                    : 'border-emerald-100 text-[#075E54]'
+                } ${alignCls}`}
               >
-                {!block.align && (
-                  <span
-                    aria-hidden="true"
-                    className={`inline-block h-2 w-2 shrink-0 translate-y-[-1px] ${
-                      darkMode ? 'bg-amber-400' : 'bg-[#075E54]'
-                    }`}
-                  />
-                )}
-                <span className="min-w-0 break-words">
-                  {renderRichNoteInline(block.text, onCopyCodeSuccess)}
-                </span>
+                {renderRichNoteInline(block.text, onCopyCodeSuccess)}
               </h3>
             );
           }
 
           if (block.type === 'bullets') {
             return (
-              <div
+              <ul
                 key={`ul-${idx}`}
-                className={`my-4 rounded-xl border px-4 py-3.5 shadow-2xs sm:px-5 sm:py-4 ${
-                  darkMode
-                    ? 'border-slate-700 bg-slate-800/80'
-                    : 'border-emerald-900/15 bg-white'
-                }`}
+                className={`my-4 space-y-2.5 pl-1 ${
+                  darkMode ? 'text-slate-100' : 'text-slate-800'
+                } ${fontSizeClass}`}
               >
-                <ul className={`space-y-2.5 ${darkMode ? 'text-slate-100' : 'text-slate-800'} ${fontSizeClass}`}>
-                  {block.items.map((item, i) => (
-                    <li key={i} className="flex min-w-0 items-start gap-2.5 leading-relaxed">
-                      <span
-                        className={`mt-[0.62em] h-2 w-2 shrink-0 rounded-full ${
-                          darkMode ? 'bg-amber-400' : 'bg-[#075E54]'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
-                        {renderScholarlyListText(item, onCopyCodeSuccess)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+                {block.items.map((item, i) => (
+                  <li key={i} className="flex min-w-0 items-start gap-3 leading-[1.75]">
+                    <span
+                      className={`mt-[0.55em] h-2.5 w-2.5 shrink-0 rounded-full ring-[3px] ${
+                        darkMode
+                          ? 'bg-amber-400 ring-amber-400/20'
+                          : 'bg-[#075E54] ring-emerald-100'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0 flex-1 [overflow-wrap:break-word]">
+                      {renderScholarlyListText(item, onCopyCodeSuccess)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             );
           }
 
           if (block.type === 'numbered') {
             return (
-              <div
+              <ol
                 key={`ol-${idx}`}
-                className={`my-4 rounded-xl border px-4 py-3.5 shadow-2xs sm:px-5 sm:py-4 ${
-                  darkMode ? 'border-slate-700 bg-slate-800/80' : 'border-stone-200 bg-white'
-                }`}
+                className={`my-4 space-y-2.5 pl-0.5 ${
+                  darkMode ? 'text-slate-100' : 'text-slate-800'
+                } ${fontSizeClass}`}
               >
-                <ol
-                  className={`divide-y ${
-                    darkMode ? 'divide-slate-700/80 text-slate-100' : 'divide-stone-200/80 text-slate-800'
-                  } ${fontSizeClass}`}
-                >
-                  {block.items.map((item, i) => (
-                    <li
-                      key={i}
-                      className={`flex min-w-0 items-start gap-3 leading-relaxed ${
-                        i > 0 ? 'pt-2.5' : ''
-                      } ${i < block.items.length - 1 ? 'pb-2.5' : ''}`}
+                {block.items.map((item, i) => (
+                  <li key={i} className="flex min-w-0 items-baseline gap-3 leading-[1.75]">
+                    <span
+                      className={`inline-flex min-w-[26px] shrink-0 items-center justify-center rounded-md border px-1.5 py-0.5 font-mono text-xs font-extrabold tabular-nums ${
+                        darkMode
+                          ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                          : 'border-emerald-200 bg-emerald-50 text-[#075E54]'
+                      }`}
                     >
-                      <span
-                        className={`mt-0.5 inline-flex min-w-[24px] shrink-0 items-center justify-center rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
-                          darkMode ? 'bg-amber-400 text-[#0F172A]' : 'bg-[#0E2640] text-white'
-                        }`}
-                      >
-                        {item.num.padStart(2, '0')}
-                      </span>
-                      <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
-                        {renderScholarlyListText(item.text, onCopyCodeSuccess)}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
+                      {item.num.padStart(2, '0')}
+                    </span>
+                    <span className="min-w-0 flex-1 [overflow-wrap:break-word]">
+                      {renderScholarlyListText(item.text, onCopyCodeSuccess)}
+                    </span>
+                  </li>
+                ))}
+              </ol>
             );
           }
 
@@ -785,27 +832,19 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
             return (
               <blockquote
                 key={`quote-${idx}`}
-                className={`my-5 rounded-xl border-y border-l-4 px-4 py-4 shadow-2xs sm:px-7 sm:py-5 ${
+                className={`my-5 rounded-xl border px-5 py-4 sm:px-6 ${
                   darkMode
-                    ? 'border-slate-700 border-l-amber-400 bg-slate-800/90'
-                    : 'border-stone-300 border-l-[#075E54] bg-white'
+                    ? 'border-amber-400/30 bg-slate-800/80'
+                    : 'border-amber-200/90 bg-gradient-to-br from-amber-50/75 via-emerald-50/35 to-white'
                 }`}
               >
-                <span
-                  aria-hidden="true"
-                  className={`block font-display text-3xl leading-none font-bold ${
-                    darkMode ? 'text-amber-400' : 'text-[#075E54]'
-                  }`}
-                >
-                  “
-                </span>
                 <div
-                  className={`mt-1 space-y-2 break-words font-display text-[16px] leading-relaxed font-medium italic sm:text-lg ${
-                    darkMode ? 'text-slate-100' : 'text-stone-900'
+                  className={`space-y-2 font-display text-[15.5px] leading-[1.75] font-medium italic sm:text-[17px] ${
+                    darkMode ? 'text-slate-100' : 'text-[#0E2640]'
                   }`}
                 >
                   {block.lines.map((line, i) => (
-                    <p key={i} className="break-words">
+                    <p key={i} className="[overflow-wrap:break-word]">
                       {renderRichNoteInline(line, onCopyCodeSuccess)}
                     </p>
                   ))}
@@ -821,17 +860,17 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
             return (
               <figure
                 key={`note-img-${idx}`}
-                className="my-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-xs"
+                className="my-5 overflow-hidden rounded-xl border border-emerald-200/70 bg-slate-50"
               >
                 <img
                   src={optimizeCloudinaryPhotoUrl(block.url)}
                   alt={block.caption || tr('Picha ya note', 'Note photo')}
                   loading="lazy"
                   referrerPolicy="no-referrer"
-                  className="block max-h-[500px] w-full bg-slate-100 object-contain"
+                  className="block max-h-[500px] w-full bg-slate-50 object-contain"
                 />
                 {showCaption && (
-                  <figcaption className="border-t border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-600">
+                  <figcaption className="border-t border-emerald-100 bg-emerald-50/35 px-4 py-2 text-xs font-medium text-[#0E2640]">
                     {block.caption}
                   </figcaption>
                 )}
@@ -844,7 +883,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
             return (
               <figure
                 key={`note-vid-${idx}`}
-                className="my-4 overflow-hidden rounded-xl border border-slate-200 bg-black shadow-xs"
+                className="my-5 overflow-hidden rounded-xl border border-slate-200 bg-black"
               >
                 <video
                   src={optimizeCloudinaryVideoPlaybackUrl(block.url)}
@@ -855,7 +894,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
                   className="block max-h-[500px] w-full bg-black object-contain"
                 />
                 {block.caption && (
-                  <figcaption className="border-t border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-600">
+                  <figcaption className="border-t border-slate-200 bg-emerald-50/35 px-4 py-2 text-xs font-medium text-[#0E2640]">
                     {block.caption}
                   </figcaption>
                 )}
@@ -867,26 +906,27 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
             return (
               <div
                 key={`table-${idx}`}
-                className={`my-4 overflow-x-auto rounded-xl border shadow-2xs ${
-                  darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-300 bg-white'
+                className={`my-5 overflow-x-auto rounded-xl border ${
+                  darkMode ? 'border-slate-700 bg-slate-900' : 'border-emerald-200/80 bg-white'
                 }`}
               >
-                <table className="w-full text-left border-collapse text-xs">
+                <table className="w-full border-collapse text-left text-[13px]">
                   <thead>
-                    <tr className={darkMode ? 'bg-amber-400 text-[#0F172A]' : 'bg-[#0E2640] text-white'}>
+                    <tr
+                      className={
+                        darkMode
+                          ? 'border-b-2 border-amber-400 bg-slate-800 text-amber-300'
+                          : 'border-b-2 border-[#25D366] bg-[#0E2640] text-white'
+                      }
+                    >
                       {block.headers.map((h, hi) => (
-                        <th
-                          key={hi}
-                          className={`border-b px-3.5 py-2.5 font-extrabold tracking-wider ${
-                            darkMode ? 'border-amber-500/40' : 'border-slate-300'
-                          }`}
-                        >
+                        <th key={hi} className="px-4 py-2.5 font-bold tracking-wide">
                           {renderRichNoteInline(h, onCopyCodeSuccess)}
                         </th>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className={`divide-y ${darkMode ? 'divide-slate-700' : 'divide-slate-200'}`}>
+                  <tbody className={`divide-y ${darkMode ? 'divide-slate-700' : 'divide-emerald-100'}`}>
                     {block.rows.map((row, ri) => (
                       <tr
                         key={ri}
@@ -897,13 +937,19 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
                               : 'bg-slate-900/80'
                             : ri % 2 === 0
                               ? 'bg-white'
-                              : 'bg-slate-50/70'
+                              : 'bg-emerald-50/30'
                         }
                       >
                         {row.map((cell, ci) => (
                           <td
                             key={ci}
-                            className={`px-3.5 py-2.5 ${darkMode ? 'text-slate-100' : 'text-slate-800'}`}
+                            className={`px-4 py-2.5 leading-relaxed ${
+                              darkMode
+                                ? 'text-slate-100'
+                                : ci === 0
+                                  ? 'font-semibold text-[#0E2640]'
+                                  : 'text-slate-800'
+                            }`}
                           >
                             {renderRichNoteInline(cell, onCopyCodeSuccess)}
                           </td>
@@ -933,17 +979,15 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
 
           if (block.type === 'divider') {
             return (
-              <div
+              <hr
                 key={`div-${idx}`}
                 aria-hidden="true"
-                className={`my-5 flex items-center justify-center gap-3 text-xs tracking-[0.6em] ${
-                  darkMode ? 'text-amber-400' : 'text-[#075E54]'
+                className={`my-7 h-px border-0 ${
+                  darkMode
+                    ? 'bg-gradient-to-r from-amber-400/50 via-slate-600 to-transparent'
+                    : 'bg-gradient-to-r from-[#075E54]/45 via-amber-400/55 to-transparent'
                 }`}
-              >
-                <span>•</span>
-                <span>•</span>
-                <span>•</span>
-              </div>
+              />
             );
           }
 
@@ -951,8 +995,10 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
             return (
               <p
                 key={`lead-${idx}`}
-                className={`mb-4 break-words border-b pb-3.5 text-[16px] font-semibold leading-[1.65] sm:text-[17.5px] [overflow-wrap:anywhere] ${
-                  darkMode ? 'border-slate-700 text-amber-200' : 'border-stone-200 text-[#0E2640]'
+                className={`mb-5 rounded-xl border px-4 py-3.5 text-[16px] font-medium leading-[1.7] [overflow-wrap:break-word] sm:text-[17.5px] ${
+                  darkMode
+                    ? 'border-slate-700 bg-slate-800/70 text-amber-200'
+                    : 'border-emerald-200/80 bg-emerald-50/45 text-[#0E2640]'
                 } ${getAlignClass(block.align)}`}
               >
                 {renderRichNoteInline(block.text, onCopyCodeSuccess)}
@@ -964,11 +1010,11 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
           return (
             <p
               key={`p-${idx}`}
-              className={`my-3 break-words leading-[1.78] [overflow-wrap:anywhere] ${
+              className={`my-3.5 leading-[1.82] [overflow-wrap:break-word] ${
                 darkMode ? 'text-slate-100' : 'text-slate-800'
               } ${fontSizeClass} ${getAlignClass(block.align)} ${
                 isDropCap
-                  ? `sm:first-letter:float-left sm:first-letter:mr-3 sm:first-letter:mt-1 sm:first-letter:font-display sm:first-letter:text-5xl sm:first-letter:font-bold sm:first-letter:leading-[0.82] ${
+                  ? `sm:first-letter:float-left sm:first-letter:mr-3 sm:first-letter:mt-1 sm:first-letter:font-display sm:first-letter:text-[2.75rem] sm:first-letter:font-bold sm:first-letter:leading-[0.84] ${
                       darkMode ? 'sm:first-letter:text-amber-400' : 'sm:first-letter:text-[#075E54]'
                     }`
                   : ''
@@ -982,3 +1028,4 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
     </div>
   );
 };
+

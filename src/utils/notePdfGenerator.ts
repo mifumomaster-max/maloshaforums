@@ -366,7 +366,7 @@ export async function downloadNoteAsPdf(
   doc.roundedRect(marginX, y - 3, maxContentWidth, cardHeight, 2, 2, 'FD');
 
   y += 4.5;
-  const titleAlignMode = note.titleAlign || 'center';
+  const titleAlignMode = note.titleAlign || 'left';
   const titleX =
     titleAlignMode === 'left'
       ? marginX + 5
@@ -396,7 +396,7 @@ export async function downloadNoteAsPdf(
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(71, 85, 105);
-    doc.text(metaText, centerX, y + 1, { align: 'center' });
+    doc.text(metaText, titleX, y + 1, { align: titleAlignMode });
     y += 11;
   } else {
     y += 6;

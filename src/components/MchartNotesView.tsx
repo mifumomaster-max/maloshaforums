@@ -8,6 +8,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Award,
   BookOpen,
   Check,
   CheckCircle2,
@@ -73,6 +74,7 @@ import {
   updateMchartNote,
 } from '../services/forumService';
 import {
+  CourseFolderColor,
   MchartCourse,
   MchartNote,
   MchartNoteAccess,
@@ -110,12 +112,12 @@ import {
 import {
   checkpointToSubQuizConfig,
   computeCaAndFinalSummary,
+  CourseCaGateContext,
   evaluateNoteCurriculumAccess,
   getCourseNotesOrdered,
   getNoteCurriculumSlotLabel,
   getQuizCheckpoints,
   isCheckpointPassed,
-  parseQuizQuestionsFromRawNotes,
   sanitizeNoteTitleAlign,
   sortMchartNotesList,
   splitNoteBodyByQuizCheckpoints,
@@ -153,6 +155,98 @@ import { StudentProgressPanel } from './studio/StudentProgressPanel';
 type NoteFileFilter = 'all' | 'pinned' | 'private' | 'code' | 'pdf' | 'archived';
 
 const NOTE_DRAFT_STORAGE_KEY = 'malosha_mchart_note_draft_v1';
+const HIGHLIGHT_TOOLBAR_STORAGE_KEY = 'malosha_slide_highlight_toolbar_on';
+
+const COURSE_FOLDER_COLORS: CourseFolderColor[] = [
+  'emerald',
+  'navy',
+  'amber',
+  'crimson',
+  'teal',
+  'plum',
+];
+
+const COURSE_FOLDER_PALETTES: Record<
+  CourseFolderColor,
+  {
+    tabBg: string;
+    cardBorder: string;
+    headerTint: string;
+    barFill: string;
+    accentText: string;
+    swatchHex: string;
+    labelSw: string;
+    labelEn: string;
+  }
+> = {
+  emerald: {
+    tabBg: 'bg-[#075E54] text-white',
+    cardBorder: 'border-emerald-200 hover:border-[#075E54]',
+    headerTint: 'bg-emerald-50/65',
+    barFill: 'bg-[#075E54]',
+    accentText: 'text-[#075E54]',
+    swatchHex: '#075E54',
+    labelSw: 'Kijani',
+    labelEn: 'Emerald',
+  },
+  navy: {
+    tabBg: 'bg-[#0E2640] text-white',
+    cardBorder: 'border-slate-300 hover:border-[#0E2640]',
+    headerTint: 'bg-slate-100/80',
+    barFill: 'bg-[#0E2640]',
+    accentText: 'text-[#0E2640]',
+    swatchHex: '#0E2640',
+    labelSw: 'Bluu Kuu',
+    labelEn: 'Navy',
+  },
+  amber: {
+    tabBg: 'bg-amber-700 text-white',
+    cardBorder: 'border-amber-200 hover:border-amber-700',
+    headerTint: 'bg-amber-50/75',
+    barFill: 'bg-amber-700',
+    accentText: 'text-amber-800',
+    swatchHex: '#B45309',
+    labelSw: 'Dhahabu',
+    labelEn: 'Amber',
+  },
+  crimson: {
+    tabBg: 'bg-rose-800 text-white',
+    cardBorder: 'border-rose-200 hover:border-rose-800',
+    headerTint: 'bg-rose-50/75',
+    barFill: 'bg-rose-800',
+    accentText: 'text-rose-800',
+    swatchHex: '#9F1239',
+    labelSw: 'Damu',
+    labelEn: 'Crimson',
+  },
+  teal: {
+    tabBg: 'bg-teal-700 text-white',
+    cardBorder: 'border-teal-200 hover:border-teal-700',
+    headerTint: 'bg-teal-50/75',
+    barFill: 'bg-teal-700',
+    accentText: 'text-teal-800',
+    swatchHex: '#0F766E',
+    labelSw: 'Bahari',
+    labelEn: 'Teal',
+  },
+  plum: {
+    tabBg: 'bg-violet-800 text-white',
+    cardBorder: 'border-violet-200 hover:border-violet-800',
+    headerTint: 'bg-violet-50/75',
+    barFill: 'bg-violet-800',
+    accentText: 'text-violet-800',
+    swatchHex: '#6D28D9',
+    labelSw: 'Zambarau',
+    labelEn: 'Plum',
+  },
+};
+
+function stripInlineQuizMarker(text: string, checkpointId: string): string {
+  const escaped = checkpointId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text
+    .replace(new RegExp(`\\n{0,2}\\[\\[QUIZ:${escaped}\\]\\]\\n{0,2}`, 'gi'), '\n\n')
+    .trim();
+}
 
 interface MchartNotesViewProps {
   notes: MchartNote[];
@@ -272,6 +366,24 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const pdfInputRef = useRef<HTMLInputElement>(null);
   const noteBodyTextareaRef = useRef<HTMLTextAreaElement>(null);
   const editorScrollSnapshotRef = useRef<TextareaScrollSnapshot | null>(null);
+  const [highlightToolbarEnabled, setHighlightToolbarEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(HIGHLIGHT_TOOLBAR_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const toggleHighlightToolbar = (next: boolean) => {
+    setHighlightToolbarEnabled(next);
+    if (!next) {
+      setComposerFloatingAnchor(null);
+    }
+    try {
+      window.localStorage.setItem(HIGHLIGHT_TOOLBAR_STORAGE_KEY, next ? '1' : '0');
+    } catch {
+      // Ignore storage error
+    }
+  };
   const [composerFloatingAnchor, setComposerFloatingAnchor] =
     useState<FloatingSelectionAnchor | null>(null);
   const composerLastPointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -332,6 +444,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const [courseDescInput, setCourseDescInput] = useState('');
   const [courseTotalLevelsInput, setCourseTotalLevelsInput] = useState<number>(5);
   const [courseVisibilityInput, setCourseVisibilityInput] = useState<'public' | 'private'>('public');
+  const [courseColorInput, setCourseColorInput] = useState<CourseFolderColor>('emerald');
   const [savingCourse, setSavingCourse] = useState(false);
   const [pendingDeleteCourse, setPendingDeleteCourse] = useState<MchartCourse | null>(null);
   const [deletingCourseId, setDeletingCourseId] = useState<string | null>(null);
@@ -670,6 +783,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   }, [user, liveSelectedNote?.id]);
 
   const readerScrollRef = useRef<HTMLDivElement>(null);
+  const levelCurriculumCardRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!liveSelectedNote?.id) return;
     const key = `malosha_note_scroll_${liveSelectedNote.id}`;
@@ -806,6 +920,36 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     [notes]
   );
 
+  const computeCourseMetrics = (courseId: string) => {
+    const orderedCourseNotes = getCourseNotesOrdered(notes, courseId);
+    const courseProgress = mySlideProgress.filter(
+      (r) => r.courseId === courseId || orderedCourseNotes.some((n) => n.id === r.noteId)
+    );
+    const caSummary = computeCaAndFinalSummary(courseProgress, notesById);
+    const readCount = orderedCourseNotes.filter(
+      (n) => passedIdsSet.has(n.id) || Boolean(readNoteIds?.has(n.id))
+    ).length;
+    const readingPct =
+      orderedCourseNotes.length > 0
+        ? Math.min(100, Math.round((readCount / orderedCourseNotes.length) * 100))
+        : 0;
+    const caContext: CourseCaGateContext = {
+      hasCa: caSummary.hasCa,
+      caOutOf40: caSummary.caOutOf40,
+      rawCaOutOf40: caSummary.rawCaOutOf40,
+      carryResitPassed: caSummary.carryResitPassed,
+    };
+    return {
+      orderedCourseNotes,
+      courseProgress,
+      caSummary,
+      readCount,
+      readingPct,
+      masteryPct: caSummary.effectivePercent,
+      caContext,
+    };
+  };
+
   const displayedCourses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return mergedCourses.filter((c) => {
@@ -904,6 +1048,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
       return;
     }
     setSelectedWordCount(slice.split(/\s+/).filter(Boolean).length);
+    if (!highlightToolbarEnabled) {
+      setComposerFloatingAnchor(null);
+      return;
+    }
     if (Date.now() < composerSuppressFloatingUntilRef.current) return;
     setComposerFloatingAnchor(
       computeTextareaSelectionAnchor(el, composerLastPointerRef.current)
@@ -914,6 +1062,23 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     composerSuppressFloatingUntilRef.current = Date.now() + 280;
     setComposerFloatingAnchor(null);
   };
+
+  const syncSelectionStatsRef = useRef(syncSelectionStats);
+  syncSelectionStatsRef.current = syncSelectionStats;
+
+  useEffect(() => {
+    if (!composerOpen || showPreview || typeof document === 'undefined') return;
+    const handleSelectionChange = () => {
+      const target = noteBodyTextareaRef.current;
+      if (target && document.activeElement === target) {
+        syncSelectionStatsRef.current(target);
+      }
+    };
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => {
+      document.removeEventListener('selectionchange', handleSelectionChange);
+    };
+  }, [composerOpen, showPreview]);
 
   const handleApplyFormat = (action: MakalaFormatAction, fallbackSample: string) => {
     const el = noteBodyTextareaRef.current;
@@ -984,111 +1149,6 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     restoreTextareaSelectionAndScroll(el, nextSelStart, nextSelEnd, snapshot);
   };
 
-  const applyDetectedQuestionsToState = (
-    target: 'composer' | 'live',
-    sourceText: string,
-    isAutoFromPaste = false
-  ): boolean => {
-    const {
-      questions,
-      checkpoints: detectedCheckpoints,
-      cleanNotesBody,
-      detectedCount,
-    } = parseQuizQuestionsFromRawNotes(sourceText);
-    if (detectedCount === 0 || detectedCheckpoints.length === 0) {
-      if (!isAutoFromPaste) {
-        onToast(
-          tr(
-            'Hakuna maswali yaliyotambuliwa. Tumia muundo wa 1., A./B./C./D., jozi (->), au alama ya swali (?).',
-            'No structured questions detected. Use 1., A./B./C./D., matching (->), or ? prompts.'
-          ),
-          'error'
-        );
-      }
-      return false;
-    }
-
-    const prevQuiz = target === 'live' ? liveEditQuiz : quizConfigInput;
-    const existingCheckpoints = getQuizCheckpoints(prevQuiz, true).filter(
-      (c) => c.questions.length > 0
-    );
-    const existingPrompts = new Set(
-      existingCheckpoints.flatMap((c) => c.questions.map((q) => q.prompt.trim().toLowerCase()))
-    );
-
-    const newCheckpoints: NoteQuizCheckpoint[] = [];
-    for (const chk of detectedCheckpoints) {
-      const freshQs = chk.questions.filter(
-        (q) => !existingPrompts.has(q.prompt.trim().toLowerCase())
-      );
-      if (freshQs.length === 0) continue;
-      freshQs.forEach((q) => existingPrompts.add(q.prompt.trim().toLowerCase()));
-      const grpTotal = freshQs.reduce((s, q) => s + (Number(q.marks) || 0), 0);
-      newCheckpoints.push({
-        ...chk,
-        questions: freshQs,
-        passMarks: grpTotal > 0 ? Math.max(1, Math.ceil(grpTotal * 0.5)) : 0,
-      });
-    }
-
-    const mergedCheckpoints =
-      newCheckpoints.length > 0
-        ? [...existingCheckpoints, ...newCheckpoints]
-        : existingCheckpoints.length > 0
-          ? existingCheckpoints
-          : detectedCheckpoints;
-    const mergedQuestions = mergedCheckpoints.flatMap((c) => c.questions);
-    const totalPass = mergedCheckpoints.reduce(
-      (sum, c) => sum + (c.questions.length > 0 ? c.passMarks : 0),
-      0
-    );
-    const nextQuiz: NoteQuizConfig = {
-      enabled: mergedQuestions.length > 0,
-      placement:
-        mergedCheckpoints.length === 1
-          ? mergedCheckpoints[0].placement
-          : mergedCheckpoints[0]?.placement || 'middle',
-      title:
-        prevQuiz?.title?.trim() ||
-        (target === 'live' ? liveEditTitle.trim() : titleInput.trim()) ||
-        tr('Maswali ya Slide', 'Slide Assessment'),
-      passMarks: totalPass || Math.max(1, Math.ceil(questions.reduce((s, q) => s + q.marks, 0) * 0.5)),
-      revealAnswerOnWrong: prevQuiz?.revealAnswerOnWrong ?? false,
-      carryCooldownKey: prevQuiz?.carryCooldownKey ?? '1h',
-      maxAttemptsBeforeCarry: prevQuiz?.maxAttemptsBeforeCarry ?? 6,
-      questions: mergedQuestions,
-      checkpoints: mergedCheckpoints,
-    };
-
-    if (target === 'live') {
-      liveDirtyRef.current = true;
-      setLiveEditQuiz(nextQuiz);
-      setLiveEditBody(cleanNotesBody);
-    } else {
-      setQuizConfigInput(nextQuiz);
-      setRawText(cleanNotesBody);
-      setComposerActiveCheckpointId(
-        newCheckpoints[0]?.id || mergedCheckpoints[0]?.id || null
-      );
-      setShowPreview(false);
-    }
-
-    const addedSectionCount = newCheckpoints.length || mergedCheckpoints.length;
-    onToast(
-      mergedCheckpoints.length > 1
-        ? tr(
-            `Maswali ${detectedCount} yametambuliwa na kuwekwa kwenye vituo ${addedSectionCount} tofauti ndani ya sehemu zake!`,
-            `${detectedCount} question(s) detected and preserved in ${addedSectionCount} separate section checkpoint(s)!`
-          )
-        : tr(
-            `Maswali ${detectedCount} yametambuliwa na kuwekwa kwenye sehemu yake moja kwa moja!`,
-            `${detectedCount} question(s) detected and placed at their section position!`
-          ),
-      'success'
-    );
-    return true;
-  };
-
   const handleInsertQuizHereInComposer = () => {
     const el = noteBodyTextareaRef.current;
     const snap = captureTextareaScrollSnapshot(el);
@@ -1141,27 +1201,6 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         'Quiz checkpoint inserted at cursor! Add or edit this checkpoint’s questions below.'
       )
     );
-  };
-
-  const handleTextareaSmartPaste = (
-    e: React.ClipboardEvent<HTMLTextAreaElement>,
-    target: 'composer' | 'live'
-  ) => {
-    const pasted = e.clipboardData?.getData('text/plain') || '';
-    if (!pasted.trim()) return;
-
-    const previewParsed = parseQuizQuestionsFromRawNotes(pasted);
-    if (previewParsed.detectedCount === 0) return;
-
-    e.preventDefault();
-    const el = e.currentTarget;
-    const snap = captureTextareaScrollSnapshot(el);
-    const currentText = target === 'live' ? liveEditBody : rawText;
-    const start = el.selectionStart ?? currentText.length;
-    const end = el.selectionEnd ?? currentText.length;
-    const combined = `${currentText.slice(0, start)}${pasted}${currentText.slice(end)}`;
-    applyDetectedQuestionsToState(target, combined, true);
-    restoreTextareaSelectionAndScroll(el, start, start, snap);
   };
 
   const handleOpenInlineMediaFor = (target: 'composer' | 'live', explicitOffset?: number) => {
@@ -1404,6 +1443,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     setCourseDescInput('');
     setCourseTotalLevelsInput(5);
     setCourseVisibilityInput('public');
+    setCourseColorInput(COURSE_FOLDER_COLORS[mergedCourses.length % COURSE_FOLDER_COLORS.length]);
     setCourseModalOpen(true);
   };
 
@@ -1414,6 +1454,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     setCourseDescInput(course.description || '');
     setCourseTotalLevelsInput(Math.min(30, Math.max(1, Number(course.totalLevels) || 1)));
     setCourseVisibilityInput(course.visibility === 'private' ? 'private' : 'public');
+    setCourseColorInput(course.colorTheme || 'emerald');
     setCourseModalOpen(true);
   };
 
@@ -1432,6 +1473,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           code: courseCodeInput,
           description: courseDescInput,
           totalLevels: courseTotalLevelsInput,
+          colorTheme: courseColorInput,
           visibility: courseVisibilityInput,
         });
         onToast(tr('Course imesasishwa!', 'Course updated!'));
@@ -1441,6 +1483,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           code: courseCodeInput,
           description: courseDescInput,
           totalLevels: courseTotalLevelsInput,
+          colorTheme: courseColorInput,
           visibility: courseVisibilityInput,
         });
         setSelectedCourseId(created.id);
@@ -1491,7 +1534,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     resetComposer();
     setComposerCourseId(course.id);
     setComposerSlotKind(slotKind);
-    setComposerLevelNumber(slotKind === 'final_exam' ? 1 : Math.min(course.totalLevels, Math.max(1, levelNum)));
+    setComposerLevelNumber(
+      slotKind === 'final_exam' || slotKind === 'carry_exam'
+        ? 1
+        : Math.min(course.totalLevels, Math.max(1, levelNum))
+    );
     setComposerSessionNumber(slotKind === 'session' ? Math.min(5, Math.max(1, sessionNum)) : 1);
     setComposerVisibility(course.visibility === 'private' ? 'private' : 'public');
 
@@ -1514,6 +1561,28 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           subjectCode: course.code || 'FINAL-60',
           timeAllowed: 'MUDA: SAA 2:30',
           instructions: 'Jibu maswali yote kwa umakini. Alama 60 za Mtihani wa Mwisho pamoja na CA 40.',
+        },
+        questions: [],
+      });
+    } else if (slotKind === 'carry_exam') {
+      setTitleInput(`${course.title} — ${tr('Mtihani Maalum wa Carry-Over (40 Marks)', 'Special Carry-Over Exam (40 Marks)')}`);
+      setSubtitleInput(tr('Kwa waliopata chini ya 20/40 kwenye CA · Faulu >= 20/40 ufungue Final Exam', 'For students with CA < 20/40 · Score >= 20/40 to qualify for Final Exam'));
+      setQuizConfigInput({
+        enabled: true,
+        placement: 'start',
+        title: `${course.title} · CARRY-OVER EXAM (40)`,
+        passMarks: 20,
+        revealAnswerOnWrong: false,
+        carryCooldownKey: '1h',
+        maxAttemptsBeforeCarry: 6,
+        assessmentRole: 'ca_resit',
+        examPaperHeader: {
+          isNectaStyle: true,
+          institutionName: 'MALOSHA ACADEMIC INSTITUTE · SPECIAL CARRY-OVER',
+          examTitle: `${course.title.toUpperCase()} — SPECIAL CARRY-OVER (40 MARKS)`,
+          subjectCode: course.code ? `${course.code}-CARRY` : 'CARRY-40',
+          timeAllowed: 'MUDA: SAA 1:30',
+          instructions: 'Fikisha angalau alama 20/40 ili kufungua Mtihani wa Mwisho wa alama 60.',
         },
         questions: [],
       });
@@ -1636,31 +1705,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     if (!user || !canAuthorNotes || publishing || uploadingPdf) return;
 
     let effectiveQuiz = quizConfigInput;
-    let effectiveRawText = rawText;
-
-    if (!(effectiveQuiz?.enabled && effectiveQuiz.questions.length > 0) && effectiveRawText.trim().length >= 5) {
-      const parsed = parseQuizQuestionsFromRawNotes(effectiveRawText);
-      if (parsed.detectedCount >= 1) {
-        const totalPass = parsed.checkpoints.reduce(
-          (sum, c) => sum + (c.questions.length > 0 ? c.passMarks : 0),
-          0
-        );
-        effectiveQuiz = {
-          enabled: true,
-          placement: parsed.checkpoints[0]?.placement || 'start',
-          title: titleInput.trim() || tr('Maswali ya Slide', 'Slide Assessment'),
-          passMarks:
-            totalPass ||
-            Math.max(1, Math.ceil(parsed.questions.reduce((s, q) => s + (Number(q.marks) || 0), 0) * 0.5)),
-          revealAnswerOnWrong: false,
-          carryCooldownKey: '1h',
-          maxAttemptsBeforeCarry: 6,
-          questions: parsed.questions,
-          checkpoints: parsed.checkpoints,
-        };
-        effectiveRawText = parsed.cleanNotesBody;
-      }
-    }
+    const effectiveRawText = rawText;
 
     const hasActiveQuiz = Boolean(effectiveQuiz?.enabled && effectiveQuiz.questions.length > 0);
     if (effectiveRawText.trim().length < 5 && !pendingPdf && !hasActiveQuiz) {
@@ -1679,7 +1724,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
       ? {
           courseId: composerCourseId,
           courseTitle: selectedCourseObj?.title || 'Course',
-          levelNumber: composerSlotKind === 'final_exam' ? 0 : composerLevelNumber,
+          levelNumber:
+            composerSlotKind === 'final_exam' || composerSlotKind === 'carry_exam'
+              ? 0
+              : composerLevelNumber,
           sessionNumber: composerSlotKind === 'session' ? composerSessionNumber : 0,
           lessonSlotKind: composerSlotKind,
         }
@@ -1694,7 +1742,12 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     if (composerCourseId && effectiveQuiz) {
       effectiveQuiz = {
         ...effectiveQuiz,
-        assessmentRole: composerSlotKind === 'final_exam' ? 'final_exam' : effectiveQuiz.assessmentRole || 'ca_exercise',
+        assessmentRole:
+          composerSlotKind === 'final_exam'
+            ? 'final_exam'
+            : composerSlotKind === 'carry_exam'
+              ? 'ca_resit'
+              : effectiveQuiz.assessmentRole || 'ca_exercise',
       };
     }
 
@@ -1840,7 +1893,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
 
   const isNoteQuizGatedForViewer = (note: MchartNote): boolean => {
     if (isAdmin || (user && note.authorId === user.uid)) return false;
-    const curriculumAccess = evaluateNoteCurriculumAccess(note, notes, passedIdsSet, false);
+    const caCtx = note.courseId ? computeCourseMetrics(note.courseId).caContext : undefined;
+    const curriculumAccess = evaluateNoteCurriculumAccess(note, notes, passedIdsSet, false, caCtx);
     if (curriculumAccess.locked) return true;
     const checkpoints = getQuizCheckpoints(note.quiz, false);
     if (
@@ -2277,14 +2331,20 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     const canSkipQuizGate = Boolean(
       isAdmin || (user && liveSelectedNote.authorId === user.uid)
     );
+    const readerCaContext = liveSelectedNote.courseId
+      ? computeCourseMetrics(liveSelectedNote.courseId).caContext
+      : undefined;
     const curriculumAccess = evaluateNoteCurriculumAccess(
       liveSelectedNote,
       notes,
       passedIdsSet,
-      canSkipQuizGate
+      canSkipQuizGate,
+      readerCaContext
     );
     const prereqNoteObj = curriculumAccess.blockerNote;
-    const blockedByPrereq = Boolean(curriculumAccess.locked && prereqNoteObj);
+    const blockedByPrereq = Boolean(
+      curriculumAccess.locked && (prereqNoteObj || curriculumAccess.needsCarryOverExam)
+    );
     const segmentsList = splitNoteBodyByQuizCheckpoints(effectiveBody, activeQuiz);
     const firstCheckpointSegIdx = segmentsList.findIndex(
       (s, idx) =>
@@ -2627,7 +2687,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               } catch {}
             }
           }}
-          className="relative flex-1 overflow-y-auto px-0 pt-3 pb-32 sm:px-6 sm:pt-7 lg:px-10"
+          className="relative flex-1 overflow-y-auto bg-[#F6F4EC] px-0 pt-3 pb-32 sm:px-6 sm:pt-7 lg:px-10"
         >
           {/* Floating Scroll Up & Down Buttons */}
           <div className="fixed bottom-24 right-4 z-30 flex flex-col gap-2 shadow-2xl">
@@ -2649,9 +2709,9 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             </button>
           </div>
 
-          <article className="mx-auto w-full max-w-6xl">
-            <div className="px-3 sm:px-0">
-            <div className="mb-2.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <article className="mx-auto w-full max-w-5xl rounded-none border-y border-t-4 border-emerald-900/15 border-t-[#075E54] bg-white px-4 py-6 shadow-sm sm:rounded-2xl sm:border sm:border-t-4 sm:border-emerald-900/15 sm:border-t-[#075E54] sm:px-10 sm:py-9">
+            <div className="-mx-4 -mt-6 mb-5 rounded-t-none border-b border-emerald-100 bg-gradient-to-b from-emerald-50/75 via-amber-50/25 to-white px-4 pt-5 pb-5 sm:-mx-10 sm:-mt-9 sm:mb-6 sm:rounded-t-xl sm:px-10 sm:pt-7 sm:pb-6">
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
               {liveSelectedNote.isPinned && (
                 <>
                   <span className="inline-flex items-center gap-1 font-bold text-[#0E2640]">
@@ -2663,7 +2723,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               )}
               {liveSelectedNote.visibility === 'private' ? (
                 <>
-                  <span className="inline-flex items-center gap-1 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800">
+                  <span className="inline-flex items-center gap-1 font-bold text-slate-700">
                     <EyeOff className="h-3 w-3" aria-hidden="true" />
                     <span>{tr('Private (Binafsi)', 'Private')}</span>
                   </span>
@@ -2671,7 +2731,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 </>
               ) : (
                 <>
-                  <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-[#075E54]">
+                  <span className="inline-flex items-center gap-1 font-bold text-[#075E54]">
                     <Globe className="h-3 w-3" aria-hidden="true" />
                     <span>{tr('Public', 'Public')}</span>
                   </span>
@@ -2700,7 +2760,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               {!isPdfOnly && !isQuizOnly && !blockedByPrereq && !blockedAtStart && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1">
+                  <span className="inline-flex items-center gap-1 text-[#075E54]">
                     <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{tr(`Dakika ${readMins} za kusoma`, `${readMins} min read`)}</span>
                   </span>
@@ -2711,7 +2771,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             </div>
 
             {liveSelectedNote.courseId && (
-              <p className={`mb-1 text-[11px] font-bold tracking-wide text-[#075E54] uppercase ${readerTitleAlignCls}`}>
+              <p className={`mb-1.5 text-[11px] font-extrabold tracking-wide text-[#075E54] uppercase ${readerTitleAlignCls}`}>
                 {noteCourseObj?.title || liveSelectedNote.courseTitle || 'Course'}
                 {noteSlotLabel ? ` · ${noteSlotLabel}` : ''}
               </p>
@@ -2720,21 +2780,21 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             {!liveEditMode && (!isPptxView || lockedForViewer || blockedByPrereq) && (
               <>
                 <h1
-                  className={`font-display text-2xl font-bold leading-tight text-[#0E2640] sm:text-[30px] [text-wrap:balance] ${readerTitleAlignCls}`}
+                  className={`w-full font-display text-2xl font-bold leading-snug text-[#0E2640] whitespace-normal [word-break:normal] sm:text-[30px] ${readerTitleAlignCls}`}
                 >
                   {liveSelectedNote.title}
                 </h1>
 
                 {liveSelectedNote.subtitle && !blockedByPrereq && !blockedAtStart && (
                   <p
-                    className={`mt-2 text-[15px] font-medium leading-relaxed text-slate-600 sm:text-base ${readerTitleAlignCls}`}
+                    className={`mt-2 text-[15px] font-medium leading-relaxed text-[#2C5270] sm:text-base ${readerTitleAlignCls}`}
                   >
                     {liveSelectedNote.subtitle}
                   </p>
                 )}
 
                 <p
-                  className={`mt-2.5 text-xs font-medium text-slate-500 ${readerTitleAlignCls}`}
+                  className={`mt-2.5 text-xs font-medium text-slate-600 ${readerTitleAlignCls}`}
                 >
                   {tr('Imeandaliwa na', 'Prepared by')}{' '}
                   <strong className="text-[#0E2640]">{liveSelectedNote.authorName}</strong>
@@ -2962,14 +3022,12 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 }
                 onOpenInlineMediaAtOffset={(offset) => handleOpenInlineMediaFor('live', offset)}
                 onAutoFormat={handleAutoFormatLiveNote}
-                onDetectQuestionsFromText={() =>
-                  applyDetectedQuestionsToState('live', liveEditBody, false)
-                }
-                onSmartPaste={(e) => handleTextareaSmartPaste(e, 'live')}
+                highlightToolbarEnabled={highlightToolbarEnabled}
+                onToggleHighlightToolbar={toggleHighlightToolbar}
               />
             ) : (
-              <div className="mt-4 space-y-4 border-t border-slate-200 pt-4 sm:mt-5 sm:space-y-5 sm:pt-5">
-                {/* Prerequisite Lock Gate */}
+              <div className="mt-5 space-y-5 border-t border-slate-200 pt-5 sm:mt-6 sm:space-y-6 sm:pt-6">
+                {/* Prerequisite / Carry-Over Lock Gate */}
                 {blockedByPrereq && prereqNoteObj && (
                   <NoteQuizRunnerPanel
                     note={liveSelectedNote}
@@ -2999,6 +3057,27 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                   />
                 )}
 
+                {blockedByPrereq && !prereqNoteObj && curriculumAccess.needsCarryOverExam && (
+                  <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-5 text-xs text-rose-950 shadow-xs">
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-200 text-rose-900">
+                        <Lock className="h-5 w-5" aria-hidden="true" />
+                      </div>
+                      <div>
+                        <p className="font-display text-base font-extrabold text-[#0E2640]">
+                          {tr(
+                            'Umeingia Carry-Over — Mtihani wa Mwisho Umefungwa',
+                            'Carry-Over Gate — Final Exam Locked'
+                          )}
+                        </p>
+                        <p className="mt-1 leading-relaxed text-rose-900">
+                          {tr(curriculumAccess.reasonSw, curriculumAccess.reasonEn)}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {!blockedByPrereq && isPptxView && !isPdfOnly ? (
                   <PptxSlideDeckViewer
                     note={liveSelectedNote}
@@ -3009,7 +3088,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     attempt={activeNoteAttempt}
                     onAttemptUpdated={(nextAtt) => {
                       setActiveNoteAttempt(nextAtt);
-                      if (nextAtt.status === 'passed' && user) {
+                      if (user) {
                         void listUserSlideProgress(user.uid).then(setMySlideProgress);
                       }
                     }}
@@ -3049,7 +3128,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         if (seg.kind === 'text') {
                           if (isPdfOnly || isQuizOnly || !seg.body.trim()) return null;
                           return (
-                            <div key={`seg-txt-${seg.segmentIndex}-${segIdx}`} className="px-3 sm:px-0">
+                            <div key={`seg-txt-${seg.segmentIndex}-${segIdx}`}>
                               <NoteFormattedRenderer
                                 body={seg.body}
                                 fontSizeClass={fontSizeClass}
@@ -3082,7 +3161,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                           return (
                             <div
                               key={`seg-load-${seg.checkpoint.id}-${segIdx}`}
-                              className="flex flex-col items-center justify-center rounded-none border-y border-slate-200 bg-white py-12 text-center sm:rounded-2xl sm:border"
+                              className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-slate-50 py-12 text-center"
                             >
                               <Loader2 className="h-6 w-6 animate-spin text-[#075E54]" aria-hidden="true" />
                               <p className="mt-2 text-xs font-semibold text-slate-600">
@@ -3104,7 +3183,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               attempt={activeNoteAttempt}
                               onAttemptUpdated={(nextAtt) => {
                                 setActiveNoteAttempt(nextAtt);
-                                if (nextAtt.status === 'passed' && user) {
+                                if (user) {
                                   void listUserSlideProgress(user.uid).then(setMySlideProgress);
                                 }
                               }}
@@ -3112,7 +3191,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               isGateBlocking={blocksForward}
                             />
                             {blocksForward && hasContentBelow && (
-                              <div className="mx-3 flex items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs font-bold text-amber-950 sm:mx-0">
+                              <div className="flex items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs font-bold text-amber-950">
                                 <Lock className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
                                 <span>
                                   {tr(
@@ -3129,7 +3208,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
 
                     {hasPdf && effectivePdfUrl && !hasUnpassedForwardGate && (
                       <div
-                        className={`px-3 sm:px-0 ${
+                        className={`${
                           isPdfOnly
                             ? 'mt-4 border-t border-slate-200 pt-3'
                             : 'mt-6 border-t border-slate-200 pt-5'
@@ -3148,8 +3227,105 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               </div>
             )}
 
+            {/* Direct Next Lesson / Next Level Reader Card (continue reading at bottom without backing out) */}
+            {liveSelectedNote.courseId && (() => {
+              const courseOrdered = getCourseNotesOrdered(notes, liveSelectedNote.courseId);
+              const curIdx = courseOrdered.findIndex((n) => n.id === liveSelectedNote.id);
+              const nextCourseNote = curIdx >= 0 ? courseOrdered[curIdx + 1] || null : null;
+              if (!nextCourseNote) return null;
+              const isSwLang = tr('sw', 'en') === 'sw';
+              const nextAccess = evaluateNoteCurriculumAccess(
+                nextCourseNote,
+                notes,
+                passedIdsSet,
+                canSkipQuizGate,
+                readerCaContext
+              );
+              const nextSlotText = getNoteCurriculumSlotLabel(nextCourseNote, isSwLang);
+              const crossesToNextLevel =
+                (nextCourseNote.levelNumber || 1) > (liveSelectedNote.levelNumber || 1) &&
+                nextCourseNote.lessonSlotKind !== 'final_exam' &&
+                nextCourseNote.lessonSlotKind !== 'carry_exam';
+
+              return (
+                <div
+                  className={`mt-7 rounded-2xl border p-4 shadow-2xs sm:p-5 ${
+                    nextAccess.locked
+                      ? 'border-amber-300 bg-amber-50/75 text-amber-950'
+                      : 'border-emerald-300 bg-emerald-50/75 text-[#0E2640]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-mono text-[10px] font-black tracking-wider text-[#075E54] uppercase">
+                        {crossesToNextLevel
+                          ? tr(
+                              `SOMA LEVEL INAYOFUATA MOJA KWA MOJA · LEVEL ${nextCourseNote.levelNumber || 1}`,
+                              `CONTINUE DIRECTLY TO LEVEL ${nextCourseNote.levelNumber || 1}`
+                            )
+                          : tr('HATUA INAYOFUATA NDANI YA COURSE', 'NEXT LESSON IN COURSE')}
+                      </p>
+                      <h4 className="mt-0.5 truncate font-display text-sm font-extrabold text-[#0E2640] sm:text-base">
+                        {nextSlotText ? `${nextSlotText} · ` : ''}
+                        {nextCourseNote.title}
+                      </h4>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                        {nextAccess.locked
+                          ? tr(nextAccess.reasonSw, nextAccess.reasonEn)
+                          : tr(
+                              'Umefungua hatua hii! Endelea kusoma moja kwa moja chini bila kurudi kuchagua Level.',
+                              'Unlocked! Continue reading directly below without returning to the Level selector.'
+                            )}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!nextAccess.locked ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openNoteReader(nextCourseNote);
+                            readerScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#075E54] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition-transform hover:bg-[#064E46] active:scale-95"
+                        >
+                          <span>
+                            {crossesToNextLevel
+                              ? tr(`Soma Level ${nextCourseNote.levelNumber || 1} Sasa`, `Read Level ${nextCourseNote.levelNumber || 1}`)
+                              : tr('Endelea Kusoma Inayofuata', 'Read Next Lesson')}
+                          </span>
+                          <ChevronRight className="h-4 w-4 text-[#25D366]" aria-hidden="true" />
+                        </button>
+                      ) : nextAccess.blockerNote && nextAccess.blockerNote.id !== liveSelectedNote.id ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openNoteReader(nextAccess.blockerNote!);
+                            readerScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0E2640] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#163A5F]"
+                        >
+                          <Lock className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                          <span>
+                            {nextAccess.needsCarryOverExam
+                              ? tr('Fanya Mtihani wa Carry-Over (40)', 'Take Carry-Over Exam (40)')
+                              : tr('Fungua Mtihani Unaozuia', 'Open Required Quiz')}
+                          </span>
+                        </button>
+                      ) : (
+                        <span className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-400 bg-white px-3.5 text-xs font-bold text-amber-900">
+                          <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{tr('Faulu hapa kwanza', 'Pass current quiz first')}</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
             {(isAdmin || canManageNote(liveSelectedNote)) && (
-              <div className="mt-8 flex flex-wrap items-center gap-2 border-t border-slate-200 px-3 pt-4 sm:px-0">
+              <div className="mt-8 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-5">
                 {canManageNote(liveSelectedNote) && (
                   <button
                     type="button"
@@ -3609,6 +3785,33 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                 questions: prev?.questions || [],
                                 ...(prev?.checkpoints?.length ? { checkpoints: prev.checkpoints } : {}),
                               }));
+                            } else if (nextKind === 'carry_exam') {
+                              setQuizConfigInput((prev) => ({
+                                enabled: true,
+                                placement: prev?.placement || 'start',
+                                title:
+                                  prev?.title ||
+                                  titleInput.trim() ||
+                                  'MTIHANI MAALUM WA CARRY-OVER (40 MARKS)',
+                                passMarks: 20,
+                                revealAnswerOnWrong: prev?.revealAnswerOnWrong ?? false,
+                                carryCooldownKey: prev?.carryCooldownKey ?? '1h',
+                                maxAttemptsBeforeCarry: prev?.maxAttemptsBeforeCarry ?? 6,
+                                assessmentRole: 'ca_resit',
+                                examPaperHeader: prev?.examPaperHeader || {
+                                  isNectaStyle: true,
+                                  institutionName: 'MALOSHA ACADEMIC INSTITUTE · SPECIAL CARRY-OVER',
+                                  examTitle: 'MTIHANI MAALUM WA CARRY-OVER (40 MARKS)',
+                                  subjectCode: coursesById.get(composerCourseId)?.code
+                                    ? `${coursesById.get(composerCourseId)?.code}-CARRY`
+                                    : 'CARRY-40',
+                                  timeAllowed: 'MUDA: SAA 1:30',
+                                  instructions:
+                                    'Fikisha angalau alama 20/40 ili kufungua Mtihani wa Mwisho wa alama 60.',
+                                },
+                                questions: prev?.questions || [],
+                                ...(prev?.checkpoints?.length ? { checkpoints: prev.checkpoints } : {}),
+                              }));
                             } else {
                               setQuizConfigInput((prev) =>
                                 prev
@@ -3628,13 +3831,16 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                           <option value="level_exam">
                             {tr('Mtihani wa Kuvuka Level (CA 40)', 'Level Transition Exam (CA 40)')}
                           </option>
+                          <option value="carry_exam">
+                            {tr('Mtihani Maalum wa Carry-Over (40 Marks)', 'Special Carry-Over Exam (40 Marks)')}
+                          </option>
                           <option value="final_exam">
                             {tr('Mtihani wa Mwisho wa Course (60 Marks)', 'Final Course Exam (60 Marks)')}
                           </option>
                         </select>
                       </div>
 
-                      {composerSlotKind !== 'final_exam' && (
+                      {composerSlotKind !== 'final_exam' && composerSlotKind !== 'carry_exam' && (
                         <div>
                           <label
                             htmlFor="composer-level-num"
@@ -3966,7 +4172,42 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       )}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={highlightToolbarEnabled}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => toggleHighlightToolbar(!highlightToolbarEnabled)}
+                      title={tr(
+                        'Washa au zima dirisha la alama za uhariri unapohighlight maandishi',
+                        'Turn ON/OFF highlight formatting menu when selecting text'
+                      )}
+                      className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${
+                        highlightToolbarEnabled
+                          ? 'border-[#075E54] bg-emerald-50 text-[#075E54]'
+                          : 'border-slate-300 bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
+                          highlightToolbarEnabled ? 'bg-[#075E54]' : 'bg-slate-400'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-2.5 w-2.5 rounded-full bg-white transition-transform ${
+                            highlightToolbarEnabled ? 'translate-x-3' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </span>
+                      <span className="whitespace-nowrap">
+                        {highlightToolbarEnabled
+                          ? tr('Alama za Uhariri: IMEWASHWA', 'Highlight Menu: ON')
+                          : tr('Alama za Uhariri: IMEZIMWA', 'Highlight Menu: OFF')}
+                      </span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => {
@@ -4018,7 +4259,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
 
                 {!showPreview && (
                   <MakalaFormatToolbar
-                    selectedWordCount={selectedWordCount}
+                    selectedWordCount={highlightToolbarEnabled ? selectedWordCount : 0}
                     showCodeAction
                     showDividerAction
                     showAlignAction
@@ -4033,7 +4274,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
 
                 {!showPreview && (
                   <SelectionFloatingFormatToolbar
-                    anchor={composerFloatingAnchor}
+                    anchor={highlightToolbarEnabled ? composerFloatingAnchor : null}
+                    positionMode="top"
                     onApplyFormat={handleApplyFormat}
                     onInsertSymbol={handleInsertSymbol}
                     onOpenTableBuilder={() => handleOpenTableBuilderFor('composer')}
@@ -4093,7 +4335,6 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     rows={14}
                     required={!pendingPdf && !(quizConfigInput?.enabled && quizConfigInput.questions.length > 0)}
                     value={rawText}
-                    onPaste={(e) => handleTextareaSmartPaste(e, 'composer')}
                     onPointerDown={() => {
                       composerSuppressFloatingUntilRef.current = 0;
                     }}
@@ -4156,8 +4397,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       }
                     }}
                     placeholder={tr(
-                      'Andika au bandika notes ndefu (au bandika maswali moja kwa moja yatatambuliwa na kuwekwa mwanzo; au acha wazi kwa Maswali Tu). Andika @@ kwa jedwali, @ kwa picha.',
-                      'Write or paste notes (pasted questions are auto-detected for the start gate; or leave empty for Quiz-Only). Type @@ for table, @ for media.'
+                      'Andika au bandika notes ndefu hapa (au acha wazi kwa Maswali Tu). Tunga maswali kwa kipengele cha maswali hapo chini. Andika @@ kwa jedwali, @ kwa picha.',
+                      'Write or paste study notes here (or leave empty for Quiz-Only). Compose questions in the builder below. Type @@ for table, @ for media.'
                     )}
                     className="min-h-[320px] w-full rounded-b-xl border border-slate-300 bg-white p-4 text-sm leading-relaxed text-slate-900 focus:border-[#075E54] focus:outline-none"
                   />
@@ -4173,7 +4414,6 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                   onChangePrerequisiteNoteId={setPrerequisiteNoteIdInput}
                   availableNotes={notes}
                   currentNoteId={editingNoteId}
-                  hasRawText={rawText.trim().length > 0}
                   noteBody={rawText}
                   activeCheckpointId={composerActiveCheckpointId}
                   onSelectCheckpointId={setComposerActiveCheckpointId}
@@ -4192,9 +4432,6 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     const cursorPos = before.length + sepBefore.length + token.length;
                     restoreTextareaSelectionAndScroll(el, cursorPos, cursorPos, snap);
                   }}
-                  onDetectQuestionsFromText={() =>
-                    applyDetectedQuestionsToState('composer', rawText, false)
-                  }
                 />
               </div>
 
@@ -4582,6 +4819,37 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     </select>
                   </div>
                 </div>
+
+                <div>
+                  <span className="block text-xs font-bold text-slate-700">
+                    {tr('Rangi ya Jalada la Course', 'Course Folder Color')}
+                  </span>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    {COURSE_FOLDER_COLORS.map((colorKey) => {
+                      const pal = COURSE_FOLDER_PALETTES[colorKey];
+                      const activeColor = courseColorInput === colorKey;
+                      return (
+                        <button
+                          key={colorKey}
+                          type="button"
+                          onClick={() => setCourseColorInput(colorKey)}
+                          className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition-all ${
+                            activeColor
+                              ? 'border-[#0E2640] bg-slate-100 text-[#0E2640] ring-2 ring-[#0E2640]/20'
+                              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="h-3.5 w-3.5 rounded-full border border-black/15"
+                            style={{ backgroundColor: pal.swatchHex }}
+                          />
+                          <span>{tr(pal.labelSw, pal.labelEn)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               <div className="mt-5 flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
@@ -4613,22 +4881,22 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         {!loading && selectedCourse && !searchQuery.trim() ? (
           <section className="mx-auto max-w-6xl space-y-4 px-2.5 sm:px-0">
             {(() => {
-              const orderedCourseNotes = getCourseNotesOrdered(notes, selectedCourse.id);
+              const courseMetrics = computeCourseMetrics(selectedCourse.id);
+              const orderedCourseNotes = courseMetrics.orderedCourseNotes;
               const canManageSelectedCourse = Boolean(
                 user && (isAdmin || (!isSuspended && selectedCourse.authorId === user.uid))
               );
-              const courseNotesProgress = mySlideProgress.filter(
-                (r) =>
-                  r.courseId === selectedCourse.id ||
-                  orderedCourseNotes.some((n) => n.id === r.noteId)
-              );
-              const caSummary = computeCaAndFinalSummary(courseNotesProgress, notesById);
+              const caSummary = courseMetrics.caSummary;
+              const courseCaContext = courseMetrics.caContext;
               const totalLevels = Math.min(30, Math.max(1, selectedCourse.totalLevels || 1));
               const activeLevel = Math.min(totalLevels, Math.max(1, selectedCourseLevel));
 
-              // Check whether prior level exam was passed (for students)
+              // Check whether prior level sessions/exams were passed (for students)
               const priorLevelNotes = orderedCourseNotes.filter(
-                (n) => n.lessonSlotKind !== 'final_exam' && (n.levelNumber || 1) < activeLevel
+                (n) =>
+                  n.lessonSlotKind !== 'final_exam' &&
+                  n.lessonSlotKind !== 'carry_exam' &&
+                  (n.levelNumber || 1) < activeLevel
               );
               const unpassedPriorLevelExam = !canManageSelectedCourse
                 ? priorLevelNotes.find(
@@ -4639,50 +4907,135 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 : null;
 
               const currentLevelNotes = orderedCourseNotes.filter(
-                (n) => n.lessonSlotKind !== 'final_exam' && (n.levelNumber || 1) === activeLevel
+                (n) =>
+                  n.lessonSlotKind !== 'final_exam' &&
+                  n.lessonSlotKind !== 'carry_exam' &&
+                  (n.levelNumber || 1) === activeLevel
               );
+              const currentLevelUnpassedNote = !canManageSelectedCourse
+                ? currentLevelNotes.find(
+                    (n) =>
+                      Boolean(n.quiz?.enabled && n.quiz.questions.length > 0) &&
+                      !passedIdsSet.has(n.id)
+                  ) || null
+                : null;
+              const canAdvanceToNextLevel =
+                activeLevel < totalLevels &&
+                !unpassedPriorLevelExam &&
+                (canManageSelectedCourse || !currentLevelUnpassedNote);
               const levelExamNotes = currentLevelNotes.filter((n) => n.lessonSlotKind === 'level_exam');
+              const carryExamNotes = orderedCourseNotes.filter((n) => n.lessonSlotKind === 'carry_exam');
               const finalExamNotes = orderedCourseNotes.filter((n) => n.lessonSlotKind === 'final_exam');
+              const nextLevelFirstNote =
+                activeLevel < totalLevels
+                  ? orderedCourseNotes.find(
+                      (n) =>
+                        n.lessonSlotKind !== 'final_exam' &&
+                        n.lessonSlotKind !== 'carry_exam' &&
+                        (n.levelNumber || 1) === activeLevel + 1
+                    ) || null
+                  : null;
+              const passedLevelsCount = Array.from({ length: totalLevels }, (_, idx) => idx + 1).filter(
+                (lvl) => {
+                  const lQuizNotes = orderedCourseNotes.filter(
+                    (n) =>
+                      n.lessonSlotKind !== 'final_exam' &&
+                      n.lessonSlotKind !== 'carry_exam' &&
+                      (n.levelNumber || 1) === lvl &&
+                      Boolean(n.quiz?.enabled && n.quiz.questions.length > 0)
+                  );
+                  return lQuizNotes.length > 0 && lQuizNotes.every((n) => passedIdsSet.has(n.id));
+                }
+              ).length;
+
+              const trajectorySummaryText =
+                caSummary.hasFinal && caSummary.finalOutOf60 >= 30 && caSummary.caOutOf40 >= 20
+                  ? tr(
+                      `Hongera! Umekidhi vigezo vyote vya kitaaluma (Levels ${passedLevelsCount}/${totalLevels}, CA ${caSummary.caOutOf40}/40, Final ${caSummary.finalOutOf60}/60) na unastahili Cheti Rasmi cha Chuo${caSummary.hasCarryOverResit ? ' (pamoja na kumbukumbu ya Carry-Over)' : ''}.`,
+                      `Congratulations! You have met all academic requirements (Levels ${passedLevelsCount}/${totalLevels}, CA ${caSummary.caOutOf40}/40, Final ${caSummary.finalOutOf60}/60) and qualify for graduation.`
+                    )
+                  : caSummary.isInCaCarryOver
+                    ? tr(
+                        `Tahadhari ya Carry-Over: CA yako ya mazoezi/levels ni ${caSummary.rawCaOutOf40}/40 (chini ya nusu 20/40). Huwezi kuingia Mtihani wa Mwisho (60 Marks) hadi ufanye na kufaulu Mtihani Maalum wa Carry-Over (40 Marks) kwa >= 20/40.`,
+                        `Carry-Over Notice: Your CA score is ${caSummary.rawCaOutOf40}/40 (below half 20/40). You cannot enter the 60-Mark Final Exam until you pass the Special 40-Mark Carry-Over Exam (>= 20/40).`
+                      )
+                    : caSummary.carryResitPassed
+                      ? tr(
+                          `Umevuka Carry-Over (${caSummary.caOutOf40}/40)! Sasa endelea kukamilisha Levels zilizobaki (${passedLevelsCount}/${totalLevels}) ili ufanye Mtihani wa Mwisho wa alama 60.`,
+                          `Carry-Over cleared (${caSummary.caOutOf40}/40)! Finish remaining levels (${passedLevelsCount}/${totalLevels}) to sit for the 60-Mark Final Exam.`
+                        )
+                      : caSummary.hasCa && caSummary.caOutOf40 >= 20
+                        ? tr(
+                            `Mwenendo mzuri! Umekamilisha Levels ${passedLevelsCount}/${totalLevels} (Usomaji ${courseMetrics.readingPct}% · Uelewa ${courseMetrics.masteryPct}%) na CA yako imevuka nusu (${caSummary.caOutOf40}/40) kuelekea Mtihani wa Mwisho (60 Marks).`,
+                            `Strong progress! Completed ${passedLevelsCount}/${totalLevels} levels (Reading ${courseMetrics.readingPct}% · Mastery ${courseMetrics.masteryPct}%) with CA ${caSummary.caOutOf40}/40 toward the 60-Mark Final Exam.`
+                          )
+                        : tr(
+                            `Mpango wa Chuo: Soma vipindi vyote na ufaulu maswali ya kila Level (${passedLevelsCount}/${totalLevels}) kukusanya CA >= 20/40 kabla ya kufanya Mtihani wa Mwisho wa alama 60.`,
+                            `Academic Track: Read each session and pass every Level quiz (${passedLevelsCount}/${totalLevels}) to reach CA >= 20/40 before taking the 60-Mark Final Exam.`
+                          );
 
               return (
                 <>
-                  {/* Course Banner Header */}
-                  <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-                    <div className="bg-[#0E2640] px-4 py-4 text-white sm:px-6">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedCourseId(null)}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20"
-                        >
-                          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{tr('Rudi Orodha ya Courses', 'All Courses')}</span>
-                        </button>
-
-                        {canManageSelectedCourse && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openCourseModalForEdit(selectedCourse)}
-                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/10 px-2.5 text-[11px] font-bold text-white hover:bg-white/20"
-                            >
-                              <Edit3 className="h-3 w-3" />
-                              <span>{tr('Hariri Course', 'Edit Course')}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPendingDeleteCourse(selectedCourse)}
-                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-red-500/20 px-2.5 text-[11px] font-bold text-red-200 hover:bg-red-500/35"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                              <span>{tr('Futa', 'Delete')}</span>
-                            </button>
+                  {/* Scholarly Institutional Dark-Blue Course Header */}
+                  <div className="overflow-hidden rounded-2xl border-2 border-[#0E2640] bg-white shadow-sm">
+                    <div className="bg-gradient-to-br from-[#0B1F35] via-[#0E2640] to-[#133256] px-4 py-4 text-white sm:px-6">
+                      {/* Institutional Crest & Portal Masthead */}
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#B8862D]/40 pb-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#B8862D]/60 bg-[#081728] text-amber-300 shadow-xs">
+                            <Award className="h-5 w-5" aria-hidden="true" />
                           </div>
-                        )}
+                          <div>
+                            <p className="font-mono text-[10px] font-black tracking-widest text-amber-300 uppercase">
+                              {tr(
+                                'TAASISI YA TAALUMA · MALOSHA ACADEMIC SENATE',
+                                'MALOSHA ACADEMIC INSTITUTE · SENATE CURRICULUM'
+                              )}
+                            </p>
+                            <p className="text-[11px] font-semibold text-slate-300">
+                              {tr(
+                                'Mfumo Rasmi wa Mafunzo ya Chuo (CA 40% + Mtihani wa Mwisho 60%)',
+                                'Official Collegiate Assessment Track (CA 40% + Final 60%)'
+                              )}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCourseId(null)}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-white/20"
+                          >
+                            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Rudi Orodha ya Courses', 'All Courses')}</span>
+                          </button>
+
+                          {canManageSelectedCourse && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openCourseModalForEdit(selectedCourse)}
+                                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-2.5 text-[11px] font-bold text-white hover:bg-white/20"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                                <span>{tr('Hariri Course', 'Edit Course')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPendingDeleteCourse(selectedCourse)}
+                                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-red-500/20 px-2.5 text-[11px] font-bold text-red-200 hover:bg-red-500/35"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>{tr('Futa', 'Delete')}</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
 
                       {pendingDeleteCourse?.id === selectedCourse.id && (
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-950/70 px-3.5 py-2.5 text-xs">
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-950/70 px-3.5 py-2.5 text-xs">
                           <span className="font-bold text-red-100">
                             {tr('Futa Course hii? Mafaili yake hayafutwi.', 'Delete this Course container? Notes remain safe.')}
                           </span>
@@ -4706,12 +5059,12 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         </div>
                       )}
 
-                      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                        <div>
+                      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+                        <div className="min-w-0 flex-1">
                           <p className="font-mono text-[11px] font-bold tracking-wider text-[#25D366] uppercase">
                             {selectedCourse.code || 'COURSE'} · {tr(`Levels 1–${totalLevels}`, `Levels 1–${totalLevels}`)} · {tr('Vipindi 5 / Level', '5 Sessions / Level')}
                           </p>
-                          <h2 className="mt-0.5 font-display text-lg font-extrabold text-white sm:text-xl">
+                          <h2 className="mt-0.5 font-display text-xl font-extrabold text-white sm:text-2xl">
                             {selectedCourse.title}
                           </h2>
                           {selectedCourse.description && (
@@ -4721,21 +5074,55 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                           )}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-xs tabular-nums">
+                        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#B8862D]/40 bg-[#081728]/85 px-4 py-2.5 text-xs tabular-nums shadow-inner">
+                          <div className="min-w-[66px]">
+                            <div className="text-[10px] font-bold text-slate-300 uppercase">
+                              {tr('Usomaji', 'Reading')}
+                            </div>
+                            <div className="font-mono text-sm font-black text-sky-300">
+                              {courseMetrics.readingPct}%
+                            </div>
+                            <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/15">
+                              <div
+                                className="h-full rounded-full bg-sky-400 transition-all duration-300"
+                                style={{ width: `${courseMetrics.readingPct}%` }}
+                              />
+                            </div>
+                          </div>
+                          <div className="h-8 w-px bg-white/20" />
+                          <div className="min-w-[66px]">
+                            <div className="text-[10px] font-bold text-slate-300 uppercase">
+                              {tr('Uelewa', 'Mastery')}
+                            </div>
+                            <div className="font-mono text-sm font-black text-emerald-300">
+                              {courseMetrics.masteryPct}%
+                            </div>
+                            <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/15">
+                              <div
+                                className="h-full rounded-full bg-[#25D366] transition-all duration-300"
+                                style={{ width: `${courseMetrics.masteryPct}%` }}
+                              />
+                            </div>
+                          </div>
+                          <div className="h-8 w-px bg-white/20" />
                           <div>
                             <div className="text-[10px] font-bold text-slate-300 uppercase">CA (/40)</div>
-                            <div className="font-mono text-sm font-black text-[#25D366]">
+                            <div
+                              className={`font-mono text-sm font-black ${
+                                caSummary.isInCaCarryOver ? 'text-rose-300' : 'text-[#25D366]'
+                              }`}
+                            >
                               {caSummary.caOutOf40}/40
                             </div>
                           </div>
-                          <div className="h-6 w-px bg-white/20" />
+                          <div className="h-8 w-px bg-white/20" />
                           <div>
                             <div className="text-[10px] font-bold text-slate-300 uppercase">Final (/60)</div>
                             <div className="font-mono text-sm font-black text-amber-300">
                               {caSummary.hasFinal ? `${caSummary.finalOutOf60}/60` : '—/60'}
                             </div>
                           </div>
-                          <div className="h-6 w-px bg-white/20" />
+                          <div className="h-8 w-px bg-white/20" />
                           <div>
                             <div className="text-[10px] font-bold text-slate-300 uppercase">Jumla (/100)</div>
                             <div className="font-mono text-sm font-black text-white">
@@ -4743,6 +5130,20 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                             </div>
                           </div>
                         </div>
+                      </div>
+
+                      {/* Concise Academic Trajectory Summary */}
+                      <div
+                        className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+                          caSummary.isInCaCarryOver
+                            ? 'border-rose-400/50 bg-rose-950/55 text-rose-100'
+                            : 'border-[#B8862D]/40 bg-white/10 text-slate-100'
+                        }`}
+                      >
+                        <span className="mr-1.5 font-mono text-[10px] font-black tracking-wider text-amber-300 uppercase">
+                          {tr('Mwenendo wa Course:', 'Course Trajectory:')}
+                        </span>
+                        <span>{trajectorySummaryText}</span>
                       </div>
                     </div>
 
@@ -4762,7 +5163,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       <div className="flex flex-wrap gap-1.5">
                         {Array.from({ length: totalLevels }, (_, idx) => idx + 1).map((lvl) => {
                           const lvlNotes = orderedCourseNotes.filter(
-                            (n) => n.lessonSlotKind !== 'final_exam' && (n.levelNumber || 1) === lvl
+                            (n) =>
+                              n.lessonSlotKind !== 'final_exam' &&
+                              n.lessonSlotKind !== 'carry_exam' &&
+                              (n.levelNumber || 1) === lvl
                           );
                           const lvlQuizNotes = lvlNotes.filter(
                             (n) => n.quiz?.enabled && n.quiz.questions.length > 0
@@ -4770,37 +5174,56 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                           const lvlCompleted =
                             lvlQuizNotes.length > 0 && lvlQuizNotes.every((n) => passedIdsSet.has(n.id));
                           const active = activeLevel === lvl;
-                          const prevUnpassed =
-                            !canManageSelectedCourse &&
-                            orderedCourseNotes.some(
-                              (n) =>
-                                n.lessonSlotKind !== 'final_exam' &&
-                                (n.levelNumber || 1) < lvl &&
-                                Boolean(n.quiz?.enabled && n.quiz.questions.length > 0) &&
-                                !passedIdsSet.has(n.id)
-                            );
+                          const blockingPriorNote = !canManageSelectedCourse
+                            ? orderedCourseNotes.find(
+                                (n) =>
+                                  n.lessonSlotKind !== 'final_exam' &&
+                                  n.lessonSlotKind !== 'carry_exam' &&
+                                  (n.levelNumber || 1) < lvl &&
+                                  Boolean(n.quiz?.enabled && n.quiz.questions.length > 0) &&
+                                  !passedIdsSet.has(n.id)
+                              ) || null
+                            : null;
+                          const prevUnpassed = Boolean(blockingPriorNote);
 
                           return (
                             <button
                               key={lvl}
                               type="button"
-                              onClick={() => setSelectedCourseLevel(lvl)}
-                              className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums transition-all ${
+                              onClick={() => {
+                                if (prevUnpassed && blockingPriorNote) {
+                                  const reqLvl = blockingPriorNote.levelNumber || 1;
+                                  setSelectedCourseLevel(reqLvl);
+                                  onToast(
+                                    tr(
+                                      `Level ${lvl} imefungwa! Faulu kwanza Level ${reqLvl} ("${blockingPriorNote.title}") ndipo uendelee.`,
+                                      `Level ${lvl} is locked! Pass Level ${reqLvl} ("${blockingPriorNote.title}") first to continue.`
+                                    ),
+                                    'error'
+                                  );
+                                  return;
+                                }
+                                setSelectedCourseLevel(lvl);
+                              }}
+                              aria-disabled={prevUnpassed}
+                              className={`inline-flex min-h-[36px] items-center gap-1 rounded-xl border px-3 py-1 text-xs font-bold tabular-nums transition-all duration-200 ${
                                 active
-                                  ? 'border-[#075E54] bg-[#075E54] text-white shadow-xs'
-                                  : lvlCompleted
-                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
-                                    : prevUnpassed
-                                      ? 'border-slate-200 bg-slate-100 text-slate-400 hover:bg-slate-200/70'
+                                  ? 'scale-[1.04] border-[#075E54] bg-[#075E54] text-white shadow-md ring-2 ring-[#25D366]/50'
+                                  : prevUnpassed
+                                    ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
+                                    : lvlCompleted
+                                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:-translate-y-0.5 hover:bg-emerald-100 hover:shadow-xs active:scale-95'
                                       : lvlNotes.length > 0
-                                        ? 'border-sky-200 bg-white text-[#0E2640] hover:border-[#075E54]'
-                                        : 'border-dashed border-slate-300 bg-white/70 text-slate-500 hover:border-slate-400'
+                                        ? 'border-sky-300 bg-white text-[#0E2640] hover:-translate-y-0.5 hover:border-[#075E54] hover:shadow-xs active:scale-95'
+                                        : 'border-dashed border-slate-300 bg-white/80 text-slate-500 hover:-translate-y-0.5 hover:border-slate-400 active:scale-95'
                               }`}
                             >
                               {prevUnpassed ? (
                                 <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
                               ) : lvlCompleted ? (
-                                <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-700" aria-hidden="true" />
+                              ) : active ? (
+                                <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#25D366]" aria-hidden="true" />
                               ) : null}
                               <span>L{lvl}</span>
                             </button>
@@ -4810,39 +5233,59 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Level Lock Notice (if student jumped ahead to a locked level) */}
-                  {unpassedPriorLevelExam && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-                      <div className="flex items-start gap-2.5">
-                        <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-                        <div>
-                          <p className="font-bold">
-                            {tr(
-                              `Level ${activeLevel} imefungwa kwa sasa`,
-                              `Level ${activeLevel} is currently locked`
-                            )}
-                          </p>
-                          <p className="mt-0.5 text-amber-900">
-                            {tr(
-                              `Jibu na ufaulu "${unpassedPriorLevelExam.title}" (${getNoteCurriculumSlotLabel(unpassedPriorLevelExam, true)}) kwanza ndipo notes za Level ${activeLevel} zifunguke.`,
-                              `Complete and pass "${unpassedPriorLevelExam.title}" first to unlock Level ${activeLevel} notes.`
-                            )}
-                          </p>
+                  {/* Strict Level Lock Gate (cannot view/read locked level until previous level is passed) */}
+                  {unpassedPriorLevelExam ? (
+                    <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-5 text-xs text-amber-950 shadow-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex items-start gap-3">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-200/80 text-amber-900">
+                            <Lock className="h-5 w-5" aria-hidden="true" />
+                          </div>
+                          <div>
+                            <p className="font-display text-base font-extrabold text-[#0E2640]">
+                              {tr(
+                                `Level ${activeLevel} Imefungwa — Huwezi Kuendelea Bado`,
+                                `Level ${activeLevel} Is Locked — Cannot Proceed Yet`
+                              )}
+                            </p>
+                            <p className="mt-1 leading-relaxed text-amber-900">
+                              {tr(
+                                `Hujafaulu Level iliyotangulia. Jibu na ufaulu "${unpassedPriorLevelExam.title}" (${getNoteCurriculumSlotLabel(unpassedPriorLevelExam, true)}) kwanza ndipo notes za Level ${activeLevel} zifunguke.`,
+                                `You have not passed the previous level yet. Complete and pass "${unpassedPriorLevelExam.title}" first to unlock Level ${activeLevel}.`
+                              )}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedCourseLevel(Math.max(1, unpassedPriorLevelExam.levelNumber || 1))
+                            }
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-400 bg-white px-3.5 text-xs font-bold text-[#0E2640] hover:bg-amber-100"
+                          >
+                            <ArrowLeft className="h-3.5 w-3.5" />
+                            <span>
+                              {tr(
+                                `Rudi Level ${unpassedPriorLevelExam.levelNumber || 1}`,
+                                `Go to Level ${unpassedPriorLevelExam.levelNumber || 1}`
+                              )}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openNoteReader(unpassedPriorLevelExam)}
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0E2640] px-4 text-xs font-bold text-white hover:bg-[#163A5F]"
+                          >
+                            <span>{tr('Fungua Kipindi/Mtihani Huo', 'Open Required Lesson')}</span>
+                            <ChevronRight className="h-3.5 w-3.5 text-[#25D366]" />
+                          </button>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => openNoteReader(unpassedPriorLevelExam)}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0E2640] px-3.5 text-xs font-bold text-white hover:bg-[#163A5F]"
-                      >
-                        <span>{tr('Fungua Kipindi/Mtihani Huo', 'Open Required Lesson')}</span>
-                        <ChevronRight className="h-3.5 w-3.5 text-[#25D366]" />
-                      </button>
                     </div>
-                  )}
-
-                  {/* Level L Curriculum: 5 Vipindi + Level Exam */}
-                  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
+                  ) : (
+                    /* Level L Curriculum: 5 Vipindi + Level Exam */
+                    <div ref={levelCurriculumCardRef} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
                       <div>
                         <h3 className="font-display text-base font-extrabold text-[#0E2640]">
@@ -4910,7 +5353,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                     fn,
                                     notes,
                                     passedIdsSet,
-                                    Boolean(isAdmin || (user && fn.authorId === user.uid))
+                                    Boolean(isAdmin || (user && fn.authorId === user.uid)),
+                                    courseCaContext
                                   );
                                   const isPassed = passedIdsSet.has(fn.id);
                                   const prog = mySlideProgress.find((p) => p.noteId === fn.id);
@@ -5038,7 +5482,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                 fn,
                                 notes,
                                 passedIdsSet,
-                                Boolean(isAdmin || (user && fn.authorId === user.uid))
+                                Boolean(isAdmin || (user && fn.authorId === user.uid)),
+                                courseCaContext
                               );
                               const isPassed = passedIdsSet.has(fn.id);
                               const prog = mySlideProgress.find((p) => p.noteId === fn.id);
@@ -5095,7 +5540,230 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         )}
                       </div>
                     </div>
+
+                    {/* Next Level Progression Footer (strictly blocked unless current Level is passed) */}
+                    {activeLevel < totalLevels && (
+                      <div
+                        className={`mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-xs ${
+                          canAdvanceToNextLevel
+                            ? 'border-emerald-300 bg-emerald-50/70 text-[#0E2640]'
+                            : 'border-slate-200 bg-slate-50 text-slate-600'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          {canAdvanceToNextLevel ? (
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                          ) : (
+                            <Lock className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                          )}
+                          <span className="font-bold">
+                            {canAdvanceToNextLevel
+                              ? tr(
+                                  `Level ${activeLevel} imekamilika! Endelea kusoma Level ${activeLevel + 1}.`,
+                                  `Level ${activeLevel} completed! Continue to Level ${activeLevel + 1}.`
+                                )
+                              : tr(
+                                  `Level ${activeLevel + 1} imefungwa — faulu maswali/mtihani wa Level ${activeLevel} kwanza ndipo uendelee.`,
+                                  `Level ${activeLevel + 1} is locked — pass Level ${activeLevel} quizzes/exam first to proceed.`
+                                )}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={!canAdvanceToNextLevel}
+                            onClick={() => {
+                              if (!canAdvanceToNextLevel) return;
+                              setSelectedCourseLevel(activeLevel + 1);
+                              window.setTimeout(() => {
+                                levelCurriculumCardRef.current?.scrollIntoView({
+                                  behavior: 'smooth',
+                                  block: 'start',
+                                });
+                              }, 60);
+                            }}
+                            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-4 text-xs font-bold transition-all ${
+                              canAdvanceToNextLevel
+                                ? 'bg-[#075E54] text-white hover:bg-[#064E46] active:scale-95'
+                                : 'cursor-not-allowed border border-slate-300 bg-slate-200 text-slate-500'
+                            }`}
+                          >
+                            {!canAdvanceToNextLevel && <Lock className="h-3.5 w-3.5" aria-hidden="true" />}
+                            <span>
+                              {tr(`Fungua Vipindi vya Level ${activeLevel + 1}`, `Open Level ${activeLevel + 1} Sessions`)}
+                            </span>
+                            {canAdvanceToNextLevel && <ChevronRight className="h-3.5 w-3.5 text-[#25D366]" aria-hidden="true" />}
+                          </button>
+                          {canAdvanceToNextLevel && nextLevelFirstNote && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedCourseLevel(activeLevel + 1);
+                                openNoteReader(nextLevelFirstNote);
+                              }}
+                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0E2640] px-4 text-xs font-bold text-white transition-all hover:bg-[#163A5F] active:scale-95"
+                            >
+                              <BookOpen className="h-3.5 w-3.5 text-[#25D366]" aria-hidden="true" />
+                              <span>
+                                {tr(`Soma Moja kwa Moja Level ${activeLevel + 1}`, `Read Level ${activeLevel + 1} Now`)}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
+                  )}
+
+                  {/* Special Carry-Over 40-Mark Exam Card (when CA < 20/40 or Carry-Over exam exists / author enabled) */}
+                  {(caSummary.isInCaCarryOver ||
+                    caSummary.carryResitPassed ||
+                    carryExamNotes.length > 0 ||
+                    canManageSelectedCourse) && (
+                    <div
+                      className={`overflow-hidden rounded-2xl border-2 bg-white shadow-xs ${
+                        caSummary.isInCaCarryOver
+                          ? 'border-rose-400'
+                          : caSummary.carryResitPassed
+                            ? 'border-emerald-400'
+                            : 'border-amber-300'
+                      }`}
+                    >
+                      <div
+                        className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5 ${
+                          caSummary.isInCaCarryOver
+                            ? 'bg-rose-900 text-white'
+                            : caSummary.carryResitPassed
+                              ? 'bg-emerald-900 text-white'
+                              : 'bg-amber-900 text-white'
+                        }`}
+                      >
+                        <div>
+                          <p className="font-mono text-[10px] font-black tracking-widest text-amber-200 uppercase">
+                            {tr(
+                              'MTIHANI MAALUM WA CARRY-OVER · ALAMA 40 (NUSU NI 20/40)',
+                              'SPECIAL CARRY-OVER EXAM · 40 MARKS (PASS MARK 20/40)'
+                            )}
+                          </p>
+                          <h3 className="font-display text-base font-bold text-white">
+                            {caSummary.isInCaCarryOver
+                              ? tr(
+                                  `Umeingia Carry-Over (CA yako ni ${caSummary.rawCaOutOf40}/40 — Chini ya 20/40)`,
+                                  `Carry-Over Required (Your CA is ${caSummary.rawCaOutOf40}/40 — Below 20/40)`
+                                )
+                              : caSummary.carryResitPassed
+                                ? tr(
+                                    `Carry-Over Imefauliwa (${caSummary.caOutOf40}/40) · Sasa Unaweza Kufanya Final Exam`,
+                                    `Carry-Over Cleared (${caSummary.caOutOf40}/40) · Final Exam Unlocked`
+                                  )
+                                : tr(
+                                    'Mtihani Maalum wa Carry-Over (Kwa Wanaoshindwa Kufikisha 20/40)',
+                                    'Special Carry-Over Exam (For Students Scoring Below 20/40 CA)'
+                                  )}
+                          </h3>
+                        </div>
+
+                        {canManageSelectedCourse && (
+                          <button
+                            type="button"
+                            onClick={() => openComposerForCourseSlot(selectedCourse, 'carry_exam', 1, 1)}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-amber-300 px-3.5 text-xs font-black text-[#0E2640] hover:bg-amber-200"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>
+                              {tr(
+                                'Tunga Mtihani wa Carry-Over (40 Marks)',
+                                'Create Carry-Over Exam (40)'
+                              )}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="p-4">
+                        <p className="mb-2.5 text-xs leading-relaxed text-slate-700">
+                          {caSummary.isInCaCarryOver
+                            ? tr(
+                                'Sheria ya Chuo: Lazima upate angalau nusu (20/40) kwenye CA kabla ya kuingia Mtihani wa Mwisho wa Marks 60. Fanya mtihani huu maalum wa alama 40 na upate >= 20/40 ili kufungua Mtihani wa Mwisho (ubora wa cheti utaonyesha ulirudia mtihani).',
+                                'Academic Rule: You must achieve at least 20/40 in CA before taking the 60-Mark Final Exam. Pass this Special 40-Mark Exam (>= 20/40) to qualify (certificate standing will note retake).'
+                              )
+                            : tr(
+                                'Mwanafunzi yeyote anayepata chini ya 20/40 kwenye jumla ya CA atapangiwa kufanya mtihani huu wa alama 40 na kufikisha nusu (20/40) kabla ya Mtihani wa Mwisho wa alama 60.',
+                                'Any student scoring under 20/40 CA must pass this Special 40-Mark Carry-Over Exam (>= 20/40) before sitting for the 60-Mark Final Exam.'
+                              )}
+                        </p>
+
+                        {carryExamNotes.length === 0 ? (
+                          <p className="text-[11px] text-slate-500 italic">
+                            {tr(
+                              'Bado msimamizi hajatunga Mtihani Maalum wa Carry-Over (40 Marks) kwa Course hii.',
+                              'No Special Carry-Over Exam (40 Marks) has been created for this Course yet.'
+                            )}
+                          </p>
+                        ) : (
+                          <div className="space-y-2">
+                            {carryExamNotes.map((fn) => {
+                              const isPassed = passedIdsSet.has(fn.id);
+                              const prog = mySlideProgress.find((p) => p.noteId === fn.id);
+                              return (
+                                <div
+                                  key={fn.id}
+                                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/50 px-3.5 py-2.5"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => openNoteReader(fn)}
+                                    className="min-w-0 flex-1 text-left"
+                                  >
+                                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                                      <span className="font-mono text-amber-900">40 MARKS CARRY-OVER</span>
+                                      <span aria-hidden="true">·</span>
+                                      {isPassed ? (
+                                        <span className="text-emerald-700">
+                                          {tr('✓ Umefaulu Carry-Over', '✓ Carry-Over Passed')}
+                                        </span>
+                                      ) : (
+                                        <span className="text-[#0E2640]">
+                                          {tr('Fikia >= 20/40 Ufungue Final', 'Score >= 20/40 to Unlock Final')}
+                                        </span>
+                                      )}
+                                      {prog && (
+                                        <span className="font-mono text-[#0E2640] tabular-nums">
+                                          · {prog.certifiedMarks}/{prog.totalPossibleMarks}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="mt-0.5 truncate font-display text-sm font-bold text-[#0E2640]">
+                                      {fn.title}
+                                    </p>
+                                  </button>
+
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => openNoteReader(fn)}
+                                      className="inline-flex min-h-[36px] items-center rounded-xl bg-amber-700 px-3.5 text-xs font-bold text-white hover:bg-amber-800"
+                                    >
+                                      {tr('Fanya Carry-Over (40)', 'Take Carry-Over (40)')}
+                                    </button>
+                                    {canManageNote(fn) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void startEditNote(fn)}
+                                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0E2640] hover:bg-slate-50"
+                                      >
+                                        <Edit3 className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Final Course Exam Card (60 Marks · After All Levels) */}
                   <div className="overflow-hidden rounded-2xl border-2 border-[#0E2640] bg-white shadow-xs">
@@ -5139,7 +5807,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               fn,
                               notes,
                               passedIdsSet,
-                              Boolean(isAdmin || (user && fn.authorId === user.uid))
+                              Boolean(isAdmin || (user && fn.authorId === user.uid)),
+                              courseCaContext
                             );
                             const isPassed = passedIdsSet.has(fn.id);
                             const prog = mySlideProgress.find((p) => p.noteId === fn.id);
@@ -5248,63 +5917,103 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     </div>
                   )
                 ) : (
-                  <div className="grid grid-cols-1 gap-3 px-2.5 sm:grid-cols-2 sm:px-0 lg:grid-cols-3">
-                    {displayedCourses.map((course) => {
-                      const cNotes = getCourseNotesOrdered(notes, course.id);
-                      const cProgress = mySlideProgress.filter(
-                        (r) => r.courseId === course.id || cNotes.some((n) => n.id === r.noteId)
-                      );
-                      const cSummary = computeCaAndFinalSummary(cProgress, notesById);
+                  <div className="grid grid-cols-1 gap-3.5 px-2.5 sm:grid-cols-2 sm:px-0 lg:grid-cols-3">
+                    {displayedCourses.map((course, idx) => {
+                      const metrics = computeCourseMetrics(course.id);
+                      const cNotes = metrics.orderedCourseNotes;
+                      const cSummary = metrics.caSummary;
+                      const colorKey =
+                        course.colorTheme && COURSE_FOLDER_PALETTES[course.colorTheme]
+                          ? course.colorTheme
+                          : COURSE_FOLDER_COLORS[idx % COURSE_FOLDER_COLORS.length];
+                      const palette = COURSE_FOLDER_PALETTES[colorKey];
 
                       return (
-                        <div
-                          key={course.id}
-                          className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-xs transition-all hover:border-[#075E54]"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedCourseId(course.id);
-                              setSelectedCourseLevel(1);
-                            }}
-                            className="text-left"
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
-                              <span className="font-mono text-[#075E54] uppercase">
-                                {course.code || 'COURSE'} · {course.totalLevels} {tr('Levels', 'Levels')}
-                              </span>
-                              <span className="text-slate-500 tabular-nums">
-                                {cNotes.length} {tr('mafaili', 'files')}
-                              </span>
-                            </div>
-                            <h3 className="mt-1 font-display text-base font-extrabold text-[#0E2640]">
-                              {course.title}
-                            </h3>
-                            {course.description && (
-                              <p className="mt-1 line-clamp-2 text-xs text-slate-600">
-                                {course.description}
-                              </p>
-                            )}
-                          </button>
-
-                          <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] tabular-nums">
-                            <span className="font-semibold text-slate-600">
-                              CA: <strong className="text-[#0E2640]">{cSummary.caOutOf40}/40</strong> · Final:{' '}
-                              <strong className="text-rose-700">
-                                {cSummary.hasFinal ? `${cSummary.finalOutOf60}/60` : '—/60'}
-                              </strong>
+                        <div key={course.id} className="group flex flex-col pt-1">
+                          {/* Distinct Academic Folder Tab */}
+                          <div className="flex items-end justify-between px-3">
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded-t-xl px-3 py-1 font-mono text-[10px] font-black tracking-wider uppercase shadow-2xs ${palette.tabBg}`}
+                            >
+                              <GraduationCap className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>{course.code || 'COURSE'}</span>
                             </span>
+                            <span className="pb-1 text-[10.5px] font-bold text-slate-500 tabular-nums">
+                              {course.totalLevels} {tr('Levels', 'Levels')} · {cNotes.length}{' '}
+                              {tr('mafaili', 'files')}
+                            </span>
+                          </div>
+
+                          <div
+                            className={`flex flex-1 flex-col justify-between overflow-hidden rounded-2xl border-2 bg-white shadow-xs transition-all hover:shadow-md ${palette.cardBorder}`}
+                          >
                             <button
                               type="button"
                               onClick={() => {
                                 setSelectedCourseId(course.id);
                                 setSelectedCourseLevel(1);
                               }}
-                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#075E54] px-3 text-xs font-bold text-white hover:bg-[#064E46]"
+                              className="flex flex-1 flex-col text-left"
                             >
-                              <span>{tr('Fungua Course', 'Open Course')}</span>
-                              <ChevronRight className="h-3.5 w-3.5" />
+                              <div className={`w-full border-b border-slate-100 px-4 py-3 ${palette.headerTint}`}>
+                                <h3 className="font-display text-base font-extrabold leading-snug text-[#0E2640]">
+                                  {course.title}
+                                </h3>
+                                {course.description && (
+                                  <p className="mt-1 line-clamp-2 text-xs text-slate-600">
+                                    {course.description}
+                                  </p>
+                                )}
+                              </div>
+
+                              {/* Reading % and Understanding % Bars */}
+                              <div className="w-full space-y-2 px-4 pt-3 pb-2">
+                                <div>
+                                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 tabular-nums">
+                                    <span>{tr('Usomaji wa Course', 'Course Reading')}</span>
+                                    <span className={palette.accentText}>{metrics.readingPct}%</span>
+                                  </div>
+                                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                                    <div
+                                      className={`h-full rounded-full transition-all duration-300 ${palette.barFill}`}
+                                      style={{ width: `${metrics.readingPct}%` }}
+                                    />
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 tabular-nums">
+                                    <span>{tr('Uelewa (Mitihani)', 'Understanding (Scores)')}</span>
+                                    <span className="text-[#0E2640]">{metrics.masteryPct}%</span>
+                                  </div>
+                                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                                    <div
+                                      className="h-full rounded-full bg-[#0E2640] transition-all duration-300"
+                                      style={{ width: `${metrics.masteryPct}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
                             </button>
+
+                            <div className="mt-1 flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-4 py-2.5 text-[11px] tabular-nums">
+                              <span className="font-semibold text-slate-600">
+                                CA: <strong className="text-[#0E2640]">{cSummary.caOutOf40}/40</strong> · Final:{' '}
+                                <strong className="text-rose-700">
+                                  {cSummary.hasFinal ? `${cSummary.finalOutOf60}/60` : '—/60'}
+                                </strong>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCourseId(course.id);
+                                  setSelectedCourseLevel(1);
+                                }}
+                                className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg px-3 text-xs font-bold transition-opacity hover:opacity-90 ${palette.tabBg}`}
+                              >
+                                <span>{tr('Fungua', 'Open')}</span>
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
                         </div>
                       );

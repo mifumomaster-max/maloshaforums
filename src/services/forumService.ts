@@ -38,6 +38,7 @@ import {
   ChatAttachmentType,
   ContentRetentionPeriod,
   ContentRetentionSettings,
+  CourseFolderColor,
   DirectChatThread,
   HeaderThemeSettings,
   KijiweniAppearanceSettings,
@@ -2919,6 +2920,22 @@ export function formatRawTextAsStructuredNote(
   };
 }
 
+const VALID_COURSE_COLORS: CourseFolderColor[] = [
+  'emerald',
+  'navy',
+  'amber',
+  'crimson',
+  'teal',
+  'plum',
+];
+
+function sanitizeCourseColorTheme(color?: unknown): CourseFolderColor | undefined {
+  if (typeof color === 'string' && VALID_COURSE_COLORS.includes(color as CourseFolderColor)) {
+    return color as CourseFolderColor;
+  }
+  return undefined;
+}
+
 function sanitizeCourseSlotMeta(input: {
   courseId?: string;
   courseTitle?: string;
@@ -2937,6 +2954,7 @@ function sanitizeCourseSlotMeta(input: {
     courseId &&
     (input.lessonSlotKind === 'session' ||
       input.lessonSlotKind === 'level_exam' ||
+      input.lessonSlotKind === 'carry_exam' ||
       input.lessonSlotKind === 'final_exam')
       ? input.lessonSlotKind
       : courseId
@@ -2951,7 +2969,8 @@ function sanitizeCourseSlotMeta(input: {
   return {
     courseId,
     courseTitle: courseId ? courseTitle : '',
-    levelNumber: lessonSlotKind === 'final_exam' ? 0 : levelNumber,
+    levelNumber:
+      lessonSlotKind === 'final_exam' || lessonSlotKind === 'carry_exam' ? 0 : levelNumber,
     sessionNumber,
     lessonSlotKind,
   };
@@ -2964,6 +2983,7 @@ function mapMchartCourseDoc(id: string, d: Record<string, unknown>): MchartCours
   const sessionsPerLevel = Number.isFinite(rawSessions)
     ? Math.max(1, Math.min(10, Math.floor(rawSessions)))
     : 5;
+  const colorTheme = sanitizeCourseColorTheme(d.colorTheme);
   return {
     id,
     title: String(d.title || 'Course'),
@@ -2971,6 +2991,7 @@ function mapMchartCourseDoc(id: string, d: Record<string, unknown>): MchartCours
     description: typeof d.description === 'string' ? d.description : '',
     totalLevels,
     sessionsPerLevel,
+    ...(colorTheme ? { colorTheme } : {}),
     authorId: String(d.authorId || ''),
     authorName: String(d.authorName || 'Mwalimu'),
     visibility: d.visibility === 'private' ? 'private' : 'public',
@@ -3062,6 +3083,7 @@ export async function createMchartCourse(
     code?: string;
     description?: string;
     totalLevels?: number;
+    colorTheme?: CourseFolderColor;
     visibility?: 'public' | 'private';
   }
 ): Promise<MchartCourse> {
@@ -3073,6 +3095,7 @@ export async function createMchartCourse(
   const cleanDesc = sanitizeTextInput(input.description || '', 2000);
   const rawLevels = Number(input.totalLevels || 5);
   const totalLevels = Number.isFinite(rawLevels) ? Math.max(1, Math.min(30, Math.floor(rawLevels))) : 5;
+  const colorTheme = sanitizeCourseColorTheme(input.colorTheme);
   const visibility: 'public' | 'private' = input.visibility === 'private' ? 'private' : 'public';
   const safeAuthor = sanitizeTextInput(displayName || user.displayName || 'Mwalimu', 80) || 'Mwalimu';
 
@@ -3085,6 +3108,7 @@ export async function createMchartCourse(
       description: cleanDesc,
       totalLevels,
       sessionsPerLevel: 5,
+      ...(colorTheme ? { colorTheme } : {}),
       authorId: user.uid,
       authorName: safeAuthor,
       visibility,
@@ -3100,6 +3124,7 @@ export async function createMchartCourse(
       description: cleanDesc,
       totalLevels,
       sessionsPerLevel: 5,
+      ...(colorTheme ? { colorTheme } : {}),
       authorId: user.uid,
       authorName: safeAuthor,
       visibility,
@@ -3119,6 +3144,7 @@ export async function updateMchartCourse(
     code?: string;
     description?: string;
     totalLevels?: number;
+    colorTheme?: CourseFolderColor;
     visibility?: 'public' | 'private';
     isArchived?: boolean;
   }
@@ -3142,6 +3168,10 @@ export async function updateMchartCourse(
   }
   if (updates.totalLevels !== undefined && Number.isFinite(updates.totalLevels)) {
     payload.totalLevels = Math.max(1, Math.min(30, Math.floor(updates.totalLevels)));
+  }
+  const nextColor = sanitizeCourseColorTheme(updates.colorTheme);
+  if (nextColor) {
+    payload.colorTheme = nextColor;
   }
   if (updates.visibility === 'public' || updates.visibility === 'private') {
     payload.visibility = updates.visibility;
@@ -3899,7 +3929,10 @@ export async function fetchSingleMchartNoteForShare(
       ...(typeof d.courseTitle === 'string' && d.courseTitle ? { courseTitle: d.courseTitle } : {}),
       ...(typeof d.levelNumber === 'number' && d.levelNumber >= 1 ? { levelNumber: d.levelNumber } : {}),
       ...(typeof d.sessionNumber === 'number' && d.sessionNumber >= 1 ? { sessionNumber: d.sessionNumber } : {}),
-      ...(d.lessonSlotKind === 'session' || d.lessonSlotKind === 'level_exam' || d.lessonSlotKind === 'final_exam'
+      ...(d.lessonSlotKind === 'session' ||
+      d.lessonSlotKind === 'level_exam' ||
+      d.lessonSlotKind === 'carry_exam' ||
+      d.lessonSlotKind === 'final_exam'
         ? { lessonSlotKind: d.lessonSlotKind }
         : {}),
       quiz: d.quiz ? sanitizeNoteQuizConfig(d.quiz) : null,
@@ -4012,9 +4045,21 @@ export async function saveNoteQuizAttemptAndProgress(input: {
     const resolvedRole =
       note.quiz?.assessmentRole === 'practice' ||
       note.quiz?.assessmentRole === 'ca_exercise' ||
+      note.quiz?.assessmentRole === 'ca_resit' ||
       note.quiz?.assessmentRole === 'final_exam'
         ? note.quiz.assessmentRole
-        : 'ca_exercise';
+        : note.lessonSlotKind === 'carry_exam'
+          ? 'ca_resit'
+          : 'ca_exercise';
+
+    const hasCarryOverResit = Boolean(
+      input.carryUntilMs > 0 ||
+        safeCertified < safeRaw ||
+        resolvedRole === 'ca_resit' ||
+        Object.values(input.questionStates || {}).some(
+          (st) => Boolean(st?.hadWrongAttempt || (st?.wrongCount || 0) > 0 || (st?.carryUntilMs || 0) > 0)
+        )
+    );
 
     const attemptPayload = {
       noteId: note.id,
@@ -4063,6 +4108,7 @@ export async function saveNoteQuizAttemptAndProgress(input: {
       unlockedMidway: Boolean(input.unlockedMidway),
       unlockedBody: Boolean(input.unlockedBody),
       carryUntilMs: Math.max(0, Math.floor(input.carryUntilMs || 0)),
+      hasCarryOverResit,
       pendingQuestionCount: safePending,
       awaitingTeacherKey: safeAwaiting,
       assessmentRole: resolvedRole,
@@ -4127,10 +4173,12 @@ function mapSlideProgressDoc(id: string, d: Record<string, unknown>): SlideProgr
     unlockedMidway: Boolean(d.unlockedMidway),
     unlockedBody: Boolean(d.unlockedBody),
     carryUntilMs: Number(d.carryUntilMs || 0),
+    hasCarryOverResit: Boolean(d.hasCarryOverResit),
     pendingQuestionCount: Number(d.pendingQuestionCount || 0),
     awaitingTeacherKey: Boolean(d.awaitingTeacherKey),
     ...(d.assessmentRole === 'practice' ||
     d.assessmentRole === 'ca_exercise' ||
+    d.assessmentRole === 'ca_resit' ||
     d.assessmentRole === 'final_exam'
       ? { assessmentRole: d.assessmentRole }
       : {}),
@@ -4138,7 +4186,10 @@ function mapSlideProgressDoc(id: string, d: Record<string, unknown>): SlideProgr
     ...(typeof d.courseTitle === 'string' && d.courseTitle ? { courseTitle: d.courseTitle } : {}),
     ...(typeof d.levelNumber === 'number' && d.levelNumber >= 1 ? { levelNumber: d.levelNumber } : {}),
     ...(typeof d.sessionNumber === 'number' && d.sessionNumber >= 1 ? { sessionNumber: d.sessionNumber } : {}),
-    ...(d.lessonSlotKind === 'session' || d.lessonSlotKind === 'level_exam' || d.lessonSlotKind === 'final_exam'
+    ...(d.lessonSlotKind === 'session' ||
+    d.lessonSlotKind === 'level_exam' ||
+    d.lessonSlotKind === 'carry_exam' ||
+    d.lessonSlotKind === 'final_exam'
       ? { lessonSlotKind: d.lessonSlotKind }
       : {}),
     lastAttemptAtMs: Number(d.lastAttemptAtMs || 0),
@@ -6324,6 +6375,7 @@ function hydrateCertificateDoc(id: string, d: Record<string, unknown>): Training
     signatory2SigPath: String(d.signatory2SigPath || ''),
     sealText: String(d.sealText || ''),
     watermarkText: String(d.watermarkText || ''),
+    hasCarryOverResit: Boolean(d.hasCarryOverResit),
     isReleasedToStudent: Boolean(d.isReleasedToStudent),
     releasedAt: (d.releasedAt as Timestamp | null) || null,
     createdAt: (d.createdAt as Timestamp | null) || null,
@@ -6438,6 +6490,7 @@ export async function saveTrainingCertificate(
     signatory2SigPath: String(payload.signatory2SigPath || '').slice(0, 4000),
     sealText: sanitizeTextInput(payload.sealText, 80),
     watermarkText: sanitizeTextInput(payload.watermarkText, 100),
+    hasCarryOverResit: Boolean(payload.hasCarryOverResit),
     isReleasedToStudent,
   };
 

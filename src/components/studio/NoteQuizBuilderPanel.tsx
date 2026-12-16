@@ -9,7 +9,6 @@ import {
   Loader2,
   Lock,
   Plus,
-  ScanSearch,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -33,6 +32,151 @@ import { QUIZ_COOLDOWN_OPTIONS, getQuizCheckpoints } from '../../utils/noteQuizE
 
 const ROMAN_NUMERALS = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'];
 
+function parseVerticalMcLines(raw: string): { prompt?: string; options: string[] } {
+  const normalized = raw.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return { options: [] };
+
+  // Split inline lettered choices even if pasted on one line (e.g. "Leo unakula nini? A.wali B.kuku C.ugali D.nyama")
+  const splitInline = normalized.replace(
+    /([^\n])\s+(?=(?:\(?[A-Ha-h]\)|[A-Ha-h][.):-])\s*\S)/g,
+    '$1\n'
+  );
+
+  const lines = splitInline
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return { options: [] };
+
+  const stripPrefix = (s: string) =>
+    s.replace(/^(?:\(?[A-Ha-h]\)|[A-Ha-h][.):-]|[1-8][.):-])\s*/, '').trim();
+
+  const looksLikeChoice = (s: string) =>
+    /^(?:\(?[A-Ha-h]\)|[A-Ha-h][.):-]|[1-8][.):-])\s*\S/.test(s);
+
+  let prompt: string | undefined;
+  let optionLines = lines;
+
+  if (lines.length >= 2 && !looksLikeChoice(lines[0]) && looksLikeChoice(lines[1])) {
+    prompt = lines[0].replace(/^\d+[.):-]\s*/, '').trim();
+    optionLines = lines.slice(1);
+  }
+
+  const options = optionLines
+    .map(stripPrefix)
+    .filter(Boolean)
+    .slice(0, 8);
+
+  return { prompt, options };
+}
+
+function parseVerticalListItems(raw: string, side: 'left' | 'right'): string[] {
+  const normalized = raw.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+
+  const splitText =
+    side === 'left'
+      ? normalized.replace(
+          /([^\n])\s+(?=(?:\(?[ivxlcdm]+\)|[ivxlcdm]+[.):-]|\d+[.):-])\s*\S)/gi,
+          '$1\n'
+        )
+      : normalized.replace(
+          /([^\n])\s+(?=(?:\(?[A-Pa-p]\)|[A-Pa-p][.):-])\s*\S)/g,
+          '$1\n'
+        );
+
+  const stripPrefix =
+    side === 'left'
+      ? (s: string) => s.replace(/^(?:\(?[ivxlcdm]+\)|[ivxlcdm]+[.):-]|\d+[.):-])\s*/i, '').trim()
+      : (s: string) => s.replace(/^(?:\(?[A-Pa-p]\)|[A-Pa-p][.):-])\s*/, '').trim();
+
+  return splitText
+    .split(/\r?\n/)
+    .map((l) => stripPrefix(l.trim()))
+    .filter(Boolean)
+    .slice(0, 16);
+}
+
+function parseVerticalMatchingPaste(
+  leftRaw: string,
+  rightRaw: string
+): {
+  pairs: Array<{ left: string; right: string }>;
+  listB: string[];
+  distractors: string[];
+  hasArrowPairs: boolean;
+} {
+  const stripLeftPrefix = (s: string) =>
+    s.replace(/^(?:\(?[ivxlcdm]+\)|[ivxlcdm]+[.):-]|\d+[.):-])\s*/i, '').trim();
+  const stripRightPrefix = (s: string) =>
+    s.replace(/^(?:\(?[A-Pa-p]\)|[A-Pa-p][.):-])\s*/, '').trim();
+
+  const leftNormalized = leftRaw
+    .replace(/\r\n/g, '\n')
+    .replace(/([^\n])\s+(?=(?:\(?[ivxlcdm]+\)|[ivxlcdm]+[.):-]|\d+[.):-])\s*\S)/gi, '$1\n');
+
+  const leftLines = leftNormalized
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const rightItems = parseVerticalListItems(rightRaw, 'right');
+
+  const pairs: Array<{ left: string; right: string }> = [];
+  let hasArrowPairs = false;
+
+  leftLines.forEach((rawLine) => {
+    const pairMatch = rawLine.match(/^(.+?)\s*(?:->|=>|→|=|\|)\s*(.+)$/);
+    if (pairMatch) {
+      hasArrowPairs = true;
+      pairs.push({
+        left: stripLeftPrefix(pairMatch[1]),
+        right: stripRightPrefix(pairMatch[2]),
+      });
+    } else {
+      pairs.push({
+        left: stripLeftPrefix(rawLine),
+        right: '',
+      });
+    }
+  });
+
+  if (pairs.length === 0 && rightItems.length > 0) {
+    rightItems.forEach((r) => {
+      pairs.push({ left: '', right: r });
+    });
+  }
+
+  const combinedListB: string[] = [];
+  const seenLower = new Set<string>();
+  for (const r of rightItems) {
+    if (!seenLower.has(r.toLowerCase())) {
+      seenLower.add(r.toLowerCase());
+      combinedListB.push(r);
+    }
+  }
+  for (const p of pairs) {
+    const r = p.right.trim();
+    if (r && !seenLower.has(r.toLowerCase())) {
+      seenLower.add(r.toLowerCase());
+      combinedListB.push(r);
+    }
+  }
+
+  const usedRightLower = new Set(
+    pairs.map((p) => p.right.trim().toLowerCase()).filter(Boolean)
+  );
+  const distractors = combinedListB.filter(
+    (r) => !usedRightLower.has(r.toLowerCase())
+  );
+
+  return {
+    pairs: pairs.slice(0, 10),
+    listB: combinedListB.slice(0, 16),
+    distractors: distractors.slice(0, 16),
+    hasArrowPairs,
+  };
+}
+
 interface NoteQuizBuilderPanelProps {
   value: NoteQuizConfig | null;
   onChange: (next: NoteQuizConfig | null) => void;
@@ -41,12 +185,11 @@ interface NoteQuizBuilderPanelProps {
   availableNotes: MchartNote[];
   currentNoteId?: string | null;
   compact?: boolean;
-  onDetectQuestionsFromText?: () => void;
-  hasRawText?: boolean;
   noteBody?: string;
   activeCheckpointId?: string | null;
   onSelectCheckpointId?: (checkpointId: string) => void;
   onInsertCheckpointAtCursor?: (checkpointId: string) => void;
+  onClearInlineMarker?: (checkpointId: string) => void;
 }
 
 export function createEmptyCheckpoint(index = 1, placement: NoteQuizPlacement = 'start'): NoteQuizCheckpoint {
@@ -111,6 +254,7 @@ function makeQuestionTemplate(type: NoteQuizQuestionType): NoteQuizQuestion {
         { id: `p_${Date.now()}_1`, left: '', right: '' },
         { id: `p_${Date.now()}_2`, left: '', right: '' },
       ],
+      matchListB: ['', '', ''],
     };
   }
   return {
@@ -131,17 +275,21 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
   availableNotes,
   currentNoteId,
   compact = false,
-  onDetectQuestionsFromText,
-  hasRawText = false,
   noteBody = '',
   activeCheckpointId,
   onSelectCheckpointId,
   onInsertCheckpointAtCursor,
+  onClearInlineMarker,
 }) => {
   const { tr } = useLanguage();
   const [uploadingQId, setUploadingQId] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [localCheckpointId, setLocalCheckpointId] = useState<string | null>(null);
+  const [mcPasteTextByQId, setMcPasteTextByQId] = useState<Record<string, string>>({});
+  const [mcPasteOpenByQId, setMcPasteOpenByQId] = useState<Record<string, boolean>>({});
+  const [matchPasteOpenByQId, setMatchPasteOpenByQId] = useState<Record<string, boolean>>({});
+  const [matchPasteLeftByQId, setMatchPasteLeftByQId] = useState<Record<string, string>>({});
+  const [matchPasteRightByQId, setMatchPasteRightByQId] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingUploadQIdRef = useRef<string | null>(null);
 
@@ -325,7 +473,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
   const handleChangeAssessmentRole = (nextRole: NoteQuizAssessmentRole) => {
     if (!quiz) return;
     const prevHeader = quiz.examPaperHeader || {};
-    const shouldDefaultNecta = nextRole === 'final_exam';
+    const shouldDefaultNecta = nextRole === 'final_exam' || nextRole === 'ca_resit';
     const nextHeader: NoteQuizExamPaperHeader | undefined = shouldDefaultNecta
       ? {
           isNectaStyle: true,
@@ -335,9 +483,13 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
           examTitle:
             prevHeader.examTitle ||
             quiz.title ||
-            'MTIHANI WA MWISHO WA MUHULA (FINAL EXAMINATION)',
+            (nextRole === 'final_exam'
+              ? 'MTIHANI WA MWISHO WA MUHULA (FINAL EXAMINATION)'
+              : 'MTIHANI MAALUM WA CARRY-OVER (CA RESIT — 40 MARKS)'),
           subjectCode: prevHeader.subjectCode || 'CODE: MLF-101',
-          timeAllowed: prevHeader.timeAllowed || 'MUDA: SAA 2:00',
+          timeAllowed:
+            prevHeader.timeAllowed ||
+            (nextRole === 'final_exam' ? 'MUDA: SAA 2:00' : 'MUDA: SAA 1:30'),
           instructions:
             prevHeader.instructions ||
             'Jibu maswali yote katika Sehemu A, B na C kwa umakini.',
@@ -474,16 +626,6 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {onDetectQuestionsFromText && hasRawText && (
-            <button
-              type="button"
-              onClick={onDetectQuestionsFromText}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-amber-400 bg-amber-50 px-3 py-1.5 text-xs font-extrabold text-amber-950 transition-colors hover:bg-amber-100"
-            >
-              <ScanSearch className="h-3.5 w-3.5 text-amber-700" />
-              <span>{tr('Tambua Maswali Kwenye Notes', 'Detect Questions in Text')}</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={handleToggleEnabled}
@@ -538,7 +680,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
               <button
                 type="button"
                 onClick={() => handleChangeAssessmentRole('ca_exercise')}
@@ -553,6 +695,23 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                 </div>
                 <div className={`text-[10px] ${currentRole === 'ca_exercise' ? 'text-emerald-100' : 'text-slate-500'}`}>
                   {tr('Mazoezi yote hukusanywa /40', 'All exercises scale to /40')}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleChangeAssessmentRole('ca_resit')}
+                className={`rounded-lg border px-2.5 py-2 text-left transition-all ${
+                  currentRole === 'ca_resit'
+                    ? 'border-rose-700 bg-rose-700 text-white shadow-xs'
+                    : 'border-slate-300 bg-white text-slate-800 hover:border-rose-600'
+                }`}
+              >
+                <div className="text-[11px] font-extrabold">
+                  {tr('Carry-Over Special (40)', 'Special Carry-Over Exam (40)')}
+                </div>
+                <div className={`text-[10px] ${currentRole === 'ca_resit' ? 'text-rose-100' : 'text-slate-500'}`}>
+                  {tr('Nafasi ya kufikisha >=20/40 kabla ya Final', 'Resit >=20/40 before Final')}
                 </div>
               </button>
 
@@ -786,42 +945,61 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
 
             <div>
               <label className="mb-1 block text-[11px] font-bold text-slate-700">
-                {tr('Mahali pa Kuweka Kituo Hiki', 'Checkpoint Placement')}
+                {tr('Mahali pa Kuweka Maswali Kwenye Kipindi', 'Where to Place Questions in Session')}
               </label>
-              {hasInlineMarkerInBody ? (
-                <div className="flex min-h-[34px] items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-[#075E54]">
-                  <span>
-                    {tr(
-                      'Ndani ya Maandishi (Kimefunga chini yake)',
-                      'Inline at Exact Marker (Locks content below)'
-                    )}
-                  </span>
-                  <span className="font-mono text-[10px] text-slate-600">
-                    [[QUIZ:{activeCheckpoint.id}]]
-                  </span>
-                </div>
-              ) : (
-                <select
-                  value={activeCheckpoint.placement}
-                  onChange={(e) =>
-                    updateActiveCheckpoint((chk) => ({
-                      ...chk,
-                      placement: e.target.value as NoteQuizPlacement,
-                    }))
-                  }
-                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-[#075E54] focus:bg-white"
-                >
-                  <option value="start">
-                    {tr('Mwanzoni kabisa (ajibu kabla ya kusoma notes)', 'Start (gate before reading body)')}
-                  </option>
-                  <option value="middle">
-                    {tr('Katikati ya notes (ajibu ili kuendelea sehemu inayofuata)', 'Middle (gate midway through notes)')}
-                  </option>
-                  <option value="end">
-                    {tr('Mwishoni (baada ya kumaliza kusoma notes)', 'End (assessment after reading)')}
-                  </option>
-                </select>
-              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { key: 'start' as NoteQuizPlacement, sw: 'Mwanzoni', en: 'Start' },
+                    { key: 'middle' as NoteQuizPlacement, sw: 'Katikati', en: 'Middle' },
+                    { key: 'end' as NoteQuizPlacement, sw: 'Mwishoni', en: 'End' },
+                  ] as const
+                ).map((opt) => {
+                  const isActive = !hasInlineMarkerInBody && activeCheckpoint.placement === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => {
+                        if (hasInlineMarkerInBody) {
+                          onClearInlineMarker?.(activeCheckpoint.id);
+                        }
+                        updateActiveCheckpoint((chk) => ({ ...chk, placement: opt.key }));
+                      }}
+                      className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                        isActive
+                          ? 'border-[#075E54] bg-[#075E54] text-white shadow-2xs'
+                          : 'border-slate-300 bg-slate-50 text-[#0E2640] hover:border-[#075E54] hover:bg-white'
+                      }`}
+                    >
+                      {isActive && <CheckCircle2 className="h-3 w-3" />}
+                      <span>{tr(opt.sw, opt.en)}</span>
+                    </button>
+                  );
+                })}
+                {onInsertCheckpointAtCursor && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!hasInlineMarkerInBody) {
+                        onInsertCheckpointAtCursor(activeCheckpoint.id);
+                      }
+                    }}
+                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                      hasInlineMarkerInBody
+                        ? 'border-[#0E2640] bg-[#0E2640] text-[#25D366]'
+                        : 'border-slate-300 bg-slate-50 text-[#0E2640] hover:border-[#0E2640] hover:bg-white'
+                    }`}
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>
+                      {hasInlineMarkerInBody
+                        ? tr('Ndani ya Aya ✓', 'Inline ✓')
+                        : tr('Ndani ya Aya', 'Inline')}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div>
@@ -1077,7 +1255,32 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                 </div>
 
                 {/* Multiple Choice Editor */}
-                {q.type === 'multiple_choice' && (
+                {q.type === 'multiple_choice' && (() => {
+                  const isMcOptionsBlank = (q.options || []).every((o) => !o.trim());
+                  const isMcPasteVisible =
+                    mcPasteOpenByQId[q.id] !== undefined ? mcPasteOpenByQId[q.id] : isMcOptionsBlank;
+
+                  const applyMcPaste = (raw: string, collapseAfter = true) => {
+                    const parsed = parseVerticalMcLines(raw);
+                    if (parsed.options.length === 0) return false;
+                    const padded =
+                      parsed.options.length === 1 ? [parsed.options[0], ''] : parsed.options;
+                    updateQuestion(qIndex, (prev) => ({
+                      ...prev,
+                      ...(parsed.prompt && !prev.prompt.trim() ? { prompt: parsed.prompt } : {}),
+                      options: padded,
+                      correctOptionIndex:
+                        prev.correctOptionIndex !== undefined && prev.correctOptionIndex >= 0
+                          ? Math.min(prev.correctOptionIndex, padded.length - 1)
+                          : 0,
+                    }));
+                    if (collapseAfter) {
+                      setMcPasteOpenByQId((prev) => ({ ...prev, [q.id]: false }));
+                    }
+                    return true;
+                  };
+
+                  return (
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="text-[11px] font-bold text-slate-600">
@@ -1086,30 +1289,90 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                               'Jibu sahihi halijawekwa bado — wanafunzi watakusanya machaguo yao kwanza:',
                               'No key set yet — students can submit choices now and auto-grade later:'
                             )
-                          : tr('Chagua duara la jibu sahihi:', 'Select radio button for the correct option:')}
+                          : tr('Chagua duara la jibu sahihi (A, B, C...):', 'Select radio button for the correct option (A, B, C...):')}
                       </div>
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-900">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(q.awaitingAnswerKey) || (q.correctOptionIndex ?? -1) < 0}
-                          onChange={(e) =>
-                            updateQuestion(qIndex, (prev) => ({
-                              ...prev,
-                              awaitingAnswerKey: e.target.checked,
-                              correctOptionIndex: e.target.checked
-                                ? -1
-                                : prev.correctOptionIndex !== undefined && prev.correctOptionIndex >= 0
-                                  ? prev.correctOptionIndex
-                                  : 0,
-                            }))
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMcPasteOpenByQId((prev) => ({ ...prev, [q.id]: !isMcPasteVisible }))
                           }
-                          className="h-3.5 w-3.5 accent-[#075E54]"
-                        />
-                        <span>{tr('Weka Jibu Baadaye (Kusanya Kwanza)', 'Set Key Later (Collect First)')}</span>
-                      </label>
+                          className="inline-flex items-center gap-1 rounded-md border border-[#0E2640]/30 bg-white px-2 py-1 text-[11px] font-bold text-[#0E2640] hover:bg-slate-100"
+                        >
+                          <ClipboardList className="h-3 w-3 text-[#075E54]" />
+                          <span>
+                            {isMcPasteVisible
+                              ? tr('Funga Kisanduku cha Kupest', 'Hide Paste Box')
+                              : tr('Bandika Machaguo Yajipange Wima', 'Paste Choices Vertically')}
+                          </span>
+                        </button>
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-900">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(q.awaitingAnswerKey) || (q.correctOptionIndex ?? -1) < 0}
+                            onChange={(e) =>
+                              updateQuestion(qIndex, (prev) => ({
+                                ...prev,
+                                awaitingAnswerKey: e.target.checked,
+                                correctOptionIndex: e.target.checked
+                                  ? -1
+                                  : prev.correctOptionIndex !== undefined && prev.correctOptionIndex >= 0
+                                    ? prev.correctOptionIndex
+                                    : 0,
+                              }))
+                            }
+                            className="h-3.5 w-3.5 accent-[#075E54]"
+                          />
+                          <span>{tr('Weka Jibu Baadaye (Kusanya Kwanza)', 'Set Key Later (Collect First)')}</span>
+                        </label>
+                      </div>
                     </div>
+
+                    {isMcPasteVisible && (
+                      <div className="space-y-1.5 rounded-lg border border-emerald-300 bg-emerald-50/50 p-2.5">
+                        <p className="text-[11px] font-bold text-[#0E2640]">
+                          {tr(
+                            'Bandika machaguo (A.wali B.kuku C.wali D.nyama au mstari kwa mstari) — yatapangwa wima A, B, C, D moja kwa moja:',
+                            'Paste options (A. option1 B. option2... or one per line) — auto-arranges A, B, C, D vertically:'
+                          )}
+                        </p>
+                        <textarea
+                          rows={4}
+                          value={mcPasteTextByQId[q.id] || ''}
+                          onChange={(e) =>
+                            setMcPasteTextByQId((prev) => ({ ...prev, [q.id]: e.target.value }))
+                          }
+                          onPaste={(e) => {
+                            const pasted = e.clipboardData?.getData('text') || '';
+                            if (!pasted.trim()) return;
+                            const parsed = parseVerticalMcLines(pasted);
+                            if (parsed.options.length >= 2) {
+                              e.preventDefault();
+                              setMcPasteTextByQId((prev) => ({ ...prev, [q.id]: pasted }));
+                              applyMcPaste(pasted, false);
+                            }
+                          }}
+                          placeholder={'A. wali\nB. kuku\nC. ugali\nD. nyama'}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#075E54]"
+                        />
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              applyMcPaste(mcPasteTextByQId[q.id] || '', true);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#075E54] px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-[#064E46]"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>{tr('Panga Machaguo Wima Sasa (A–H)', 'Arrange Options Vertically')}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {(q.options || []).map((opt, optIdx) => {
                       const isPendingKey = Boolean(q.awaitingAnswerKey) || (q.correctOptionIndex ?? -1) < 0;
+                      const letter = String.fromCharCode(65 + optIdx);
                       return (
                       <div key={optIdx} className="flex items-center gap-2">
                         <input
@@ -1125,9 +1388,21 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                           }
                           className="h-4 w-4 accent-[#075E54]"
                         />
+                        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#0E2640]/10 font-mono text-xs font-extrabold text-[#0E2640]">
+                          {letter}.
+                        </span>
                         <input
                           type="text"
                           value={opt}
+                          onPaste={(e) => {
+                            if (optIdx !== 0) return;
+                            const pasted = e.clipboardData?.getData('text') || '';
+                            const parsed = parseVerticalMcLines(pasted);
+                            if (parsed.options.length >= 2) {
+                              e.preventDefault();
+                              applyMcPaste(pasted, true);
+                            }
+                          }}
                           onChange={(e) =>
                             updateQuestion(qIndex, (prev) => {
                               const nextOpts = [...(prev.options || [])];
@@ -1135,7 +1410,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                               return { ...prev, options: nextOpts };
                             })
                           }
-                          placeholder={tr(`Chaguo ${optIdx + 1}`, `Option ${optIdx + 1}`)}
+                          placeholder={tr(`Chaguo ${letter}`, `Option ${letter}`)}
                           className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#075E54]"
                         />
                         {(q.options || []).length > 2 && (
@@ -1179,7 +1454,8 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                       </button>
                     )}
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* Short Answer (Kujieleza) Editor */}
                 {q.type === 'short_answer' && (
@@ -1256,90 +1532,514 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                   </div>
                 )}
 
-                {/* Matching Items Editor (NECTA List A & List B) */}
-                {q.type === 'matching' && (
-                  <div className="space-y-1.5 rounded-lg border border-slate-200 bg-white p-2.5">
-                    <div className="grid grid-cols-2 gap-2 border-b border-slate-200 pb-1 text-[10px] font-extrabold tracking-wider text-slate-600 uppercase">
-                      <span>{tr('COLUMN A (i, ii, iii...)', 'COLUMN A (i, ii, iii...)')}</span>
-                      <span>{tr('COLUMN B (Jibu Sahihi linalooana)', 'COLUMN B (Correct Match)')}</span>
-                    </div>
-                    {(q.matchPairs || []).map((pair, pIdx) => (
-                      <div key={pair.id} className="grid grid-cols-1 gap-1.5 sm:grid-cols-[auto_1fr_1fr_auto] items-center">
-                        <span className="hidden sm:inline-flex h-7 w-7 items-center justify-center rounded bg-[#0E2640]/10 font-serif text-xs font-extrabold text-[#0E2640]">
-                          {ROMAN_NUMERALS[pIdx] || `${pIdx + 1}`}.
+                {/* Matching Items Editor (NECTA List A & List B Vertical Paste + Interactive Horizontal Answer Key Matrix) */}
+                {q.type === 'matching' && (() => {
+                  const pairs = q.matchPairs || [];
+                  const distractors = q.matchDistractors || [];
+                  const listBOptions: string[] = [];
+                  const seenLower = new Set<string>();
+
+                  if (Array.isArray(q.matchListB) && q.matchListB.length > 0) {
+                    for (const opt of q.matchListB) {
+                      const txt = opt.trim();
+                      if (txt && !seenLower.has(txt.toLowerCase())) {
+                        seenLower.add(txt.toLowerCase());
+                        listBOptions.push(txt);
+                      }
+                    }
+                  }
+                  for (const p of pairs) {
+                    const txt = p.right.trim();
+                    if (txt && !seenLower.has(txt.toLowerCase())) {
+                      seenLower.add(txt.toLowerCase());
+                      listBOptions.push(txt);
+                    }
+                  }
+                  for (const d of distractors) {
+                    const txt = d.trim();
+                    if (txt && !seenLower.has(txt.toLowerCase())) {
+                      seenLower.add(txt.toLowerCase());
+                      listBOptions.push(txt);
+                    }
+                  }
+
+                  const isMatchingBlank = pairs.every((p) => !p.left.trim() && !p.right.trim()) && listBOptions.length === 0;
+                  const isMatchPasteVisible =
+                    matchPasteOpenByQId[q.id] !== undefined ? matchPasteOpenByQId[q.id] : isMatchingBlank;
+
+                  const syncMatchingWithListB = (
+                    nextPairs: NoteQuizMatchPair[],
+                    orderedListB: string[]
+                  ) => {
+                    const cleanListB = orderedListB.map((s) => s.trim()).filter(Boolean).slice(0, 16);
+                    const usedRights = new Set(
+                      nextPairs.map((p) => p.right.trim().toLowerCase()).filter(Boolean)
+                    );
+                    const nextDistractors = cleanListB.filter(
+                      (opt) => !usedRights.has(opt.toLowerCase())
+                    );
+                    updateQuestion(qIndex, (prev) => ({
+                      ...prev,
+                      matchPairs: nextPairs,
+                      matchListB: cleanListB,
+                      matchDistractors: nextDistractors,
+                      awaitingAnswerKey: nextPairs.some((p) => !p.left.trim() || !p.right.trim()),
+                    }));
+                  };
+
+                  const applyMatchingPaste = (leftRaw: string, rightRaw: string, collapseAfter = true) => {
+                    const parsed = parseVerticalMatchingPaste(leftRaw, rightRaw);
+                    if (parsed.pairs.length === 0 && parsed.listB.length === 0) return;
+                    const nowStamp = Date.now();
+                    const prevListBSet = new Set(parsed.listB.map((s) => s.toLowerCase()));
+                    const nextPairs: NoteQuizMatchPair[] =
+                      parsed.pairs.length > 0
+                        ? parsed.pairs.map((p, idx) => {
+                            const existingRight = pairs[idx]?.right?.trim() || '';
+                            const preservedRight =
+                              p.right ||
+                              (existingRight && prevListBSet.has(existingRight.toLowerCase())
+                                ? existingRight
+                                : '');
+                            return {
+                              id: pairs[idx]?.id || `p_${nowStamp}_${idx + 1}`,
+                              left: p.left,
+                              right: preservedRight,
+                            };
+                          })
+                        : pairs;
+                    syncMatchingWithListB(nextPairs, parsed.listB);
+                    if (collapseAfter && parsed.pairs.length > 0 && parsed.listB.length > 0) {
+                      setMatchPasteOpenByQId((prev) => ({ ...prev, [q.id]: false }));
+                    }
+                  };
+
+                  return (
+                    <div className="space-y-2.5 rounded-lg border border-slate-300 bg-white p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#0E2640]/15 bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] font-semibold text-[#0E2640]">
+                        <span>
+                          {tr(
+                            'Bandika LIST A (i, ii, iii...) na LIST B (A, B, C...) wima, kisha chagua herufi ya jibu sahihi kwenye jedwali chini.',
+                            'Paste LIST A (i, ii, iii...) and LIST B (A, B, C...) vertically, then pick each correct letter in the answer grid below.'
+                          )}
                         </span>
-                        <input
-                          type="text"
-                          value={pair.left}
-                          onChange={(e) =>
-                            updateQuestion(qIndex, (prev) => {
-                              const nextPairs: NoteQuizMatchPair[] = (prev.matchPairs || []).map((p, idx) =>
-                                idx === pIdx ? { ...p, left: e.target.value } : p
-                              );
-                              return {
-                                ...prev,
-                                matchPairs: nextPairs,
-                                awaitingAnswerKey: nextPairs.some((p) => !p.left.trim() || !p.right.trim()),
-                              };
-                            })
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMatchPasteOpenByQId((prev) => ({ ...prev, [q.id]: !isMatchPasteVisible }))
                           }
-                          placeholder={tr(`(${ROMAN_NUMERALS[pIdx] || pIdx + 1}) Swali / Kipengele`, `(${ROMAN_NUMERALS[pIdx] || pIdx + 1}) List A Item`)}
-                          className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#075E54] focus:bg-white"
-                        />
-                        <input
-                          type="text"
-                          value={pair.right}
-                          onChange={(e) =>
-                            updateQuestion(qIndex, (prev) => {
-                              const nextPairs: NoteQuizMatchPair[] = (prev.matchPairs || []).map((p, idx) =>
-                                idx === pIdx ? { ...p, right: e.target.value } : p
-                              );
-                              return {
-                                ...prev,
-                                matchPairs: nextPairs,
-                                awaitingAnswerKey: nextPairs.some((p) => !p.left.trim() || !p.right.trim()),
-                              };
-                            })
-                          }
-                          placeholder={tr(`(${String.fromCharCode(65 + pIdx)}) Jibu sahihi la ${ROMAN_NUMERALS[pIdx] || pIdx + 1}`, `Correct Match B${pIdx + 1}`)}
-                          className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#075E54] focus:bg-white"
-                        />
-                        {(q.matchPairs || []).length > 2 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateQuestion(qIndex, (prev) => ({
-                                ...prev,
-                                matchPairs: (prev.matchPairs || []).filter((_, idx) => idx !== pIdx),
-                              }))
-                            }
-                            className="rounded border border-slate-200 px-2 py-1.5 text-slate-500 hover:text-red-600"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#0E2640]/30 bg-white px-2 py-1 text-[11px] font-bold text-[#0E2640] hover:bg-slate-100"
+                        >
+                          <ClipboardList className="h-3 w-3 text-[#075E54]" />
+                          <span>
+                            {isMatchPasteVisible
+                              ? tr('Funga Kisanduku cha Kupest', 'Hide Paste Boxes')
+                              : tr('Bandika List A & List B Wima', 'Paste List A & B Vertically')}
+                          </span>
+                        </button>
                       </div>
-                    ))}
-                    {(q.matchPairs || []).length < 10 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateQuestion(qIndex, (prev) => ({
-                            ...prev,
-                            matchPairs: [
-                              ...(prev.matchPairs || []),
-                              { id: `p_${Date.now()}_${(prev.matchPairs || []).length + 1}`, left: '', right: '' },
-                            ],
-                          }))
-                        }
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-50 px-2 py-1 text-[11px] font-bold text-[#0E2640] hover:border-[#075E54]"
-                      >
-                        <Plus className="h-3 w-3" />
-                        <span>{tr('Ongeza Jozi', 'Add Pair')}</span>
-                      </button>
-                    )}
-                  </div>
-                )}
+
+                      {isMatchPasteVisible && (
+                        <div className="space-y-2 rounded-lg border border-emerald-300 bg-emerald-50/50 p-2.5">
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <div>
+                              <label className="mb-1 block text-[10px] font-extrabold text-[#0E2640] uppercase">
+                                {tr('Bandika LIST A (i, ii, iii... wima)', 'Paste LIST A (i, ii, iii... vertically)')}
+                              </label>
+                              <textarea
+                                rows={4}
+                                value={matchPasteLeftByQId[q.id] || ''}
+                                onChange={(e) =>
+                                  setMatchPasteLeftByQId((prev) => ({ ...prev, [q.id]: e.target.value }))
+                                }
+                                onPaste={(e) => {
+                                  const pasted = e.clipboardData?.getData('text') || '';
+                                  if (!pasted.trim()) return;
+                                  const items = parseVerticalListItems(pasted, 'left');
+                                  if (items.length >= 2) {
+                                    e.preventDefault();
+                                    setMatchPasteLeftByQId((prev) => ({ ...prev, [q.id]: pasted }));
+                                    applyMatchingPaste(pasted, matchPasteRightByQId[q.id] || '', false);
+                                  }
+                                }}
+                                placeholder={'i. Proton\nii. Stores charge\niii. Conductor'}
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#075E54]"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[10px] font-extrabold text-[#0E2640] uppercase">
+                                {tr('Bandika LIST B (A, B, C, D... wima)', 'Paste LIST B (A, B, C, D... vertically)')}
+                              </label>
+                              <textarea
+                                rows={4}
+                                value={matchPasteRightByQId[q.id] || ''}
+                                onChange={(e) =>
+                                  setMatchPasteRightByQId((prev) => ({ ...prev, [q.id]: e.target.value }))
+                                }
+                                onPaste={(e) => {
+                                  const pasted = e.clipboardData?.getData('text') || '';
+                                  if (!pasted.trim()) return;
+                                  const items = parseVerticalListItems(pasted, 'right');
+                                  if (items.length >= 2) {
+                                    e.preventDefault();
+                                    setMatchPasteRightByQId((prev) => ({ ...prev, [q.id]: pasted }));
+                                    applyMatchingPaste(matchPasteLeftByQId[q.id] || '', pasted, false);
+                                  }
+                                }}
+                                placeholder={'A. Capacitor\nB. A positive charge\nC. Gold-leaf electroscope\nD. Oppose current'}
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#075E54]"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                applyMatchingPaste(
+                                  matchPasteLeftByQId[q.id] || '',
+                                  matchPasteRightByQId[q.id] || '',
+                                  true
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#075E54] px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-[#064E46]"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              <span>{tr('Panga Jedwali Wima (List A & B)', 'Arrange Table Vertically (List A & B)')}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Direct List A Rows + Matched Letter/Answer Picker */}
+                      <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                        {/* Column 1: LIST A (i, ii, iii...) */}
+                        <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2">
+                          <div className="flex items-center justify-between border-b border-slate-200 pb-1">
+                            <span className="text-[10px] font-extrabold tracking-wider text-[#0E2640] uppercase">
+                              {tr('LIST A (i, ii, iii...)', 'LIST A (i, ii, iii...)')}
+                            </span>
+                            {pairs.length < 10 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateQuestion(qIndex, (prev) => ({
+                                    ...prev,
+                                    matchPairs: [
+                                      ...(prev.matchPairs || []),
+                                      { id: `p_${Date.now()}_${(prev.matchPairs || []).length + 1}`, left: '', right: '' },
+                                    ],
+                                  }))
+                                }
+                                className="inline-flex items-center gap-1 rounded border border-[#0E2640]/30 bg-white px-2 py-0.5 text-[10px] font-bold text-[#0E2640] hover:bg-slate-100"
+                              >
+                                <Plus className="h-3 w-3" />
+                                <span>{tr('Ongeza i/ii', 'Add Item')}</span>
+                              </button>
+                            )}
+                          </div>
+
+                          {pairs.map((pair, pIdx) => {
+                            const matchedOptIdx = listBOptions.findIndex(
+                              (opt) => opt.toLowerCase() === pair.right.trim().toLowerCase()
+                            );
+                            return (
+                              <div key={pair.id} className="flex items-center gap-1.5">
+                                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded bg-[#0E2640]/10 font-serif text-xs font-extrabold text-[#0E2640]">
+                                  {ROMAN_NUMERALS[pIdx] || `${pIdx + 1}`}.
+                                </span>
+                                <input
+                                  type="text"
+                                  value={pair.left}
+                                  onChange={(e) =>
+                                    updateQuestion(qIndex, (prev) => {
+                                      const nextPairs: NoteQuizMatchPair[] = (prev.matchPairs || []).map((p, idx) =>
+                                        idx === pIdx ? { ...p, left: e.target.value } : p
+                                      );
+                                      return {
+                                        ...prev,
+                                        matchPairs: nextPairs,
+                                        awaitingAnswerKey: nextPairs.some((p) => !p.left.trim() || !p.right.trim()),
+                                      };
+                                    })
+                                  }
+                                  placeholder={tr(`(${ROMAN_NUMERALS[pIdx] || pIdx + 1}) Swali / Kipengele`, `(${ROMAN_NUMERALS[pIdx] || pIdx + 1}) List A Item`)}
+                                  className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 outline-none focus:border-[#075E54]"
+                                />
+                                {listBOptions.length > 0 ? (
+                                  <select
+                                    value={matchedOptIdx >= 0 ? String(matchedOptIdx) : ''}
+                                    onChange={(e) => {
+                                      const chosenIdx = e.target.value === '' ? -1 : Number(e.target.value);
+                                      const chosenText = chosenIdx >= 0 ? listBOptions[chosenIdx] || '' : '';
+                                      const nextPairs = pairs.map((p, idx) =>
+                                        idx === pIdx ? { ...p, right: chosenText } : p
+                                      );
+                                      syncMatchingWithListB(nextPairs, listBOptions);
+                                    }}
+                                    title={tr('Chagua herufi ya jibu sahihi (A, B, C...)', 'Pick correct List B letter')}
+                                    className={`w-20 shrink-0 rounded-lg border px-1.5 py-1 font-mono text-xs font-extrabold outline-none ${
+                                      matchedOptIdx >= 0
+                                        ? 'border-[#075E54] bg-emerald-50 text-[#075E54]'
+                                        : 'border-amber-400 bg-amber-50 text-amber-900'
+                                    }`}
+                                  >
+                                    <option value="">{tr('Jibu?', 'Key?')}</option>
+                                    {listBOptions.map((_, oIdx) => (
+                                      <option key={oIdx} value={String(oIdx)}>
+                                        → {String.fromCharCode(65 + oIdx)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    value={pair.right}
+                                    onChange={(e) => {
+                                      const nextPairs = pairs.map((p, idx) =>
+                                        idx === pIdx ? { ...p, right: e.target.value } : p
+                                      );
+                                      updateQuestion(qIndex, (prev) => ({
+                                        ...prev,
+                                        matchPairs: nextPairs,
+                                        awaitingAnswerKey: nextPairs.some((p) => !p.left.trim() || !p.right.trim()),
+                                      }));
+                                    }}
+                                    placeholder={tr('Jibu sahihi', 'Match answer')}
+                                    className="w-32 shrink-0 rounded-lg border border-emerald-300 bg-emerald-50/40 px-2 py-1 text-xs font-semibold text-slate-900 outline-none focus:border-[#075E54] focus:bg-white"
+                                  />
+                                )}
+                                {pairs.length > 2 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextPairs = pairs.filter((_, idx) => idx !== pIdx);
+                                      syncMatchingWithListB(nextPairs, listBOptions);
+                                    }}
+                                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-slate-200 bg-white text-slate-500 hover:bg-red-50 hover:text-red-600"
+                                    title={tr('Ondoa kipengele', 'Remove item')}
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* Column 2: LIST B (A, B, C, D... Ordered Options Pool) */}
+                        <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2">
+                          <div className="flex items-center justify-between border-b border-slate-200 pb-1">
+                            <span className="text-[10px] font-extrabold tracking-wider text-[#0E2640] uppercase">
+                              {tr('LIST B (A, B, C, D...)', 'LIST B (A, B, C, D...)')}
+                            </span>
+                            {listBOptions.length < 16 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextList = [...listBOptions, ''];
+                                  updateQuestion(qIndex, (prev) => ({
+                                    ...prev,
+                                    matchListB: nextList,
+                                  }));
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-[#075E54]/40 bg-white px-2 py-0.5 text-[10px] font-bold text-[#075E54] hover:bg-emerald-50"
+                              >
+                                <Plus className="h-3 w-3" />
+                                <span>{tr('Ongeza A/B/C', 'Add B Option')}</span>
+                              </button>
+                            )}
+                          </div>
+
+                          {(q.matchListB && q.matchListB.length > 0 ? q.matchListB : listBOptions).length === 0 ? (
+                            <p className="py-2 text-[11px] text-slate-500 italic">
+                              {tr(
+                                'Bandika LIST B hapo juu au bonyeza "+ Ongeza A/B/C" kuweka machaguo.',
+                                'Paste LIST B above or click "+ Add B Option" to add choices.'
+                              )}
+                            </p>
+                          ) : (
+                            (q.matchListB && q.matchListB.length > 0 ? q.matchListB : listBOptions).map((bText, bIdx) => {
+                              const currentPool = q.matchListB && q.matchListB.length > 0 ? q.matchListB : listBOptions;
+                              const letter = String.fromCharCode(65 + bIdx);
+                              return (
+                                <div key={bIdx} className="flex items-center gap-1.5">
+                                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded bg-emerald-100 font-serif text-xs font-extrabold text-[#075E54]">
+                                    {letter}.
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={bText}
+                                    onChange={(e) => {
+                                      const nextVal = e.target.value;
+                                      const oldVal = bText;
+                                      const nextPool = currentPool.map((item, idx) =>
+                                        idx === bIdx ? nextVal : item
+                                      );
+                                      const nextPairs = pairs.map((p) =>
+                                        oldVal.trim() && p.right.trim().toLowerCase() === oldVal.trim().toLowerCase()
+                                          ? { ...p, right: nextVal }
+                                          : p
+                                      );
+                                      const usedSet = new Set(
+                                        nextPairs.map((p) => p.right.trim().toLowerCase()).filter(Boolean)
+                                      );
+                                      updateQuestion(qIndex, (prev) => ({
+                                        ...prev,
+                                        matchPairs: nextPairs,
+                                        matchListB: nextPool,
+                                        matchDistractors: nextPool
+                                          .map((s) => s.trim())
+                                          .filter((s) => Boolean(s) && !usedSet.has(s.toLowerCase())),
+                                      }));
+                                    }}
+                                    placeholder={tr(`Chaguo ${letter}`, `List B ${letter}`)}
+                                    className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 outline-none focus:border-[#075E54]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextPool = currentPool.filter((_, idx) => idx !== bIdx);
+                                      const nextPairs = pairs.map((p) =>
+                                        bText.trim() && p.right.trim().toLowerCase() === bText.trim().toLowerCase()
+                                          ? { ...p, right: '' }
+                                          : p
+                                      );
+                                      syncMatchingWithListB(nextPairs, nextPool);
+                                    }}
+                                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-slate-200 bg-white text-slate-500 hover:bg-red-50 hover:text-red-600"
+                                    title={tr('Ondoa chaguo', 'Remove option')}
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Interactive NECTA Exam Preview + Clickable Answer Key Matrix (LIST A: i ii iii | LIST B: B A E...) */}
+                      {(pairs.some((p) => p.left.trim()) || listBOptions.length > 0) && (
+                        <div className="space-y-2 rounded-lg border border-slate-300 bg-slate-50/80 p-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[10px] font-black tracking-wider text-[#0E2640] uppercase">
+                              {tr('Jedwali la Mtihani & Weka Majibu Sahihi (NECTA Matrix)', 'NECTA Exam Table & Interactive Answer Key')}
+                            </span>
+                            <span className="text-[10px] font-bold text-[#075E54]">
+                              {tr('Gusa kisanduku chini ya i, ii, iii kuchagua herufi A, B, C...', 'Tap boxes under i, ii, iii to set correct letter')}
+                            </span>
+                          </div>
+                          <div className="overflow-x-auto border-2 border-slate-800 bg-white">
+                            <table className="w-full border-collapse text-left text-[11px]">
+                              <thead>
+                                <tr className="border-b-2 border-slate-800 bg-slate-100 font-serif font-bold text-slate-900">
+                                  <th className="w-1/2 border-r-2 border-slate-800 px-2.5 py-1.5 uppercase">LIST A</th>
+                                  <th className="w-1/2 px-2.5 py-1.5 uppercase">LIST B</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                <tr>
+                                  <td className="w-1/2 border-r-2 border-slate-800 px-2.5 py-2 align-top">
+                                    <div className="space-y-1">
+                                      {pairs.map((p, idx) => (
+                                        <div key={p.id} className="flex items-start gap-2 text-slate-900">
+                                          <span className="min-w-[22px] font-serif font-bold">
+                                            {ROMAN_NUMERALS[idx] || idx + 1}.
+                                          </span>
+                                          <span>{p.left.trim() || '—'}</span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </td>
+                                  <td className="w-1/2 px-2.5 py-2 align-top">
+                                    <div className="space-y-1">
+                                      {listBOptions.length > 0 ? (
+                                        listBOptions.map((opt, cIdx) => (
+                                          <div key={cIdx} className="flex items-start gap-2 text-slate-900">
+                                            <span className="min-w-[20px] font-serif font-bold">
+                                              {String.fromCharCode(65 + cIdx)}.
+                                            </span>
+                                            <span>{opt}</span>
+                                          </div>
+                                        ))
+                                      ) : (
+                                        <span className="text-slate-400 italic">
+                                          {tr('Weka machaguo ya List B hapo juu...', 'Add List B options above...')}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              </tbody>
+                            </table>
+                          </div>
+
+                          {/* Classic Horizontal NECTA Answer Key Matrix — Directly Selectable */}
+                          {listBOptions.length > 0 && (
+                            <div className="overflow-x-auto border-2 border-slate-800 bg-white">
+                              <table className="w-full min-w-[320px] border-collapse text-center text-[11px]">
+                                <tbody>
+                                  <tr className="border-b-2 border-slate-800 bg-slate-100 font-serif font-bold text-slate-900">
+                                    <th className="w-20 border-r-2 border-slate-800 px-2 py-1.5 text-left uppercase">LIST A</th>
+                                    {pairs.map((p, idx) => (
+                                      <th key={p.id} className="min-w-[46px] border-r border-slate-800 px-2 py-1.5 font-serif last:border-r-0">
+                                        {ROMAN_NUMERALS[idx] || idx + 1}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                  <tr className="font-mono font-extrabold text-[#075E54]">
+                                    <th className="w-20 border-r-2 border-slate-800 bg-slate-50 px-2 py-1.5 text-left font-serif text-slate-900 uppercase">LIST B</th>
+                                    {pairs.map((p, pIdx) => {
+                                      const bIdx = listBOptions.findIndex(
+                                        (o) => o.toLowerCase() === p.right.trim().toLowerCase()
+                                      );
+                                      const letter = bIdx >= 0 ? String.fromCharCode(65 + bIdx) : '';
+                                      return (
+                                        <td
+                                          key={p.id}
+                                          className={`relative border-r border-slate-800 p-0 last:border-r-0 ${
+                                            letter ? 'bg-emerald-50/75 text-[#075E54]' : 'bg-amber-50/60 text-amber-800'
+                                          }`}
+                                        >
+                                          <div
+                                            aria-hidden="true"
+                                            className="flex min-h-[34px] items-center justify-center px-2 py-1 font-mono text-xs font-black"
+                                          >
+                                            {letter || '—'}
+                                          </div>
+                                          <select
+                                            aria-label={`${tr('Weka herufi sahihi ya', 'Set correct letter for')} ${ROMAN_NUMERALS[pIdx] || pIdx + 1}`}
+                                            value={bIdx >= 0 ? String(bIdx) : ''}
+                                            onChange={(e) => {
+                                              const chosenIdx = e.target.value === '' ? -1 : Number(e.target.value);
+                                              const chosenText = chosenIdx >= 0 ? listBOptions[chosenIdx] || '' : '';
+                                              const nextPairs = pairs.map((item, idx) =>
+                                                idx === pIdx ? { ...item, right: chosenText } : item
+                                              );
+                                              syncMatchingWithListB(nextPairs, listBOptions);
+                                            }}
+                                            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                                          >
+                                            <option value="">{tr('— Chagua —', '— Pick —')}</option>
+                                            {listBOptions.map((opt, optIdx) => (
+                                              <option key={optIdx} value={String(optIdx)}>
+                                                {String.fromCharCode(65 + optIdx)}. {opt}
+                                              </option>
+                                            ))}
+                                          </select>
+                                        </td>
+                                      );
+                                    })}
+                                  </tr>
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             ))}
           </div>
@@ -1370,6 +2070,84 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
               <Plus className="h-3.5 w-3.5" />
               <span>{tr('+ Matching Items', '+ Matching Items')}</span>
             </button>
+          </div>
+
+          {/* Bottom Placement Confirmation Bar (choose start, middle, end, or cursor after composing) */}
+          <div className="rounded-xl border border-[#0E2640]/20 bg-slate-50 p-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-xs font-extrabold text-[#0E2640]">
+                  {tr(
+                    'Baada ya kumaliza kutunga maswali, yaweke wapi katika kipindi?',
+                    'After composing questions, where should they appear in this lesson?'
+                  )}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {hasInlineMarkerInBody
+                    ? tr(
+                        `Kituo hiki kipo ndani ya maandishi ([[QUIZ:${activeCheckpoint.id}]]). Chagua chini ili kuhamisha.`,
+                        `Currently placed inline ([[QUIZ:${activeCheckpoint.id}]]). Choose below to relocate.`
+                      )
+                    : tr(
+                        'Chagua Mwanzoni, Katikati, au Mwishoni mwa kipindi hiki.',
+                        'Select Start, Middle, or End of this lesson session.'
+                      )}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { key: 'start' as NoteQuizPlacement, sw: 'Mwanzoni', en: 'Start' },
+                    { key: 'middle' as NoteQuizPlacement, sw: 'Katikati', en: 'Middle' },
+                    { key: 'end' as NoteQuizPlacement, sw: 'Mwishoni', en: 'End' },
+                  ] as const
+                ).map((opt) => {
+                  const isActive = !hasInlineMarkerInBody && activeCheckpoint.placement === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => {
+                        if (hasInlineMarkerInBody) {
+                          onClearInlineMarker?.(activeCheckpoint.id);
+                        }
+                        updateActiveCheckpoint((chk) => ({ ...chk, placement: opt.key }));
+                      }}
+                      className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-3 py-1 text-xs font-extrabold transition-colors ${
+                        isActive
+                          ? 'border-[#075E54] bg-[#075E54] text-white shadow-2xs'
+                          : 'border-slate-300 bg-white text-[#0E2640] hover:border-[#075E54]'
+                      }`}
+                    >
+                      {isActive && <CheckCircle2 className="h-3.5 w-3.5" />}
+                      <span>{tr(opt.sw, opt.en)}</span>
+                    </button>
+                  );
+                })}
+                {onInsertCheckpointAtCursor && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!hasInlineMarkerInBody) {
+                        onInsertCheckpointAtCursor(activeCheckpoint.id);
+                      }
+                    }}
+                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-3 py-1 text-xs font-extrabold transition-colors ${
+                      hasInlineMarkerInBody
+                        ? 'border-[#0E2640] bg-[#0E2640] text-[#25D366]'
+                        : 'border-slate-300 bg-white text-[#0E2640] hover:border-[#0E2640]'
+                    }`}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>
+                      {hasInlineMarkerInBody
+                        ? tr('Ndani ya Aya ✓', 'Inline ✓')
+                        : tr('Katikati ya Aya', 'Insert at Cursor')}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

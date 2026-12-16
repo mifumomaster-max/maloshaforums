@@ -715,7 +715,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                       <img
                         src={optimizeCloudinaryUrl(resolveMakalaCover(topic.coverImage), 1440, { quality: 'ultra' })}
                         alt={topic.title}
-                        loading="lazy"
+                        loading={isKijiweni ? 'eager' : 'lazy'}
                         decoding="async"
                         referrerPolicy="no-referrer"
                         onError={() => setCoverFailed(true)}
@@ -1223,6 +1223,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                   images={albumImages}
                   altBase={topic.title.trim() || tr('Picha iliyochapishwa Kijiweni', 'Kijiweni photo post')}
                   variant={isPosterCard ? 'poster_card' : 'default'}
+                  eagerImageCount={isKijiweni ? Math.min(100, albumImages.length) : undefined}
                   enableDoubleTapLike={!isReadOnlySuspended}
                   enableWatermarkedDownload={isKijiweni}
                   onToast={onToast}
@@ -1624,7 +1625,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                 <img
                   src={optimizeCloudinaryUrl(topic.coverImage, 1440, { quality: 'ultra' })}
                   alt={topic.title}
-                  loading="lazy"
+                  loading={isKijiweni ? 'eager' : 'lazy'}
                   decoding="async"
                   referrerPolicy="no-referrer"
                   onError={() => setCoverFailed(true)}

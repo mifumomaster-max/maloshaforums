@@ -2873,6 +2873,7 @@ function ForumShell() {
           : {}),
         ...(data.lessonSlotKind === 'session' ||
         data.lessonSlotKind === 'level_exam' ||
+        data.lessonSlotKind === 'carry_exam' ||
         data.lessonSlotKind === 'final_exam'
           ? { lessonSlotKind: data.lessonSlotKind }
           : {}),

@@ -50,6 +50,7 @@ interface KijiweniPostCardProps {
   isAdmin: boolean;
   isSuspended?: boolean;
   priorityLoad?: boolean;
+  eagerImageCount?: number;
   hasVoted: boolean;
   onToggleVote: (topic: Topic) => void;
   onShareTopic: (topic: Topic) => void;
@@ -87,6 +88,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   isAdmin,
   isSuspended = false,
   priorityLoad = false,
+  eagerImageCount,
   hasVoted,
   onToggleVote,
   onShareTopic,
@@ -320,6 +322,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                 uid={post.authorId}
                 showOnlineIndicator
                 size="md"
+                loading={priorityLoad || (eagerImageCount ?? 0) > 0 ? 'eager' : 'lazy'}
               />
             </button>
 
@@ -704,6 +707,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           altBase={post.title.trim() || tr('Picha iliyochapishwa Kijiweni', 'Kijiweni photo post')}
           initialPreviewLimit={6}
           priorityLoad={priorityLoad}
+          eagerImageCount={eagerImageCount}
           variant={isPosterCard ? 'poster_card' : 'default'}
           kijiweniAppearance={activeAppearance}
           className={

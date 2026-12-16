@@ -1166,7 +1166,7 @@ export type NoteQuizCooldownKey =
   | '6m'
   | '12m';
 export type NoteQuizQuestionType = 'multiple_choice' | 'short_answer' | 'matching';
-export type NoteQuizAssessmentRole = 'practice' | 'ca_exercise' | 'final_exam';
+export type NoteQuizAssessmentRole = 'practice' | 'ca_exercise' | 'ca_resit' | 'final_exam';
 
 export interface NoteQuizExamPaperHeader {
   isNectaStyle?: boolean;
@@ -1195,6 +1195,8 @@ export interface NoteQuizQuestion {
   acceptableAnswers?: string[];
   explanationKeywords?: string[];
   matchPairs?: NoteQuizMatchPair[];
+  matchDistractors?: string[];
+  matchListB?: string[];
   rubricHint?: string;
 }
 
@@ -1275,7 +1277,8 @@ export interface NoteQuizAttemptRecord {
   updatedAt: Timestamp | null;
 }
 
-export type NoteLessonSlotKind = 'session' | 'level_exam' | 'final_exam';
+export type NoteLessonSlotKind = 'session' | 'level_exam' | 'carry_exam' | 'final_exam';
+export type CourseFolderColor = 'emerald' | 'navy' | 'amber' | 'crimson' | 'teal' | 'plum';
 
 export interface MchartCourse {
   id: string;
@@ -1284,6 +1287,7 @@ export interface MchartCourse {
   description: string;
   totalLevels: number; // 1..30
   sessionsPerLevel: number; // default 5
+  colorTheme?: CourseFolderColor;
   authorId: string;
   authorName: string;
   visibility: 'public' | 'private';
@@ -1308,6 +1312,7 @@ export interface SlideProgressSummary {
   unlockedMidway: boolean;
   unlockedBody: boolean;
   carryUntilMs: number;
+  hasCarryOverResit?: boolean;
   pendingQuestionCount?: number;
   awaitingTeacherKey?: boolean;
   assessmentRole?: NoteQuizAssessmentRole;
@@ -1669,6 +1674,7 @@ export interface TrainingCertificateData {
   signatory2SigPath: string;
   sealText: string;
   watermarkText: string;
+  hasCarryOverResit?: boolean;
   isReleasedToStudent?: boolean;
   releasedAt?: Timestamp | null;
   createdAt?: Timestamp | null;

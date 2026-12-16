@@ -122,8 +122,9 @@ interface LiveReadingNoteEditorProps {
   onOpenTableBuilderAtOffset: (offset: number, selectedText: string) => void;
   onOpenInlineMediaAtOffset: (offset: number) => void;
   onAutoFormat: () => void;
-  onDetectQuestionsFromText: () => void;
-  onSmartPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
+  highlightToolbarEnabled?: boolean;
+  onToggleHighlightToolbar?: (enabled: boolean) => void;
+  onClearInlineMarker?: (checkpointId: string) => void;
 }
 
 const AutoGrowTextarea: React.FC<
@@ -189,8 +190,9 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
   onOpenTableBuilderAtOffset,
   onOpenInlineMediaAtOffset,
   onAutoFormat,
-  onDetectQuestionsFromText,
-  onSmartPaste,
+  highlightToolbarEnabled = true,
+  onToggleHighlightToolbar,
+  onClearInlineMarker,
 }) => {
   const { tr } = useLanguage();
 
@@ -275,9 +277,38 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
     const sel = el.value.slice(start, end).trim();
     const wc = sel ? sel.split(/\s+/).filter(Boolean).length : 0;
     setSelectedWordCount(wc);
+    if (!highlightToolbarEnabled) {
+      setFloatingAnchor(null);
+      return;
+    }
     if (Date.now() < suppressFloatingUntilRef.current) return;
     setFloatingAnchor(computeTextareaSelectionAnchor(el, lastPointerRef.current));
   };
+
+  useEffect(() => {
+    if (!highlightToolbarEnabled) {
+      setFloatingAnchor(null);
+    }
+  }, [highlightToolbarEnabled]);
+
+  const updateSelectionCountRef = useRef(updateSelectionCount);
+  updateSelectionCountRef.current = updateSelectionCount;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handleSelectionChange = () => {
+      const activeEl = document.activeElement;
+      if (!(activeEl instanceof HTMLTextAreaElement)) return;
+      const isManagedField = Object.values(fieldElementsRef.current).some((el) => el === activeEl);
+      if (isManagedField) {
+        updateSelectionCountRef.current(activeEl);
+      }
+    };
+    document.addEventListener('selectionchange', handleSelectionChange);
+    return () => {
+      document.removeEventListener('selectionchange', handleSelectionChange);
+    };
+  }, []);
 
   const dismissFloatingToolbar = () => {
     suppressFloatingUntilRef.current = Date.now() + 280;
@@ -638,7 +669,8 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
       }}
     >
       <SelectionFloatingFormatToolbar
-        anchor={floatingAnchor}
+        anchor={highlightToolbarEnabled ? floatingAnchor : null}
+        positionMode="top"
         onApplyFormat={handleApplyInlineFormat}
         onInsertSymbol={handleInsertSymbol}
         onOpenTableBuilder={() => {
@@ -671,7 +703,7 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
           onKeyUp={(e) => updateSelectionCount(e.currentTarget)}
           onChange={(e) => onChangeTitle(e.target.value)}
           placeholder={tr('Andika kichwa kikuu cha Slide...', 'Slide title...')}
-          className={`-mx-2 rounded-lg px-2 py-1 font-display text-2xl font-bold leading-tight text-[#0E2640] transition-colors hover:bg-white/75 focus:bg-white focus:ring-2 focus:ring-[#075E54]/30 sm:text-[30px] [text-wrap:balance] ${readerTitleAlignCls}`}
+          className={`-mx-2 rounded-lg px-2 py-1 font-display text-2xl font-bold leading-snug text-[#0E2640] whitespace-normal [word-break:normal] transition-colors hover:bg-emerald-50/40 focus:bg-white focus:ring-2 focus:ring-[#075E54]/30 sm:text-[30px] ${readerTitleAlignCls}`}
         />
 
         <AutoGrowTextarea
@@ -702,7 +734,7 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
 
       {/* Compact Sticky Reading-Mode Floating Toolbar */}
       <div className="sticky top-0 z-20 rounded-xl border border-emerald-200 bg-white/95 p-2 shadow-sm backdrop-blur-xs">
-        {selectedWordCount > 0 && (
+        {highlightToolbarEnabled && selectedWordCount > 0 && (
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px]">
             <span className="font-bold text-amber-950">
               {tr(
@@ -1221,6 +1253,43 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
               )}
             </button>
 
+            {onToggleHighlightToolbar && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={highlightToolbarEnabled}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onToggleHighlightToolbar(!highlightToolbarEnabled)}
+                title={tr(
+                  'Washa au zima dirisha la alama za uhariri unapohighlight maandishi',
+                  'Turn ON/OFF highlight formatting menu when selecting text'
+                )}
+                className={`inline-flex min-h-[28px] items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-bold transition-colors ${
+                  highlightToolbarEnabled
+                    ? 'border-[#075E54] bg-emerald-50 text-[#075E54]'
+                    : 'border-slate-300 bg-slate-100 text-slate-600'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
+                    highlightToolbarEnabled ? 'bg-[#075E54]' : 'bg-slate-400'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-2.5 w-2.5 rounded-full bg-white transition-transform ${
+                      highlightToolbarEnabled ? 'translate-x-3' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+                <span className="whitespace-nowrap">
+                  {highlightToolbarEnabled
+                    ? tr('Alama za Uhariri: IMEWASHWA', 'Highlight Menu: ON')
+                    : tr('Alama za Uhariri: IMEZIMWA', 'Highlight Menu: OFF')}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setRawFallbackMode((r) => !r)}
@@ -1287,7 +1356,6 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
             onChangePrerequisiteNoteId={onChangePrerequisiteNoteId}
             availableNotes={availableNotes}
             currentNoteId={currentNoteId}
-            hasRawText={body.trim().length > 0}
             noteBody={body}
             activeCheckpointId={activeCheckpointId}
             onSelectCheckpointId={setActiveCheckpointId}
@@ -1297,14 +1365,14 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
               next.splice(insertAt, 0, { type: 'quiz_checkpoint', checkpointId: chkId });
               commitBlocks(next);
             }}
-            onDetectQuestionsFromText={onDetectQuestionsFromText}
+            onClearInlineMarker={onClearInlineMarker}
           />
         </div>
       )}
 
       {/* Main Editable Body: Default = Exact Reading Layout, Raw Fallback = Optional */}
       {rawFallbackMode ? (
-        <div className="mx-auto w-full max-w-[68ch] rounded-xl border border-slate-300 bg-white p-4 shadow-xs">
+        <div className="w-full rounded-xl border border-slate-300 bg-white p-4 shadow-xs">
           <p className="mb-2 text-[11px] font-bold text-slate-500">
             {tr(
               'Hali ya Maandishi Ghafi (Raw Markdown) — Bonyeza "Raw" tena kurudi kwenye muonekano wa kusoma.',
@@ -1319,36 +1387,35 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
             onFocus={() => setFocusedField({ kind: 'raw' })}
             onSelect={(e) => updateSelectionCount(e.currentTarget)}
             onKeyUp={(e) => updateSelectionCount(e.currentTarget)}
-            onPaste={onSmartPaste}
             onChange={(e) => onChangeBody(e.target.value)}
             placeholder={tr('Andika au bandika notes hapa...', 'Write or paste notes here...')}
             className="min-h-[340px] text-sm leading-relaxed text-slate-900"
           />
         </div>
       ) : (
-        <div className="mx-auto w-full min-w-0 max-w-[68ch] border-t border-slate-200 pt-5 break-words">
+        <div className="w-full min-w-0 border-t border-emerald-200/70 pt-5">
           {/* Same Scholarly Table of Sections when >= 2 headings */}
           {headings.length >= 2 && (
             <nav
               aria-label={tr('Katika faili hili', 'In this file')}
-              className="mb-5 rounded-xl border border-stone-300 bg-white px-3.5 py-3.5 shadow-2xs sm:mb-6 sm:px-5 sm:py-4"
+              className="mb-7 rounded-xl border border-emerald-200/85 bg-gradient-to-r from-emerald-50/80 via-teal-50/40 to-amber-50/45 px-4 py-3.5 sm:px-5"
             >
-              <div className="mb-2 flex items-center gap-2 text-[11px] font-black tracking-widest text-[#075E54] uppercase">
+              <div className="mb-2.5 flex items-center gap-2 text-[11px] font-bold tracking-widest text-[#075E54] uppercase">
                 <ListTree className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{tr('Katika Faili Hili', 'In This Study File')}</span>
               </div>
-              <ol className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
+              <ol className="grid grid-cols-1 gap-x-8 gap-y-1.5 sm:grid-cols-2">
                 {headings.map((h, i) => (
                   <li key={h.id} className="min-w-0">
                     <div
-                      className={`flex min-h-[28px] w-full min-w-0 items-baseline gap-2 py-0.5 text-left text-[13px] leading-snug sm:text-xs ${
-                        h.type === 'h2' ? 'font-bold text-[#0E2640]' : 'pl-2.5 font-medium text-slate-700'
+                      className={`flex min-h-[28px] w-full min-w-0 items-baseline gap-2.5 py-0.5 text-left text-[13px] leading-snug ${
+                        h.type === 'h2' ? 'font-bold text-[#0E2640]' : 'pl-3 font-medium text-slate-700'
                       }`}
                     >
                       <span className="shrink-0 font-mono text-[11px] font-bold text-[#075E54] tabular-nums">
                         {String(i + 1).padStart(2, '0')}
                       </span>
-                      <span className="min-w-0 flex-1 break-words">{h.text}</span>
+                      <span className="min-w-0 flex-1 whitespace-normal">{h.text}</span>
                     </div>
                   </li>
                 ))}
@@ -1443,20 +1510,10 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
               );
 
               if (block.type === 'h2') {
-                const alignCls = getAlignClass(block.align);
-                const barPosCls =
-                  block.align === 'center'
-                    ? 'mx-auto'
-                    : block.align === 'right'
-                      ? 'ml-auto'
-                      : '';
+                const alignCls = getAlignClass(block.align || 'left');
                 return (
-                  <div key={`edit-h2-${idx}`} className="group/blk pt-5 pb-1">
-                    <div className="border-b border-stone-200 pb-2">
-                      <span
-                        aria-hidden="true"
-                        className={`mb-2 block h-[3px] w-10 bg-[#075E54] ${barPosCls}`}
-                      />
+                  <div key={`edit-h2-${idx}`} className="group/blk mt-7 mb-2">
+                    <div className="border-b-2 border-[#075E54]/25 pb-2">
                       <AutoGrowTextarea
                         innerRef={(el) => {
                           fieldElementsRef.current[`block-${idx}-0`] = el;
@@ -1465,14 +1522,13 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                         onFocus={() => setFocusedField({ kind: 'block', blockIdx: idx, subIdx: 0 })}
                         onSelect={(e) => updateSelectionCount(e.currentTarget)}
                         onKeyUp={(e) => updateSelectionCount(e.currentTarget)}
-                        onPaste={onSmartPaste}
                         onChange={(e) => {
                           const next = [...blocks];
                           next[idx] = { ...block, text: e.target.value };
                           commitBlocks(next);
                         }}
                         placeholder={tr('Kichwa cha sehemu...', 'Section heading...')}
-                        className={`-mx-1.5 rounded-lg px-1.5 font-display text-[19px] font-bold leading-snug tracking-tight text-[#0E2640] hover:bg-white/75 focus:bg-white focus:ring-2 focus:ring-[#075E54]/30 sm:text-[23px] ${alignCls}`}
+                        className={`-mx-1.5 rounded-lg px-1.5 font-display text-[21px] font-bold leading-snug tracking-tight text-[#0E2640] whitespace-normal [word-break:normal] hover:bg-emerald-50/40 focus:bg-slate-50 focus:ring-2 focus:ring-[#075E54]/25 sm:text-[24px] ${alignCls}`}
                       />
                     </div>
                     {blockActionBar}
@@ -1481,42 +1537,25 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
               }
 
               if (block.type === 'h3') {
-                const alignCls = getAlignClass(block.align);
+                const alignCls = getAlignClass(block.align || 'left');
                 return (
-                  <div key={`edit-h3-${idx}`} className="group/blk mt-5 mb-1.5">
-                    <div
-                      className={`flex min-w-0 items-baseline gap-2 ${
-                        block.align === 'center'
-                          ? 'justify-center'
-                          : block.align === 'right'
-                            ? 'justify-end'
-                            : ''
-                      }`}
-                    >
-                      {!block.align && (
-                        <span
-                          aria-hidden="true"
-                          className="inline-block h-2 w-2 shrink-0 translate-y-[-1px] bg-[#075E54]"
-                        />
-                      )}
-                      <AutoGrowTextarea
-                        innerRef={(el) => {
-                          fieldElementsRef.current[`block-${idx}-0`] = el;
-                        }}
-                        value={block.text}
-                        onFocus={() => setFocusedField({ kind: 'block', blockIdx: idx, subIdx: 0 })}
-                        onSelect={(e) => updateSelectionCount(e.currentTarget)}
-                        onKeyUp={(e) => updateSelectionCount(e.currentTarget)}
-                        onPaste={onSmartPaste}
-                        onChange={(e) => {
-                          const next = [...blocks];
-                          next[idx] = { ...block, text: e.target.value };
-                          commitBlocks(next);
-                        }}
-                        placeholder={tr('Kichwa kidogo...', 'Subheading...')}
-                        className={`-mx-1.5 rounded-lg px-1.5 font-sans text-[16px] font-extrabold leading-snug text-[#075E54] hover:bg-white/75 focus:bg-white focus:ring-2 focus:ring-[#075E54]/30 sm:text-[18px] ${alignCls}`}
-                      />
-                    </div>
+                  <div key={`edit-h3-${idx}`} className="group/blk mt-6 mb-1.5 border-b border-emerald-100 pb-1">
+                    <AutoGrowTextarea
+                      innerRef={(el) => {
+                        fieldElementsRef.current[`block-${idx}-0`] = el;
+                      }}
+                      value={block.text}
+                      onFocus={() => setFocusedField({ kind: 'block', blockIdx: idx, subIdx: 0 })}
+                      onSelect={(e) => updateSelectionCount(e.currentTarget)}
+                      onKeyUp={(e) => updateSelectionCount(e.currentTarget)}
+                      onChange={(e) => {
+                        const next = [...blocks];
+                        next[idx] = { ...block, text: e.target.value };
+                        commitBlocks(next);
+                      }}
+                      placeholder={tr('Kichwa kidogo...', 'Subheading...')}
+                      className={`-mx-1.5 rounded-lg px-1.5 font-sans text-[16.5px] font-bold leading-snug text-[#075E54] whitespace-normal [word-break:normal] hover:bg-emerald-50/40 focus:bg-slate-50 focus:ring-2 focus:ring-[#075E54]/25 sm:text-[18px] ${alignCls}`}
+                    />
                     {blockActionBar}
                   </div>
                 );
@@ -1526,13 +1565,13 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                 return (
                   <div
                     key={`edit-ul-${idx}`}
-                    className="group/blk my-4 rounded-xl border border-emerald-900/15 bg-white px-4 py-3.5 shadow-2xs sm:px-5 sm:py-4"
+                    className="group/blk my-4 rounded-lg py-1 transition-colors hover:bg-slate-50/60"
                   >
-                    <ul className={`space-y-2.5 text-slate-800 ${fontSizeClass}`}>
+                    <ul className={`space-y-2.5 pl-1 text-slate-800 ${fontSizeClass}`}>
                       {block.items.map((item, itemIdx) => (
-                        <li key={itemIdx} className="flex min-w-0 items-start gap-2.5 leading-relaxed">
+                        <li key={itemIdx} className="flex min-w-0 items-start gap-3 leading-[1.75]">
                           <span
-                            className="mt-[0.62em] h-2 w-2 shrink-0 rounded-full bg-[#075E54]"
+                            className="mt-[0.55em] h-2.5 w-2.5 shrink-0 rounded-full bg-[#075E54] ring-[3px] ring-emerald-100"
                             aria-hidden="true"
                           />
                           <AutoGrowTextarea
@@ -1545,7 +1584,6 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                             }
                             onSelect={(e) => updateSelectionCount(e.currentTarget)}
                             onKeyUp={(e) => updateSelectionCount(e.currentTarget)}
-                            onPaste={onSmartPaste}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' && !e.shiftKey) {
                                 e.preventDefault();
@@ -1583,7 +1621,7 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                               commitBlocks(next);
                             }}
                             placeholder={tr('Hoja...', 'List item...')}
-                            className="-mx-1 rounded px-1 leading-relaxed text-slate-800 focus:bg-slate-50"
+                            className="-mx-1 rounded px-1 leading-[1.75] text-slate-800 focus:bg-slate-50"
                           />
                           {block.items.length > 1 && (
                             <button
@@ -1603,7 +1641,7 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                         </li>
                       ))}
                     </ul>
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pl-4">
                       <button
                         type="button"
                         onClick={() => {
@@ -1628,17 +1666,15 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                 return (
                   <div
                     key={`edit-ol-${idx}`}
-                    className="group/blk my-4 rounded-xl border border-stone-200 bg-white px-4 py-3.5 shadow-2xs sm:px-5 sm:py-4"
+                    className="group/blk my-4 rounded-lg py-1 transition-colors hover:bg-slate-50/60"
                   >
-                    <ol className={`divide-y divide-stone-200/80 text-slate-800 ${fontSizeClass}`}>
+                    <ol className={`space-y-2.5 pl-0.5 text-slate-800 ${fontSizeClass}`}>
                       {block.items.map((item, itemIdx) => (
                         <li
                           key={itemIdx}
-                          className={`flex min-w-0 items-start gap-3 leading-relaxed ${
-                            itemIdx > 0 ? 'pt-2.5' : ''
-                          } ${itemIdx < block.items.length - 1 ? 'pb-2.5' : ''}`}
+                          className="flex min-w-0 items-baseline gap-3 leading-[1.75]"
                         >
-                          <span className="mt-0.5 inline-flex min-w-[24px] shrink-0 items-center justify-center rounded-md bg-[#0E2640] px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
+                          <span className="inline-flex min-w-[26px] shrink-0 items-center justify-center rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-xs font-extrabold text-[#075E54] tabular-nums">
                             {String(itemIdx + 1).padStart(2, '0')}
                           </span>
                           <AutoGrowTextarea
@@ -1651,7 +1687,6 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                             }
                             onSelect={(e) => updateSelectionCount(e.currentTarget)}
                             onKeyUp={(e) => updateSelectionCount(e.currentTarget)}
-                            onPaste={onSmartPaste}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' && !e.shiftKey) {
                                 e.preventDefault();
@@ -1694,7 +1729,7 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                               commitBlocks(next);
                             }}
                             placeholder={tr('Hatua...', 'Step text...')}
-                            className="-mx-1 rounded px-1 leading-relaxed text-slate-800 focus:bg-slate-50"
+                            className="-mx-1 rounded px-1 leading-[1.75] text-slate-800 focus:bg-slate-50"
                           />
                           {block.items.length > 1 && (
                             <button
@@ -1715,7 +1750,7 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                         </li>
                       ))}
                     </ol>
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pl-9">
                       <button
                         type="button"
                         onClick={() => {
@@ -1743,15 +1778,9 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                 return (
                   <blockquote
                     key={`edit-quote-${idx}`}
-                    className="group/blk my-5 rounded-xl border-y border-l-4 border-stone-300 border-l-[#075E54] bg-white px-4 py-4 shadow-2xs sm:px-7 sm:py-5"
+                    className="group/blk my-5 rounded-xl border border-amber-200/90 bg-gradient-to-br from-amber-50/75 via-emerald-50/35 to-white px-5 py-4 sm:px-6"
                   >
-                    <span
-                      aria-hidden="true"
-                      className="block font-display text-3xl leading-none font-bold text-[#075E54]"
-                    >
-                      “
-                    </span>
-                    <div className="mt-1 space-y-2">
+                    <div className="space-y-2">
                       {block.lines.map((line, lIdx) => (
                         <AutoGrowTextarea
                           key={lIdx}
@@ -1772,7 +1801,7 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                             commitBlocks(next);
                           }}
                           placeholder={tr('Nukuu...', 'Quote line...')}
-                          className="font-display text-[16px] leading-relaxed font-medium italic text-stone-900 sm:text-lg"
+                          className="font-display text-[15.5px] leading-[1.75] font-medium italic text-[#0E2640] sm:text-[17px]"
                         />
                       ))}
                     </div>
@@ -2083,15 +2112,13 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                 return (
                   <div
                     key={`edit-div-${idx}`}
-                    className="group/blk my-5 flex items-center justify-center gap-3 text-xs tracking-[0.6em] text-[#075E54]"
+                    className="group/blk my-6 flex items-center gap-2"
                   >
-                    <span>•</span>
-                    <span>•</span>
-                    <span>•</span>
+                    <hr className="h-px flex-1 border-0 bg-gradient-to-r from-[#075E54]/45 via-amber-400/55 to-transparent" />
                     <button
                       type="button"
                       onClick={() => removeBlockAt(idx)}
-                      className="ml-2 rounded border border-red-200 bg-white px-1.5 py-0.5 text-[10px] font-bold tracking-normal text-red-600 opacity-0 transition-opacity group-hover/blk:opacity-100"
+                      className="rounded border border-red-200 bg-white px-1.5 py-0.5 text-[10px] font-bold tracking-normal text-red-600 opacity-0 transition-opacity group-hover/blk:opacity-100"
                     >
                       ×
                     </button>
@@ -2112,8 +2139,7 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                     onFocus={() => setFocusedField({ kind: 'block', blockIdx: idx, subIdx: 0 })}
                     onSelect={(e) => updateSelectionCount(e.currentTarget)}
                     onKeyUp={(e) => updateSelectionCount(e.currentTarget)}
-                    onPaste={onSmartPaste}
-                    onKeyDown={(e) => {
+                            onKeyDown={(e) => {
                       const el = e.currentTarget;
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
@@ -2168,10 +2194,10 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
                       'Andika moja kwa moja hapa (au piga Enter kuanza aya mpya)...',
                       'Type directly here (press Enter for a new paragraph)...'
                     )}
-                    className={`-mx-2 rounded-lg px-2 py-1 break-words transition-colors hover:bg-white/75 focus:bg-white focus:ring-2 focus:ring-[#075E54]/25 ${alignCls} ${
+                    className={`-mx-2 rounded-lg px-2 py-1 transition-colors hover:bg-emerald-50/40 focus:bg-white focus:ring-2 focus:ring-[#075E54]/25 ${alignCls} ${
                       isStandfirst
-                        ? 'border-b border-stone-200 pb-3 text-[16px] font-semibold leading-[1.65] text-[#0E2640] sm:text-[17.5px]'
-                        : `leading-[1.78] text-slate-800 ${fontSizeClass}`
+                        ? 'rounded-xl border border-emerald-200/80 bg-emerald-50/45 px-4 py-3 text-[16px] font-medium leading-[1.7] text-[#0E2640] sm:text-[17.5px]'
+                        : `leading-[1.82] text-slate-800 ${fontSizeClass}`
                     }`}
                   />
                   {blockActionBar}

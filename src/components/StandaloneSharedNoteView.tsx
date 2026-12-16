@@ -291,14 +291,14 @@ export const StandaloneSharedNoteView: React.FC<StandaloneSharedNoteViewProps> =
             )}
           </div>
         ) : (
-          <article className="rounded-none border-x-0 border-y border-slate-200 bg-white px-3 py-5 shadow-xs sm:rounded-2xl sm:border sm:p-8">
+          <article className="rounded-none border-x-0 border-y border-t-4 border-emerald-900/15 border-t-[#075E54] bg-white px-4 py-6 shadow-sm sm:rounded-2xl sm:border sm:border-t-4 sm:border-emerald-900/15 sm:border-t-[#075E54] sm:px-10 sm:py-9">
             {(!isPptxView || blockedByPrereq || (note.isLocked && !protectedBody && !canSkipGate)) && (
-              <div className={`border-b border-slate-200 pb-4 ${titleAlignCls}`}>
-                <h1 className="font-display text-2xl font-black leading-tight text-[#0E2640] sm:text-3xl">
+              <div className={`-mx-4 -mt-6 mb-5 border-b border-emerald-100 bg-gradient-to-b from-emerald-50/75 via-amber-50/25 to-white px-4 pt-5 pb-5 sm:-mx-10 sm:-mt-9 sm:mb-6 sm:rounded-t-xl sm:px-10 sm:pt-7 sm:pb-6 ${titleAlignCls}`}>
+                <h1 className="w-full font-display text-2xl font-bold leading-snug text-[#0E2640] whitespace-normal [word-break:normal] sm:text-3xl">
                   {note.title}
                 </h1>
                 {note.subtitle && (
-                  <p className="mt-1.5 text-sm font-medium text-slate-600">{note.subtitle}</p>
+                  <p className="mt-1.5 text-sm font-medium text-[#2C5270]">{note.subtitle}</p>
                 )}
                 <div
                   className={`mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-500 ${

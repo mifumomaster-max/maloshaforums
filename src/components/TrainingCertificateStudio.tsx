@@ -48,6 +48,7 @@ export interface CertificatePrefillDraft {
   gradeText?: string;
   courseResults?: CertificateCourseResult[];
   courseDetails?: string;
+  hasCarryOverResit?: boolean;
 }
 
 interface TrainingCertificateStudioProps {
@@ -253,6 +254,7 @@ function createInitialCertificate(ownerDisplayName = 'Mmiliki wa Malosha'): Cert
     signatory2SigPath: 'M18 52 C42 22, 76 62, 104 34 C132 14, 158 58, 198 32 C226 18, 250 48, 272 34',
     sealText: 'MALOSHA FORUMS · SENATE',
     watermarkText: 'MALOSHA FORUMS · OFFICIAL ACADEMIC RECORD',
+    hasCarryOverResit: false,
     isReleasedToStudent: false,
   };
 }
@@ -1740,8 +1742,35 @@ function drawAcademicTranscriptCertificateScene(
   });
   ctx.restore();
 
+  // Optional Carry-Over / Supplementary Resit Quality Endorsement Banner
+  const hasCarryFlag = Boolean(targetCert.hasCarryOverResit);
+  if (hasCarryFlag) {
+    const carryY = cursorY + stripH + (isLand ? 12 : 14);
+    const carryH = isLand ? 30 : 34;
+    ctx.save();
+    drawRoundedRectPath(ctx, contentMarginX, carryY, maxContentW, carryH, 6);
+    ctx.fillStyle = 'rgba(180, 83, 9, 0.10)';
+    ctx.fill();
+    ctx.strokeStyle = '#B45309';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#92400E';
+    ctx.font = `800 ${isLand ? 12 : 13}px "Plus Jakarta Sans", sans-serif`;
+    fillTrackedText(
+      ctx,
+      'QUALITY ENDORSEMENT: SUPPLEMENTARY / CARRY-OVER EXAM RECORDED · RETAKE PASS STANDING',
+      centerX,
+      carryY + carryH / 2 + 0.5,
+      0.8,
+      'center'
+    );
+    ctx.restore();
+  }
+
   // 8. SCHOLARLY TRANSCRIPT PERFORMANCE TABLE
-  const tableTop = cursorY + stripH + (isLand ? 24 : 32);
+  const tableTop = cursorY + stripH + (hasCarryFlag ? (isLand ? 54 : 62) : (isLand ? 24 : 32));
   const footerReserveTop = H - (isLand ? 336 : 418);
   const tableHeaderH = isLand ? 48 : 54;
 
@@ -2441,6 +2470,7 @@ function drawCertificateScene(
   const metaParts = [
     targetCert.durationText.trim() ? `Muda wa Kufuzu: ${targetCert.durationText.trim()}` : '',
     targetCert.gradeText.trim() ? `Daraja: ${targetCert.gradeText.trim()}` : '',
+    targetCert.hasCarryOverResit ? 'Hali: Alirudia Mtihani (Carry-Over / Resit)' : '',
     targetCert.issueLocation.trim() ? `Mahali: ${targetCert.issueLocation.trim()}` : '',
   ].filter(Boolean);
 
@@ -2755,6 +2785,7 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
           ? prefillDraft.courseResults
           : prev.courseResults,
       courseDetails: prefillDraft.courseDetails ?? prev.courseDetails,
+      hasCarryOverResit: Boolean(prefillDraft.hasCarryOverResit),
       issueDateText: getTodayFormatted(),
     }));
     setSavedToast(false);
@@ -3605,6 +3636,23 @@ export const TrainingCertificateStudio: React.FC<TrainingCertificateStudioProps>
                   placeholder="Dar es Salaam, Tanzania"
                   className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus:border-[#1D4E89] focus:outline-none"
                 />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50/75 px-3.5 py-2.5 text-xs font-bold text-amber-950">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(cert.hasCarryOverResit)}
+                    onChange={(e) => updateField('hasCarryOverResit', e.target.checked)}
+                    className="h-4 w-4 accent-amber-700"
+                  />
+                  <span>
+                    {tr(
+                      'Ubora wa Cheti: Alirudia Mtihani / Carry-Over (Onyesha utambulisho wa Carry-Over kwenye cheti)',
+                      'Certificate Standing: Carry-Over / Supplementary Resit Recorded (Show retake standing on certificate)'
+                    )}
+                  </span>
+                </label>
               </div>
             </div>
 

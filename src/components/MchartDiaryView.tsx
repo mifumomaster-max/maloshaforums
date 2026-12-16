@@ -118,6 +118,7 @@ interface MchartDiaryViewProps {
   userDisplayName: string;
   isSuspended?: boolean;
   onSignIn?: () => void;
+  onBack?: () => void;
   onToast: (message: string, kind?: 'success' | 'error') => void;
   onRequestConfirm?: (opts: {
     title: string;
@@ -460,6 +461,7 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
   userDisplayName,
   isSuspended = false,
   onSignIn,
+  onBack,
   onToast,
 }) => {
   const { tr } = useLanguage();
@@ -573,6 +575,20 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
     setIsUnlocked(!existing);
     setPinEntryInput('');
   }, [uid]);
+
+  useEffect(() => {
+    if (!user || (storedPinHash && isUnlocked) || !onBack) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPinEntryInput('');
+        setNewPinInput('');
+        setConfirmPinInput('');
+        onBack();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [user, storedPinHash, isUnlocked, onBack]);
 
   // Subscribe to user's strictly private diary entries
   useEffect(() => {
@@ -1355,6 +1371,16 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
               <span>{tr('Ingia / Fungua My Private Diary', 'Sign In to Open Diary')}</span>
             </button>
           )}
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="mt-2.5 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-white/20"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>{tr('Rudi Nyuma', 'Go Back')}</span>
+            </button>
+          )}
         </div>
       </div>
     );
@@ -1374,6 +1400,12 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
   // Mandatory PIN Setup OR Sealed PIN Lock (Rendered as Floating Pop-up Modal over a masked notebook shell)
   if (!storedPinHash || !isUnlocked) {
     const isSetupMode = !storedPinHash;
+    const handleExitDiaryLock = () => {
+      setPinEntryInput('');
+      setNewPinInput('');
+      setConfirmPinInput('');
+      onBack?.();
+    };
     const modalContent = (
       <div
         role="dialog"
@@ -1383,6 +1415,11 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
             ? tr('Weka Ulinzi wa Dayari', 'Set Diary Security PIN')
             : tr('Fungua Dayari kwa PIN', 'Unlock Diary with PIN')
         }
+        onClick={(e) => {
+          if (e.target === e.currentTarget && onBack) {
+            handleExitDiaryLock();
+          }
+        }}
         className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto overscroll-contain bg-black/65 p-4 pt-6 pb-[max(20rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:items-center sm:pt-4 sm:pb-6"
       >
         <div className="relative my-auto w-full max-w-sm overflow-hidden rounded-3xl border-2 border-[#D4AF37]/80 bg-gradient-to-br from-[#0B2239] via-[#0B3534] to-[#074E45] p-6 pl-8 text-center text-white shadow-2xl sm:p-7 sm:pl-9">
@@ -1390,6 +1427,26 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
             className="absolute top-0 bottom-0 left-0 w-3.5 border-r border-dashed border-[#D4AF37]/40 bg-[#061624]"
             aria-hidden="true"
           />
+          {onBack && (
+            <div className="mb-2 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={handleExitDiaryLock}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-xs font-bold text-white transition-colors hover:bg-white/20"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{tr('Rudi Nyuma', 'Go Back')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExitDiaryLock}
+                aria-label={tr('Funga na urudi nyuma', 'Close and go back')}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white/85 transition-colors hover:bg-white/20 hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
           <div className="mx-auto flex justify-center">
             <DiaryBrandCrest className="h-14 w-14" />
           </div>
@@ -1486,6 +1543,16 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
                 <KeyRound className="h-4.5 w-4.5" aria-hidden="true" />
                 <span>{tr('Weka Ulinzi & Fungua Daftari', 'Secure & Open Diary')}</span>
               </button>
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={handleExitDiaryLock}
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-white/20"
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  <span>{tr('Sitaki Sasa — Rudi Nyuma', 'Cancel — Go Back')}</span>
+                </button>
+              )}
             </form>
           ) : (
             <form onSubmit={handleUnlockPin} className="mt-5 space-y-3">
@@ -1508,6 +1575,16 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
                 <Unlock className="h-4.5 w-4.5" aria-hidden="true" />
                 <span>{tr('Fungua Daftari', 'Unlock Notebook')}</span>
               </button>
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={handleExitDiaryLock}
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-white/20"
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  <span>{tr('Rudi Nyuma', 'Go Back')}</span>
+                </button>
+              )}
             </form>
           )}
         </div>
@@ -1516,13 +1593,26 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
 
     return (
       <div className="relative flex h-full flex-col overflow-hidden bg-[#ECE6DA]">
-        <div className="flex shrink-0 items-center gap-3 border-b-2 border-[#D4AF37]/75 bg-gradient-to-r from-[#0B2239] via-[#0E3140] to-[#074E45] px-4 py-3 text-white">
-          <DiaryBrandCrest className="h-9 w-9 shrink-0" />
-          <div>
-            <h2 className="font-serif text-base font-bold text-white">My Private Diary</h2>
-            <p className="text-[11px] text-emerald-100/80">
-              {tr('Imefungwa kwa Ulinzi wa PIN', 'Protected by PIN Security')}
-            </p>
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b-2 border-[#D4AF37]/75 bg-gradient-to-r from-[#0B2239] via-[#0E3140] to-[#074E45] px-4 py-3 text-white">
+          <div className="flex items-center gap-3">
+            {onBack && (
+              <button
+                type="button"
+                onClick={handleExitDiaryLock}
+                aria-label={tr('Rudi Nyuma', 'Go Back')}
+                className="inline-flex h-9 items-center gap-1 rounded-full bg-white/15 px-2.5 text-xs font-bold text-white hover:bg-white/25"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">{tr('Rudi', 'Back')}</span>
+              </button>
+            )}
+            <DiaryBrandCrest className="h-9 w-9 shrink-0" />
+            <div>
+              <h2 className="font-serif text-base font-bold text-white">My Private Diary</h2>
+              <p className="text-[11px] text-emerald-100/80">
+                {tr('Imefungwa kwa Ulinzi wa PIN', 'Protected by PIN Security')}
+              </p>
+            </div>
           </div>
         </div>
         <div className="flex flex-1 flex-col items-center justify-center p-6 text-center opacity-50 select-none">
@@ -2814,7 +2904,7 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
                   )}
                 </div>
 
-                <h1 className="font-serif text-2xl font-bold leading-tight text-[#0E2640] sm:text-[28px] [text-wrap:balance]">
+                <h1 className="w-full font-serif text-2xl font-bold leading-snug text-[#0E2640] whitespace-normal [word-break:normal] sm:text-[28px]">
                   {liveSelectedEntry.title}
                 </h1>
 

@@ -12,6 +12,7 @@ interface AvatarProps {
   uid?: string | null;
   showOnlineIndicator?: boolean;
   isOnline?: boolean;
+  loading?: 'eager' | 'lazy';
 }
 
 export const AuthorName: React.FC<{
@@ -58,6 +59,7 @@ export const Avatar: React.FC<AvatarProps> = ({
   uid,
   showOnlineIndicator = false,
   isOnline: isOnlineProp,
+  loading = 'lazy',
 }) => {
   const [failed, setFailed] = useState(false);
   const resolvedIdentity = useAuthorIdentity(uid, name, photoURL || '');
@@ -106,7 +108,7 @@ export const Avatar: React.FC<AvatarProps> = ({
       <img
         src={optimizedUrl}
         alt={resolvedName}
-        loading="lazy"
+        loading={loading}
         decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}

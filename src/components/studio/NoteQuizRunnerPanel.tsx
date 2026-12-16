@@ -120,6 +120,15 @@ const toRomanNumeral = (num: number): string => {
   return res;
 };
 
+const hashChoiceOrder = (seed: string): number => {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+};
+
 const FALLING_PETALS = [
   { glyph: '🌸', left: '5%', delay: '0ms', duration: '3100ms', size: 'text-2xl' },
   { glyph: '✿', left: '11%', delay: '220ms', duration: '3400ms', size: 'text-3xl text-amber-300' },
@@ -269,13 +278,57 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
       });
   }, [note, quiz, fullQuizForScoring, attempt, currentUser, currentDisplayName, onAttemptUpdated]);
 
-  // Deterministic right-hand options per matching question
+  // Preserve exact teacher-pasted List B (A, B, C...) when matchListB exists; otherwise deterministic shuffle
   const matchingChoicesByQuestion = useMemo(() => {
     const map: Record<string, string[]> = {};
     for (const q of quiz.questions) {
       if (q.type === 'matching' && q.matchPairs?.length) {
-        const rights = q.matchPairs.map((p) => p.right.trim()).filter(Boolean);
-        map[q.id] = [...rights].sort((a, b) => a.localeCompare(b));
+        if (Array.isArray(q.matchListB) && q.matchListB.length > 0) {
+          const ordered: string[] = [];
+          const seen = new Set<string>();
+          for (const raw of q.matchListB) {
+            const val = raw.trim();
+            if (val && !seen.has(val.toLowerCase())) {
+              seen.add(val.toLowerCase());
+              ordered.push(val);
+            }
+          }
+          for (const p of q.matchPairs) {
+            const val = p.right.trim();
+            if (val && !seen.has(val.toLowerCase())) {
+              seen.add(val.toLowerCase());
+              ordered.push(val);
+            }
+          }
+          for (const d of q.matchDistractors || []) {
+            const val = d.trim();
+            if (val && !seen.has(val.toLowerCase())) {
+              seen.add(val.toLowerCase());
+              ordered.push(val);
+            }
+          }
+          map[q.id] = ordered;
+        } else {
+          const pool: string[] = [];
+          const seenLower = new Set<string>();
+          for (const p of q.matchPairs) {
+            const val = p.right.trim();
+            if (val && !seenLower.has(val.toLowerCase())) {
+              seenLower.add(val.toLowerCase());
+              pool.push(val);
+            }
+          }
+          for (const d of q.matchDistractors || []) {
+            const val = d.trim();
+            if (val && !seenLower.has(val.toLowerCase())) {
+              seenLower.add(val.toLowerCase());
+              pool.push(val);
+            }
+          }
+          map[q.id] = [...pool].sort(
+            (a, b) => hashChoiceOrder(`${q.id}::${a}`) - hashChoiceOrder(`${q.id}::${b}`)
+          );
+        }
       }
     }
     return map;
@@ -992,110 +1045,174 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
                 {q.type === 'matching' && (() => {
                   const pairs = q.matchPairs || [];
                   const choices = matchingChoicesByQuestion[q.id] || [];
+                  const getSelectedLetter = (val: string): string => {
+                    if (!val) return '';
+                    const idx = choices.findIndex((c) => c === val);
+                    return idx >= 0 ? String.fromCharCode(65 + idx) : '';
+                  };
+
                   return (
                     <div className="space-y-3 rounded-xl border border-slate-300 bg-white p-2.5 sm:p-4">
-                      {/* NECTA Two-Column Matching Table: LIST A (i, ii, iii...) | LIST B (A, B, C...) */}
-                      <div className="overflow-x-auto rounded-lg border border-slate-300">
-                        <table className="min-w-full border-collapse text-left text-xs">
+                      {/* Classic NECTA Two-Column Bordered Exam Table: LIST A (i, ii, iii...) | LIST B (A, B, C... including distractors) */}
+                      <div className="overflow-x-auto border-2 border-slate-800 bg-white">
+                        <table className="min-w-full border-collapse text-left text-xs sm:text-[13px]">
                           <thead>
-                            <tr className="border-b border-slate-300 bg-[#0E2640] text-[11px] font-extrabold tracking-wider text-white uppercase">
-                              <th scope="col" className="w-1/2 border-r border-white/20 px-3 py-2">
-                                {tr('LIST A (Vipengele)', 'LIST A (Items)')}
+                            <tr className="border-b-2 border-slate-800 bg-slate-100 font-serif font-black tracking-wide text-slate-900 uppercase">
+                              <th scope="col" className="w-1/2 border-r-2 border-slate-800 px-3 py-2">
+                                LIST A
                               </th>
                               <th scope="col" className="w-1/2 px-3 py-2">
-                                {tr('LIST B (Majibu / Chaguzi)', 'LIST B (Responses)')}
+                                LIST B
                               </th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-200">
-                            {Array.from({ length: Math.max(pairs.length, choices.length) }).map((_, rowIdx) => {
-                              const pair = pairs[rowIdx];
-                              const choice = choices[rowIdx];
-                              const roman = toRomanNumeral(rowIdx + 1);
-                              const letter = String.fromCharCode(65 + rowIdx);
-                              return (
-                                <tr key={pair?.id || `row_${rowIdx}`} className={rowIdx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}>
-                                  <td className="border-r border-slate-200 px-3 py-2 align-top font-semibold text-[#0E2640]">
-                                    {pair ? (
-                                      <div className="flex items-start gap-2">
-                                        <span className="inline-flex min-w-[24px] shrink-0 font-mono font-black text-[#075E54]">
-                                          ({roman})
-                                        </span>
-                                        <span className="leading-snug">{pair.left}</span>
-                                      </div>
-                                    ) : null}
-                                  </td>
-                                  <td className="px-3 py-2 align-top font-medium text-slate-800">
-                                    {choice ? (
-                                      <div className="flex items-start gap-2">
-                                        <span className="inline-flex min-w-[22px] shrink-0 font-mono font-black text-[#0E2640]">
-                                          {letter}.
-                                        </span>
-                                        <span className="leading-snug">{choice}</span>
-                                      </div>
-                                    ) : null}
-                                  </td>
-                                </tr>
-                              );
-                            })}
+                          <tbody>
+                            <tr>
+                              <td className="w-1/2 border-r-2 border-slate-800 px-3 py-2.5 align-top text-slate-900">
+                                <div className="space-y-2">
+                                  {pairs.map((pair, rowIdx) => (
+                                    <div key={pair.id} className="flex items-start gap-2.5">
+                                      <span className="min-w-[26px] shrink-0 font-serif font-bold text-slate-900">
+                                        {toRomanNumeral(rowIdx + 1)}.
+                                      </span>
+                                      <span className="leading-snug font-medium">{pair.left}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </td>
+                              <td className="w-1/2 px-3 py-2.5 align-top text-slate-900">
+                                <div className="space-y-2">
+                                  {choices.map((choice, cIdx) => (
+                                    <div key={cIdx} className="flex items-start gap-2.5">
+                                      <span className="min-w-[22px] shrink-0 font-serif font-bold text-slate-900">
+                                        {String.fromCharCode(65 + cIdx)}.
+                                      </span>
+                                      <span className="leading-snug font-medium">{choice}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
                           </tbody>
                         </table>
                       </div>
 
-                      {/* NECTA Horizontal Exam Answer Box Grid */}
-                      <div className="rounded-lg border border-[#0E2640]/20 bg-[#F8FAFC] p-2.5 sm:p-3">
-                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-mono text-[10px] font-black tracking-wider text-[#0E2640] uppercase">
-                            {tr('JEDWALI LA MAJIBU (CHAGUA HERUFI YA LIST B)', 'ANSWER GRID (MATCH LIST A TO LIST B)')}
-                          </span>
-                          <span className="text-[10px] font-semibold text-slate-500">
-                            {tr('Chagua herufi sahihi kwa kila namba', 'Select letter for each item')}
+                      {/* Authentic NECTA Horizontal Answer Box Table (Row 1: LIST A | i | ii | ... , Row 2: LIST B | [A] | [B] | ...) */}
+                      <div>
+                        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-[#0E2640]">
+                          <span>
+                            {tr(
+                              'Jibu kwa kugusa kisanduku chini ya kila namba (LIST A → Herufi ya LIST B):',
+                              'Tap each box under LIST A to enter the matching letter from LIST B:'
+                            )}
                           </span>
                         </div>
 
                         {choices.length > 0 ? (
-                          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 md:grid-cols-5">
-                            {pairs.map((pair, pIdx) => {
-                              const roman = toRomanNumeral(pIdx + 1);
-                              const selectedVal = responses[q.id]?.matchedPairs?.[pair.id] || '';
-                              return (
-                                <div
-                                  key={pair.id}
-                                  className="overflow-hidden rounded-lg border border-slate-300 bg-white"
-                                >
-                                  <div className="border-b border-slate-200 bg-[#0E2640]/5 px-2 py-1 text-center font-mono text-[11px] font-black text-[#0E2640]">
-                                    ({roman})
-                                  </div>
-                                  <div className="p-1.5">
-                                    <select
-                                      aria-label={`Item (${roman})`}
-                                      disabled={!currentUser || isSolved}
-                                      value={selectedVal}
-                                      onChange={(e) => {
-                                        const prevMap = responses[q.id]?.matchedPairs || {};
-                                        setQuestionResponse(q.id, {
-                                          matchedPairs: {
-                                            ...prevMap,
-                                            [pair.id]: e.target.value,
-                                          },
-                                        });
-                                      }}
-                                      className="min-h-[34px] w-full rounded border border-slate-300 bg-slate-50 px-1.5 py-1 text-center font-mono text-xs font-extrabold text-[#0E2640] outline-none focus:border-[#075E54] focus:bg-white disabled:bg-slate-100"
+                          <div className="space-y-2">
+                            <div className="overflow-x-auto border-2 border-slate-800 bg-white">
+                              <table className="w-full min-w-[360px] border-collapse text-center">
+                                <tbody>
+                                  <tr className="border-b-2 border-slate-800 bg-slate-100 font-serif text-xs font-black text-slate-900">
+                                    <th
+                                      scope="row"
+                                      className="w-24 border-r-2 border-slate-800 px-3 py-2 text-left uppercase"
                                     >
-                                      <option value="">—</option>
-                                      {choices.map((c, cIdx) => {
-                                        const letter = String.fromCharCode(65 + cIdx);
-                                        return (
-                                          <option key={cIdx} value={c}>
-                                            {letter} — {c}
-                                          </option>
-                                        );
-                                      })}
-                                    </select>
-                                  </div>
-                                </div>
-                              );
-                            })}
+                                      LIST A
+                                    </th>
+                                    {pairs.map((pair, pIdx) => (
+                                      <th
+                                        key={pair.id}
+                                        scope="col"
+                                        className="min-w-[54px] border-r border-slate-800 px-2 py-2 font-serif text-xs font-bold last:border-r-0"
+                                      >
+                                        {toRomanNumeral(pIdx + 1)}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                  <tr className="bg-white">
+                                    <th
+                                      scope="row"
+                                      className="w-24 border-r-2 border-slate-800 bg-slate-50 px-3 py-2 text-left font-serif text-xs font-black text-slate-900 uppercase"
+                                    >
+                                      LIST B
+                                    </th>
+                                    {pairs.map((pair, pIdx) => {
+                                      const roman = toRomanNumeral(pIdx + 1);
+                                      const selectedVal = responses[q.id]?.matchedPairs?.[pair.id] || '';
+                                      const selectedLetter = getSelectedLetter(selectedVal);
+                                      return (
+                                        <td
+                                          key={pair.id}
+                                          className={`relative border-r border-slate-800 p-0 last:border-r-0 transition-colors focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#075E54] ${
+                                            selectedLetter
+                                              ? 'bg-emerald-50/70'
+                                              : 'bg-white hover:bg-slate-50'
+                                          }`}
+                                        >
+                                          <div
+                                            aria-hidden="true"
+                                            className="flex min-h-[40px] items-center justify-center px-2 py-1.5 font-mono text-sm font-black text-[#0E2640]"
+                                          >
+                                            {selectedLetter || (
+                                              <span className="inline-flex items-center gap-0.5 text-slate-400">
+                                                <span>—</span>
+                                                <span className="text-[10px]">▾</span>
+                                              </span>
+                                            )}
+                                          </div>
+                                          <select
+                                            aria-label={`${tr('Chagua herufi ya List B kwa kipengele', 'Select List B letter for item')} ${roman}`}
+                                            disabled={!currentUser || isSolved}
+                                            value={selectedVal}
+                                            onChange={(e) => {
+                                              const prevMap = responses[q.id]?.matchedPairs || {};
+                                              setQuestionResponse(q.id, {
+                                                matchedPairs: {
+                                                  ...prevMap,
+                                                  [pair.id]: e.target.value,
+                                                },
+                                              });
+                                            }}
+                                            className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                                          >
+                                            <option value="">
+                                              {tr('— Ondoa chaguo —', '— Clear —')}
+                                            </option>
+                                            {choices.map((c, cIdx) => {
+                                              const letter = String.fromCharCode(65 + cIdx);
+                                              return (
+                                                <option key={cIdx} value={c}>
+                                                  {letter}. {c}
+                                                </option>
+                                              );
+                                            })}
+                                          </select>
+                                        </td>
+                                      );
+                                    })}
+                                  </tr>
+                                </tbody>
+                              </table>
+                            </div>
+
+                            {pairs.some((p) => getSelectedLetter(responses[q.id]?.matchedPairs?.[p.id] || '')) && (
+                              <div className="flex flex-wrap gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-700">
+                                {pairs.map((p, idx) => {
+                                  const val = responses[q.id]?.matchedPairs?.[p.id] || '';
+                                  const letter = getSelectedLetter(val);
+                                  if (!letter) return null;
+                                  return (
+                                    <span key={p.id} className="inline-flex items-center gap-1">
+                                      <strong className="font-serif text-[#0E2640]">{toRomanNumeral(idx + 1)}</strong>
+                                      <span>→</span>
+                                      <strong className="font-mono text-[#075E54]">{letter}.</strong>
+                                      <span className="max-w-[160px] truncate">{val}</span>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1104,7 +1221,7 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
                               const selectedVal = responses[q.id]?.matchedPairs?.[pair.id] || '';
                               return (
                                 <div key={pair.id} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2">
-                                  <span className="font-mono text-xs font-black text-[#0E2640]">({roman})</span>
+                                  <span className="font-serif text-xs font-black text-[#0E2640]">({roman})</span>
                                   <input
                                     type="text"
                                     disabled={!currentUser || isSolved}
@@ -1432,9 +1549,10 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
 
       {/* National Examination Paper Body Container */}
       <div className="px-0 py-3 sm:p-6">
-        {/* Official NECTA-Style Exam Paper Masthead when Final Exam or NECTA Format is enabled */}
+        {/* Official NECTA-Style Exam Paper Masthead when Final Exam, Carry-Over Exam, or NECTA Format is enabled */}
         {(quiz.examPaperHeader?.isNectaStyle ||
           quiz.assessmentRole === 'final_exam' ||
+          quiz.assessmentRole === 'ca_resit' ||
           quiz.assessmentRole === 'ca_exercise') && (
           <div className="mx-2.5 mb-3.5 overflow-hidden rounded-xl border-2 border-[#0E2640] bg-white px-4 py-3.5 text-center shadow-xs sm:mx-0 sm:px-6 sm:py-4">
             <p className="font-mono text-[11px] font-black tracking-widest text-[#0E2640] uppercase">
@@ -1448,7 +1566,9 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
               {quiz.examPaperHeader?.examTitle?.trim() ||
                 (quiz.assessmentRole === 'final_exam'
                   ? tr('MTIHANI WA MWISHO (FINAL EXAM)', 'FINAL NATIONAL EXAMINATION')
-                  : tr('ZOEZI LA KUENDELEA (CONTINUOUS ASSESSMENT)', 'CONTINUOUS ASSESSMENT EXERCISE'))}
+                  : quiz.assessmentRole === 'ca_resit'
+                    ? tr('MTIHANI MAALUM WA CARRY-OVER (40 MARKS)', 'SPECIAL CARRY-OVER EXAMINATION (40 MARKS)')
+                    : tr('ZOEZI LA KUENDELEA (CONTINUOUS ASSESSMENT)', 'CONTINUOUS ASSESSMENT EXERCISE'))}
             </h4>
             <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-y border-slate-300 py-1.5 font-mono text-[11px] font-bold text-slate-700">
               <span>
@@ -1462,14 +1582,22 @@ export const NoteQuizRunnerPanel: React.FC<NoteQuizRunnerPanelProps> = ({
                 {tr('MUDA:', 'TIME:')}{' '}
                 <strong className="text-[#0E2640]">
                   {quiz.examPaperHeader?.timeAllowed?.trim() ||
-                    (quiz.assessmentRole === 'final_exam' ? '2:30 Hours' : '45 Minutes')}
+                    (quiz.assessmentRole === 'final_exam' ? '2:30 Hours' : quiz.assessmentRole === 'ca_resit' ? '1:30 Hours' : '45 Minutes')}
                 </strong>
               </span>
               <span aria-hidden="true">|</span>
-              <span className={quiz.assessmentRole === 'final_exam' ? 'text-rose-700' : 'text-[#075E54]'}>
+              <span
+                className={
+                  quiz.assessmentRole === 'final_exam' || quiz.assessmentRole === 'ca_resit'
+                    ? 'text-rose-700'
+                    : 'text-[#075E54]'
+                }
+              >
                 {quiz.assessmentRole === 'final_exam'
                   ? tr('UZITO: ALAMA 60 (MTIHANI WA MWISHO)', 'WEIGHT: 60 MARKS (FINAL EXAM)')
-                  : tr('UZITO: ALAMA 40 (SEHEMU YA CA)', 'WEIGHT: 40 MARKS (CA POOL)')}
+                  : quiz.assessmentRole === 'ca_resit'
+                    ? tr('UZITO: ALAMA 40 (CARRY-OVER RESIT >=20)', 'WEIGHT: 40 MARKS (CARRY-OVER >=20)')
+                    : tr('UZITO: ALAMA 40 (SEHEMU YA CA)', 'WEIGHT: 40 MARKS (CA POOL)')}
               </span>
             </div>
             {(quiz.examPaperHeader?.instructions?.trim() || quiz.assessmentRole === 'final_exam') && (

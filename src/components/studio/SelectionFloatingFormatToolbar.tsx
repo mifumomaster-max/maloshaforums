@@ -155,6 +155,7 @@ export function computeTextareaSelectionAnchor(
 
 interface SelectionFloatingFormatToolbarProps {
   anchor: FloatingSelectionAnchor | null;
+  positionMode?: 'near' | 'top';
   onApplyFormat: (action: MakalaFormatAction, fallbackSample: string) => void;
   onInsertSymbol?: (symbol: string) => void;
   onOpenInlineMedia?: () => void;
@@ -171,6 +172,7 @@ export const SelectionFloatingFormatToolbar: React.FC<
   SelectionFloatingFormatToolbarProps
 > = ({
   anchor,
+  positionMode = 'near',
   onApplyFormat,
   onInsertSymbol,
   onOpenInlineMedia,
@@ -185,7 +187,7 @@ export const SelectionFloatingFormatToolbar: React.FC<
   const { tr } = useLanguage();
   const panelRef = useRef<HTMLDivElement>(null);
   const [coords, setCoords] = useState<{ left: number; top: number }>({ left: 12, top: 80 });
-  const [subTray, setSubTray] = useState<'none' | 'symbols' | 'colors' | 'case'>('symbols');
+  const [subTray, setSubTray] = useState<'none' | 'symbols' | 'colors' | 'case'>('none');
 
   useLayoutEffect(() => {
     if (!anchor || typeof window === 'undefined') return;
@@ -194,6 +196,13 @@ export const SelectionFloatingFormatToolbar: React.FC<
 
     const minLeft = 8;
     const maxLeft = Math.max(8, window.innerWidth - panelW - 8);
+
+    if (positionMode === 'top') {
+      const centeredLeft = Math.max(minLeft, Math.min(maxLeft, window.innerWidth / 2 - panelW / 2));
+      setCoords({ left: Math.round(centeredLeft), top: 12 });
+      return;
+    }
+
     const clampedLeft = Math.max(minLeft, Math.min(maxLeft, anchor.x - panelW / 2));
 
     const spaceAbove = anchor.y - 14;
@@ -205,7 +214,7 @@ export const SelectionFloatingFormatToolbar: React.FC<
     computedTop = Math.max(8, Math.min(window.innerHeight - panelH - 8, computedTop));
 
     setCoords({ left: Math.round(clampedLeft), top: Math.round(computedTop) });
-  }, [anchor, subTray]);
+  }, [anchor, positionMode, subTray]);
 
   useEffect(() => {
     if (!anchor) return;

@@ -330,6 +330,12 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const [optimisticThreads, setOptimisticThreads] = useState<Record<string, DirectChatThread>>({});
   const effectiveSubTab: 'direct' | 'messages' | 'notes' | 'diary' =
     subTab === 'messages' || subTab === 'notes' || subTab === 'diary' ? subTab : 'direct';
+  const lastNonDiarySubTabRef = useRef<'direct' | 'messages' | 'notes'>('direct');
+  useEffect(() => {
+    if (effectiveSubTab !== 'diary') {
+      lastNonDiarySubTabRef.current = effectiveSubTab;
+    }
+  }, [effectiveSubTab]);
 
   const [localCustomGroupId, setLocalCustomGroupId] = useState<string | null>(null);
   const effectiveCustomGroupId =
@@ -2471,6 +2477,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
               userDisplayName={userDisplayName}
               isSuspended={isSuspended}
               onSignIn={() => onSignIn('chat')}
+              onBack={() => onChangeSubTab(lastNonDiarySubTabRef.current || 'direct')}
               onToast={onToast}
               onRequestConfirm={onRequestConfirm}
             />

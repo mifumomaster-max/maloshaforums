@@ -184,6 +184,21 @@ function sanitizeQuestionsArray(rawList: unknown[], idPrefix = 'q', limit = 40):
       if (matchPairs.length < 2) continue;
       const awaitingAnswerKey =
         Boolean(item.awaitingAnswerKey) || matchPairs.some((p) => !p.right.trim());
+      const pairRightsLower = new Set(
+        matchPairs.map((p) => p.right.trim().toLowerCase()).filter(Boolean)
+      );
+      const matchDistractors = (
+        Array.isArray(item.matchDistractors) ? item.matchDistractors : []
+      )
+        .map((d) => sanitizeTextInput(String(d || ''), 180))
+        .filter((d) => Boolean(d) && !pairRightsLower.has(d.toLowerCase()))
+        .slice(0, 16);
+      const matchListB = (
+        Array.isArray(item.matchListB) ? item.matchListB : []
+      )
+        .map((opt) => sanitizeTextInput(String(opt || ''), 180))
+        .filter(Boolean)
+        .slice(0, 16);
       questions.push({
         id,
         type,
@@ -192,6 +207,8 @@ function sanitizeQuestionsArray(rawList: unknown[], idPrefix = 'q', limit = 40):
         marks,
         awaitingAnswerKey,
         matchPairs,
+        ...(matchDistractors.length > 0 ? { matchDistractors } : {}),
+        ...(matchListB.length > 0 ? { matchListB } : {}),
       });
     }
   }
@@ -305,6 +322,7 @@ export function sanitizeNoteQuizConfig(raw: unknown): NoteQuizConfig | null {
   const assessmentRole: NoteQuizAssessmentRole | undefined =
     obj.assessmentRole === 'practice' ||
     obj.assessmentRole === 'ca_exercise' ||
+    obj.assessmentRole === 'ca_resit' ||
     obj.assessmentRole === 'final_exam'
       ? obj.assessmentRole
       : undefined;
@@ -1580,393 +1598,6 @@ export function sanitizeNoteTitleAlign(align?: string): NoteTitleAlign {
   return 'left';
 }
 
-export interface ParsedNotesQuizResult {
-  questions: NoteQuizQuestion[];
-  checkpoints: NoteQuizCheckpoint[];
-  cleanNotesBody: string;
-  detectedCount: number;
-}
-
-
-
-export function parseQuizQuestionsFromRawNotes(rawText: string): ParsedNotesQuizResult {
-  const normalized = (rawText || '').replace(/\r\n/g, '\n');
-  const lines = normalized.split('\n');
-  const questions: NoteQuizQuestion[] = [];
-  const keptLines: string[] = [];
-
-  const isQuizSectionHeader = (line: string): boolean =>
-    /^(?:#{1,4}\s*)?(?:maswali|quiz|mtihani|majaribio|jaribio|questions?|exercises?|check\s*your\s*understanding|tathmini)(?:\s*\([^)]*\))?[:\s]*$/i.test(
-      line.trim()
-    );
-
-  const matchQuestionStart = (
-    line: string,
-    insideQuizSection: boolean
-  ): { prompt: string } | null => {
-    const trimmed = line.trim();
-    if (!trimmed) return null;
-    // Explicit question tags: "Swali 1:", "Q1.", "Question 2:", "Swali:"
-    const explicitTag = trimmed.match(
-      /^(?:\*\*|#+\s*)?(?:swali(?:\s+la)?\s*\d*|question\s*\d*|q\s*\d+)[:.)\-\s]+(.+)$/i
-    );
-    if (explicitTag && explicitTag[1].trim().length >= 3) {
-      return { prompt: explicitTag[1].replace(/\*\*$/g, '').trim() };
-    }
-
-    // Numbered items ending with '?' OR inside a dedicated Quiz/Maswali section OR followed by A)/B) options
-    const numbered = trimmed.match(/^(\d{1,2})[.)]\s+(.+)$/);
-    if (numbered) {
-      const candidate = numbered[2].trim();
-      if (insideQuizSection || candidate.includes('?')) {
-        return { prompt: candidate };
-      }
-      return { prompt: candidate };
-    }
-
-    // Standalone interrogative line ending in '?' (when clearly a question, >= 8 chars, not markdown heading/url)
-    if (
-      insideQuizSection &&
-      trimmed.endsWith('?') &&
-      trimmed.length >= 8 &&
-      !/^https?:\/\//i.test(trimmed)
-    ) {
-      return { prompt: trimmed };
-    }
-
-    return null;
-  };
-
-  const matchOptionLine = (
-    line: string
-  ): { letter: string; text: string; markedCorrect: boolean } | null => {
-    const trimmed = line.trim();
-    const m = trimmed.match(/^(?:\(?([a-hA-H])[.)\]]|([a-hA-H])[.)])\s+(.+)$/);
-    if (!m) return null;
-    const letter = (m[1] || m[2] || 'A').toUpperCase();
-    let text = m[3].trim();
-    let markedCorrect = false;
-    if (
-      /^\*|\*$|\[correct\]|\(correct\)|\(sahihi\)|\[sahihi\]|✓|✅/i.test(text)
-    ) {
-      markedCorrect = true;
-      text = text
-        .replace(/^\*+|\*+$/g, '')
-        .replace(/\s*(?:\[correct\]|\(correct\)|\(sahihi\)|\[sahihi\]|✓|✅)\s*/gi, ' ')
-        .trim();
-    }
-    if (!text) return null;
-    return { letter, text, markedCorrect };
-  };
-
-  const matchAnswerHintLine = (
-    line: string
-  ): { value: string; hintType: 'answer' | 'keywords' | 'marks' } | null => {
-    const trimmed = line.trim();
-    const ansMatch = trimmed.match(
-      /^(?:\*\*)?(?:jibu\s*sahihi|jibu|majibu|answer|correct\s*answer|ans|key)[:.\-\s]+(.+?)(?:\*\*)?$/i
-    );
-    if (ansMatch) {
-      return { value: ansMatch[1].trim(), hintType: 'answer' };
-    }
-    const kwMatch = trimmed.match(/^(?:keywords?|maneno\s*muhimu)[:.\-\s]+(.+)$/i);
-    if (kwMatch) {
-      return { value: kwMatch[1].trim(), hintType: 'keywords' };
-    }
-    const marksMatch = trimmed.match(/^(?:marks?|alama)[:.\-\s]+(\d+(?:\.\d+)?)/i);
-    if (marksMatch) {
-      return { value: marksMatch[1].trim(), hintType: 'marks' };
-    }
-    return null;
-  };
-
-  const matchPairLine = (line: string): { left: string; right: string } | null => {
-    const trimmed = line.trim().replace(/^(?:[-*•]|\d+[.)])\s+/, '');
-    const m = trimmed.match(/^(.+?)\s*(?:->|=>|<->|↔|==)\s*(.+)$/);
-    if (!m) return null;
-    const left = m[1].trim();
-    const right = m[2].trim();
-    if (!left || !right) return null;
-    return { left, right };
-  };
-
-  let insideQuizSection = false;
-  let lastSectionHeading = '';
-  let currentGroupIdx = -1;
-  const groups: Array<{
-    title: string;
-    questions: NoteQuizQuestion[];
-  }> = [];
-
-  const ensureActiveGroup = (): number => {
-    if (currentGroupIdx < 0) {
-      groups.push({
-        title: lastSectionHeading
-          ? `Maswali: ${lastSectionHeading}`.slice(0, 120)
-          : `Kituo cha Maswali ${groups.length + 1}`,
-        questions: [],
-      });
-      currentGroupIdx = groups.length - 1;
-      keptLines.push(`__MCHART_QUIZ_GROUP_${currentGroupIdx}__`);
-    }
-    return currentGroupIdx;
-  };
-
-  let i = 0;
-
-  while (i < lines.length && questions.length < 60) {
-    const line = lines[i];
-    const trimmed = line.trim();
-
-    if (isQuizSectionHeader(trimmed)) {
-      insideQuizSection = true;
-      i++;
-      continue;
-    }
-
-    // Also allow exiting a quiz section when a clear markdown prose heading appears
-    if (/^#{1,3}\s+/.test(trimmed) && !isQuizSectionHeader(trimmed)) {
-      insideQuizSection = false;
-      lastSectionHeading = trimmed.replace(/^#{1,3}\s+/, '').trim();
-    } else if (
-      trimmed.length >= 4 &&
-      trimmed.length <= 75 &&
-      /^(sehemu|somo|chapter|part|unit|module|topic|mada)\b/i.test(trimmed)
-    ) {
-      lastSectionHeading = trimmed.replace(/:$/, '').trim();
-    }
-
-    const qStart = matchQuestionStart(line, insideQuizSection);
-    if (qStart) {
-      let j = i + 1;
-      const collectedOptions: { letter: string; text: string; markedCorrect: boolean }[] = [];
-      const collectedPairs: { left: string; right: string }[] = [];
-      let answerText = '';
-      let extraKeywords: string[] = [];
-      let explicitMarks = 10;
-      let sawTrailingAnswerOrPair = false;
-
-      while (j < lines.length) {
-        const nextLine = lines[j];
-        const nextTrim = nextLine.trim();
-        if (!nextTrim) {
-          if (collectedOptions.length > 0 || collectedPairs.length > 0 || sawTrailingAnswerOrPair) {
-            j++;
-            break;
-          }
-          j++;
-          continue;
-        }
-        if (isQuizSectionHeader(nextTrim)) break;
-
-        const opt = matchOptionLine(nextLine);
-        if (opt && collectedOptions.length < 8) {
-          collectedOptions.push(opt);
-          j++;
-          continue;
-        }
-
-        const ans = matchAnswerHintLine(nextLine);
-        if (ans) {
-          sawTrailingAnswerOrPair = true;
-          if (ans.hintType === 'answer') answerText = ans.value;
-          else if (ans.hintType === 'keywords') {
-            extraKeywords = ans.value
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean);
-          } else if (ans.hintType === 'marks') {
-            const mNum = Number(ans.value);
-            if (Number.isFinite(mNum) && mNum >= 1) explicitMarks = Math.round(mNum);
-          }
-          j++;
-          continue;
-        }
-
-        const pair = matchPairLine(nextLine);
-        if (pair && collectedOptions.length === 0 && collectedPairs.length < 10) {
-          collectedPairs.push(pair);
-          sawTrailingAnswerOrPair = true;
-          j++;
-          continue;
-        }
-
-        if (matchQuestionStart(nextLine, insideQuizSection)) {
-          break;
-        }
-        break;
-      }
-
-      const looksLikeExplicitNumberedOutside =
-        /^\d{1,2}[.)]\s+/.test(trimmed) &&
-        !insideQuizSection &&
-        !qStart.prompt.includes('?') &&
-        collectedOptions.length < 2 &&
-        collectedPairs.length < 2 &&
-        !sawTrailingAnswerOrPair;
-
-      if (!looksLikeExplicitNumberedOutside) {
-        const gIdx = ensureActiveGroup();
-        const qId = `q_auto_${gIdx + 1}_${questions.length + 1}_${Date.now().toString().slice(-4)}`;
-        const inlineMarksMatch = qStart.prompt.match(/\[(\d+)\s*(?:marks?|alama)\]\s*$/i);
-        if (inlineMarksMatch) {
-          explicitMarks = Math.max(1, Number(inlineMarksMatch[1]));
-        }
-        const cleanPrompt = qStart.prompt.replace(/\[(\d+)\s*(?:marks?|alama)\]\s*$/i, '').trim();
-
-        if (collectedOptions.length >= 2) {
-          let correctOptionIndex = collectedOptions.findIndex((o) => o.markedCorrect);
-          if (correctOptionIndex < 0 && answerText) {
-            const letterOnly = answerText.match(/^([A-H])(?:[.)\s]|$)/i);
-            if (letterOnly) {
-              const targetLetter = letterOnly[1].toUpperCase();
-              correctOptionIndex = collectedOptions.findIndex((o) => o.letter === targetLetter);
-            }
-            if (correctOptionIndex < 0) {
-              const lowerAns = answerText.toLowerCase();
-              correctOptionIndex = collectedOptions.findIndex(
-                (o) =>
-                  o.text.toLowerCase() === lowerAns ||
-                  o.text.toLowerCase().includes(lowerAns) ||
-                  lowerAns.includes(o.text.toLowerCase())
-              );
-            }
-          }
-          const awaitingKey = correctOptionIndex < 0;
-
-          const parsedQ: NoteQuizQuestion = {
-            id: qId,
-            type: 'multiple_choice',
-            prompt: cleanPrompt,
-            marks: explicitMarks,
-            awaitingAnswerKey: awaitingKey,
-            options: collectedOptions.map((o) => o.text),
-            correctOptionIndex: awaitingKey ? -1 : correctOptionIndex,
-          };
-          questions.push(parsedQ);
-          groups[gIdx].questions.push(parsedQ);
-          i = j;
-          continue;
-        }
-
-        if (collectedPairs.length >= 2) {
-          const parsedQ: NoteQuizQuestion = {
-            id: qId,
-            type: 'matching',
-            prompt: cleanPrompt || 'Oanisha vipengele vifuatavyo kwa usahihi:',
-            marks: explicitMarks,
-            awaitingAnswerKey: false,
-            matchPairs: collectedPairs.map((p, idx) => ({
-              id: `p_${questions.length + 1}_${idx + 1}`,
-              left: p.left,
-              right: p.right,
-            })),
-          };
-          questions.push(parsedQ);
-          groups[gIdx].questions.push(parsedQ);
-          i = j;
-          continue;
-        }
-
-        // Written Short Answer
-        if (cleanPrompt.endsWith('?') || insideQuizSection || sawTrailingAnswerOrPair) {
-          const acceptableAnswers = answerText
-            ? answerText
-                .split(/\||;/g)
-                .map((s) => s.trim())
-                .filter(Boolean)
-            : [];
-          const keywords = extraKeywords.length > 0 ? extraKeywords : [];
-          const awaitingKey = acceptableAnswers.length === 0 && keywords.length === 0;
-
-          const parsedQ: NoteQuizQuestion = {
-            id: qId,
-            type: 'short_answer',
-            prompt: cleanPrompt,
-            marks: explicitMarks,
-            awaitingAnswerKey: awaitingKey,
-            acceptableAnswers,
-            explanationKeywords: keywords,
-            rubricHint: awaitingKey ? 'Andika jibu fupi la ufafanuzi.' : '',
-          };
-          questions.push(parsedQ);
-          groups[gIdx].questions.push(parsedQ);
-          i = j;
-          continue;
-        }
-      }
-    }
-
-    // Any real non-empty prose line closes an active question group so subsequent sections start a fresh checkpoint
-    if (trimmed) {
-      currentGroupIdx = -1;
-      insideQuizSection = false;
-    }
-    keptLines.push(line);
-    i++;
-  }
-
-  const stamp = Date.now().toString().slice(-5);
-  const checkpoints: NoteQuizCheckpoint[] = [];
-  const tokenRegex = /^__MCHART_QUIZ_GROUP_(\d+)__$/;
-  const hasRealContentBefore = (idxInKept: number): boolean =>
-    keptLines
-      .slice(0, idxInKept)
-      .some((l) => l.trim().length > 0 && !tokenRegex.test(l.trim()));
-  const hasRealContentAfter = (idxInKept: number): boolean =>
-    keptLines
-      .slice(idxInKept + 1)
-      .some((l) => l.trim().length > 0 && !tokenRegex.test(l.trim()));
-
-  const finalLines: string[] = [];
-  for (let k = 0; k < keptLines.length; k++) {
-    const trimmedKept = keptLines[k].trim();
-    const tMatch = trimmedKept.match(tokenRegex);
-    if (!tMatch) {
-      finalLines.push(keptLines[k]);
-      continue;
-    }
-    const gIdx = Number(tMatch[1]);
-    const grp = groups[gIdx];
-    if (!grp || grp.questions.length === 0) continue;
-
-    const before = hasRealContentBefore(k);
-    const after = hasRealContentAfter(k);
-    const chkId = `chk_auto_${gIdx + 1}_${stamp}`;
-    const totalGrpMarks = grp.questions.reduce((s, q) => s + q.marks, 0);
-    const placement: NoteQuizPlacement = !before && after ? 'start' : before && !after ? 'end' : 'middle';
-
-    checkpoints.push({
-      id: chkId,
-      title: grp.title,
-      placement,
-      passMarks: totalGrpMarks > 0 ? Math.ceil(totalGrpMarks * 0.5) : 0,
-      revealAnswerOnWrong: false,
-      carryCooldownKey: '1h',
-      maxAttemptsBeforeCarry: 6,
-      questions: grp.questions,
-    });
-
-    if (before && after) {
-      finalLines.push('');
-      finalLines.push(`[[QUIZ:${chkId}]]`);
-      finalLines.push('');
-    }
-  }
-
-  const cleanNotesBody = finalLines
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-
-  return {
-    questions,
-    checkpoints,
-    cleanNotesBody,
-    detectedCount: questions.length,
-  };
-}
-
 export function percentageToGradeAndPoints(pct: number): {
   grade: string;
   points: number;
@@ -2037,7 +1668,15 @@ export interface CaAndFinalSummary {
   caCount: number;
   caEarnedRaw: number;
   caPossibleRaw: number;
+  rawCaOutOf40: number;
   caOutOf40: number;
+  hasCarryResit: boolean;
+  carryResitCount: number;
+  carryResitOutOf40: number;
+  carryResitPassed: boolean;
+  isInCaCarryOver: boolean;
+  caPassedEligible: boolean;
+  hasCarryOverResit: boolean;
   hasFinal: boolean;
   finalCount: number;
   finalEarnedRaw: number;
@@ -2052,17 +1691,23 @@ export function resolveRecordAssessmentRole(
   rec: SlideProgressSummary,
   notesById?: Map<string, MchartNote>
 ): NoteQuizAssessmentRole {
+  const linkedNote = notesById?.get(rec.noteId);
   if (
     rec.assessmentRole === 'practice' ||
     rec.assessmentRole === 'ca_exercise' ||
+    rec.assessmentRole === 'ca_resit' ||
     rec.assessmentRole === 'final_exam'
   ) {
     return rec.assessmentRole;
   }
-  const matchedNoteRole = notesById?.get(rec.noteId)?.quiz?.assessmentRole;
+  if (rec.lessonSlotKind === 'carry_exam' || linkedNote?.lessonSlotKind === 'carry_exam') {
+    return 'ca_resit';
+  }
+  const matchedNoteRole = linkedNote?.quiz?.assessmentRole;
   if (
     matchedNoteRole === 'practice' ||
     matchedNoteRole === 'ca_exercise' ||
+    matchedNoteRole === 'ca_resit' ||
     matchedNoteRole === 'final_exam'
   ) {
     return matchedNoteRole;
@@ -2077,6 +1722,10 @@ export function computeCaAndFinalSummary(
   let caCount = 0;
   let caEarnedRaw = 0;
   let caPossibleRaw = 0;
+  let carryResitCount = 0;
+  let bestCarryOutOf40 = 0;
+  let anyCarryRecordPassed = false;
+  let anyRetryOrPenalty = false;
   let finalCount = 0;
   let finalEarnedRaw = 0;
   let finalPossibleRaw = 0;
@@ -2086,11 +1735,34 @@ export function computeCaAndFinalSummary(
     const possible = Math.max(0, Number(rec.totalPossibleMarks) || 0);
     const earned = Math.min(possible, Math.max(0, Number(rec.certifiedMarks) || 0));
 
+    if (
+      rec.hasCarryOverResit ||
+      (rec.carryUntilMs || 0) > 0 ||
+      (rec.certifiedMarks || 0) < (rec.rawAttemptMarks || 0)
+    ) {
+      anyRetryOrPenalty = true;
+    }
+
     if (role === 'practice') continue;
     if (role === 'final_exam') {
       finalCount += 1;
       finalEarnedRaw += earned;
       finalPossibleRaw += possible;
+    } else if (role === 'ca_resit') {
+      carryResitCount += 1;
+      anyRetryOrPenalty = true;
+      const scaled40 =
+        possible > 0
+          ? Math.min(40, Math.round((earned / possible) * 400) / 10)
+          : rec.status === 'passed'
+            ? 20
+            : 0;
+      if (scaled40 > bestCarryOutOf40) {
+        bestCarryOutOf40 = scaled40;
+      }
+      if (rec.status === 'passed' && (possible === 0 || scaled40 >= 20)) {
+        anyCarryRecordPassed = true;
+      }
     } else {
       caCount += 1;
       caEarnedRaw += earned;
@@ -2098,12 +1770,21 @@ export function computeCaAndFinalSummary(
     }
   }
 
-  const hasCa = caCount > 0;
-  const hasFinal = finalCount > 0;
-  const caOutOf40 =
+  const hasCa = caCount > 0 || carryResitCount > 0;
+  const hasCarryResit = carryResitCount > 0;
+  const rawCaOutOf40 =
     caPossibleRaw > 0
       ? Math.min(40, Math.round((caEarnedRaw / caPossibleRaw) * 400) / 10)
       : 0;
+  const carryResitPassed = hasCarryResit && (bestCarryOutOf40 >= 20 || anyCarryRecordPassed);
+  const caOutOf40 = carryResitPassed
+    ? Math.max(rawCaOutOf40, bestCarryOutOf40)
+    : rawCaOutOf40;
+  const isInCaCarryOver = caCount > 0 && rawCaOutOf40 < 20 && !carryResitPassed;
+  const caPassedEligible = !hasCa || caOutOf40 >= 20;
+  const hasCarryOverResit = anyRetryOrPenalty || isInCaCarryOver || hasCarryResit;
+
+  const hasFinal = finalCount > 0;
   const finalOutOf60 =
     finalPossibleRaw > 0
       ? Math.min(60, Math.round((finalEarnedRaw / finalPossibleRaw) * 600) / 10)
@@ -2129,7 +1810,15 @@ export function computeCaAndFinalSummary(
     caCount,
     caEarnedRaw: Math.round(caEarnedRaw * 10) / 10,
     caPossibleRaw: Math.round(caPossibleRaw * 10) / 10,
+    rawCaOutOf40,
     caOutOf40,
+    hasCarryResit,
+    carryResitCount,
+    carryResitOutOf40: bestCarryOutOf40,
+    carryResitPassed,
+    isInCaCarryOver,
+    caPassedEligible,
+    hasCarryOverResit,
     hasFinal,
     finalCount,
     finalEarnedRaw: Math.round(finalEarnedRaw * 10) / 10,
@@ -2150,6 +1839,7 @@ export function buildCourseResultsFromProgress(
   gpaText: string;
   gradeText: string;
   gpaValue: number;
+  hasCarryOverResit: boolean;
   summary: CaAndFinalSummary;
 } {
   const scopedRecords = courseIdFilter
@@ -2182,18 +1872,29 @@ export function buildCourseResultsFromProgress(
     const slotTag =
       meta.slotKind === 'final_exam'
         ? '[FINAL 60] '
-        : meta.slotKind === 'level_exam'
-          ? `[L${meta.levelNumber || 1} EXAM] `
-          : meta.courseId && meta.levelNumber > 0
-            ? `[L${meta.levelNumber}·K${meta.sessionNumber || 1}] `
+        : meta.slotKind === 'carry_exam'
+          ? '[CARRY RESIT 40] '
+          : meta.slotKind === 'level_exam'
+            ? `[L${meta.levelNumber || 1} EXAM] `
+            : meta.courseId && meta.levelNumber > 0
+              ? `[L${meta.levelNumber}·K${meta.sessionNumber || 1}] `
+              : '';
+    const rolePrefix =
+      role === 'final_exam'
+        ? 'FINAL · '
+        : role === 'ca_resit'
+          ? 'CARRY RESIT · '
+          : role === 'ca_exercise'
+            ? 'CA · '
             : '';
-    const rolePrefix = role === 'final_exam' ? 'FINAL · ' : role === 'ca_exercise' ? 'CA · ' : '';
     const baseRemark = rec.status === 'passed' ? (pct >= 80 ? 'DISTINCTION' : 'PASS') : 'IN PROGRESS';
+    const retryNote =
+      rec.hasCarryOverResit && role !== 'ca_resit' ? ' (RESAT)' : '';
     return {
       id: `course_${idx + 1}`,
       courseName: `${slotTag}${rec.noteTitle || `COURSE ${idx + 1}`}`.toUpperCase(),
       grade: mapped.grade,
-      remark: `${rolePrefix}${baseRemark}`,
+      remark: `${rolePrefix}${baseRemark}${retryNote}`,
     };
   });
 
@@ -2202,9 +1903,13 @@ export function buildCourseResultsFromProgress(
       const caPct = Math.round((summary.caOutOf40 / 40) * 100);
       courseResults.push({
         id: 'summary_ca_40',
-        courseName: `CONTINUOUS ASSESSMENT (CA ${summary.caOutOf40}/40)`,
+        courseName: `CONTINUOUS ASSESSMENT (CA ${summary.caOutOf40}/40${summary.carryResitPassed ? ' VIA RESIT' : ''})`,
         grade: percentageToGradeAndPoints(caPct).grade,
-        remark: `${summary.caCount} ASSESSMENTS`,
+        remark: summary.isInCaCarryOver
+          ? 'CARRY-OVER REQUIRED (<20/40)'
+          : summary.carryResitPassed
+            ? 'QUALIFIED AFTER CARRY-OVER'
+            : `${summary.caCount} ASSESSMENTS`,
       });
     }
     if (summary.hasFinal) {
@@ -2226,6 +1931,7 @@ export function buildCourseResultsFromProgress(
       gpaText: `${cg.points.toFixed(2)} / 4.0`,
       gradeText: `${cg.grade} (${summary.totalOutOf100}/100 · ${cg.remark})`,
       gpaValue: cg.points,
+      hasCarryOverResit: summary.hasCarryOverResit,
       summary,
     };
   }
@@ -2235,6 +1941,7 @@ export function buildCourseResultsFromProgress(
     gpaText: computed.gpaText,
     gradeText: computed.gradeText,
     gpaValue: computed.gpaValue,
+    hasCarryOverResit: summary.hasCarryOverResit,
     summary,
   };
 }
@@ -2261,13 +1968,15 @@ function resolveCurriculumMeta(
   const slotKind: NoteLessonSlotKind =
     rawKind === 'final_exam' || role === 'final_exam'
       ? 'final_exam'
-      : rawKind === 'level_exam'
-        ? 'level_exam'
-        : 'session';
+      : rawKind === 'carry_exam' || role === 'ca_resit'
+        ? 'carry_exam'
+        : rawKind === 'level_exam'
+          ? 'level_exam'
+          : 'session';
   const rawLevel = Number(note?.levelNumber ?? rec.levelNumber ?? 0);
   const rawSession = Number(note?.sessionNumber ?? rec.sessionNumber ?? 0);
   const levelNumber =
-    slotKind === 'final_exam'
+    slotKind === 'final_exam' || slotKind === 'carry_exam'
       ? 0
       : Number.isFinite(rawLevel) && rawLevel >= 1
         ? Math.min(30, Math.round(rawLevel))
@@ -2293,9 +2002,9 @@ function resolveCurriculumMeta(
 
 function compareCurriculumSlots(a: ResolvedCurriculumMeta, b: ResolvedCurriculumMeta): number {
   const kindWeight = (k: NoteLessonSlotKind) =>
-    k === 'final_exam' ? 2 : k === 'level_exam' ? 1 : 0;
-  const rankA = a.slotKind === 'final_exam' ? 999 : a.levelNumber || 1;
-  const rankB = b.slotKind === 'final_exam' ? 999 : b.levelNumber || 1;
+    k === 'final_exam' ? 3 : k === 'carry_exam' ? 2 : k === 'level_exam' ? 1 : 0;
+  const rankA = a.slotKind === 'final_exam' ? 999 : a.slotKind === 'carry_exam' ? 998 : a.levelNumber || 1;
+  const rankB = b.slotKind === 'final_exam' ? 999 : b.slotKind === 'carry_exam' ? 998 : b.levelNumber || 1;
   if (rankA !== rankB) return rankA - rankB;
   const kwA = kindWeight(a.slotKind);
   const kwB = kindWeight(b.slotKind);
@@ -2327,9 +2036,18 @@ export function getNoteCurriculumSlotLabel(note: MchartNote, isSw: boolean): str
   if (!note.courseId) return '';
   const kind =
     note.lessonSlotKind ||
-    (note.quiz?.assessmentRole === 'final_exam' ? 'final_exam' : 'session');
+    (note.quiz?.assessmentRole === 'final_exam'
+      ? 'final_exam'
+      : note.quiz?.assessmentRole === 'ca_resit'
+        ? 'carry_exam'
+        : 'session');
   if (kind === 'final_exam') {
     return isSw ? 'Mtihani wa Mwisho (60 Marks)' : 'Final Course Exam (60 Marks)';
+  }
+  if (kind === 'carry_exam') {
+    return isSw
+      ? 'Mtihani Maalum wa Carry-Over (40 Marks)'
+      : 'Special Carry-Over Exam (40 Marks)';
   }
   const lvl = Math.max(1, Number(note.levelNumber) || 1);
   if (kind === 'level_exam') {
@@ -2339,9 +2057,17 @@ export function getNoteCurriculumSlotLabel(note: MchartNote, isSw: boolean): str
   return isSw ? `Level ${lvl} · Kipindi ${ses}` : `Level ${lvl} · Session ${ses}`;
 }
 
+export interface CourseCaGateContext {
+  hasCa: boolean;
+  caOutOf40: number;
+  rawCaOutOf40: number;
+  carryResitPassed?: boolean;
+}
+
 export interface NoteCurriculumAccessResult {
   locked: boolean;
   blockerNote: MchartNote | null;
+  needsCarryOverExam?: boolean;
   reasonSw: string;
   reasonEn: string;
 }
@@ -2350,7 +2076,8 @@ export function evaluateNoteCurriculumAccess(
   note: MchartNote,
   allNotes: MchartNote[],
   passedNoteIds: Set<string>,
-  isBypassed: boolean
+  isBypassed: boolean,
+  courseCaContext?: CourseCaGateContext
 ): NoteCurriculumAccessResult {
   if (isBypassed) {
     return { locked: false, blockerNote: null, reasonSw: '', reasonEn: '' };
@@ -2369,7 +2096,7 @@ export function evaluateNoteCurriculumAccess(
     }
   }
 
-  // 2. Dynamic Course Level -> Session -> Level Exam -> Final Exam sequential check
+  // 2. Dynamic Course Level -> Session -> Level Exam -> Carry-Over Gate -> Final Exam sequential check
   if (!note.courseId) {
     return { locked: false, blockerNote: null, reasonSw: '', reasonEn: '' };
   }
@@ -2383,14 +2110,17 @@ export function evaluateNoteCurriculumAccess(
       ? ordered.slice(0, targetIdx)
       : ordered.filter((candidate) => compareCurriculumSlots(resolveCurriculumMeta({}, candidate), currentMeta) < 0);
 
-  // Any earlier session/level exam within the same course that carries a quiz must be passed first
+  // Regular sessions and level exams must be passed sequentially before advancing.
+  // Special carry_exam never blocks regular progression; it only unlocks Final Exam if CA < 20/40.
   for (const prev of priorNotes) {
+    const prevMeta = resolveCurriculumMeta({}, prev);
+    if (prevMeta.slotKind === 'carry_exam' || prevMeta.slotKind === 'final_exam') continue;
     const hasQuiz = Boolean(prev.quiz?.enabled && prev.quiz.questions.length > 0);
     if (!hasQuiz) continue;
     if (!passedNoteIds.has(prev.id)) {
       const slotSw = getNoteCurriculumSlotLabel(prev, true);
       const slotEn = getNoteCurriculumSlotLabel(prev, false);
-      const isLevelExam = prev.lessonSlotKind === 'level_exam';
+      const isLevelExam = prevMeta.slotKind === 'level_exam';
       return {
         locked: true,
         blockerNote: prev,
@@ -2402,6 +2132,28 @@ export function evaluateNoteCurriculumAccess(
           : `Complete and pass ${slotEn} ("${prev.title}") to unlock the next step.`,
       };
     }
+  }
+
+  // Enforce CA >= 20/40 before entering the 60-Mark Final Exam (or require passing the Special 40-Mark Carry-Over Exam)
+  if (
+    currentMeta.slotKind === 'final_exam' &&
+    courseCaContext &&
+    courseCaContext.hasCa &&
+    courseCaContext.caOutOf40 < 20
+  ) {
+    const carryExamNote =
+      ordered.find((candidate) => resolveCurriculumMeta({}, candidate).slotKind === 'carry_exam') || null;
+    return {
+      locked: true,
+      blockerNote: carryExamNote,
+      needsCarryOverExam: true,
+      reasonSw: carryExamNote
+        ? `CA yako ni ${courseCaContext.rawCaOutOf40}/40 (chini ya 20/40). Umeingia kwenye Carry-Over — faulu kwanza Mtihani Maalum wa Marks 40 ("${carryExamNote.title}") kwa nusu ya alama (>= 20/40) ili uruhusiwe kufanya Mtihani wa Mwisho wa Marks 60.`
+        : `CA yako ni ${courseCaContext.rawCaOutOf40}/40 (chini ya 20/40). Lazima ufikishe angalau 20/40 kupitia Mtihani Maalum wa Carry-Over ndipo ufungue Mtihani wa Mwisho wa Marks 60.`,
+      reasonEn: carryExamNote
+        ? `Your CA score is ${courseCaContext.rawCaOutOf40}/40 (below 20/40). You are on Carry-Over — pass the Special 40-Mark Exam ("${carryExamNote.title}") with >= 20/40 to unlock the Final 60-Mark Exam.`
+        : `Your CA score is ${courseCaContext.rawCaOutOf40}/40 (below 20/40). Score at least 20/40 via the Special Carry-Over Exam before unlocking the Final 60-Mark Exam.`,
+    };
   }
 
   return { locked: false, blockerNote: null, reasonSw: '', reasonEn: '' };
@@ -2428,11 +2180,13 @@ export interface CourseTranscriptGroup {
   courseCode: string;
   totalLevels: number;
   levels: CourseTranscriptLevelGroup[];
+  carryExams: CourseTranscriptItem[];
   finalExams: CourseTranscriptItem[];
   allRecords: SlideProgressSummary[];
   summary: CaAndFinalSummary;
   gpaText: string;
   gradeText: string;
+  hasCarryOverResit: boolean;
 }
 
 export function groupProgressByCourse(
@@ -2503,11 +2257,16 @@ export function groupProgressByCourse(
       ));
 
       const levelsMap = new Map<number, CourseTranscriptLevelGroup>();
+      const carryExams: CourseTranscriptItem[] = [];
       const finalExams: CourseTranscriptItem[] = [];
 
       for (const item of sortedItems) {
         if (item.slotKind === 'final_exam') {
           finalExams.push(item);
+          continue;
+        }
+        if (item.slotKind === 'carry_exam') {
+          carryExams.push(item);
           continue;
         }
         const lvlNum = Math.max(1, item.levelNumber || 1);
@@ -2532,11 +2291,13 @@ export function groupProgressByCourse(
         courseCode: grp.courseCode,
         totalLevels: grp.totalLevels,
         levels: Array.from(levelsMap.values()).sort((a, b) => a.levelNumber - b.levelNumber),
+        carryExams,
         finalExams,
         allRecords,
         summary: academic.summary,
         gpaText: academic.gpaText,
         gradeText: academic.gradeText,
+        hasCarryOverResit: academic.summary.hasCarryOverResit,
       };
     }
   );

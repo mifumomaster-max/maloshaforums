@@ -687,9 +687,10 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
                               gpaText: academic.gpaText,
                               gradeText: academic.gradeText,
                               courseResults: academic.courseResults,
+                              hasCarryOverResit: academic.hasCarryOverResit,
                               courseDetails: tr(
-                                `CA: ${academic.summary.caOutOf40}/40 · Mtihani wa Mwisho: ${academic.summary.finalOutOf60}/60 · Jumla: ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}.`,
-                                `CA: ${academic.summary.caOutOf40}/40 · Final Exam: ${academic.summary.finalOutOf60}/60 · Total: ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}.`
+                                `CA: ${academic.summary.caOutOf40}/40 · Mtihani wa Mwisho: ${academic.summary.finalOutOf60}/60 · Jumla: ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}${academic.hasCarryOverResit ? ' · Alirudia Mtihani (Carry-Over / Supplementary).' : '.'}`,
+                                `CA: ${academic.summary.caOutOf40}/40 · Final Exam: ${academic.summary.finalOutOf60}/60 · Total: ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}${academic.hasCarryOverResit ? ' · Carry-Over / Supplementary Resit Recorded.' : '.'}`
                               ),
                             });
                           }}
@@ -755,9 +756,10 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
                                   gpaText: academic.gpaText,
                                   gradeText: academic.gradeText,
                                   courseResults: academic.courseResults,
+                                  hasCarryOverResit: academic.hasCarryOverResit,
                                   courseDetails: tr(
-                                    `${cg.courseTitle}: CA ${academic.summary.caOutOf40}/40 · Mtihani wa Mwisho ${academic.summary.finalOutOf60}/60 · Jumla ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}.`,
-                                    `${cg.courseTitle}: CA ${academic.summary.caOutOf40}/40 · Final Exam ${academic.summary.finalOutOf60}/60 · Total ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}.`
+                                    `${cg.courseTitle}: CA ${academic.summary.caOutOf40}/40 · Mtihani wa Mwisho ${academic.summary.finalOutOf60}/60 · Jumla ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}${academic.hasCarryOverResit ? ' · Alirudia Mtihani (Carry-Over / Supplementary).' : '.'}`,
+                                    `${cg.courseTitle}: CA ${academic.summary.caOutOf40}/40 · Final Exam ${academic.summary.finalOutOf60}/60 · Total ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}${academic.hasCarryOverResit ? ' · Carry-Over / Supplementary Resit Recorded.' : '.'}`
                                   ),
                                 });
                               }}

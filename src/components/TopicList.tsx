@@ -44,6 +44,8 @@ import {
   getKijiweniFeedContainerClasses,
 } from '../utils/kijiweniAppearance';
 import { sortTopicsList } from '../utils/topicSort';
+import { enqueueBackgroundImagePreload } from '../utils/imagePreloader';
+import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
 
 const INITIAL_VISIBLE_POSTS = 3;
 const SCROLL_STEP_POSTS = 2;
@@ -472,6 +474,28 @@ export const TopicList: React.FC<TopicListProps> = ({
       }
     }
   }, [effectiveCategory, sortMode, paginatedTopics]);
+
+  useEffect(() => {
+    if (effectiveCategory !== 'Kijiweni' || filteredTopics.length === 0) return;
+    const urlsToWarm: string[] = [];
+    for (const post of filteredTopics) {
+      if (urlsToWarm.length >= 100) break;
+      const postImages =
+        Array.isArray(post.images) && post.images.length > 0
+          ? post.images
+          : post.coverImage
+            ? [post.coverImage]
+            : [];
+      for (const rawUrl of postImages) {
+        if (urlsToWarm.length >= 100) break;
+        const optimized = optimizeCloudinaryUrl(rawUrl, 720, { quality: 'good' });
+        if (optimized) urlsToWarm.push(optimized);
+      }
+    }
+    if (urlsToWarm.length > 0) {
+      enqueueBackgroundImagePreload(urlsToWarm);
+    }
+  }, [effectiveCategory, filteredTopics]);
 
   const remainingTopicsCount = Math.max(0, filteredTopics.length - paginatedTopics.length);
   const reachedGateCap =
@@ -1446,38 +1470,52 @@ export const TopicList: React.FC<TopicListProps> = ({
             <div
               className={`${kijiweniFeedClasses.feedBgClass} ${kijiweniFeedClasses.outerMarginClass} ${kijiweniFeedClasses.gapClass} py-2 pb-4`}
             >
-              {paginatedTopics.map((post, idx) => (
-                <KijiweniPostCard
-                  key={post.id}
-                  post={post}
-                  userUid={userUid}
-                  userDisplayName={userDisplayName}
-                  userPhoto={userPhoto}
-                  isAdmin={isAdmin}
-                  isSuspended={isSuspended}
-                  priorityLoad={idx === 0}
-                  hasVoted={votedTopicIds.has(post.id)}
-                  onToggleVote={onToggleVote}
-                  onShareTopic={onShareTopic}
-                  onOpenFullTopic={onOpenTopic}
-                  onEditTopic={onEditTopic}
-                  onTogglePrivate={onTogglePrivate}
-                  onToggleLock={onToggleLock}
-                  onTogglePin={onTogglePin}
-                  onDeleteTopic={onDeleteTopic}
-                  onOpenReport={onOpenReport}
-                  onAuthorClick={onAuthorClick}
-                  onSignIn={onSignIn}
-                  onToast={onToast}
-                  onRequestConfirm={onRequestConfirm}
-                  businessAds={businessAds}
-                  hideBusinessIcon={hideBusinessIcon}
-                  hasUnseenBusinessAds={hasUnseenBusinessAds}
-                  unseenBusinessAdsCount={unseenBusinessAdsCount}
-                  onMarkBusinessAdsSeen={onMarkBusinessAdsSeen}
-                  appearance={activeAppearance}
-                />
-              ))}
+              {(() => {
+                let remainingEagerBudget = 100;
+                return paginatedTopics.map((post, idx) => {
+                  const postPhotoCount =
+                    Array.isArray(post.images) && post.images.length > 0
+                      ? post.images.length
+                      : post.coverImage
+                        ? 1
+                        : 0;
+                  const eagerImageCount = Math.min(postPhotoCount, remainingEagerBudget);
+                  remainingEagerBudget = Math.max(0, remainingEagerBudget - postPhotoCount);
+                  return (
+                    <KijiweniPostCard
+                      key={post.id}
+                      post={post}
+                      userUid={userUid}
+                      userDisplayName={userDisplayName}
+                      userPhoto={userPhoto}
+                      isAdmin={isAdmin}
+                      isSuspended={isSuspended}
+                      priorityLoad={idx === 0}
+                      eagerImageCount={eagerImageCount}
+                      hasVoted={votedTopicIds.has(post.id)}
+                      onToggleVote={onToggleVote}
+                      onShareTopic={onShareTopic}
+                      onOpenFullTopic={onOpenTopic}
+                      onEditTopic={onEditTopic}
+                      onTogglePrivate={onTogglePrivate}
+                      onToggleLock={onToggleLock}
+                      onTogglePin={onTogglePin}
+                      onDeleteTopic={onDeleteTopic}
+                      onOpenReport={onOpenReport}
+                      onAuthorClick={onAuthorClick}
+                      onSignIn={onSignIn}
+                      onToast={onToast}
+                      onRequestConfirm={onRequestConfirm}
+                      businessAds={businessAds}
+                      hideBusinessIcon={hideBusinessIcon}
+                      hasUnseenBusinessAds={hasUnseenBusinessAds}
+                      unseenBusinessAdsCount={unseenBusinessAdsCount}
+                      onMarkBusinessAdsSeen={onMarkBusinessAdsSeen}
+                      appearance={activeAppearance}
+                    />
+                  );
+                });
+              })()}
               {canAutoScrollMore && (
                 <div ref={scrollSentinelRef} className="flex flex-col items-center gap-2 bg-white py-3.5 text-center border-y border-[#D5DCE4]">
                   <span className="text-xs font-medium text-slate-400">

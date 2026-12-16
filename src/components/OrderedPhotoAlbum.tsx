@@ -34,6 +34,7 @@ interface OrderedPhotoAlbumProps {
   onDoubleTapLike?: () => void;
   enableWatermarkedDownload?: boolean;
   eagerLoad?: boolean;
+  eagerImageCount?: number;
   priorityLoad?: boolean;
   variant?: 'default' | 'poster_card';
   kijiweniAppearance?: KijiweniAppearanceSettings;
@@ -61,12 +62,22 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   onDoubleTapLike,
   enableWatermarkedDownload = false,
   eagerLoad = false,
+  eagerImageCount,
   priorityLoad = false,
   variant = 'default',
   kijiweniAppearance,
   onToast,
 }) => {
   const { tr } = useLanguage();
+  const effectiveEagerCount =
+    typeof eagerImageCount === 'number'
+      ? Math.max(0, Math.min(images.length, eagerImageCount))
+      : eagerLoad
+        ? images.length
+        : priorityLoad
+          ? Math.min(images.length, 1)
+          : 0;
+  const hasEagerImages = effectiveEagerCount > 0;
   const [expanded, setExpanded] = useState(false);
   const [expandedLimit, setExpandedLimit] = useState(30);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
@@ -84,7 +95,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   const [isPausedByPointer, setIsPausedByPointer] = useState(false);
   const firstFeedUrl = optimizeCloudinaryUrl(images[0] || '', 720, { quality: 'good' });
   const [hasEnteredViewport, setHasEnteredViewport] = useState(
-    () => eagerLoad || isImagePreloaded(firstFeedUrl) || typeof IntersectionObserver === 'undefined'
+    () => hasEagerImages || isImagePreloaded(firstFeedUrl) || typeof IntersectionObserver === 'undefined'
   );
   const [isInView, setIsInView] = useState(true);
   const [floatingHearts, setFloatingHearts] = useState<FloatingHeart[]>([]);
@@ -101,10 +112,10 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   const imagesSignature = images.join('|');
 
   useEffect(() => {
-    if (eagerLoad || isImagePreloaded(firstFeedUrl)) {
+    if (hasEagerImages || isImagePreloaded(firstFeedUrl)) {
       setHasEnteredViewport(true);
     }
-  }, [eagerLoad, firstFeedUrl]);
+  }, [hasEagerImages, firstFeedUrl]);
 
   useEffect(() => {
     const el = albumRootRef.current;
@@ -456,7 +467,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                 <img
                   src={singleImgSrc}
                   alt={altBase}
-                  loading={priorityLoad || eagerLoad ? 'eager' : 'lazy'}
+                  loading={effectiveEagerCount > 0 ? 'eager' : 'lazy'}
                   fetchPriority={priorityLoad ? 'high' : 'auto'}
                   decoding="async"
                   referrerPolicy="no-referrer"
@@ -644,7 +655,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                         quality: 'good',
                       })}
                       alt={`${altBase} #${safeSlideIndex + 1}`}
-                      loading={priorityLoad || eagerLoad ? 'eager' : 'lazy'}
+                      loading={safeSlideIndex < effectiveEagerCount ? 'eager' : 'lazy'}
                       fetchPriority={priorityLoad ? 'high' : 'auto'}
                       decoding="async"
                       referrerPolicy="no-referrer"
@@ -743,7 +754,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
               ref={thumbStripRef}
               className="flex items-center gap-1.5 overflow-x-auto border-t border-slate-100 bg-slate-50/60 px-3 py-2"
             >
-              {hasEnteredViewport &&
+              {(hasEnteredViewport || hasEagerImages) &&
                 images.map((url, idx) => {
                 if (total > 24 && Math.abs(idx - safeSlideIndex) > 12 && idx !== 0 && idx !== total - 1) {
                   return null;
@@ -763,11 +774,11 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                         : 'border-slate-200 opacity-75 hover:opacity-100'
                     }`}
                   >
-                    {!failed && Math.abs(idx - safeSlideIndex) <= 1 ? (
+                    {!failed && (idx < effectiveEagerCount || Math.abs(idx - safeSlideIndex) <= 1) ? (
                       <img
                         src={optimizeCloudinaryUrl(url, 80, { quality: 'eco' })}
                         alt={`#${idx + 1}`}
-                        loading="lazy"
+                        loading={idx < effectiveEagerCount ? 'eager' : 'lazy'}
                         decoding="async"
                         referrerPolicy="no-referrer"
                         onError={() => setFailedUrls((prev) => new Set(prev).add(idx))}
@@ -823,11 +834,11 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                       }
                       className="relative block h-full w-full focus-visible:outline-2 focus-visible:outline-[#1D4E89]"
                     >
-                      {!failed && hasEnteredViewport ? (
+                      {!failed && (hasEnteredViewport || idx < effectiveEagerCount) ? (
                         <img
                           src={optimizeCloudinaryUrl(url, 400, { quality: 'good' })}
                           alt={`${altBase} #${idx + 1}`}
-                          loading="lazy"
+                          loading={idx < effectiveEagerCount ? 'eager' : 'lazy'}
                           decoding="async"
                           referrerPolicy="no-referrer"
                           onError={() => setFailedUrls((prev) => new Set(prev).add(idx))}
