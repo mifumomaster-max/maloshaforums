@@ -440,8 +440,13 @@ function getSessionWelcomeContent(sessionNum: number): {
 
 function stripInlineQuizMarker(text: string, checkpointId: string): string {
   const escaped = checkpointId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hasExactTag = new RegExp(`\\[\\[QUIZ:${escaped}\\]\\]`, 'i').test(text);
+  const pattern = hasExactTag
+    ? `\\n{0,2}[ \\t]*\\[\\[QUIZ:${escaped}\\]\\][ \\t]*\\n{0,2}`
+    : `\\n{0,2}[ \\t]*\\[\\[QUIZ(?::${escaped})?\\]\\][ \\t]*\\n{0,2}`;
   return text
-    .replace(new RegExp(`\\n{0,2}\\[\\[QUIZ:${escaped}\\]\\]\\n{0,2}`, 'gi'), '\n\n')
+    .replace(new RegExp(pattern, 'gi'), '\n\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
@@ -4829,6 +4834,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 onAutoFormat={handleAutoFormatLiveNote}
                 highlightToolbarEnabled={highlightToolbarEnabled}
                 onToggleHighlightToolbar={toggleHighlightToolbar}
+                onClearInlineMarker={(chkId) => {
+                  liveDirtyRef.current = true;
+                  setLiveEditBody((prev) => stripInlineQuizMarker(prev, chkId));
+                }}
               />
             ) : (
               <div className="mt-5 space-y-5 border-t border-slate-200 pt-5 sm:mt-6 sm:space-y-6 sm:pt-6">
@@ -6341,6 +6350,9 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     setShowPreview(false);
                     const cursorPos = before.length + sepBefore.length + token.length;
                     restoreTextareaSelectionAndScroll(el, cursorPos, cursorPos, snap);
+                  }}
+                  onClearInlineMarker={(chkId) => {
+                    setRawText((prev) => stripInlineQuizMarker(prev, chkId));
                   }}
                 />
               </div>

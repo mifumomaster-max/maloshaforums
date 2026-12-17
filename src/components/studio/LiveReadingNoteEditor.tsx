@@ -1365,7 +1365,18 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
               next.splice(insertAt, 0, { type: 'quiz_checkpoint', checkpointId: chkId });
               commitBlocks(next);
             }}
-            onClearInlineMarker={onClearInlineMarker}
+            onClearInlineMarker={(chkId) => {
+              if (onClearInlineMarker) {
+                onClearInlineMarker(chkId);
+                return;
+              }
+              const next = blocks.filter(
+                (b) => !(b.type === 'quiz_checkpoint' && b.checkpointId === chkId)
+              );
+              if (next.length !== blocks.length) {
+                commitBlocks(next);
+              }
+            }}
           />
         </div>
       )}

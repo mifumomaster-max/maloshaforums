@@ -314,12 +314,14 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
   const activeCheckpoint = checkpoints[activeCheckpointIndex] || checkpoints[0] || null;
   const activeQuestions = activeCheckpoint ? activeCheckpoint.questions : quiz?.questions || [];
   const totalMarks = activeQuestions.reduce((sum, q) => sum + (Number(q.marks) || 0), 0);
+  const escapedActiveChkId = activeCheckpoint
+    ? activeCheckpoint.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    : '';
   const hasInlineMarkerInBody = Boolean(
     activeCheckpoint &&
       noteBody &&
-      new RegExp(`\\[\\[QUIZ:${activeCheckpoint.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]\\]`, 'i').test(
-        noteBody
-      )
+      (new RegExp(`\\[\\[QUIZ:${escapedActiveChkId}\\]\\]`, 'i').test(noteBody) ||
+        (activeCheckpointIndex === 0 && /\[\[QUIZ\]\]/i.test(noteBody)))
   );
 
   const selectCheckpoint = (id: string) => {
@@ -352,9 +354,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
       enabled:
         forceEnabled !== undefined
           ? forceEnabled
-          : flattenedQuestions.length > 0
-            ? base.enabled
-            : false,
+          : base.enabled,
       title: primary?.title ?? base.title ?? '',
       placement: primary?.placement ?? base.placement ?? 'start',
       passMarks: totalPassMarks,
@@ -461,6 +461,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
 
   const handleRemoveCheckpoint = (chkId: string) => {
     if (checkpoints.length <= 1) return;
+    onClearInlineMarker?.(chkId);
     const nextList = checkpoints.filter((c) => c.id !== chkId);
     commitCheckpoints(nextList);
     if (nextList[0]) {
@@ -964,7 +965,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                         if (hasInlineMarkerInBody) {
                           onClearInlineMarker?.(activeCheckpoint.id);
                         }
-                        updateActiveCheckpoint((chk) => ({ ...chk, placement: opt.key }));
+                        updateActiveCheckpoint((chk) => ({ ...chk, placement: opt.key }), true);
                       }}
                       className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
                         isActive
@@ -981,10 +982,20 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (!hasInlineMarkerInBody) {
+                      if (hasInlineMarkerInBody) {
+                        onClearInlineMarker?.(activeCheckpoint.id);
+                      } else {
                         onInsertCheckpointAtCursor(activeCheckpoint.id);
                       }
                     }}
+                    title={
+                      hasInlineMarkerInBody
+                        ? tr(
+                            'Bofya kuondoa ndani ya aya au chagua Mwanzoni / Katikati / Mwishoni',
+                            'Click to remove inline marker or choose Start / Middle / End'
+                          )
+                        : tr('Weka maswali ndani ya aya kwenye nafasi ya kishale', 'Insert quiz inline at cursor')
+                    }
                     className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
                       hasInlineMarkerInBody
                         ? 'border-[#0E2640] bg-[#0E2640] text-[#25D366]'
@@ -2111,7 +2122,7 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                         if (hasInlineMarkerInBody) {
                           onClearInlineMarker?.(activeCheckpoint.id);
                         }
-                        updateActiveCheckpoint((chk) => ({ ...chk, placement: opt.key }));
+                        updateActiveCheckpoint((chk) => ({ ...chk, placement: opt.key }), true);
                       }}
                       className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-3 py-1 text-xs font-extrabold transition-colors ${
                         isActive
@@ -2128,10 +2139,20 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      if (!hasInlineMarkerInBody) {
+                      if (hasInlineMarkerInBody) {
+                        onClearInlineMarker?.(activeCheckpoint.id);
+                      } else {
                         onInsertCheckpointAtCursor(activeCheckpoint.id);
                       }
                     }}
+                    title={
+                      hasInlineMarkerInBody
+                        ? tr(
+                            'Bofya kuondoa ndani ya aya au chagua Mwanzoni / Katikati / Mwishoni',
+                            'Click to remove inline marker or choose Start / Middle / End'
+                          )
+                        : tr('Weka maswali ndani ya aya kwenye nafasi ya kishale', 'Insert quiz inline at cursor')
+                    }
                     className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-3 py-1 text-xs font-extrabold transition-colors ${
                       hasInlineMarkerInBody
                         ? 'border-[#0E2640] bg-[#0E2640] text-[#25D366]'
