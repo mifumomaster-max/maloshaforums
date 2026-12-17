@@ -217,6 +217,7 @@
         "totalLevels": { "type": "integer" },
         "sessionsPerLevel": { "type": "integer" },
         "colorTheme": { "type": "string", "enum": ["emerald", "navy", "amber", "crimson", "teal", "plum"] },
+        "lockedLevels": { "type": "object", "description": "Owner-configured per-level payment lock map keyed by level number string (1..30)." },
         "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "visibility": { "type": "string", "enum": ["public", "private"] },
@@ -1332,6 +1333,55 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["enabled", "updatedBy", "updatedAt"]
+    },
+    "MchartNotesSettings": {
+      "title": "MchartNotesSettings",
+      "description": "Owner-configured global Mchat Slide / Notes background colors and slide/course creation permissions stored in site_settings/notes_settings.",
+      "type": "object",
+      "properties": {
+        "notesBgColor": { "type": "string", "maxLength": 20 },
+        "notesPaperColor": { "type": "string", "maxLength": 20 },
+        "slideCreationMode": { "type": "string", "enum": ["all", "owner_only", "selected"] },
+        "allowedCreatorUids": { "type": "array", "description": "Up to 200 member UIDs permitted to create slides/courses when slideCreationMode is selected." },
+        "allowedCreatorEmails": { "type": "array", "description": "Up to 200 lowercase member email addresses permitted to create slides/courses when slideCreationMode is selected." },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notesBgColor", "notesPaperColor", "slideCreationMode", "updatedBy", "updatedAt"]
+    },
+    "MchartCourseLevelAccess": {
+      "title": "MchartCourseLevelAccess",
+      "description": "Per-student payment request and unlock status for a paid-gated Course Level stored under mchart_courses/{courseId}/level_access/{level_uid}.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "levelNumber": { "type": "integer" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "unlocked", "locked"] },
+        "paymentReference": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "levelNumber", "userId", "status", "updatedAt"]
+    },
+    "MchartUserReadSummary": {
+      "title": "MchartUserReadSummary",
+      "description": "Per-member slide read receipt summary tracking which notes have been opened and the latest Course/Level/Session reached for Owner student monitoring.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 80 },
+        "readNoteIds": { "type": "array", "description": "Up to 1000 read slide IDs opened by this student." },
+        "lastNoteId": { "type": "string", "maxLength": 128 },
+        "lastNoteTitle": { "type": "string", "maxLength": 160 },
+        "lastCourseId": { "type": "string", "maxLength": 128 },
+        "lastCourseTitle": { "type": "string", "maxLength": 160 },
+        "lastLevelNumber": { "type": "integer" },
+        "lastSessionNumber": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "readNoteIds", "updatedAt"]
     }
   },
   "firestore": {
@@ -1417,7 +1467,15 @@
     },
     "/mchart_courses/{courseId}": {
       "schema": { "$ref": "#/entities/MchartCourse" },
-      "description": "Structured college/academy courses containing up to 30 sequential levels, 5 vipindi per level, level exams, and final 60-mark exam."
+      "description": "Structured college/academy courses containing up to 30 sequential levels, 5 vipindi per level, level exams, per-level payment locks, and final 60-mark exam."
+    },
+    "/mchart_courses/{courseId}/level_access/{accessId}": {
+      "schema": { "$ref": "#/entities/MchartCourseLevelAccess" },
+      "description": "Per-student payment request and unlock records for paid-locked Course Levels."
+    },
+    "/mchart_user_reads/{userId}": {
+      "schema": { "$ref": "#/entities/MchartUserReadSummary" },
+      "description": "Per-member slide read receipt log powering comprehensive Owner visibility of who read, who has not read, and where each student reached."
     },
     "/mchart_notes/{noteId}": {
       "schema": { "$ref": "#/entities/MchartNote" },
@@ -1485,7 +1543,7 @@
     },
     "/site_settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteNavSettings" },
-      "description": "Platform navigation visibility (navigation), Mchart group config (mchart_group), stats (community_stats), retention schedules (retention), global owner platform lock (platform_lock), custom notification audio (notification_sound), Owner Header Studio theme (header_theme), Kijiweni business showcase visibility (business_showcase), and global Kijiweni Appearance Studio config (kijiweni_appearance)."
+      "description": "Platform navigation visibility (navigation), Mchart group config (mchart_group), stats (community_stats), retention schedules (retention), global owner platform lock (platform_lock), custom notification audio (notification_sound), Owner Header Studio theme (header_theme), Kijiweni business showcase visibility (business_showcase), global Kijiweni Appearance Studio config (kijiweni_appearance), and global Mchat Notes background color & creator permissions (notes_settings)."
     },
     "/owner_id_cards/{cardId}": {
       "schema": { "$ref": "#/entities/OwnerCustomIdCard" },

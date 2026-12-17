@@ -16,7 +16,6 @@ import {
   Firestore,
   FirestoreSettings,
   doc,
-  enableNetwork,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
@@ -77,10 +76,9 @@ async function clearStaleFirestoreIndexedDb(): Promise<void> {
 }
 
 function createFirestoreInstance(): Firestore {
-  const settings: FirestoreSettings & { useFetchStreams?: boolean } = {
+  const settings: FirestoreSettings = {
     localCache: memoryLocalCache(),
-    experimentalForceLongPolling: true,
-    useFetchStreams: false,
+    experimentalAutoDetectLongPolling: true,
   };
 
   try {
@@ -88,10 +86,6 @@ function createFirestoreInstance(): Firestore {
   } catch {
     return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
-}
-
-if (typeof window !== 'undefined') {
-  void clearStaleFirestoreIndexedDb();
 }
 
 export const db = createFirestoreInstance();
@@ -102,7 +96,9 @@ export async function recoverFromFirestoreAssertion(): Promise<void> {
   if (typeof window === 'undefined') return;
   if (recoveryPromise) return recoveryPromise;
 
-  recoveryPromise = clearStaleFirestoreIndexedDb();
+  recoveryPromise = clearStaleFirestoreIndexedDb().finally(() => {
+    recoveryPromise = null;
+  });
   return recoveryPromise;
 }
 
@@ -188,7 +184,20 @@ export function isFirestoreInternalAssertionError(error: unknown): boolean {
   );
 }
 
+export function isQuotaExceededError(error: unknown): boolean {
+  const errMsg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    errMsg.includes('quota exceeded') ||
+    errMsg.includes('free daily') ||
+    errMsg.includes('daily read units') ||
+    errMsg.includes('daily write units')
+  );
+}
+
 export function isTransientFirestoreError(error: unknown): boolean {
+  if (isQuotaExceededError(error)) {
+    return false;
+  }
   const code =
     error && typeof error === 'object' && 'code' in error
       ? String((error as { code?: unknown }).code || '').toLowerCase()
@@ -200,15 +209,39 @@ export function isTransientFirestoreError(error: unknown): boolean {
     code === 'deadline-exceeded' ||
     code === 'aborted' ||
     code === 'cancelled' ||
-    code === 'resource-exhausted' ||
     errMsg.includes('offline') ||
     errMsg.includes('unavailable') ||
     errMsg.includes('deadline-exceeded') ||
     errMsg.includes('could not reach cloud firestore') ||
     errMsg.includes('failed to get document because the client is offline') ||
     errMsg.includes('network') ||
-    errMsg.includes('timeout')
+    errMsg.includes('timeout') ||
+    errMsg.includes('transport errored')
   );
+}
+
+export async function runFirestoreWithRetry<T>(
+  task: () => Promise<T>,
+  maxRetries = 3
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await task();
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxRetries && isTransientFirestoreError(err)) {
+        if (isFirestoreInternalAssertionError(err)) {
+          await recoverFromFirestoreAssertion().catch(() => {});
+        }
+        const delay = 250 * Math.pow(2, attempt);
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
 }
 
 export function handleFirestoreError(
@@ -217,6 +250,12 @@ export function handleFirestoreError(
   path: string | null
 ): never {
   const errMsg = error instanceof Error ? error.message : String(error);
+  if (isQuotaExceededError(error)) {
+    console.error('Firestore Daily Quota Exceeded:', errMsg);
+    throw new Error(
+      `Kikomo cha matumizi ya bure ya hifadhidata (Firestore Free Quota) kimefikiwa kwa leo. Angalia au ongeza mpango kwenye: https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/usage`
+    );
+  }
   if (isTransientFirestoreError(error)) {
     console.warn(`Firestore transient warning (${operationType} ${path || ''}):`, errMsg);
     throw new Error('Mawasiliano ya mtandao yalisuasua kwa muda. Tafadhali jaribu tena.');
@@ -262,7 +301,6 @@ if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     if (wasBrowserOffline) {
       wasBrowserOffline = false;
-      void enableNetwork(db).catch(() => {});
     }
   });
 }

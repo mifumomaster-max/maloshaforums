@@ -1280,6 +1280,39 @@ export interface NoteQuizAttemptRecord {
 export type NoteLessonSlotKind = 'session' | 'level_exam' | 'carry_exam' | 'final_exam';
 export type CourseFolderColor = 'emerald' | 'navy' | 'amber' | 'crimson' | 'teal' | 'plum';
 
+export interface CourseLevelLockConfig {
+  levelNumber: number;
+  isLocked: boolean;
+  price: number;
+  currency: string;
+  paymentInstructions?: string;
+}
+
+export interface MchartCourseLevelAccess {
+  id: string;
+  courseId: string;
+  levelNumber: number;
+  userId: string;
+  userName: string;
+  status: 'pending' | 'unlocked' | 'locked';
+  paymentReference: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface MchartUserReadSummary {
+  userId: string;
+  userName: string;
+  readNoteIds: string[];
+  lastNoteId?: string;
+  lastNoteTitle?: string;
+  lastCourseId?: string;
+  lastCourseTitle?: string;
+  lastLevelNumber?: number;
+  lastSessionNumber?: number;
+  updatedAt: Timestamp | null;
+}
+
 export interface MchartCourse {
   id: string;
   title: string;
@@ -1288,6 +1321,7 @@ export interface MchartCourse {
   totalLevels: number; // 1..30
   sessionsPerLevel: number; // default 5
   colorTheme?: CourseFolderColor;
+  lockedLevels?: Record<string, CourseLevelLockConfig>;
   authorId: string;
   authorName: string;
   visibility: 'public' | 'private';
@@ -2161,6 +2195,18 @@ export interface HeaderThemeSettings {
   marqueeEnabled: boolean;
   marqueeText: string;
   stickers: HeaderStickerItem[];
+  updatedBy?: string;
+  updatedAt?: Timestamp | null;
+}
+
+export type SlideCreationAccessMode = 'all' | 'owner_only' | 'selected';
+
+export interface MchartNotesSettings {
+  notesBgColor: string;
+  notesPaperColor: string;
+  slideCreationMode: SlideCreationAccessMode;
+  allowedCreatorUids: string[];
+  allowedCreatorEmails: string[];
   updatedBy?: string;
   updatedAt?: Timestamp | null;
 }

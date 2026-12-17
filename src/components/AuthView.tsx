@@ -40,7 +40,7 @@ interface AuthViewProps {
   onSuccess: (user: User, isNewUser: boolean, phoneNumber?: string) => void | Promise<void>;
 }
 
-const BRAND_TITLE_FULL = 'Malosha Forums';
+const LOGIN_WELCOME_WORDS = ['Karibu', 'sana', 'kwenye', 'MALOSHA', 'FORUMS'] as const;
 
 const GoogleGIcon: React.FC = () => (
   <svg className="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -139,8 +139,43 @@ export const AuthView: React.FC<AuthViewProps> = ({
     height: number | null;
     keyboardInset: number;
   }>({ height: null, keyboardInset: 0 });
+  const [typedWordCount, setTypedWordCount] = useState<number>(1);
 
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  useEffect(() => {
+    if (mode !== 'login') {
+      setTypedWordCount(LOGIN_WELCOME_WORDS.length);
+      return;
+    }
+    setTypedWordCount(1);
+    let cancelled = false;
+    let timerId: number | null = null;
+
+    const step = (count: number) => {
+      if (cancelled) return;
+      if (count < LOGIN_WELCOME_WORDS.length) {
+        timerId = window.setTimeout(() => {
+          if (cancelled) return;
+          const next = count + 1;
+          setTypedWordCount(next);
+          step(next);
+        }, 420);
+      } else {
+        timerId = window.setTimeout(() => {
+          if (cancelled) return;
+          setTypedWordCount(1);
+          step(1);
+        }, 4200);
+      }
+    };
+
+    step(1);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [mode]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -534,6 +569,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
             : null;
 
   const keyboardOpen = viewportState.keyboardInset > 90;
+  const isLoginSpotlight = mode === 'login';
 
   return (
     <div
@@ -547,8 +583,43 @@ export const AuthView: React.FC<AuthViewProps> = ({
     >
       <section
         style={keyboardOpen ? { paddingBottom: '48px' } : undefined}
-        className="relative my-auto w-full max-w-[460px] overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-[0_14px_38px_rgba(15,23,42,0.16)] flex flex-col"
+        className="relative my-auto w-full max-w-[460px] overflow-hidden rounded-xl border border-slate-200/90 bg-white text-slate-900 shadow-[0_14px_38px_rgba(15,23,42,0.16)] flex flex-col"
       >
+        {/* Modern Downward Torch Spotlight Beam (Shines IN FRONT of Login form down to bottom, pointer-events-none) */}
+        {isLoginSpotlight && !pendingCropPhoto && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-[120px] bottom-0 z-20 overflow-hidden"
+          >
+            {/* Outer warm-amber & sky volumetric light cone */}
+            <div
+              className="animate-malosha-torch-beam absolute inset-0"
+              style={{
+                clipPath: 'polygon(40% 0%, 60% 0%, 100% 100%, 0% 100%)',
+                background:
+                  'linear-gradient(180deg, rgba(251,191,36,0.34) 0%, rgba(56,189,248,0.20) 28%, rgba(251,191,36,0.14) 64%, rgba(56,189,248,0.11) 100%)',
+              }}
+            />
+            {/* Inner focused bright torch beam core */}
+            <div
+              className="animate-malosha-torch-beam absolute inset-0"
+              style={{
+                clipPath: 'polygon(46% 0%, 54% 0%, 82% 100%, 18% 100%)',
+                background:
+                  'linear-gradient(180deg, rgba(255,255,255,0.42) 0%, rgba(253,230,138,0.24) 32%, rgba(186,230,253,0.14) 70%, rgba(251,191,36,0.09) 100%)',
+              }}
+            />
+            {/* Illuminated floor pool at the very bottom */}
+            <div
+              className="absolute inset-x-0 bottom-0 h-16"
+              style={{
+                background:
+                  'radial-gradient(ellipse at 50% 100%, rgba(251,191,36,0.22) 0%, rgba(56,189,248,0.12) 45%, transparent 75%)',
+              }}
+            />
+          </div>
+        )}
+
         {pendingCropPhoto ? (
           <div className="min-h-[500px] max-h-[86dvh] flex flex-col">
             <ImageResizeModal
@@ -572,41 +643,82 @@ export const AuthView: React.FC<AuthViewProps> = ({
             />
           </div>
         ) : (
-          <div className="px-5 pt-6 pb-5 sm:px-8">
-            {/* Emblem Logo + Title (Matches Reference Layout) */}
+          <div className="relative z-10 px-5 pt-6 pb-5 sm:px-8">
+            {/* Emblem Logo + Torch Lens + Word-by-Word Welcome */}
             <div className="mx-auto flex flex-col items-center text-center">
-              <div className="h-[88px] w-[88px] flex items-center justify-center rounded-full bg-gradient-to-br from-[#075E54] via-[#0B3534] to-[#0E2640] p-1.5 shadow-sm ring-2 ring-amber-400/70">
-                <img
-                  src="/icon.svg"
-                  alt="Malosha Forums"
-                  className="h-full w-full rounded-full bg-white object-cover"
-                />
-              </div>
+              {isLoginSpotlight ? (
+                <>
+                  <div className="animate-malosha-login-logo-morph h-[88px] w-[88px] flex items-center justify-center overflow-hidden bg-gradient-to-br from-[#075E54] via-[#0B3534] to-[#0E2640] p-1.5 shadow-sm ring-2 ring-amber-400/75">
+                    <img
+                      src="/icon.svg"
+                      alt="MALOSHA FORUMS"
+                      className="h-full w-full rounded-[inherit] bg-white object-cover"
+                    />
+                  </div>
 
-              <h1 className="mt-3.5 text-[18px] leading-snug font-normal text-slate-800">
-                {mode === 'register' ? (
-                  <>
-                    {tr('Jisajili kwenye ', 'Create your ')}
-                    <strong className="font-bold text-slate-900">Malosha Forums</strong>
-                    {tr(' akaunti', ' account')}
-                  </>
-                ) : mode === 'forgot' ? (
-                  <>
-                    {tr('Rejesha nenosiri la ', 'Reset your ')}
-                    <strong className="font-bold text-slate-900">Malosha Forums</strong>
-                  </>
-                ) : (
-                  <>
-                    Login to your <strong className="font-bold text-slate-900">Malosha Forums</strong> account
-                  </>
-                )}
-              </h1>
+                  {/* Compact Modern Torch Emitter Head right below Logo */}
+                  <div
+                    aria-hidden="true"
+                    className="relative mt-1.5 flex flex-col items-center"
+                  >
+                    <div className="flex h-2.5 w-16 items-center justify-center rounded-full border border-slate-700/80 bg-gradient-to-r from-slate-900 via-slate-700 to-slate-900 px-1.5 shadow-xs">
+                      <span className="h-1 w-10 rounded-full bg-gradient-to-r from-amber-300 via-white to-sky-300 shadow-[0_0_12px_3px_rgba(245,158,11,0.8)]" />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="h-[88px] w-[88px] flex items-center justify-center rounded-full bg-gradient-to-br from-[#075E54] via-[#0B3534] to-[#0E2640] p-1.5 shadow-sm ring-2 ring-amber-400/70">
+                  <img
+                    src="/icon.svg"
+                    alt="Malosha Forums"
+                    className="h-full w-full rounded-full bg-white object-cover"
+                  />
+                </div>
+              )}
+
+              {mode === 'register' ? (
+                <h1 className="mt-3.5 text-[18px] leading-snug font-normal text-slate-800">
+                  {tr('Jisajili kwenye ', 'Create your ')}
+                  <strong className="font-bold text-slate-900">Malosha Forums</strong>
+                  {tr(' akaunti', ' account')}
+                </h1>
+              ) : mode === 'forgot' ? (
+                <h1 className="mt-3.5 text-[18px] leading-snug font-normal text-slate-800">
+                  {tr('Rejesha nenosiri la ', 'Reset your ')}
+                  <strong className="font-bold text-slate-900">Malosha Forums</strong>
+                </h1>
+              ) : (
+                <h1
+                  aria-label="Karibu sana kwenye MALOSHA FORUMS"
+                  className="mt-3 flex min-h-[28px] flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-center text-[17px] leading-snug text-slate-800 sm:text-[18px]"
+                >
+                  {LOGIN_WELCOME_WORDS.slice(0, typedWordCount).map((word, idx) => {
+                    const isBrandUpper = word === 'MALOSHA' || word === 'FORUMS';
+                    return (
+                      <span
+                        key={`${word}_${idx}`}
+                        className={`animate-malosha-word-in inline-block ${
+                          isBrandUpper
+                            ? 'font-extrabold tracking-wide text-[#0E2640] uppercase'
+                            : 'font-normal text-slate-800'
+                        }`}
+                      >
+                        {word}
+                      </span>
+                    );
+                  })}
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-4 w-[2px] rounded-full bg-[#009CE6] animate-pulse"
+                  />
+                </h1>
+              )}
               <p className="mt-1 text-[12px] font-medium text-slate-500">
                 {mode === 'register'
                   ? tr('Jaza taarifa zako hapa chini', 'Fill in your details below')
                   : mode === 'forgot'
                     ? tr('Weka barua pepe yako kupata link mpya', 'Enter your email to reset password')
-                    : 'Your credentials'}
+                    : promptHintText || 'Your credentials'}
               </p>
             </div>
 

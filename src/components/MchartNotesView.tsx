@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlignCenter,
   AlignLeft,
@@ -12,6 +13,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   ClipboardCheck,
   Clock,
@@ -36,12 +38,14 @@ import {
   Lock,
   LockOpen,
   MoreVertical,
+  Palette,
   Pin,
   Plus,
   Presentation,
   Search,
   Send,
   Share2,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -57,28 +61,44 @@ import {
   uploadNotePdfToCloudinary,
 } from '../services/cloudinaryService';
 import {
+  configureCourseLevelLocks,
   createMchartCourse,
   createMchartNote,
+  DEFAULT_MCHART_NOTES_SETTINGS,
   deleteMchartCourse,
   deleteMchartNote,
   deleteMchartNotesBatch,
+  fetchForumMembersDirectory,
   fetchNoteQuizAttempt,
   fetchProtectedNoteContent,
   fetchUserNoteAccess,
   formatRawTextAsStructuredNote,
+  isColorDarkHex,
   listUserSlideProgress,
+  readCachedMchartNotesSettings,
+  recordMchartNoteReadReceipt,
   reorderMchartNotesBatch,
+  sanitizeHexColorValue,
+  saveMchartNotesSettings,
+  setCourseLevelMemberAccess,
+  submitCourseLevelPaymentRequest,
   submitNotePaymentRequest,
+  subscribeCourseLevelAccess,
   subscribeMchartCourses,
+  subscribeMchartNotesSettings,
   updateMchartCourse,
   updateMchartNote,
 } from '../services/forumService';
 import {
   CourseFolderColor,
+  CourseLevelLockConfig,
   MchartCourse,
+  MchartCourseLevelAccess,
   MchartNote,
   MchartNoteAccess,
   MchartNoteContent,
+  MchartNotesSettings,
+  MemberDirectoryCandidate,
   NoteLessonSlotKind,
   NoteLockTargetMode,
   NotePresentationMode,
@@ -88,6 +108,7 @@ import {
   NoteQuizConfig,
   NoteTitleAlign,
   normalizeVerificationBadge,
+  SlideCreationAccessMode,
   SlideProgressSummary,
   UserProfile,
 } from '../types';
@@ -156,6 +177,7 @@ type NoteFileFilter = 'all' | 'pinned' | 'private' | 'code' | 'pdf' | 'archived'
 
 const NOTE_DRAFT_STORAGE_KEY = 'malosha_mchart_note_draft_v1';
 const HIGHLIGHT_TOOLBAR_STORAGE_KEY = 'malosha_slide_highlight_toolbar_on';
+const READER_THEME_STORAGE_KEY = 'malosha_note_reader_theme_v1';
 
 const COURSE_FOLDER_COLORS: CourseFolderColor[] = [
   'emerald',
@@ -170,10 +192,12 @@ const COURSE_FOLDER_PALETTES: Record<
   CourseFolderColor,
   {
     tabBg: string;
+    coverGradient: string;
     cardBorder: string;
     headerTint: string;
     barFill: string;
     accentText: string;
+    badgeBg: string;
     swatchHex: string;
     labelSw: string;
     labelEn: string;
@@ -181,65 +205,238 @@ const COURSE_FOLDER_PALETTES: Record<
 > = {
   emerald: {
     tabBg: 'bg-[#075E54] text-white',
-    cardBorder: 'border-emerald-200 hover:border-[#075E54]',
-    headerTint: 'bg-emerald-50/65',
+    coverGradient: 'from-[#064E46] via-[#075E54] to-[#0D8475]',
+    cardBorder: 'border-emerald-200/90 hover:border-[#075E54]',
+    headerTint: 'bg-emerald-50/75',
     barFill: 'bg-[#075E54]',
     accentText: 'text-[#075E54]',
+    badgeBg: 'bg-emerald-100/90 text-emerald-950',
     swatchHex: '#075E54',
     labelSw: 'Kijani',
     labelEn: 'Emerald',
   },
   navy: {
     tabBg: 'bg-[#0E2640] text-white',
-    cardBorder: 'border-slate-300 hover:border-[#0E2640]',
-    headerTint: 'bg-slate-100/80',
+    coverGradient: 'from-[#081728] via-[#0E2640] to-[#1A426E]',
+    cardBorder: 'border-slate-300/90 hover:border-[#0E2640]',
+    headerTint: 'bg-slate-100/85',
     barFill: 'bg-[#0E2640]',
     accentText: 'text-[#0E2640]',
+    badgeBg: 'bg-sky-100 text-[#0E2640]',
     swatchHex: '#0E2640',
     labelSw: 'Bluu Kuu',
     labelEn: 'Navy',
   },
   amber: {
     tabBg: 'bg-amber-700 text-white',
-    cardBorder: 'border-amber-200 hover:border-amber-700',
-    headerTint: 'bg-amber-50/75',
+    coverGradient: 'from-[#78350F] via-[#B45309] to-[#D97706]',
+    cardBorder: 'border-amber-200/90 hover:border-amber-700',
+    headerTint: 'bg-amber-50/80',
     barFill: 'bg-amber-700',
     accentText: 'text-amber-800',
+    badgeBg: 'bg-amber-100 text-amber-950',
     swatchHex: '#B45309',
     labelSw: 'Dhahabu',
     labelEn: 'Amber',
   },
   crimson: {
     tabBg: 'bg-rose-800 text-white',
-    cardBorder: 'border-rose-200 hover:border-rose-800',
-    headerTint: 'bg-rose-50/75',
+    coverGradient: 'from-[#7F1D1D] via-[#9F1239] to-[#BE123C]',
+    cardBorder: 'border-rose-200/90 hover:border-rose-800',
+    headerTint: 'bg-rose-50/80',
     barFill: 'bg-rose-800',
     accentText: 'text-rose-800',
+    badgeBg: 'bg-rose-100 text-rose-950',
     swatchHex: '#9F1239',
     labelSw: 'Damu',
     labelEn: 'Crimson',
   },
   teal: {
     tabBg: 'bg-teal-700 text-white',
-    cardBorder: 'border-teal-200 hover:border-teal-700',
-    headerTint: 'bg-teal-50/75',
+    coverGradient: 'from-[#115E59] via-[#0F766E] to-[#0D9488]',
+    cardBorder: 'border-teal-200/90 hover:border-teal-700',
+    headerTint: 'bg-teal-50/80',
     barFill: 'bg-teal-700',
     accentText: 'text-teal-800',
+    badgeBg: 'bg-teal-100 text-teal-950',
     swatchHex: '#0F766E',
     labelSw: 'Bahari',
     labelEn: 'Teal',
   },
   plum: {
     tabBg: 'bg-violet-800 text-white',
-    cardBorder: 'border-violet-200 hover:border-violet-800',
-    headerTint: 'bg-violet-50/75',
+    coverGradient: 'from-[#4C1D95] via-[#6D28D9] to-[#7C3AED]',
+    cardBorder: 'border-violet-200/90 hover:border-violet-800',
+    headerTint: 'bg-violet-50/80',
     barFill: 'bg-violet-800',
     accentText: 'text-violet-800',
+    badgeBg: 'bg-violet-100 text-violet-950',
     swatchHex: '#6D28D9',
     labelSw: 'Zambarau',
     labelEn: 'Plum',
   },
 };
+
+const NOTES_COLOR_PRESETS: Array<{
+  id: string;
+  labelSw: string;
+  labelEn: string;
+  bgColor: string;
+  paperColor: string;
+}> = [
+  { id: 'ivory', labelSw: 'Karatasi Jadi', labelEn: 'Warm Ivory', bgColor: '#F6F4EC', paperColor: '#FFFFFF' },
+  { id: 'crisp', labelSw: 'Nyeupe Safi', labelEn: 'Crisp Light', bgColor: '#EFF3F8', paperColor: '#FFFFFF' },
+  { id: 'sage', labelSw: 'Kijani Laini', labelEn: 'Academic Sage', bgColor: '#E8F3EE', paperColor: '#FAFDFB' },
+  { id: 'sky', labelSw: 'Bluu Anga', labelEn: 'Soft Sky', bgColor: '#E8F0F8', paperColor: '#F8FBFF' },
+  { id: 'sepia', labelSw: 'Dhahabu Laini', labelEn: 'Scholar Sepia', bgColor: '#EDE4D3', paperColor: '#FCF8EE' },
+  { id: 'lavender', labelSw: 'Zambarau Laini', labelEn: 'Soft Lavender', bgColor: '#EFEBF8', paperColor: '#FCF9FF' },
+  { id: 'midnight', labelSw: 'Bluu Giza', labelEn: 'Midnight Study', bgColor: '#0B1626', paperColor: '#122136' },
+  { id: 'obsidian', labelSw: 'Giza Makaa', labelEn: 'Obsidian Dark', bgColor: '#12151A', paperColor: '#1B2028' },
+];
+
+const SESSION_CARD_PALETTES: Record<
+  number,
+  {
+    card: string;
+    headerBg: string;
+    badge: string;
+    title: string;
+    meta: string;
+    chevron: string;
+    bodyBorder: string;
+    addBtn: string;
+    accentHex: string;
+    welcomeGradient: string;
+  }
+> = {
+  1: {
+    card: 'border-emerald-300 bg-emerald-50/45 shadow-xs',
+    headerBg: 'bg-gradient-to-r from-emerald-100/80 via-emerald-50/75 to-white',
+    badge: 'bg-[#075E54] text-white shadow-xs',
+    title: 'text-[#064E46]',
+    meta: 'text-emerald-800/80',
+    chevron: 'text-[#075E54]',
+    bodyBorder: 'border-emerald-200/90',
+    addBtn: 'border-[#075E54]/40 bg-white text-[#075E54] hover:bg-emerald-50',
+    accentHex: '#075E54',
+    welcomeGradient: 'from-[#064E46] via-[#075E54] to-[#0D9488]',
+  },
+  2: {
+    card: 'border-sky-300 bg-sky-50/45 shadow-xs',
+    headerBg: 'bg-gradient-to-r from-sky-100/85 via-sky-50/75 to-white',
+    badge: 'bg-sky-700 text-white shadow-xs',
+    title: 'text-sky-950',
+    meta: 'text-sky-800/80',
+    chevron: 'text-sky-700',
+    bodyBorder: 'border-sky-200/90',
+    addBtn: 'border-sky-600/40 bg-white text-sky-800 hover:bg-sky-50',
+    accentHex: '#0369A1',
+    welcomeGradient: 'from-[#0C4A6E] via-[#0369A1] to-[#0284C7]',
+  },
+  3: {
+    card: 'border-amber-300 bg-amber-50/45 shadow-xs',
+    headerBg: 'bg-gradient-to-r from-amber-100/85 via-amber-50/75 to-white',
+    badge: 'bg-amber-600 text-white shadow-xs',
+    title: 'text-amber-950',
+    meta: 'text-amber-800/80',
+    chevron: 'text-amber-700',
+    bodyBorder: 'border-amber-200/90',
+    addBtn: 'border-amber-600/40 bg-white text-amber-900 hover:bg-amber-50',
+    accentHex: '#B45309',
+    welcomeGradient: 'from-[#78350F] via-[#B45309] to-[#D97706]',
+  },
+  4: {
+    card: 'border-violet-300 bg-violet-50/45 shadow-xs',
+    headerBg: 'bg-gradient-to-r from-violet-100/85 via-violet-50/75 to-white',
+    badge: 'bg-violet-700 text-white shadow-xs',
+    title: 'text-violet-950',
+    meta: 'text-violet-800/80',
+    chevron: 'text-violet-700',
+    bodyBorder: 'border-violet-200/90',
+    addBtn: 'border-violet-600/40 bg-white text-violet-900 hover:bg-violet-50',
+    accentHex: '#6D28D9',
+    welcomeGradient: 'from-[#4C1D95] via-[#6D28D9] to-[#7C3AED]',
+  },
+  5: {
+    card: 'border-rose-300 bg-rose-50/45 shadow-xs',
+    headerBg: 'bg-gradient-to-r from-rose-100/85 via-rose-50/75 to-white',
+    badge: 'bg-rose-700 text-white shadow-xs',
+    title: 'text-rose-950',
+    meta: 'text-rose-800/80',
+    chevron: 'text-rose-700',
+    bodyBorder: 'border-rose-200/90',
+    addBtn: 'border-rose-600/40 bg-white text-rose-900 hover:bg-rose-50',
+    accentHex: '#BE123C',
+    welcomeGradient: 'from-[#881337] via-[#BE123C] to-[#E11D48]',
+  },
+};
+
+const SESSION_WELCOME_PETALS = [
+  { glyph: '🌸', left: 5, delay: 0.0, duration: 2.8, size: 'text-xl' },
+  { glyph: '🌺', left: 11, delay: 0.25, duration: 3.1, size: 'text-lg' },
+  { glyph: '🌼', left: 17, delay: 0.1, duration: 2.5, size: 'text-2xl' },
+  { glyph: '🌷', left: 23, delay: 0.45, duration: 2.9, size: 'text-xl' },
+  { glyph: '✨', left: 29, delay: 0.18, duration: 2.4, size: 'text-lg' },
+  { glyph: '🌻', left: 35, delay: 0.55, duration: 3.2, size: 'text-xl' },
+  { glyph: '🌸', left: 41, delay: 0.08, duration: 2.7, size: 'text-2xl' },
+  { glyph: '🪷', left: 47, delay: 0.35, duration: 3.0, size: 'text-xl' },
+  { glyph: '🌺', left: 53, delay: 0.14, duration: 2.6, size: 'text-xl' },
+  { glyph: '🌼', left: 59, delay: 0.48, duration: 3.1, size: 'text-lg' },
+  { glyph: '🌷', left: 65, delay: 0.22, duration: 2.7, size: 'text-2xl' },
+  { glyph: '🌸', left: 71, delay: 0.6, duration: 2.9, size: 'text-xl' },
+  { glyph: '✨', left: 77, delay: 0.3, duration: 2.5, size: 'text-lg' },
+  { glyph: '🌻', left: 83, delay: 0.12, duration: 3.2, size: 'text-xl' },
+  { glyph: '🪷', left: 89, delay: 0.42, duration: 2.8, size: 'text-2xl' },
+  { glyph: '🌺', left: 94, delay: 0.2, duration: 2.6, size: 'text-xl' },
+  { glyph: '🌼', left: 14, delay: 0.85, duration: 2.8, size: 'text-lg' },
+  { glyph: '🌸', left: 62, delay: 0.78, duration: 2.9, size: 'text-xl' },
+];
+
+function getSessionWelcomeContent(sessionNum: number): {
+  headlineSw: string;
+  headlineEn: string;
+  messageSw: string;
+  messageEn: string;
+} {
+  switch (sessionNum) {
+    case 1:
+      return {
+        headlineSw: 'Karibu Kipindi cha 1!',
+        headlineEn: 'Welcome to Session 1!',
+        messageSw: 'Mwanzo mzuri wa maarifa! Jifunze kwa umakini, weka msingi imara leo.',
+        messageEn: 'Great start! Focus deeply and build a rock-solid foundation today.',
+      };
+    case 2:
+      return {
+        headlineSw: 'Hongera! Karibu Kipindi cha 2!',
+        headlineEn: 'Great Progress! Welcome to Session 2!',
+        messageSw: 'Umevuka hatua ya kwanza kwa ushindi! Endelea kupanda ngazi ya ubobezi.',
+        messageEn: 'You cleared step one! Keep climbing steadily toward mastery.',
+      };
+    case 3:
+      return {
+        headlineSw: 'Umefika Katikati — Kipindi cha 3!',
+        headlineEn: 'Halfway Milestone — Session 3!',
+        messageSw: 'Kasi yako ni ya kutia moyo! Endelea mbele, uelewa wako unazidi kung’ara.',
+        messageEn: 'Inspiring momentum! Keep going—your understanding is shining brighter.',
+      };
+    case 4:
+      return {
+        headlineSw: 'Umekaribia Kilele — Kipindi cha 4!',
+        headlineEn: 'Almost at the Summit — Session 4!',
+        messageSw: 'Hatua chache zimebaki! Nguvu na nidhamu yako vinazaa matunda bora.',
+        messageEn: 'Just a few steps left! Your discipline and focus are paying off.',
+      };
+    case 5:
+    default:
+      return {
+        headlineSw: 'Hongera Kubwa! Kipindi cha Mwisho (5)!',
+        headlineEn: 'Big Congratulations! Final Session (5)!',
+        messageSw: 'Umefika Kipindi cha 5 cha umahiri! Kamilisha kwa ushindi mkubwa.',
+        messageEn: 'You reached Session 5! Finish strong and unlock your next triumph.',
+      };
+  }
+}
 
 function stripInlineQuizMarker(text: string, checkpointId: string): string {
   const escaped = checkpointId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -311,7 +508,54 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   onToast,
 }) => {
   const { tr, formatTime } = useLanguage();
-  const canAuthorNotes = Boolean(user && !isSuspended);
+  const [notesSettings, setNotesSettings] = useState<MchartNotesSettings>(() =>
+    readCachedMchartNotesSettings()
+  );
+  const [readerThemeId, setReaderThemeId] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(READER_THEME_STORAGE_KEY) || 'global';
+    } catch {
+      return 'global';
+    }
+  });
+  const selectReaderTheme = (themeId: string) => {
+    const clean = themeId || 'global';
+    setReaderThemeId(clean);
+    try {
+      window.localStorage.setItem(READER_THEME_STORAGE_KEY, clean);
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+  const activeThemePreset = useMemo(
+    () => NOTES_COLOR_PRESETS.find((p) => p.id === readerThemeId) || null,
+    [readerThemeId]
+  );
+  const activeBgColor = activeThemePreset?.bgColor || notesSettings.notesBgColor;
+  const activePaperColor = activeThemePreset?.paperColor || notesSettings.notesPaperColor;
+  const normalizedUserEmail = (user?.email || '').trim().toLowerCase();
+  const canAuthorNotes = useMemo(() => {
+    if (!user) return false;
+    if (isAdmin) return true;
+    if (isSuspended) return false;
+    if (notesSettings.slideCreationMode === 'owner_only') return false;
+    if (notesSettings.slideCreationMode === 'selected') {
+      const uidMatch = notesSettings.allowedCreatorUids.includes(user.uid);
+      const emailMatch =
+        Boolean(user.emailVerified && normalizedUserEmail) &&
+        notesSettings.allowedCreatorEmails.includes(normalizedUserEmail);
+      return uidMatch || emailMatch;
+    }
+    return true;
+  }, [user, isAdmin, isSuspended, notesSettings, normalizedUserEmail]);
+  const isPaperDark = useMemo(
+    () => isColorDarkHex(activePaperColor),
+    [activePaperColor]
+  );
+  const isBackdropDark = useMemo(
+    () => isColorDarkHex(activeBgColor),
+    [activeBgColor]
+  );
   const draftStorageKey = user?.uid
     ? `${NOTE_DRAFT_STORAGE_KEY}_${user.uid}`
     : NOTE_DRAFT_STORAGE_KEY;
@@ -320,6 +564,9 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     Boolean(user && (isAdmin || (!isSuspended && note.authorId === user.uid && !note.isLocked)));
 
   const [composerOpen, setComposerOpen] = useState(false);
+  const [toolbarToolsExpanded, setToolbarToolsExpanded] = useState(false);
+  const cabinetScrollRef = useRef<HTMLDivElement>(null);
+  const composerFormRef = useRef<HTMLFormElement>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [loadingEditNoteId, setLoadingEditNoteId] = useState<string | null>(null);
   const [rawText, setRawText] = useState('');
@@ -361,6 +608,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [readerMoreMenuOpen, setReaderMoreMenuOpen] = useState(false);
   const readerMoreMenuRef = useRef<HTMLDivElement>(null);
+  const [quickThemeMenuOpen, setQuickThemeMenuOpen] = useState(false);
+  const quickThemeMenuRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<NoteFileFilter>('all');
   const pdfInputRef = useRef<HTMLInputElement>(null);
@@ -449,6 +698,52 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const [pendingDeleteCourse, setPendingDeleteCourse] = useState<MchartCourse | null>(null);
   const [deletingCourseId, setDeletingCourseId] = useState<string | null>(null);
 
+  // Accordion state inside opened Course (overview, vipindi 1..5, level exam, carry-over 40, final 60)
+  const [courseOverviewOpen, setCourseOverviewOpen] = useState<boolean>(true);
+  const [openSessionAccordions, setOpenSessionAccordions] = useState<Set<number>>(
+    () => new Set([1])
+  );
+  const [levelExamAccordionOpen, setLevelExamAccordionOpen] = useState<boolean>(true);
+  const [carryOverAccordionOpen, setCarryOverAccordionOpen] = useState<boolean>(false);
+  const [finalExamAccordionOpen, setFinalExamAccordionOpen] = useState<boolean>(false);
+
+  // Paid Level Gate state (Owner locks specific Course Levels behind payment)
+  const [levelAccessByCourseId, setLevelAccessByCourseId] = useState<
+    Record<string, MchartCourseLevelAccess[]>
+  >({});
+  const [levelPaymentRefInput, setLevelPaymentRefInput] = useState('');
+  const [submittingLevelPayment, setSubmittingLevelPayment] = useState(false);
+  const [levelLockModalCourse, setLevelLockModalCourse] = useState<MchartCourse | null>(null);
+  const [draftLockedLevels, setDraftLockedLevels] = useState<Record<string, CourseLevelLockConfig>>({});
+  const [savingLevelLocks, setSavingLevelLocks] = useState(false);
+  const [levelLockMembers, setLevelLockMembers] = useState<MemberDirectoryCandidate[]>([]);
+  const [loadingLevelLockMembers, setLoadingLevelLockMembers] = useState(false);
+  const [levelLockMemberSearch, setLevelLockMemberSearch] = useState('');
+  const [levelLockManageLvl, setLevelLockManageLvl] = useState<number>(1);
+  const [togglingLevelAccessKey, setTogglingLevelAccessKey] = useState<string | null>(null);
+
+  // Global Notes Colors & Owner Slide-Creation Permissions Modal State
+  const [colorModalOpen, setColorModalOpen] = useState(false);
+  const [draftBgColor, setDraftBgColor] = useState(notesSettings.notesBgColor);
+  const [draftPaperColor, setDraftPaperColor] = useState(notesSettings.notesPaperColor);
+  const [savingNotesColors, setSavingNotesColors] = useState(false);
+
+  const [accessModalOpen, setAccessModalOpen] = useState(false);
+  const [draftCreationMode, setDraftCreationMode] = useState<SlideCreationAccessMode>(
+    notesSettings.slideCreationMode
+  );
+  const [draftAllowedUids, setDraftAllowedUids] = useState<string[]>(
+    notesSettings.allowedCreatorUids
+  );
+  const [draftAllowedEmails, setDraftAllowedEmails] = useState<string[]>(
+    notesSettings.allowedCreatorEmails
+  );
+  const [emailToAddInput, setEmailToAddInput] = useState('');
+  const [accessMembers, setAccessMembers] = useState<MemberDirectoryCandidate[]>([]);
+  const [loadingAccessMembers, setLoadingAccessMembers] = useState(false);
+  const [accessMemberSearch, setAccessMemberSearch] = useState('');
+  const [savingAccessSettings, setSavingAccessSettings] = useState(false);
+
   // Composer Course Slot Assignment State
   const [composerCourseId, setComposerCourseId] = useState('');
   const [composerLevelNumber, setComposerLevelNumber] = useState<number>(1);
@@ -462,13 +757,332 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const [paymentRefInput, setPaymentRefInput] = useState('');
   const [submittingPaymentReq, setSubmittingPaymentReq] = useState(false);
 
-  // Real-time subscription to Courses (mchart_courses)
+  // Real-time subscription to Courses (mchart_courses) & Global Notes Settings
   useEffect(() => {
     const unsub = subscribeMchartCourses(user?.uid, isAdmin, (rows) => {
       setCourses(rows);
     });
     return () => unsub();
   }, [user?.uid, isAdmin]);
+
+  useEffect(() => {
+    const unsub = subscribeMchartNotesSettings((cfg) => {
+      setNotesSettings(cfg);
+    });
+    return () => unsub();
+  }, []);
+
+  const activeLevelAccessCourseId =
+    levelLockModalCourse?.id || selectedCourseId || selectedNote?.courseId || '';
+
+  useEffect(() => {
+    if (!activeLevelAccessCourseId || !user?.uid) return;
+    const unsub = subscribeCourseLevelAccess(
+      activeLevelAccessCourseId,
+      user.uid,
+      isAdmin,
+      (records) => {
+        setLevelAccessByCourseId((prev) => ({
+          ...prev,
+          [activeLevelAccessCourseId]: records,
+        }));
+      }
+    );
+    return () => unsub();
+  }, [activeLevelAccessCourseId, user?.uid, isAdmin]);
+
+  const openColorSettingsModal = () => {
+    setDraftBgColor(activeBgColor);
+    setDraftPaperColor(activePaperColor);
+    setColorModalOpen(true);
+  };
+
+  const openAccessSettingsModal = () => {
+    if (!isAdmin) return;
+    setDraftCreationMode(notesSettings.slideCreationMode);
+    setDraftAllowedUids(notesSettings.allowedCreatorUids);
+    setDraftAllowedEmails(notesSettings.allowedCreatorEmails);
+    setEmailToAddInput('');
+    setAccessMemberSearch('');
+    setAccessModalOpen(true);
+    if (accessMembers.length === 0) {
+      setLoadingAccessMembers(true);
+      void fetchForumMembersDirectory()
+        .then((list) => setAccessMembers(list))
+        .finally(() => setLoadingAccessMembers(false));
+    }
+  };
+
+  const handleSaveNotesColorSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) {
+      setColorModalOpen(false);
+      onToast(tr('Theme yako ya kusomea notes imebadilishwa!', 'Note reading theme updated!'));
+      return;
+    }
+    if (!user || savingNotesColors) return;
+    setSavingNotesColors(true);
+    try {
+      const next: MchartNotesSettings = {
+        ...notesSettings,
+        notesBgColor: sanitizeHexColorValue(draftBgColor, DEFAULT_MCHART_NOTES_SETTINGS.notesBgColor),
+        notesPaperColor: sanitizeHexColorValue(draftPaperColor, DEFAULT_MCHART_NOTES_SETTINGS.notesPaperColor),
+      };
+      const saved = await saveMchartNotesSettings(user.uid, next);
+      setNotesSettings(saved);
+      selectReaderTheme('global');
+      setColorModalOpen(false);
+      onToast(
+        tr(
+          'Rangi ya Notes imehifadhiwa na itaonekana kwenye akaunti zote!',
+          'Notes colors saved and applied across all accounts!'
+        )
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : tr('Imeshindwa kuhifadhi rangi.', 'Failed to save colors.'),
+        'error'
+      );
+    } finally {
+      setSavingNotesColors(false);
+    }
+  };
+
+  const handleSaveAccessSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !isAdmin || savingAccessSettings) return;
+    setSavingAccessSettings(true);
+    try {
+      const next: MchartNotesSettings = {
+        ...notesSettings,
+        slideCreationMode: draftCreationMode,
+        allowedCreatorUids: draftAllowedUids,
+        allowedCreatorEmails: draftAllowedEmails,
+      };
+      const saved = await saveMchartNotesSettings(user.uid, next);
+      setNotesSettings(saved);
+      setAccessModalOpen(false);
+      onToast(
+        tr(
+          'Ruhusa za kutengeneza Slide/Notes zimesasishwa!',
+          'Slide & Notes creation permissions updated!'
+        )
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : tr('Imeshindwa kuhifadhi ruhusa.', 'Failed to save permissions.'),
+        'error'
+      );
+    } finally {
+      setSavingAccessSettings(false);
+    }
+  };
+
+  const [sessionWelcomePopup, setSessionWelcomePopup] = useState<{
+    key: string;
+    sessionNum: number;
+    levelNum: number;
+    courseTitle?: string;
+  } | null>(null);
+  const sessionWelcomeTimerRef = useRef<number | null>(null);
+  const lastWelcomedSessionRef = useRef<string>('');
+
+  useEffect(() => {
+    return () => {
+      if (sessionWelcomeTimerRef.current !== null) {
+        window.clearTimeout(sessionWelcomeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerSessionWelcomePopup = (
+    sessionNum: number,
+    levelNum = 1,
+    courseTitle?: string
+  ) => {
+    const cleanSes = Math.min(5, Math.max(1, Math.round(sessionNum || 1)));
+    const cleanLvl = Math.max(1, Math.round(levelNum || 1));
+    const sessionKey = `${courseTitle || 'course'}_L${cleanLvl}_S${cleanSes}`;
+    lastWelcomedSessionRef.current = sessionKey;
+    if (sessionWelcomeTimerRef.current !== null) {
+      window.clearTimeout(sessionWelcomeTimerRef.current);
+    }
+    setSessionWelcomePopup({
+      key: `${sessionKey}_${Date.now()}`,
+      sessionNum: cleanSes,
+      levelNum: cleanLvl,
+      courseTitle,
+    });
+    sessionWelcomeTimerRef.current = window.setTimeout(() => {
+      setSessionWelcomePopup(null);
+      sessionWelcomeTimerRef.current = null;
+    }, 3950);
+  };
+
+  const scrollToComposerForm = () => {
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        cabinetScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+        composerFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        try {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } catch {
+          // Ignore scroll fallback error
+        }
+      }, 60);
+    });
+  };
+
+  const toggleSessionAccordion = (sesNum: number) => {
+    const willOpen = !openSessionAccordions.has(sesNum);
+    setOpenSessionAccordions((prev) => {
+      const next = new Set(prev);
+      if (next.has(sesNum)) next.delete(sesNum);
+      else next.add(sesNum);
+      return next;
+    });
+    if (willOpen) {
+      triggerSessionWelcomePopup(sesNum, selectedCourseLevel, selectedCourse?.title);
+    }
+  };
+
+  const openLevelLockModal = (course: MchartCourse) => {
+    if (!isAdmin) return;
+    setDraftLockedLevels(course.lockedLevels ? { ...course.lockedLevels } : {});
+    setLevelLockManageLvl(1);
+    setLevelLockMemberSearch('');
+    setLevelLockModalCourse(course);
+    if (levelLockMembers.length === 0) {
+      setLoadingLevelLockMembers(true);
+      void fetchForumMembersDirectory()
+        .then((list) => setLevelLockMembers(list))
+        .finally(() => setLoadingLevelLockMembers(false));
+    }
+  };
+
+  const handleSaveCourseLevelLocks = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !levelLockModalCourse || savingLevelLocks) return;
+    setSavingLevelLocks(true);
+    try {
+      await configureCourseLevelLocks(levelLockModalCourse.id, draftLockedLevels);
+      onToast(
+        tr(
+          'Mipangilio ya kufunga Level kwa malipo imehifadhiwa!',
+          'Paid Level lock settings saved!'
+        )
+      );
+      setLevelLockModalCourse(null);
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : tr('Imeshindwa kuhifadhi kufuli za Level.', 'Failed to save level locks.'),
+        'error'
+      );
+    } finally {
+      setSavingLevelLocks(false);
+    }
+  };
+
+  const isCourseLevelPayLockedForViewer = (
+    course: MchartCourse | undefined,
+    levelNumber: number | undefined
+  ): {
+    lockConfig: CourseLevelLockConfig | null;
+    myAccess: MchartCourseLevelAccess | null;
+    isBlocked: boolean;
+  } => {
+    if (!course || !levelNumber || levelNumber < 1) {
+      return { lockConfig: null, myAccess: null, isBlocked: false };
+    }
+    const lockConfig = course.lockedLevels?.[String(levelNumber)] || null;
+    if (!lockConfig || !lockConfig.isLocked) {
+      return { lockConfig: null, myAccess: null, isBlocked: false };
+    }
+    if (isAdmin) {
+      return { lockConfig, myAccess: null, isBlocked: false };
+    }
+    const records = levelAccessByCourseId[course.id] || [];
+    const myAccess =
+      records.find((r) => r.userId === user?.uid && r.levelNumber === levelNumber) || null;
+    return {
+      lockConfig,
+      myAccess,
+      isBlocked: myAccess?.status !== 'unlocked',
+    };
+  };
+
+  const handleSubmitLevelPayment = async (
+    e: React.FormEvent,
+    course: MchartCourse,
+    levelNumber: number
+  ) => {
+    e.preventDefault();
+    if (!user || submittingLevelPayment) return;
+    const cleanRef = levelPaymentRefInput.trim();
+    if (!cleanRef) {
+      onToast(tr('Weka namba au kumbukumbu ya malipo yako.', 'Please enter your payment reference.'), 'error');
+      return;
+    }
+    setSubmittingLevelPayment(true);
+    try {
+      await submitCourseLevelPaymentRequest(
+        course.id,
+        levelNumber,
+        user.uid,
+        userDisplayName,
+        cleanRef
+      );
+      setLevelPaymentRefInput('');
+      onToast(
+        tr(
+          `Ombi la kufungua Level ${levelNumber} limetumwa kwa mmiliki!`,
+          `Unlock request for Level ${levelNumber} sent to the owner!`
+        )
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : tr('Imeshindwa kutuma ombi la malipo.', 'Failed to send payment request.'),
+        'error'
+      );
+    } finally {
+      setSubmittingLevelPayment(false);
+    }
+  };
+
+  const handleOwnerToggleMemberLevelAccess = async (
+    course: MchartCourse,
+    levelNumber: number,
+    memberUid: string,
+    memberName: string,
+    nextStatus: 'unlocked' | 'locked',
+    existingRef?: string
+  ) => {
+    if (!isAdmin) return;
+    const key = `${levelNumber}_${memberUid}`;
+    setTogglingLevelAccessKey(key);
+    try {
+      await setCourseLevelMemberAccess(
+        course.id,
+        levelNumber,
+        memberUid,
+        memberName,
+        nextStatus,
+        existingRef
+      );
+      onToast(
+        nextStatus === 'unlocked'
+          ? tr(`Level ${levelNumber} imefunguliwa kwa ${memberName}.`, `Level ${levelNumber} unlocked for ${memberName}.`)
+          : tr(`Level ${levelNumber} imefungwa kwa ${memberName}.`, `Level ${levelNumber} locked for ${memberName}.`)
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : tr('Imeshindwa kubadili ruhusa.', 'Failed to update access.'),
+        'error'
+      );
+    } finally {
+      setTogglingLevelAccessKey(null);
+    }
+  };
 
   // Restore draft for new note when signed-in user opens composer
   useEffect(() => {
@@ -538,18 +1152,23 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
 
   useEffect(() => {
     setReaderMoreMenuOpen(false);
+    setQuickThemeMenuOpen(false);
   }, [selectedNote?.id]);
 
   useEffect(() => {
-    if (!readerMoreMenuOpen) return;
+    if (!readerMoreMenuOpen && !quickThemeMenuOpen) return;
     const onOutside = (e: MouseEvent) => {
-      if (readerMoreMenuRef.current && !readerMoreMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (readerMoreMenuOpen && readerMoreMenuRef.current && !readerMoreMenuRef.current.contains(target)) {
         setReaderMoreMenuOpen(false);
+      }
+      if (quickThemeMenuOpen && quickThemeMenuRef.current && !quickThemeMenuRef.current.contains(target)) {
+        setQuickThemeMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onOutside);
     return () => document.removeEventListener('mousedown', onOutside);
-  }, [readerMoreMenuOpen]);
+  }, [readerMoreMenuOpen, quickThemeMenuOpen]);
 
   const liveLockModalNote = useMemo(() => {
     if (!lockModalNote) return null;
@@ -709,7 +1328,31 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     setLoadingNoteAttempt(Boolean(user));
     setSelectedNote(note);
     setPaymentRefInput('');
+    setLevelPaymentRefInput('');
     onMarkNoteRead?.(note.id);
+    const courseObj = note.courseId ? coursesById.get(note.courseId) : undefined;
+    const lvlCheck =
+      courseObj && note.levelNumber && note.levelNumber >= 1
+        ? isCourseLevelPayLockedForViewer(courseObj, note.levelNumber)
+        : { isBlocked: false };
+    const isBlocked = isNoteLockedForViewer(note) || lvlCheck.isBlocked;
+    if (user && !isBlocked) {
+      void recordMchartNoteReadReceipt(user.uid, userDisplayName, note);
+    }
+    if (
+      !isBlocked &&
+      note.courseId &&
+      (note.lessonSlotKind || 'session') === 'session' &&
+      note.sessionNumber
+    ) {
+      const nextSes = Math.min(5, Math.max(1, note.sessionNumber));
+      const nextLvl = Math.max(1, note.levelNumber || 1);
+      const nextCourseTitle = courseObj?.title || note.courseTitle;
+      const nextKey = `${nextCourseTitle || 'course'}_L${nextLvl}_S${nextSes}`;
+      if (lastWelcomedSessionRef.current !== nextKey) {
+        triggerSessionWelcomePopup(nextSes, nextLvl, nextCourseTitle);
+      }
+    }
   };
 
   const resolveNoteWithContent = async (note: MchartNote): Promise<MchartNote> => {
@@ -1507,14 +2150,30 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     }
   };
 
-  const executeDeleteCourse = async (course: MchartCourse) => {
+  const executeDeleteCourse = async (course: MchartCourse, deleteNotes = true) => {
     if (!user || deletingCourseId) return;
     setDeletingCourseId(course.id);
     try {
-      await deleteMchartCourse(course.id);
+      const notesInCourse = notes.filter((n) => n.courseId === course.id);
+      const { deletedNotesCount } = await deleteMchartCourse(course.id, {
+        deleteNotes,
+        notesInCourse,
+        isAdmin,
+        currentUid: user.uid,
+      });
       if (selectedCourseId === course.id) setSelectedCourseId(null);
       setPendingDeleteCourse(null);
-      onToast(tr('Course imefutwa. Mafaili yake yanasalia kwenye kumbukumbu.', 'Course deleted.'));
+      onToast(
+        deleteNotes
+          ? tr(
+              `Course na mafaili ${deletedNotesCount} yamefutwa kabisa.`,
+              `Course and ${deletedNotesCount} file(s) permanently deleted.`
+            )
+          : tr(
+              'Course imefutwa. Mafaili yake yanasalia kwenye orodha ya kawaida.',
+              'Course container deleted. Its files remain in standalone notes.'
+            )
+      );
     } catch (err) {
       onToast(
         err instanceof Error ? err.message : tr('Imeshindwa kufuta course.', 'Failed to delete course.'),
@@ -1625,6 +2284,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     }
 
     setComposerOpen(true);
+    scrollToComposerForm();
   };
 
   const startEditNote = async (note: MchartNote) => {
@@ -1656,6 +2316,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
       setComposerLockEnabled(Boolean(resolved.isLocked));
       setSelectedNote(null);
       setComposerOpen(true);
+      scrollToComposerForm();
     } catch {
       onToast(tr('Imeshindwa kufungua faili kwa uhariri.', 'Failed to load file for editing.'), 'error');
     } finally {
@@ -2179,6 +2840,912 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         initialSelectedText={tableBuilderState?.selectedText || ''}
         onInsertTable={handleInsertMarkdownTable}
       />
+
+      {sessionWelcomePopup &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            key={sessionWelcomePopup.key}
+            className="pointer-events-none fixed inset-0 z-[115] overflow-hidden"
+            aria-live="polite"
+          >
+            {/* Falling Celebratory Flower Petals */}
+            {SESSION_WELCOME_PETALS.map((petal, idx) => (
+              <span
+                key={`${sessionWelcomePopup.key}_petal_${idx}`}
+                className={`animate-quiz-flower-fall absolute top-0 select-none ${petal.size}`}
+                style={{
+                  left: `${petal.left}%`,
+                  animationDelay: `${petal.delay}s`,
+                  animationDuration: `${petal.duration}s`,
+                }}
+              >
+                {petal.glyph}
+              </span>
+            ))}
+
+            {/* Motivational Welcome Pop-Up Card */}
+            {(() => {
+              const sesPal =
+                SESSION_CARD_PALETTES[sessionWelcomePopup.sessionNum] ||
+                SESSION_CARD_PALETTES[1];
+              const msg = getSessionWelcomeContent(sessionWelcomePopup.sessionNum);
+              return (
+                <div className="flex w-full justify-center px-3 pt-16 sm:pt-20">
+                  <div
+                    className={`animate-malosha-welcome-pop-fade pointer-events-auto relative w-full max-w-md overflow-hidden rounded-2xl border border-white/30 bg-gradient-to-br ${sesPal.welcomeGradient} p-4 text-white shadow-2xl ring-2 ring-white/25`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (sessionWelcomeTimerRef.current !== null) {
+                          window.clearTimeout(sessionWelcomeTimerRef.current);
+                          sessionWelcomeTimerRef.current = null;
+                        }
+                        setSessionWelcomePopup(null);
+                      }}
+                      aria-label={tr('Funga ujumbe', 'Dismiss message')}
+                      className="absolute top-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-lg bg-white/15 text-white/90 transition-colors hover:bg-white/25"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    <div className="flex items-start gap-3 pr-7">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/30 bg-white/15 text-xl shadow-xs">
+                        🌸
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-mono text-[10px] font-black tracking-wider text-white/85 uppercase">
+                          {sessionWelcomePopup.courseTitle
+                            ? `${sessionWelcomePopup.courseTitle} · `
+                            : ''}
+                          LEVEL {sessionWelcomePopup.levelNum} · KIPINDI{' '}
+                          {sessionWelcomePopup.sessionNum}
+                        </p>
+                        <h4 className="mt-0.5 font-display text-sm font-extrabold text-white sm:text-base">
+                          {tr(msg.headlineSw, msg.headlineEn)}
+                        </h4>
+                        <p className="mt-1 text-xs leading-relaxed text-white/95">
+                          {tr(msg.messageSw, msg.messageEn)}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>,
+          document.body
+        )}
+
+      {/* Reading Themes & Global Notes Color Picker Modal */}
+      {colorModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={(e) => void handleSaveNotesColorSettings(e)}
+            className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-[#0E2640] px-5 py-3.5 text-white">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-[#25D366]">
+                  <Palette className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h3 className="font-display text-sm font-bold sm:text-base">
+                    {tr('Themes za Kusomea Notes', 'Note Reading Themes')}
+                  </h3>
+                  <p className="text-[11px] text-slate-300">
+                    {isAdmin
+                      ? tr(
+                          'Chagua theme yako ya kusomea au hifadhi rangi maalum kwa akaunti zote.',
+                          'Choose your reading theme or save custom global colors across all accounts.'
+                        )
+                      : tr(
+                          'Chagua rangi ya karatasi na mandhari inayopendeza macho yako unaposoma notes.',
+                          'Pick a paper & backdrop theme that suits your eyes while reading notes.'
+                        )}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setColorModalOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="max-h-[75vh] space-y-4 overflow-y-auto p-5">
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold text-[#0E2640] uppercase">
+                    {tr('Chagua Theme ya Kusomea', 'Choose Reading Theme')}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      selectReaderTheme('global');
+                      setDraftBgColor(notesSettings.notesBgColor);
+                      setDraftPaperColor(notesSettings.notesPaperColor);
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                      readerThemeId === 'global'
+                        ? 'border-[#075E54] bg-emerald-50 text-[#075E54]'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {tr('Chaguo la Chuo (Default)', 'Institute Default')}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {NOTES_COLOR_PRESETS.map((preset) => {
+                    const isSelected = isAdmin
+                      ? draftBgColor.toUpperCase() === preset.bgColor &&
+                        draftPaperColor.toUpperCase() === preset.paperColor
+                      : readerThemeId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          selectReaderTheme(preset.id);
+                          setDraftBgColor(preset.bgColor);
+                          setDraftPaperColor(preset.paperColor);
+                        }}
+                        className={`flex flex-col items-start gap-1.5 rounded-xl border p-2.5 text-left transition-all ${
+                          isSelected
+                            ? 'border-[#075E54] bg-emerald-50/70 ring-2 ring-[#075E54]/25'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex w-full items-center gap-1.5">
+                          <span
+                            className="h-5 w-5 rounded-md border border-black/15 shadow-2xs"
+                            style={{ backgroundColor: preset.bgColor }}
+                            title="Backdrop"
+                          />
+                          <span
+                            className="h-5 flex-1 rounded-md border border-black/15 shadow-2xs"
+                            style={{ backgroundColor: preset.paperColor }}
+                            title="Paper"
+                          />
+                        </div>
+                        <span className="truncate text-[11px] font-bold text-[#0E2640]">
+                          {tr(preset.labelSw, preset.labelEn)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {isAdmin && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                    <div>
+                      <span className="block text-xs font-bold text-[#0E2640]">
+                        {tr('Rangi ya Nyuma (Backdrop)', 'Outer Background Color')}
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold text-slate-500">
+                        {draftBgColor.toUpperCase()}
+                      </span>
+                    </div>
+                    <input
+                      type="color"
+                      value={sanitizeHexColorValue(draftBgColor, '#F6F4EC')}
+                      onChange={(e) => {
+                        selectReaderTheme('global');
+                        setDraftBgColor(e.target.value.toUpperCase());
+                      }}
+                      className="h-9 w-12 cursor-pointer rounded-lg border border-slate-300 bg-white p-0.5"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                    <div>
+                      <span className="block text-xs font-bold text-[#0E2640]">
+                        {tr('Rangi ya Ukurasa (Notes)', 'Notes Paper Color')}
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold text-slate-500">
+                        {draftPaperColor.toUpperCase()}
+                      </span>
+                    </div>
+                    <input
+                      type="color"
+                      value={sanitizeHexColorValue(draftPaperColor, '#FFFFFF')}
+                      onChange={(e) => {
+                        selectReaderTheme('global');
+                        setDraftPaperColor(e.target.value.toUpperCase());
+                      }}
+                      className="h-9 w-12 cursor-pointer rounded-lg border border-slate-300 bg-white p-0.5"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {/* Live Contrast Preview */}
+              <div
+                className="rounded-xl border border-slate-300 p-4 transition-colors"
+                style={{ backgroundColor: draftBgColor }}
+              >
+                <div
+                  className={`rounded-xl border border-t-4 border-t-[#075E54] p-4 shadow-xs transition-colors ${
+                    isColorDarkHex(draftPaperColor)
+                      ? 'border-slate-700 text-slate-100'
+                      : 'border-emerald-900/15 text-[#0E2640]'
+                  }`}
+                  style={{ backgroundColor: draftPaperColor }}
+                >
+                  <p className="font-mono text-[10px] font-bold tracking-wider text-[#25D366] uppercase">
+                    {tr('Mwonekano wa Notes', 'Live Reading Preview')}
+                  </p>
+                  <h4
+                    className={`mt-1 font-display text-sm font-extrabold ${
+                      isColorDarkHex(draftPaperColor) ? 'text-white' : 'text-[#0E2640]'
+                    }`}
+                  >
+                    {tr('Mfano wa Kichwa cha Somo', 'Sample Study Topic Title')}
+                  </h4>
+                  <p
+                    className={`mt-1 text-xs leading-relaxed ${
+                      isColorDarkHex(draftPaperColor) ? 'text-slate-300' : 'text-slate-600'
+                    }`}
+                  >
+                    {tr(
+                      'Hivi ndivyo notes zitakavyoonekana unaposoma masomo yako.',
+                      'This is how study notes will appear while you read.'
+                    )}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isAdmin) {
+                    selectReaderTheme('global');
+                    setDraftBgColor(DEFAULT_MCHART_NOTES_SETTINGS.notesBgColor);
+                    setDraftPaperColor(DEFAULT_MCHART_NOTES_SETTINGS.notesPaperColor);
+                  } else {
+                    selectReaderTheme('global');
+                    setDraftBgColor(notesSettings.notesBgColor);
+                    setDraftPaperColor(notesSettings.notesPaperColor);
+                  }
+                }}
+                className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-100"
+              >
+                {tr('Rejesha Rangi Asili', 'Reset Default')}
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setColorModalOpen(false)}
+                  className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  {isAdmin ? tr('Funga', 'Close') : tr('Ghairi', 'Cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingNotesColors}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#075E54] px-4 text-xs font-bold text-white hover:bg-[#064E46] disabled:opacity-55"
+                >
+                  {savingNotesColors && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>
+                    {isAdmin
+                      ? tr('Hifadhi Kwa Akaunti Zote', 'Save for All Accounts')
+                      : tr('Tumia Theme Hii', 'Apply Theme')}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Owner Slide / Notes Creation Access Control Modal */}
+      {accessModalOpen && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={(e) => void handleSaveAccessSettings(e)}
+            className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-[#0E2640] px-5 py-3.5 text-white">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-[#25D366]">
+                  <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h3 className="font-display text-sm font-bold sm:text-base">
+                    {tr('Ruhusa za Kutengeneza Slide, Notes & Course', 'Slide, Notes & Course Creation Permissions')}
+                  </h3>
+                  <p className="text-[11px] text-slate-300">
+                    {tr(
+                      'Mmiliki anaweza kuficha vitufe vya kutengeneza slide/notes au kuchagua akaunti maalum.',
+                      'Hide creation buttons on other accounts or allow only specific accounts.'
+                    )}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAccessModalOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="max-h-[75vh] space-y-4 overflow-y-auto p-5">
+              <div className="space-y-2">
+                {(
+                  [
+                    {
+                      mode: 'all' as SlideCreationAccessMode,
+                      titleSw: 'Akaunti Zote (Wazi Kwa Wanachama)',
+                      titleEn: 'All Signed-in Accounts',
+                      descSw: 'Kila mwanachama anaona vitufe vya Unda Course na Weka Slide / Pakia PDF.',
+                      descEn: 'Every signed-in member sees New Course and New Slide / PDF buttons.',
+                    },
+                    {
+                      mode: 'owner_only' as SlideCreationAccessMode,
+                      titleSw: 'Mmiliki Pekee (Ficha Kwa Akaunti Zingine)',
+                      titleEn: 'Owner Only (Hidden on Other Accounts)',
+                      descSw: 'Ficha vitufe vyote vya kutengeneza Course, Slide, na Notes kwa wanachama wote wengine.',
+                      descEn: 'Hide all Course, Slide, and Notes creation buttons from every other account.',
+                    },
+                    {
+                      mode: 'selected' as SlideCreationAccessMode,
+                      titleSw: 'Akaunti Maalumu Tu (Teua Wanachama)',
+                      titleEn: 'Specific Accounts Only',
+                      descSw: 'Chagua wanachama au weka barua pepe ambazo pekee zitaona uwezo wa kuunda Slide/Notes.',
+                      descEn: 'Pick specific members or emails allowed to see and create Slides/Notes.',
+                    },
+                  ]
+                ).map((item) => {
+                  const selected = draftCreationMode === item.mode;
+                  return (
+                    <label
+                      key={item.mode}
+                      className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-all ${
+                        selected
+                          ? 'border-[#075E54] bg-emerald-50/75 ring-1 ring-[#075E54]/30'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="slideCreationMode"
+                        checked={selected}
+                        onChange={() => setDraftCreationMode(item.mode)}
+                        className="mt-0.5 h-4 w-4 text-[#075E54] focus:ring-[#075E54]"
+                      />
+                      <div>
+                        <span className="block text-xs font-extrabold text-[#0E2640]">
+                          {tr(item.titleSw, item.titleEn)}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] text-slate-600">
+                          {tr(item.descSw, item.descEn)}
+                        </span>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {draftCreationMode === 'selected' && (
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                  <div>
+                    <label className="block text-xs font-bold text-[#0E2640]">
+                      {tr('Ongeza kwa Email ya Akaunti (Hiari)', 'Allow by Verified Account Email (Optional)')}
+                    </label>
+                    <div className="mt-1.5 flex gap-2">
+                      <input
+                        type="email"
+                        value={emailToAddInput}
+                        onChange={(e) => setEmailToAddInput(e.target.value)}
+                        placeholder="mwalimu@example.com"
+                        className="min-h-[38px] flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-[#075E54] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const clean = emailToAddInput.trim().toLowerCase();
+                          if (!clean || !clean.includes('@')) return;
+                          setDraftAllowedEmails((prev) =>
+                            prev.includes(clean) ? prev : [...prev, clean]
+                          );
+                          setEmailToAddInput('');
+                        }}
+                        className="min-h-[38px] rounded-xl bg-[#0E2640] px-3.5 text-xs font-bold text-white hover:bg-[#163A5F]"
+                      >
+                        {tr('Ongeza', 'Add')}
+                      </button>
+                    </div>
+                    {draftAllowedEmails.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {draftAllowedEmails.map((em) => (
+                          <span
+                            key={em}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-bold text-[#0E2640]"
+                          >
+                            <span>{em}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftAllowedEmails((prev) => prev.filter((x) => x !== em))
+                              }
+                              className="text-slate-400 hover:text-red-600"
+                              aria-label={`Remove ${em}`}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#0E2640]">
+                        {tr(
+                          `Chagua Akaunti Kutoka Orodha (${draftAllowedUids.length})`,
+                          `Select Accounts from Directory (${draftAllowedUids.length})`
+                        )}
+                      </span>
+                      <input
+                        type="search"
+                        value={accessMemberSearch}
+                        onChange={(e) => setAccessMemberSearch(e.target.value)}
+                        placeholder={tr('Tafuta jina...', 'Search member...')}
+                        className="w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] text-slate-900 focus:border-[#075E54] focus:outline-none"
+                      />
+                    </div>
+                    {loadingAccessMembers ? (
+                      <div className="flex items-center gap-2 py-4 text-xs text-slate-500">
+                        <Loader2 className="h-4 w-4 animate-spin text-[#075E54]" />
+                        <span>{tr('Inapakia orodha ya wanachama...', 'Loading members...')}</span>
+                      </div>
+                    ) : (
+                      <div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2">
+                        {accessMembers
+                          .filter((m) => {
+                            const q = accessMemberSearch.trim().toLowerCase();
+                            return !q || m.displayName.toLowerCase().includes(q) || m.uid.toLowerCase().includes(q);
+                          })
+                          .map((m) => {
+                            const checked = draftAllowedUids.includes(m.uid);
+                            return (
+                              <label
+                                key={m.uid}
+                                className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-slate-50"
+                              >
+                                <span className="flex min-w-0 items-center gap-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => {
+                                      setDraftAllowedUids((prev) =>
+                                        prev.includes(m.uid)
+                                          ? prev.filter((id) => id !== m.uid)
+                                          : [...prev, m.uid]
+                                      );
+                                    }}
+                                    className="h-4 w-4 rounded border-slate-300 text-[#075E54]"
+                                  />
+                                  <span className="truncate font-bold text-[#0E2640]">
+                                    {m.displayName}
+                                  </span>
+                                </span>
+                                <span className="font-mono text-[10px] text-slate-400">
+                                  {m.uid.slice(0, 8)}...
+                                </span>
+                              </label>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setAccessModalOpen(false)}
+                className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                {tr('Ghairi', 'Cancel')}
+              </button>
+              <button
+                type="submit"
+                disabled={savingAccessSettings}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#075E54] px-4 text-xs font-bold text-white hover:bg-[#064E46] disabled:opacity-55"
+              >
+                {savingAccessSettings && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{tr('Hifadhi Ruhusa', 'Save Permissions')}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Owner Paid Level Lock & Student Unlock Manager Modal */}
+      {levelLockModalCourse && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 backdrop-blur-xs sm:p-4">
+          <form
+            onSubmit={(e) => void handleSaveCourseLevelLocks(e)}
+            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 bg-[#0E2640] px-5 py-3.5 text-white">
+              <div className="flex items-center gap-2.5">
+                <Lock className="h-5 w-5 text-amber-300" aria-hidden="true" />
+                <div>
+                  <h3 className="font-display text-sm font-bold sm:text-base">
+                    {tr('Funga Levels Kwa Malipo (Owner)', 'Paid Level Gate Control (Owner)')}
+                  </h3>
+                  <p className="text-[11px] text-slate-300">
+                    {levelLockModalCourse.title} · {tr(`Levels 1–${levelLockModalCourse.totalLevels}`, `Levels 1–${levelLockModalCourse.totalLevels}`)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLevelLockModalCourse(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+              {/* Per-level Fee Lock Switches */}
+              <div>
+                <p className="mb-2 text-xs font-extrabold text-[#0E2640] uppercase">
+                  {tr('1. Chagua Levels za Kufunga Kwa Malipo', '1. Lock Specific Levels Behind Payment')}
+                </p>
+                <div className="space-y-2.5">
+                  {Array.from({ length: Math.min(30, Math.max(1, levelLockModalCourse.totalLevels || 1)) }, (_, idx) => idx + 1).map((lvl) => {
+                    const cfg = draftLockedLevels[String(lvl)];
+                    const isLvlLocked = Boolean(cfg?.isLocked);
+                    return (
+                      <div
+                        key={lvl}
+                        className={`rounded-xl border p-3 transition-colors ${
+                          isLvlLocked ? 'border-amber-300 bg-amber-50/70' : 'border-slate-200 bg-slate-50/60'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0E2640] font-mono text-xs font-black text-white">
+                              L{lvl}
+                            </span>
+                            <div>
+                              <span className="text-xs font-extrabold text-[#0E2640]">
+                                {tr(`Level ${lvl}`, `Level ${lvl}`)}
+                              </span>
+                              <p className="text-[11px] text-slate-500">
+                                {isLvlLocked
+                                  ? tr(
+                                      `Imefungwa (${cfg?.currency || 'TZS'} ${(cfg?.price || 0).toLocaleString()})`,
+                                      `Locked (${cfg?.currency || 'TZS'} ${(cfg?.price || 0).toLocaleString()})`
+                                    )
+                                  : tr('Wazi bure kwa wanafunzi', 'Free & open to students')}
+                              </p>
+                            </div>
+                          </div>
+
+                          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-[#0E2640]">
+                            <input
+                              type="checkbox"
+                              checked={isLvlLocked}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setDraftLockedLevels((prev) => {
+                                  const next = { ...prev };
+                                  if (checked) {
+                                    next[String(lvl)] = {
+                                      levelNumber: lvl,
+                                      isLocked: true,
+                                      price: prev[String(lvl)]?.price || 5000,
+                                      currency: prev[String(lvl)]?.currency || 'TZS',
+                                      paymentInstructions:
+                                        prev[String(lvl)]?.paymentInstructions ||
+                                        tr(
+                                          'Lipia kupitia M-Pesa / Tigo Pesa kisha tuma kumbukumbu hapa chini ili ufunguliwe Level hii.',
+                                          'Pay via M-Pesa / Mobile Money and submit your reference below to unlock this Level.'
+                                        ),
+                                    };
+                                  } else {
+                                    delete next[String(lvl)];
+                                  }
+                                  return next;
+                                });
+                              }}
+                              className="h-4 w-4 rounded border-slate-300 text-amber-600"
+                            />
+                            <span>{isLvlLocked ? tr('Imefungwa', 'Locked') : tr('Funga Level', 'Lock Level')}</span>
+                          </label>
+                        </div>
+
+                        {isLvlLocked && (
+                          <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-amber-200 pt-2.5 sm:grid-cols-3">
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                {tr('Ada (Kiasi)', 'Fee Amount')}
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={cfg?.price ?? 5000}
+                                onChange={(e) => {
+                                  const val = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                                  setDraftLockedLevels((prev) => ({
+                                    ...prev,
+                                    [String(lvl)]: {
+                                      ...(prev[String(lvl)] || { levelNumber: lvl, isLocked: true, currency: 'TZS' }),
+                                      isLocked: true,
+                                      price: val,
+                                    },
+                                  }));
+                                }}
+                                className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs font-bold text-[#0E2640]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                {tr('Sarafu', 'Currency')}
+                              </label>
+                              <select
+                                value={cfg?.currency || 'TZS'}
+                                onChange={(e) => {
+                                  const cur = e.target.value;
+                                  setDraftLockedLevels((prev) => ({
+                                    ...prev,
+                                    [String(lvl)]: {
+                                      ...(prev[String(lvl)] || { levelNumber: lvl, isLocked: true, price: 5000 }),
+                                      isLocked: true,
+                                      currency: cur,
+                                    },
+                                  }));
+                                }}
+                                className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-[#0E2640]"
+                              >
+                                <option value="TZS">TZS</option>
+                                <option value="KES">KES</option>
+                                <option value="USD">USD</option>
+                              </select>
+                            </div>
+                            <div className="sm:col-span-3">
+                              <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                {tr('Maelekezo ya Malipo (Namba ya Simu / Lipa)', 'Payment Instructions')}
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={350}
+                                value={cfg?.paymentInstructions || ''}
+                                onChange={(e) => {
+                                  const instr = e.target.value;
+                                  setDraftLockedLevels((prev) => ({
+                                    ...prev,
+                                    [String(lvl)]: {
+                                      ...(prev[String(lvl)] || { levelNumber: lvl, isLocked: true, price: 5000, currency: 'TZS' }),
+                                      isLocked: true,
+                                      paymentInstructions: instr,
+                                    },
+                                  }));
+                                }}
+                                placeholder={tr('Mfano: M-Pesa 0712 345 678 (Malosha)', 'e.g. M-Pesa 0712 345 678')}
+                                className="mt-1 min-h-[36px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-800"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Pending Payment Requests & Manual Student Level Unlock */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                <p className="text-xs font-extrabold text-[#0E2640] uppercase">
+                  {tr('2. Fungulia / Zuia Wanafunzi Waliolipia', '2. Approve Payments & Unlock Students')}
+                </p>
+
+                {(() => {
+                  const courseAccessRecs = levelAccessByCourseId[levelLockModalCourse.id] || [];
+                  const pendingRecs = courseAccessRecs.filter((r) => r.status === 'pending');
+                  return (
+                    <>
+                      {pendingRecs.length > 0 && (
+                        <div className="mt-2.5 space-y-2">
+                          <p className="text-[11px] font-bold text-amber-800">
+                            {tr(`Maombi mapya ya malipo (${pendingRecs.length}):`, `Pending payment requests (${pendingRecs.length}):`)}
+                          </p>
+                          {pendingRecs.map((rec) => {
+                            const key = `${rec.levelNumber}_${rec.userId}`;
+                            return (
+                              <div
+                                key={rec.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-bold text-[#0E2640]">
+                                    {rec.userName} · <span className="text-amber-800">Level {rec.levelNumber}</span>
+                                  </div>
+                                  <div className="truncate text-[11px] text-slate-600">
+                                    {tr('Kumbukumbu:', 'Ref:')} {rec.paymentReference || '—'}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={togglingLevelAccessKey === key}
+                                    onClick={() =>
+                                      void handleOwnerToggleMemberLevelAccess(
+                                        levelLockModalCourse,
+                                        rec.levelNumber,
+                                        rec.userId,
+                                        rec.userName,
+                                        'unlocked',
+                                        rec.paymentReference
+                                      )
+                                    }
+                                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#075E54] px-3 text-[11px] font-bold text-white hover:bg-[#064E46] disabled:opacity-50"
+                                  >
+                                    <LockOpen className="h-3 w-3" />
+                                    <span>{tr('Thibitisha & Fungua', 'Approve & Unlock')}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={togglingLevelAccessKey === key}
+                                    onClick={() =>
+                                      void handleOwnerToggleMemberLevelAccess(
+                                        levelLockModalCourse,
+                                        rec.levelNumber,
+                                        rec.userId,
+                                        rec.userName,
+                                        'locked',
+                                        rec.paymentReference
+                                      )
+                                    }
+                                    className="inline-flex min-h-[32px] items-center rounded-lg border border-red-200 bg-red-50 px-2.5 text-[11px] font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                                  >
+                                    {tr('Kataa', 'Deny')}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
+                        <label className="text-[11px] font-bold text-slate-700">
+                          {tr('Simamia Level:', 'Manage Level:')}
+                        </label>
+                        <select
+                          value={levelLockManageLvl}
+                          onChange={(e) => setLevelLockManageLvl(Number(e.target.value) || 1)}
+                          className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-[#0E2640]"
+                        >
+                          {Array.from(
+                            { length: Math.min(30, Math.max(1, levelLockModalCourse.totalLevels || 1)) },
+                            (_, idx) => idx + 1
+                          ).map((lvl) => (
+                            <option key={lvl} value={lvl}>
+                              Level {lvl} {draftLockedLevels[String(lvl)]?.isLocked ? '(Locked)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="search"
+                          value={levelLockMemberSearch}
+                          onChange={(e) => setLevelLockMemberSearch(e.target.value)}
+                          placeholder={tr('Tafuta mwanafunzi...', 'Search student...')}
+                          className="min-h-[34px] flex-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                        />
+                      </div>
+
+                      {loadingLevelLockMembers ? (
+                        <div className="flex items-center gap-2 py-3 text-xs text-slate-500">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>{tr('Inapakia wanafunzi...', 'Loading students...')}</span>
+                        </div>
+                      ) : (
+                        <div className="mt-2 max-h-44 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2">
+                          {levelLockMembers
+                            .filter((m) =>
+                              !levelLockMemberSearch.trim()
+                                ? true
+                                : m.displayName.toLowerCase().includes(levelLockMemberSearch.trim().toLowerCase())
+                            )
+                            .slice(0, 60)
+                            .map((m) => {
+                              const rec = courseAccessRecs.find(
+                                (r) => r.userId === m.uid && r.levelNumber === levelLockManageLvl
+                              );
+                              const isUnlocked = rec?.status === 'unlocked';
+                              const key = `${levelLockManageLvl}_${m.uid}`;
+                              return (
+                                <div
+                                  key={m.uid}
+                                  className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-slate-50"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <span className="truncate font-bold text-[#0E2640]">{m.displayName}</span>
+                                    {rec?.status === 'pending' && (
+                                      <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                                        {tr('Anaomba', 'Pending')}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={togglingLevelAccessKey === key}
+                                    onClick={() =>
+                                      void handleOwnerToggleMemberLevelAccess(
+                                        levelLockModalCourse,
+                                        levelLockManageLvl,
+                                        m.uid,
+                                        m.displayName,
+                                        isUnlocked ? 'locked' : 'unlocked',
+                                        rec?.paymentReference
+                                      )
+                                    }
+                                    className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition-colors ${
+                                      isUnlocked
+                                        ? 'bg-emerald-100 text-emerald-900 hover:bg-red-100 hover:text-red-800'
+                                        : 'bg-[#0E2640] text-white hover:bg-[#075E54]'
+                                    }`}
+                                  >
+                                    {isUnlocked ? (
+                                      <>
+                                        <CheckCircle2 className="h-3 w-3" />
+                                        <span>{tr('Wazi (Funga)', 'Unlocked')}</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <LockOpen className="h-3 w-3" />
+                                        <span>{tr('Fungulia L' + levelLockManageLvl, 'Unlock L' + levelLockManageLvl)}</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setLevelLockModalCourse(null)}
+                className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                {tr('Funga', 'Close')}
+              </button>
+              <button
+                type="submit"
+                disabled={savingLevelLocks}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#075E54] px-4 text-xs font-bold text-white hover:bg-[#064E46] disabled:opacity-55"
+              >
+                {savingLevelLocks && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{tr('Hifadhi Kufuli za Levels', 'Save Level Locks')}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </>
   );
 
@@ -2362,7 +3929,17 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           !isCheckpointPassed(segmentsList[0].checkpoint, activeNoteAttempt, activeQuiz))
     );
     const isPptxView = liveSelectedNote.presentationMode === 'pptx';
-    const hideNotesBehindGate = Boolean(lockedForViewer || blockedByPrereq || blockedAtStart);
+    const noteCourseObj = liveSelectedNote.courseId ? coursesById.get(liveSelectedNote.courseId) : undefined;
+    const noteSlotLabel = getNoteCurriculumSlotLabel(liveSelectedNote, tr('sw', 'en') === 'sw');
+    const levelPayGate =
+      liveSelectedNote.courseId &&
+      liveSelectedNote.levelNumber &&
+      liveSelectedNote.levelNumber >= 1
+        ? isCourseLevelPayLockedForViewer(noteCourseObj, liveSelectedNote.levelNumber)
+        : { lockConfig: null, myAccess: null, isBlocked: false };
+    const hideNotesBehindGate = Boolean(
+      lockedForViewer || levelPayGate.isBlocked || blockedByPrereq || blockedAtStart
+    );
     const activeTitleAlign = sanitizeNoteTitleAlign(
       liveEditMode ? liveEditTitleAlign : liveSelectedNote.titleAlign
     );
@@ -2372,11 +3949,12 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         : activeTitleAlign === 'right'
           ? 'text-right'
           : 'text-left';
-    const noteCourseObj = liveSelectedNote.courseId ? coursesById.get(liveSelectedNote.courseId) : undefined;
-    const noteSlotLabel = getNoteCurriculumSlotLabel(liveSelectedNote, tr('sw', 'en') === 'sw');
 
     return (
-      <div className="flex h-full flex-col overflow-hidden bg-[#FAF9F5]">
+      <div
+        className="flex h-full flex-col overflow-hidden transition-colors"
+        style={{ backgroundColor: activeBgColor }}
+      >
         {/* Sticky Mobile Reader Bar */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-5">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -2442,6 +4020,112 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 </button>
               </>
             )}
+
+            {/* Quick Reading Themes Popover Button (Visible for all users) */}
+            <div ref={quickThemeMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setQuickThemeMenuOpen((v) => !v)}
+                aria-expanded={quickThemeMenuOpen}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-[#0E2640] hover:bg-slate-100"
+              >
+                <span
+                  className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
+                  style={{ backgroundColor: activePaperColor }}
+                  aria-hidden="true"
+                />
+                <Palette className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                <span>{tr('Themes', 'Themes')}</span>
+              </button>
+
+              {quickThemeMenuOpen && (
+                <div className="absolute right-0 top-11 z-40 w-72 rounded-2xl border border-slate-200 bg-white p-3.5 text-xs shadow-2xl">
+                  <div className="mb-2.5 flex items-center justify-between border-b border-slate-100 pb-2">
+                    <span className="font-display text-xs font-extrabold text-[#0E2640] uppercase">
+                      {tr('Themes za Kusomea', 'Reading Themes')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => selectReaderTheme('global')}
+                      className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                        readerThemeId === 'global'
+                          ? 'border-[#075E54] bg-emerald-50 text-[#075E54]'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {tr('Default', 'Default')}
+                    </button>
+                  </div>
+
+                  {!isPptxView && !hideNotesBehindGate && !isPdfOnly && !isQuizOnly && (
+                    <div className="mb-2.5 flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5">
+                      <span className="text-[11px] font-bold text-slate-600">
+                        {tr('Ukubwa wa Herufi', 'Text Size')}
+                      </span>
+                      <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5">
+                        {(['sm', 'md', 'lg'] as const).map((sz, i) => (
+                          <button
+                            key={sz}
+                            type="button"
+                            onClick={() => setFontStep(sz)}
+                            className={`min-h-[26px] rounded-md px-2 text-[11px] font-bold ${
+                              fontStep === sz ? 'bg-[#075E54] text-white' : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {i === 0 ? 'A-' : i === 1 ? 'A' : 'A+'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {NOTES_COLOR_PRESETS.map((preset) => {
+                      const active = readerThemeId === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => selectReaderTheme(preset.id)}
+                          className={`flex items-center gap-2 rounded-xl border px-2 py-1.5 text-left transition-all ${
+                            active
+                              ? 'border-[#075E54] bg-emerald-50 ring-1 ring-[#075E54]/30'
+                              : 'border-slate-200 bg-white hover:border-slate-300'
+                          }`}
+                        >
+                          <span
+                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-black/15"
+                            style={{ backgroundColor: preset.paperColor }}
+                          >
+                            <span
+                              className="h-2.5 w-2.5 rounded-full border border-black/15"
+                              style={{ backgroundColor: preset.bgColor }}
+                            />
+                          </span>
+                          <span className="truncate text-[11px] font-bold text-[#0E2640]">
+                            {tr(preset.labelSw, preset.labelEn)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickThemeMenuOpen(false);
+                        openColorSettingsModal();
+                      }}
+                      className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#075E54]/30 bg-emerald-50/80 py-2 text-[11px] font-extrabold text-[#075E54] hover:bg-emerald-100"
+                    >
+                      <Palette className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tr('Rangi Maalum (Akaunti Zote)', 'Custom Colors (All Accounts)')}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
 
             <div ref={readerMoreMenuRef} className="relative">
               <button
@@ -2511,6 +4195,18 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       </div>
                     </div>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReaderMoreMenuOpen(false);
+                      openColorSettingsModal();
+                    }}
+                    className="flex w-full items-center gap-2.5 border-b border-slate-100 px-3.5 py-2.5 text-left font-bold text-[#0E2640] hover:bg-slate-50"
+                  >
+                    <Palette className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                    <span>{tr('Themes za Kusomea Notes', 'Note Reading Themes')}</span>
+                  </button>
 
                   {liveSelectedNote.visibility !== 'private' && (
                     <button
@@ -2687,7 +4383,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               } catch {}
             }
           }}
-          className="relative flex-1 overflow-y-auto bg-[#F6F4EC] px-0 pt-3 pb-32 sm:px-6 sm:pt-7 lg:px-10"
+          className="relative flex-1 overflow-y-auto px-0 pt-3 pb-32 transition-colors sm:px-6 sm:pt-7 lg:px-10"
+          style={{ backgroundColor: activeBgColor }}
         >
           {/* Floating Scroll Up & Down Buttons */}
           <div className="fixed bottom-24 right-4 z-30 flex flex-col gap-2 shadow-2xl">
@@ -2709,13 +4406,24 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             </button>
           </div>
 
-          <article className="mx-auto w-full max-w-5xl rounded-none border-y border-t-4 border-emerald-900/15 border-t-[#075E54] bg-white px-4 py-6 shadow-sm sm:rounded-2xl sm:border sm:border-t-4 sm:border-emerald-900/15 sm:border-t-[#075E54] sm:px-10 sm:py-9">
-            <div className="-mx-4 -mt-6 mb-5 rounded-t-none border-b border-emerald-100 bg-gradient-to-b from-emerald-50/75 via-amber-50/25 to-white px-4 pt-5 pb-5 sm:-mx-10 sm:-mt-9 sm:mb-6 sm:rounded-t-xl sm:px-10 sm:pt-7 sm:pb-6">
-            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <article
+            className={`mx-auto w-full max-w-5xl rounded-none border-y border-t-4 border-t-[#075E54] px-4 py-6 shadow-sm transition-colors sm:rounded-2xl sm:border sm:border-t-4 sm:border-t-[#075E54] sm:px-10 sm:py-9 ${
+              isPaperDark ? 'border-slate-700' : 'border-emerald-900/15'
+            }`}
+            style={{ backgroundColor: activePaperColor }}
+          >
+            <div
+              className={`-mx-4 -mt-6 mb-5 rounded-t-none border-b px-4 pt-5 pb-5 sm:-mx-10 sm:-mt-9 sm:mb-6 sm:rounded-t-xl sm:px-10 sm:pt-7 sm:pb-6 ${
+                isPaperDark
+                  ? 'border-slate-700/80 bg-black/15'
+                  : 'border-emerald-100 bg-gradient-to-b from-emerald-50/75 via-amber-50/25 to-white'
+              }`}
+            >
+            <div className={`mb-3 flex flex-wrap items-center gap-2 text-xs ${isPaperDark ? 'text-slate-300' : 'text-slate-500'}`}>
               {liveSelectedNote.isPinned && (
                 <>
-                  <span className="inline-flex items-center gap-1 font-bold text-[#0E2640]">
-                    <Pin className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                  <span className={`inline-flex items-center gap-1 font-bold ${isPaperDark ? 'text-white' : 'text-[#0E2640]'}`}>
+                    <Pin className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
                     <span>{tr('Faili Lililo-Pin', 'Pinned File')}</span>
                   </span>
                   <span aria-hidden="true">·</span>
@@ -2723,7 +4431,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               )}
               {liveSelectedNote.visibility === 'private' ? (
                 <>
-                  <span className="inline-flex items-center gap-1 font-bold text-slate-700">
+                  <span className={`inline-flex items-center gap-1 font-bold ${isPaperDark ? 'text-slate-200' : 'text-slate-700'}`}>
                     <EyeOff className="h-3 w-3" aria-hidden="true" />
                     <span>{tr('Private (Binafsi)', 'Private')}</span>
                   </span>
@@ -2731,7 +4439,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 </>
               ) : (
                 <>
-                  <span className="inline-flex items-center gap-1 font-bold text-[#075E54]">
+                  <span className={`inline-flex items-center gap-1 font-bold ${isPaperDark ? 'text-[#25D366]' : 'text-[#075E54]'}`}>
                     <Globe className="h-3 w-3" aria-hidden="true" />
                     <span>{tr('Public', 'Public')}</span>
                   </span>
@@ -2740,14 +4448,14 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               )}
               {liveSelectedNote.isLocked && (
                 <>
-                  <span className="inline-flex items-center gap-1 font-bold text-amber-800">
+                  <span className={`inline-flex items-center gap-1 font-bold ${isPaperDark ? 'text-amber-300' : 'text-amber-800'}`}>
                     <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{priceLabel || tr('Slide ya Kulipia', 'Paid Slide')}</span>
                   </span>
                   <span aria-hidden="true">·</span>
                 </>
               )}
-              <span className="font-mono text-[11px] font-semibold text-slate-600">
+              <span className={`font-mono text-[11px] font-semibold ${isPaperDark ? 'text-slate-300' : 'text-slate-600'}`}>
                 {isQuizOnly || blockedByPrereq || blockedAtStart
                   ? tr(
                       `MTIHANI · Maswali ${activeQuiz?.questions.length || 0}`,
@@ -2760,7 +4468,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               {!isPdfOnly && !isQuizOnly && !blockedByPrereq && !blockedAtStart && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1 text-[#075E54]">
+                  <span className={`inline-flex items-center gap-1 ${isPaperDark ? 'text-[#25D366]' : 'text-[#075E54]'}`}>
                     <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{tr(`Dakika ${readMins} za kusoma`, `${readMins} min read`)}</span>
                   </span>
@@ -2771,7 +4479,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             </div>
 
             {liveSelectedNote.courseId && (
-              <p className={`mb-1.5 text-[11px] font-extrabold tracking-wide text-[#075E54] uppercase ${readerTitleAlignCls}`}>
+              <p className={`mb-1.5 text-[11px] font-extrabold tracking-wide uppercase ${isPaperDark ? 'text-[#25D366]' : 'text-[#075E54]'} ${readerTitleAlignCls}`}>
                 {noteCourseObj?.title || liveSelectedNote.courseTitle || 'Course'}
                 {noteSlotLabel ? ` · ${noteSlotLabel}` : ''}
               </p>
@@ -2780,24 +4488,32 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             {!liveEditMode && (!isPptxView || lockedForViewer || blockedByPrereq) && (
               <>
                 <h1
-                  className={`w-full font-display text-2xl font-bold leading-snug text-[#0E2640] whitespace-normal [word-break:normal] sm:text-[30px] ${readerTitleAlignCls}`}
+                  className={`w-full font-display text-2xl font-bold leading-snug whitespace-normal [word-break:normal] sm:text-[30px] ${
+                    isPaperDark ? 'text-white' : 'text-[#0E2640]'
+                  } ${readerTitleAlignCls}`}
                 >
                   {liveSelectedNote.title}
                 </h1>
 
                 {liveSelectedNote.subtitle && !blockedByPrereq && !blockedAtStart && (
                   <p
-                    className={`mt-2 text-[15px] font-medium leading-relaxed text-[#2C5270] sm:text-base ${readerTitleAlignCls}`}
+                    className={`mt-2 text-[15px] font-medium leading-relaxed sm:text-base ${
+                      isPaperDark ? 'text-sky-200' : 'text-[#2C5270]'
+                    } ${readerTitleAlignCls}`}
                   >
                     {liveSelectedNote.subtitle}
                   </p>
                 )}
 
                 <p
-                  className={`mt-2.5 text-xs font-medium text-slate-600 ${readerTitleAlignCls}`}
+                  className={`mt-2.5 text-xs font-medium ${
+                    isPaperDark ? 'text-slate-300' : 'text-slate-600'
+                  } ${readerTitleAlignCls}`}
                 >
                   {tr('Imeandaliwa na', 'Prepared by')}{' '}
-                  <strong className="text-[#0E2640]">{liveSelectedNote.authorName}</strong>
+                  <strong className={isPaperDark ? 'text-white' : 'text-[#0E2640]'}>
+                    {liveSelectedNote.authorName}
+                  </strong>
                   {!isPdfOnly &&
                     !isQuizOnly &&
                     !blockedByPrereq &&
@@ -2957,6 +4673,95 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                           ? tr('Inatuma Ombi...', 'Submitting...')
                           : tr('Nimelipia — Omba Kufunguliwa', 'I Have Paid — Request Unlock')}
                       </span>
+                    </button>
+                  </form>
+                )}
+              </div>
+            ) : levelPayGate.isBlocked && noteCourseObj && liveSelectedNote.levelNumber ? (
+              <div className="mt-4 rounded-2xl border-2 border-amber-300 bg-amber-50 p-5 shadow-sm sm:mt-6 sm:p-7">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-200 text-amber-900">
+                      <Lock className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-[#0E2640]">
+                        {tr(
+                          `Level ${liveSelectedNote.levelNumber} Imefungwa Kwa Malipo`,
+                          `Level ${liveSelectedNote.levelNumber} Requires Payment`
+                        )}
+                      </h2>
+                      <p className="mt-0.5 text-xs text-amber-900">
+                        {tr(
+                          'Mmiliki amefunga Level hii kwa malipo. Lipia kiasi kilichowekwa ili kusoma vipindi vyote na mitihani ya Level hii.',
+                          'The platform owner gated this Level behind payment. Pay the fee to unlock all sessions and exams in this Level.'
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  {(levelPayGate.lockConfig?.price || 0) > 0 && (
+                    <div className="rounded-xl bg-[#0E2640] px-4 py-2.5 text-right">
+                      <p className="text-[10px] font-bold text-slate-300 uppercase">
+                        {tr('Ada ya Level', 'Level Fee')}
+                      </p>
+                      <p className="font-display text-xl font-bold text-[#25D366] tabular-nums">
+                        {formatPriceLabel(levelPayGate.lockConfig?.price, levelPayGate.lockConfig?.currency || 'TZS')}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {levelPayGate.lockConfig?.paymentInstructions && (
+                  <div className="mt-4 rounded-xl border border-amber-200 bg-white p-3.5 text-xs leading-relaxed text-slate-800">
+                    <strong className="block text-[#0E2640]">
+                      {tr('Maelekezo ya Malipo:', 'Payment Instructions:')}
+                    </strong>
+                    <span className="mt-1 block whitespace-pre-wrap">
+                      {levelPayGate.lockConfig.paymentInstructions}
+                    </span>
+                  </div>
+                )}
+
+                {!user ? (
+                  <button
+                    type="button"
+                    onClick={() => onSignIn?.()}
+                    className="mt-4 inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[#075E54] px-5 text-xs font-bold text-white"
+                  >
+                    {tr('Ingia / Jisajili Kwanza', 'Sign In First')}
+                  </button>
+                ) : levelPayGate.myAccess?.status === 'pending' ? (
+                  <div className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs text-emerald-950">
+                    <strong className="block">
+                      {tr('Ombi Lako la Malipo Linasubiri Uthibitisho wa Mmiliki', 'Payment Pending Owner Approval')}
+                    </strong>
+                    <span className="mt-1 block text-emerald-800">
+                      {tr('Kumbukumbu:', 'Reference:')} {levelPayGate.myAccess.paymentReference}
+                    </span>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={(e) =>
+                      void handleSubmitLevelPayment(e, noteCourseObj, liveSelectedNote.levelNumber || 1)
+                    }
+                    className="mt-4 flex flex-col gap-2 sm:flex-row"
+                  >
+                    <input
+                      type="text"
+                      required
+                      maxLength={240}
+                      value={levelPaymentRefInput}
+                      onChange={(e) => setLevelPaymentRefInput(e.target.value)}
+                      placeholder={tr('Weka kumbukumbu ya malipo / namba ya M-Pesa...', 'Enter payment reference / phone number...')}
+                      className="min-h-[42px] flex-1 rounded-xl border border-amber-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#075E54] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={submittingLevelPayment || !levelPaymentRefInput.trim()}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#075E54] px-4 text-xs font-bold text-white hover:bg-[#064E46] disabled:opacity-55"
+                    >
+                      {submittingLevelPayment && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>{tr('Nimelipia — Omba Kufunguliwa', 'I Have Paid — Request Unlock')}</span>
                     </button>
                   </form>
                 )}
@@ -3132,6 +4937,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               <NoteFormattedRenderer
                                 body={seg.body}
                                 fontSizeClass={fontSizeClass}
+                                darkMode={isPaperDark}
                                 suppressToc={seg.segmentIndex > 0}
                                 suppressDropCap={seg.segmentIndex > 0}
                                 onCopyCodeSuccess={(msg) => onToast(msg)}
@@ -3251,13 +5057,17 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 <div
                   className={`mt-7 rounded-2xl border p-4 shadow-2xs sm:p-5 ${
                     nextAccess.locked
-                      ? 'border-amber-300 bg-amber-50/75 text-amber-950'
-                      : 'border-emerald-300 bg-emerald-50/75 text-[#0E2640]'
+                      ? isPaperDark
+                        ? 'border-amber-500/40 bg-amber-950/45 text-amber-100'
+                        : 'border-amber-300 bg-amber-50/75 text-amber-950'
+                      : isPaperDark
+                        ? 'border-emerald-500/40 bg-emerald-950/45 text-slate-100'
+                        : 'border-emerald-300 bg-emerald-50/75 text-[#0E2640]'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                      <p className="font-mono text-[10px] font-black tracking-wider text-[#075E54] uppercase">
+                      <p className={`font-mono text-[10px] font-black tracking-wider uppercase ${isPaperDark ? 'text-[#25D366]' : 'text-[#075E54]'}`}>
                         {crossesToNextLevel
                           ? tr(
                               `SOMA LEVEL INAYOFUATA MOJA KWA MOJA · LEVEL ${nextCourseNote.levelNumber || 1}`,
@@ -3265,11 +5075,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                             )
                           : tr('HATUA INAYOFUATA NDANI YA COURSE', 'NEXT LESSON IN COURSE')}
                       </p>
-                      <h4 className="mt-0.5 truncate font-display text-sm font-extrabold text-[#0E2640] sm:text-base">
+                      <h4 className={`mt-0.5 truncate font-display text-sm font-extrabold sm:text-base ${isPaperDark ? 'text-white' : 'text-[#0E2640]'}`}>
                         {nextSlotText ? `${nextSlotText} · ` : ''}
                         {nextCourseNote.title}
                       </h4>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                      <p className={`mt-1 text-xs leading-relaxed ${isPaperDark ? 'text-slate-300' : 'text-slate-700'}`}>
                         {nextAccess.locked
                           ? tr(nextAccess.reasonSw, nextAccess.reasonEn)
                           : tr(
@@ -3325,7 +5135,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             })()}
 
             {(isAdmin || canManageNote(liveSelectedNote)) && (
-              <div className="mt-8 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-5">
+              <div className={`mt-8 flex flex-wrap items-center gap-2 border-t pt-5 ${isPaperDark ? 'border-slate-700' : 'border-slate-200'}`}>
                 {canManageNote(liveSelectedNote) && (
                   <button
                     type="button"
@@ -3435,16 +5245,19 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
 
   // Notes Digital File Cabinet Overview
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[#F5F7FA]">
-      {/* Search, Filter Tabs & New Slide Action */}
-      <div className="shrink-0 border-b border-slate-200 bg-white px-3.5 py-3 sm:px-5">
+    <div
+      className="flex h-full flex-col overflow-hidden transition-colors"
+      style={{ backgroundColor: activeBgColor }}
+    >
+      {/* Search, Collapsible Action Bar, Filter Tabs & New Slide Action */}
+      <div className="shrink-0 border-b border-slate-200 bg-white px-3.5 py-2.5 sm:px-5 sm:py-3">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-1 items-center gap-2">
             {onReturnFromSlide && (
               <button
                 type="button"
                 onClick={onReturnFromSlide}
-                className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl bg-[#075E54] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#064E46]"
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-[#075E54] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#064E46]"
               >
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                 <span>{tr('Rudi Ulipoishia', 'Resume Chat')}</span>
@@ -3460,11 +5273,54 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={tr('Tafuta faili la slide, code, au PDF...', 'Search slide files, code, or PDF...')}
-                className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#075E54] focus:bg-white focus:outline-none sm:text-sm"
+                className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#075E54] focus:bg-white focus:outline-none sm:text-sm"
               />
             </div>
+
+            <button
+              type="button"
+              onClick={() => setToolbarToolsExpanded((v) => !v)}
+              aria-expanded={toolbarToolsExpanded}
+              title={
+                toolbarToolsExpanded
+                  ? tr('Ficha vitufe vya juu ili upate nafasi pana ya kuhariri', 'Hide top buttons for more editing space')
+                  : tr('Onyesha vitufe vyote na vichujio vya juu', 'Show top buttons and filters')
+              }
+              className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                toolbarToolsExpanded
+                  ? 'border-slate-200 bg-slate-50 text-[#0E2640] hover:bg-slate-100'
+                  : 'border-[#075E54] bg-emerald-50 text-[#075E54] hover:bg-emerald-100'
+              }`}
+            >
+              {toolbarToolsExpanded ? (
+                <>
+                  <EyeOff className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                  <span>{tr('Ficha Zana', 'Hide Tools')}</span>
+                  <ChevronDown className="h-3.5 w-3.5 rotate-180" aria-hidden="true" />
+                </>
+              ) : (
+                <>
+                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Onyesha Zana', 'Show Tools')}</span>
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                </>
+              )}
+            </button>
+
+            {composerOpen && !toolbarToolsExpanded && (
+              <button
+                type="button"
+                onClick={resetComposer}
+                title={tr('Funga fomu ya uhariri', 'Close form')}
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">{tr('Funga Fomu', 'Close')}</span>
+              </button>
+            )}
           </div>
 
+          {toolbarToolsExpanded && (
           <div className="flex flex-wrap items-center gap-2">
             {user && (
               <button
@@ -3493,6 +5349,31 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               <span>{tr('Header ya PDF', 'Edit Header')}</span>
             </button>
 
+            <button
+              type="button"
+              onClick={openColorSettingsModal}
+              className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-[#0E2640] transition-colors hover:bg-slate-100"
+            >
+              <span
+                className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
+                style={{ backgroundColor: activePaperColor }}
+                aria-hidden="true"
+              />
+              <Palette className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+              <span>{tr('Themes za Notes', 'Note Themes')}</span>
+            </button>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={openAccessSettingsModal}
+                className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-[#0E2640] transition-colors hover:bg-slate-100"
+              >
+                <ShieldCheck className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                <span>{tr('Ruhusa za Slide', 'Creator Access')}</span>
+              </button>
+            )}
+
             {canAuthorNotes && (
               <>
                 <button
@@ -3513,6 +5394,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     } else {
                       setEditingNoteId(null);
                       setComposerOpen(true);
+                      scrollToComposerForm();
                     }
                   }}
                   className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#075E54] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#064E46]"
@@ -3532,9 +5414,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               </>
             )}
           </div>
+          )}
         </div>
 
         {/* File Folder Filter Strip + Owner Bulk Actions */}
+        {toolbarToolsExpanded && (
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             {(
@@ -3595,10 +5479,14 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Full-Page Scrollable Notes File Cabinet & Composer */}
-      <div className="flex-1 overflow-y-auto px-0 pt-2 pb-36 sm:px-6 sm:pt-4 lg:px-10">
+      <div
+        ref={cabinetScrollRef}
+        className="flex-1 overflow-y-auto px-0 pt-2 pb-36 sm:px-6 sm:pt-4 lg:px-10"
+      >
         {isAdmin && bulkDeleteMode && (
           <div className="mx-2.5 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-950 sm:mx-0">
             <span className="font-bold">
@@ -3662,8 +5550,9 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         {/* Scholarly Notes & PDF Publisher / Editor (Owner + Signed-in Members) */}
         {canAuthorNotes && composerOpen && (
           <form
+            ref={composerFormRef}
             onSubmit={(e) => void handlePublishNote(e)}
-            className="mx-auto mb-6 w-full max-w-6xl rounded-none border-x-0 border-y border-emerald-200 bg-white px-2.5 py-3.5 shadow-sm sm:rounded-2xl sm:border sm:p-6"
+            className="mx-auto mb-6 w-full max-w-6xl scroll-mt-3 rounded-none border-x-0 border-y border-emerald-200 bg-white px-2.5 py-3.5 shadow-sm sm:rounded-2xl sm:border sm:p-6"
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
@@ -3682,15 +5571,26 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                   )}
                 </p>
               </div>
-              {editingNoteId && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setToolbarToolsExpanded((v) => !v)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-[#0E2640] hover:bg-slate-100"
+                >
+                  {toolbarToolsExpanded
+                    ? tr('Ficha Zana za Juu', 'Hide Top Bar')
+                    : tr('Onyesha Zana', 'Show Top Bar')}
+                </button>
                 <button
                   type="button"
                   onClick={resetComposer}
                   className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                 >
-                  {tr('Ghairi Uhariri', 'Cancel Edit')}
+                  {editingNoteId
+                    ? tr('Ghairi Uhariri', 'Cancel Edit')
+                    : tr('Funga Fomu', 'Close Form')}
                 </button>
-              )}
+              </div>
             </div>
 
             <div className="mt-3.5 space-y-3">
@@ -4290,13 +6190,20 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 )}
 
                 {showPreview && previewFormatted ? (
-                  <div className="mt-1.5 max-h-[75vh] overflow-y-auto rounded-xl border border-emerald-200 bg-[#FAF9F5] p-5">
-                    <p className="font-mono text-[11px] font-bold text-[#075E54]">
+                  <div
+                    className={`mt-1.5 max-h-[75vh] overflow-y-auto rounded-xl border p-5 transition-colors ${
+                      isPaperDark ? 'border-slate-700' : 'border-emerald-200'
+                    }`}
+                    style={{ backgroundColor: activePaperColor }}
+                  >
+                    <p className={`font-mono text-[11px] font-bold ${isPaperDark ? 'text-[#25D366]' : 'text-[#075E54]'}`}>
                       {tr('Mwonekano wa Faili Kisomi', 'Scholarly Study File Preview')} ·{' '}
                       {previewFormatted.fileName}
                     </p>
                     <h3
-                      className={`mt-1 font-display text-lg font-bold text-[#0E2640] ${
+                      className={`mt-1 font-display text-lg font-bold ${
+                        isPaperDark ? 'text-white' : 'text-[#0E2640]'
+                      } ${
                         titleAlignInput === 'center'
                           ? 'text-center'
                           : titleAlignInput === 'right'
@@ -4308,7 +6215,9 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     </h3>
                     {previewFormatted.subtitle && (
                       <p
-                        className={`mt-0.5 text-sm font-medium text-slate-600 ${
+                        className={`mt-0.5 text-sm font-medium ${
+                          isPaperDark ? 'text-sky-200' : 'text-slate-600'
+                        } ${
                           titleAlignInput === 'center'
                             ? 'text-center'
                             : titleAlignInput === 'right'
@@ -4319,12 +6228,13 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         {previewFormatted.subtitle}
                       </p>
                     )}
-                    <div className="mt-3 border-t border-slate-200 pt-3">
+                    <div className={`mt-3 border-t pt-3 ${isPaperDark ? 'border-slate-700' : 'border-slate-200'}`}>
                       <NoteFormattedRenderer
                         body={previewFormatted.body}
                         fontSizeClass="text-[15px]"
                         onCopyCodeSuccess={(msg) => onToast(msg)}
                         previewMode
+                        darkMode={isPaperDark}
                       />
                     </div>
                   </div>
@@ -4886,10 +6796,12 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               const canManageSelectedCourse = Boolean(
                 user && (isAdmin || (!isSuspended && selectedCourse.authorId === user.uid))
               );
+              const canCreateInCourse = Boolean(canManageSelectedCourse && (isAdmin || canAuthorNotes));
               const caSummary = courseMetrics.caSummary;
               const courseCaContext = courseMetrics.caContext;
               const totalLevels = Math.min(30, Math.max(1, selectedCourse.totalLevels || 1));
               const activeLevel = Math.min(totalLevels, Math.max(1, selectedCourseLevel));
+              const currentLevelPayGate = isCourseLevelPayLockedForViewer(selectedCourse, activeLevel);
 
               // Check whether prior level sessions/exams were passed (for students)
               const priorLevelNotes = orderedCourseNotes.filter(
@@ -5011,6 +6923,26 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                             <span>{tr('Rudi Orodha ya Courses', 'All Courses')}</span>
                           </button>
 
+                          <button
+                            type="button"
+                            onClick={openColorSettingsModal}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-emerald-300/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 transition-colors hover:bg-emerald-500/25"
+                          >
+                            <Palette className="h-3.5 w-3.5 text-[#25D366]" aria-hidden="true" />
+                            <span>{tr('Themes za Notes', 'Note Themes')}</span>
+                          </button>
+
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => openLevelLockModal(selectedCourse)}
+                              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-amber-300/40 bg-amber-400/15 px-2.5 text-[11px] font-bold text-amber-200 hover:bg-amber-400/25"
+                            >
+                              <Lock className="h-3 w-3" />
+                              <span>{tr('Funga Level (Malipo)', 'Lock Levels (Paid)')}</span>
+                            </button>
+                          )}
+
                           {canManageSelectedCourse && (
                             <>
                               <button
@@ -5027,7 +6959,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                 className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-red-500/20 px-2.5 text-[11px] font-bold text-red-200 hover:bg-red-500/35"
                               >
                                 <Trash2 className="h-3 w-3" />
-                                <span>{tr('Futa', 'Delete')}</span>
+                                <span>{tr('Futa Course', 'Delete')}</span>
                               </button>
                             </>
                           )}
@@ -5035,25 +6967,36 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       </div>
 
                       {pendingDeleteCourse?.id === selectedCourse.id && (
-                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-950/70 px-3.5 py-2.5 text-xs">
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-red-300 bg-red-950/80 px-3.5 py-2.5 text-xs">
                           <span className="font-bold text-red-100">
-                            {tr('Futa Course hii? Mafaili yake hayafutwi.', 'Delete this Course container? Notes remain safe.')}
+                            {tr(
+                              `Futa "${selectedCourse.title}"? Chagua kama ufute na mafaili yake yote au Course pekee:`,
+                              `Delete "${selectedCourse.title}"? Choose whether to delete its files too or only the container:`
+                            )}
                           </span>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => setPendingDeleteCourse(null)}
-                              className="rounded-lg bg-white/15 px-3 py-1 font-bold text-white"
+                              className="rounded-lg bg-white/15 px-3 py-1 font-bold text-white hover:bg-white/25"
                             >
                               {tr('Ghairi', 'Cancel')}
                             </button>
                             <button
                               type="button"
                               disabled={Boolean(deletingCourseId)}
-                              onClick={() => void executeDeleteCourse(selectedCourse)}
-                              className="rounded-lg bg-red-600 px-3 py-1 font-bold text-white"
+                              onClick={() => void executeDeleteCourse(selectedCourse, false)}
+                              className="rounded-lg border border-amber-300/60 bg-amber-500/25 px-3 py-1 font-bold text-amber-100 hover:bg-amber-500/40 disabled:opacity-50"
                             >
-                              {deletingCourseId ? '...' : tr('Ndio, Futa', 'Yes, Delete')}
+                              {deletingCourseId ? '...' : tr('Futa Course Pekee', 'Course Only')}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(deletingCourseId)}
+                              onClick={() => void executeDeleteCourse(selectedCourse, true)}
+                              className="rounded-lg bg-red-600 px-3 py-1 font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                            >
+                              {deletingCourseId ? '...' : tr('Futa Course + Mafaili Yote', 'Delete Course + All Files')}
                             </button>
                           </div>
                         </div>
@@ -5132,18 +7075,56 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Concise Academic Trajectory Summary */}
+                      {/* Accordion Academic Trajectory & Rules Summary */}
                       <div
-                        className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+                        className={`mt-3 overflow-hidden rounded-xl border text-xs ${
                           caSummary.isInCaCarryOver
                             ? 'border-rose-400/50 bg-rose-950/55 text-rose-100'
                             : 'border-[#B8862D]/40 bg-white/10 text-slate-100'
                         }`}
                       >
-                        <span className="mr-1.5 font-mono text-[10px] font-black tracking-wider text-amber-300 uppercase">
-                          {tr('Mwenendo wa Course:', 'Course Trajectory:')}
-                        </span>
-                        <span>{trajectorySummaryText}</span>
+                        <button
+                          type="button"
+                          onClick={() => setCourseOverviewOpen((prev) => !prev)}
+                          aria-expanded={courseOverviewOpen}
+                          className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-white/5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <span className="font-mono text-[10px] font-black tracking-wider text-amber-300 uppercase">
+                              {tr('Mwenendo wa Course & Maelekezo (Accordion)', 'Course Trajectory & Academic Rules')}
+                            </span>
+                            {!courseOverviewOpen && (
+                              <p className="mt-0.5 truncate text-[11px] text-slate-300">
+                                {trajectorySummaryText}
+                              </p>
+                            )}
+                          </div>
+                          <ChevronDown
+                            className={`h-4 w-4 shrink-0 text-amber-300 transition-transform duration-200 ${
+                              courseOverviewOpen ? 'rotate-180' : ''
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </button>
+                        {courseOverviewOpen && (
+                          <div className="space-y-2 border-t border-white/10 px-3.5 py-2.5 leading-relaxed">
+                            <p>{trajectorySummaryText}</p>
+                            <div className="grid grid-cols-1 gap-1.5 rounded-lg bg-[#081728]/70 p-2.5 text-[11px] text-slate-300 sm:grid-cols-3">
+                              <div>
+                                <strong className="text-amber-300">1. CA (40%):</strong>{' '}
+                                {tr('Kila Level ina Vipindi 5 + Mtihani wa Level. Lazima ufikishe nusu (20/40).', '5 Sessions + Level Exam per Level. Min 20/40 required.')}
+                              </div>
+                              <div>
+                                <strong className="text-rose-300">2. Carry-Over:</strong>{' '}
+                                {tr('Chini ya 20/40 huruhusiwi Final 60; utafanya Mtihani Maalum wa 40 Marks.', 'Under 20/40 triggers a 40-Mark Special Carry-Over Exam.')}
+                              </div>
+                              <div>
+                                <strong className="text-emerald-300">3. Final (60%):</strong>{' '}
+                                {tr('Alama 60 mwishoni + CA 40 = 100% kwa Cheti Rasmi cha Chuo.', 'Final 60 + CA 40 = 100% toward Official Certificate.')}
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -5185,6 +7166,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               ) || null
                             : null;
                           const prevUnpassed = Boolean(blockingPriorNote);
+                          const payCfg = selectedCourse.lockedLevels?.[String(lvl)];
+                          const payBlocked = isCourseLevelPayLockedForViewer(selectedCourse, lvl).isBlocked;
 
                           return (
                             <button
@@ -5206,20 +7189,32 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                 setSelectedCourseLevel(lvl);
                               }}
                               aria-disabled={prevUnpassed}
+                              title={
+                                payCfg?.isLocked
+                                  ? tr(`Level ${lvl} ina malipo (${formatPriceLabel(payCfg.price, payCfg.currency)})`, `Level ${lvl} Paid Gate`)
+                                  : undefined
+                              }
                               className={`inline-flex min-h-[36px] items-center gap-1 rounded-xl border px-3 py-1 text-xs font-bold tabular-nums transition-all duration-200 ${
                                 active
                                   ? 'scale-[1.04] border-[#075E54] bg-[#075E54] text-white shadow-md ring-2 ring-[#25D366]/50'
                                   : prevUnpassed
                                     ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
-                                    : lvlCompleted
-                                      ? 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:-translate-y-0.5 hover:bg-emerald-100 hover:shadow-xs active:scale-95'
-                                      : lvlNotes.length > 0
-                                        ? 'border-sky-300 bg-white text-[#0E2640] hover:-translate-y-0.5 hover:border-[#075E54] hover:shadow-xs active:scale-95'
-                                        : 'border-dashed border-slate-300 bg-white/80 text-slate-500 hover:-translate-y-0.5 hover:border-slate-400 active:scale-95'
+                                    : payBlocked
+                                      ? 'border-amber-300 bg-amber-50 text-amber-900 hover:-translate-y-0.5 hover:bg-amber-100'
+                                      : lvlCompleted
+                                        ? 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:-translate-y-0.5 hover:bg-emerald-100 hover:shadow-xs active:scale-95'
+                                        : lvlNotes.length > 0
+                                          ? 'border-sky-300 bg-white text-[#0E2640] hover:-translate-y-0.5 hover:border-[#075E54] hover:shadow-xs active:scale-95'
+                                          : 'border-dashed border-slate-300 bg-white/80 text-slate-500 hover:-translate-y-0.5 hover:border-slate-400 active:scale-95'
                               }`}
                             >
-                              {prevUnpassed ? (
-                                <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              {prevUnpassed || payBlocked || (isAdmin && payCfg?.isLocked) ? (
+                                <Lock
+                                  className={`h-3 w-3 shrink-0 ${
+                                    payBlocked || payCfg?.isLocked ? 'text-amber-500' : ''
+                                  }`}
+                                  aria-hidden="true"
+                                />
                               ) : lvlCompleted ? (
                                 <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-700" aria-hidden="true" />
                               ) : active ? (
@@ -5283,8 +7278,98 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         </div>
                       </div>
                     </div>
+                  ) : currentLevelPayGate.isBlocked ? (
+                    <div className="rounded-2xl border-2 border-amber-300 bg-gradient-to-br from-amber-50 to-orange-50/70 p-5 text-xs text-amber-950 shadow-xs">
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="flex items-start gap-3">
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-200 text-amber-900">
+                            <Lock className="h-5 w-5" aria-hidden="true" />
+                          </div>
+                          <div>
+                            <p className="font-display text-base font-extrabold text-[#0E2640]">
+                              {tr(
+                                `Level ${activeLevel} Imefungwa Kwa Malipo`,
+                                `Level ${activeLevel} Requires Payment Unlock`
+                              )}
+                            </p>
+                            <p className="mt-1 max-w-2xl leading-relaxed text-amber-900">
+                              {tr(
+                                'Mmiliki amefunga Level hii. Lipia ada husika na utume kumbukumbu ya malipo ili kufunguliwa vipindi vyote na mtihani wa Level hii.',
+                                'The owner has locked this Level behind payment. Pay the fee and submit your reference to unlock all sessions and exams here.'
+                              )}
+                            </p>
+                          </div>
+                        </div>
+                        {(currentLevelPayGate.lockConfig?.price || 0) > 0 && (
+                          <div className="rounded-xl bg-[#0E2640] px-4 py-2.5 text-right">
+                            <p className="text-[10px] font-bold text-slate-300 uppercase">
+                              {tr('Ada ya Level', 'Level Fee')}
+                            </p>
+                            <p className="font-display text-xl font-bold text-[#25D366] tabular-nums">
+                              {formatPriceLabel(
+                                currentLevelPayGate.lockConfig?.price,
+                                currentLevelPayGate.lockConfig?.currency || 'TZS'
+                              )}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      {currentLevelPayGate.lockConfig?.paymentInstructions && (
+                        <div className="mt-4 rounded-xl border border-amber-200 bg-white p-3.5 text-xs leading-relaxed text-slate-800">
+                          <strong className="block text-[#0E2640]">
+                            {tr('Maelekezo ya Malipo:', 'Payment Instructions:')}
+                          </strong>
+                          <span className="mt-1 block whitespace-pre-wrap">
+                            {currentLevelPayGate.lockConfig.paymentInstructions}
+                          </span>
+                        </div>
+                      )}
+
+                      {!user ? (
+                        <button
+                          type="button"
+                          onClick={() => onSignIn?.()}
+                          className="mt-4 inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[#075E54] px-5 text-xs font-bold text-white"
+                        >
+                          {tr('Ingia / Jisajili Kwanza', 'Sign In First')}
+                        </button>
+                      ) : currentLevelPayGate.myAccess?.status === 'pending' ? (
+                        <div className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-xs text-emerald-950">
+                          <strong className="block">
+                            {tr('Ombi Lako Linasubiri Uthibitisho wa Mmiliki', 'Pending Owner Confirmation')}
+                          </strong>
+                          <span className="mt-1 block text-emerald-800">
+                            {tr('Kumbukumbu:', 'Reference:')} {currentLevelPayGate.myAccess.paymentReference}
+                          </span>
+                        </div>
+                      ) : (
+                        <form
+                          onSubmit={(e) => void handleSubmitLevelPayment(e, selectedCourse, activeLevel)}
+                          className="mt-4 flex flex-col gap-2 sm:flex-row"
+                        >
+                          <input
+                            type="text"
+                            required
+                            maxLength={240}
+                            value={levelPaymentRefInput}
+                            onChange={(e) => setLevelPaymentRefInput(e.target.value)}
+                            placeholder={tr('Weka kumbukumbu ya malipo / namba ya simu...', 'Enter payment reference / phone number...')}
+                            className="min-h-[42px] flex-1 rounded-xl border border-amber-300 bg-white px-3.5 text-xs text-slate-900 focus:border-[#075E54] focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={submittingLevelPayment || !levelPaymentRefInput.trim()}
+                            className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#075E54] px-4 text-xs font-bold text-white hover:bg-[#064E46] disabled:opacity-55"
+                          >
+                            {submittingLevelPayment && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            <span>{tr('Nimelipia — Omba Kufunguliwa', 'I Paid — Request Unlock')}</span>
+                          </button>
+                        </form>
+                      )}
+                    </div>
                   ) : (
-                    /* Level L Curriculum: 5 Vipindi + Level Exam */
+                    /* Level L Curriculum: 5 Vipindi + Level Exam (Accordion Style) */
                     <div ref={levelCurriculumCardRef} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
                       <div>
@@ -5293,10 +7378,34 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         </h3>
                         <p className="text-[11px] text-slate-500">
                           {tr(
-                            'Mwanafunzi hujibu maswali ya kila Kipindi ili kufungua Kipindi kinachofuata, kisha Mtihani wa Level kufungua Level inayofuata.',
-                            'Pass each Session’s quiz to unlock the next Session, then pass the Level Exam for the next Level.'
+                            'Bofya kichwa cha Kipindi au Mtihani kufungua au kufunga maelezo yake (Accordion).',
+                            'Tap any Session or Exam heading to expand or collapse its details.'
                           )}
                         </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const allOpen =
+                              openSessionAccordions.size >= 5 && levelExamAccordionOpen;
+                            if (allOpen) {
+                              setOpenSessionAccordions(new Set());
+                              setLevelExamAccordionOpen(false);
+                            } else {
+                              setOpenSessionAccordions(new Set([1, 2, 3, 4, 5]));
+                              setLevelExamAccordionOpen(true);
+                            }
+                          }}
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-bold text-[#0E2640] hover:bg-slate-100"
+                        >
+                          <Layers className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                          <span>
+                            {openSessionAccordions.size >= 5 && levelExamAccordionOpen
+                              ? tr('Funga Zote', 'Collapse All')
+                              : tr('Fungua Zote', 'Expand All')}
+                          </span>
+                        </button>
                       </div>
                     </div>
 
@@ -5305,32 +7414,55 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         const slotNotes = currentLevelNotes.filter(
                           (n) => (n.lessonSlotKind || 'session') === 'session' && (n.sessionNumber || 1) === sesNum
                         );
+                        const isSesOpen = openSessionAccordions.has(sesNum);
+                        const passedInSlot = slotNotes.filter((n) => passedIdsSet.has(n.id)).length;
+                        const sesPalette = SESSION_CARD_PALETTES[sesNum] || SESSION_CARD_PALETTES[1];
 
                         return (
                           <div
                             key={sesNum}
-                            className="rounded-xl border border-slate-200 bg-slate-50/60 p-3"
+                            className={`overflow-hidden rounded-xl border transition-colors ${sesPalette.card}`}
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0E2640] font-mono text-xs font-black text-white">
+                            <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 ${sesPalette.headerBg}`}>
+                              <button
+                                type="button"
+                                onClick={() => toggleSessionAccordion(sesNum)}
+                                aria-expanded={isSesOpen}
+                                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                              >
+                                <span
+                                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-black ${sesPalette.badge}`}
+                                >
                                   {sesNum}
                                 </span>
-                                <span className="text-xs font-extrabold text-[#0E2640]">
+                                <span className={`text-xs font-extrabold ${sesPalette.title}`}>
                                   {tr(`Kipindi ${sesNum}`, `Session ${sesNum}`)}
                                 </span>
-                                <span className="text-[11px] font-semibold text-slate-500">
-                                  · Level {activeLevel}
+                                <span className={`text-[11px] font-semibold ${sesPalette.meta}`}>
+                                  · Level {activeLevel} ·{' '}
+                                  {slotNotes.length > 0
+                                    ? tr(`Mafaili ${slotNotes.length}`, `${slotNotes.length} file(s)`)
+                                    : tr('Tupu', 'Empty')}
                                 </span>
-                              </div>
+                                {slotNotes.length > 0 && passedInSlot === slotNotes.length && (
+                                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                                )}
+                                <ChevronDown
+                                  className={`ml-auto h-4 w-4 shrink-0 transition-transform duration-200 ${
+                                    isSesOpen ? `rotate-180 ${sesPalette.chevron}` : sesPalette.meta
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                              </button>
 
-                              {canManageSelectedCourse && (
+                              {canCreateInCourse && (
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    openComposerForCourseSlot(selectedCourse, 'session', activeLevel, sesNum)
-                                  }
-                                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#075E54]/40 bg-white px-2.5 text-[11px] font-bold text-[#075E54] hover:bg-emerald-50"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openComposerForCourseSlot(selectedCourse, 'session', activeLevel, sesNum);
+                                  }}
+                                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${sesPalette.addBtn}`}
                                 >
                                   <Plus className="h-3.5 w-3.5" />
                                   <span>
@@ -5342,13 +7474,162 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               )}
                             </div>
 
-                            {slotNotes.length === 0 ? (
-                              <p className="mt-2 text-[11px] text-slate-400 italic">
-                                {tr('Bado hakuna notes katika kipindi hiki.', 'No lesson notes added to this session yet.')}
+                            {isSesOpen && (
+                              <div className={`border-t bg-white/85 px-3 py-2.5 ${sesPalette.bodyBorder}`}>
+                                {slotNotes.length === 0 ? (
+                                  <p className="text-[11px] text-slate-400 italic">
+                                    {tr('Bado hakuna notes katika kipindi hiki.', 'No lesson notes added to this session yet.')}
+                                  </p>
+                                ) : (
+                                  <div className="space-y-2">
+                                    {slotNotes.map((fn) => {
+                                      const acc = evaluateNoteCurriculumAccess(
+                                        fn,
+                                        notes,
+                                        passedIdsSet,
+                                        Boolean(isAdmin || (user && fn.authorId === user.uid)),
+                                        courseCaContext
+                                      );
+                                      const isPassed = passedIdsSet.has(fn.id);
+                                      const prog = mySlideProgress.find((p) => p.noteId === fn.id);
+                                      const lockedPay = isNoteLockedForViewer(fn);
+                                      const isBlocked = acc.locked || lockedPay;
+
+                                      return (
+                                        <div
+                                          key={fn.id}
+                                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5"
+                                        >
+                                          <button
+                                            type="button"
+                                            onClick={() => openNoteReader(fn)}
+                                            className="min-w-0 flex-1 text-left"
+                                          >
+                                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                              {isPassed ? (
+                                                <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+                                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                                  <span>{tr('Amefaulu', 'Passed')}</span>
+                                                </span>
+                                              ) : isBlocked ? (
+                                                <span className="inline-flex items-center gap-1 font-bold text-amber-800">
+                                                  <Lock className="h-3.5 w-3.5" />
+                                                  <span>{tr('Imefungwa Kwanza', 'Locked')}</span>
+                                                </span>
+                                              ) : (
+                                                <span className="inline-flex items-center gap-1 font-bold text-[#075E54]">
+                                                  <BookOpen className="h-3.5 w-3.5" />
+                                                  <span>{tr('Wazi Kusoma', 'Open')}</span>
+                                                </span>
+                                              )}
+                                              {fn.quiz?.enabled && fn.quiz.questions.length > 0 && (
+                                                <span className="text-slate-500">
+                                                  · {tr(`Maswali ${fn.quiz.questions.length}`, `${fn.quiz.questions.length} Qs`)}
+                                                </span>
+                                              )}
+                                              {prog && (
+                                                <span className="font-mono font-bold text-[#0E2640] tabular-nums">
+                                                  · {prog.certifiedMarks}/{prog.totalPossibleMarks}
+                                                </span>
+                                              )}
+                                            </div>
+                                            <p className="mt-0.5 truncate font-display text-sm font-bold text-[#0E2640]">
+                                              {fn.title}
+                                            </p>
+                                          </button>
+
+                                          <div className="flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() => openNoteReader(fn)}
+                                              className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-3 text-xs font-bold text-white ${
+                                                isBlocked ? 'bg-[#0E2640]' : 'bg-[#075E54] hover:bg-[#064E46]'
+                                              }`}
+                                            >
+                                              <span>{isBlocked ? tr('Kagua', 'Unlock') : tr('Soma', 'Open')}</span>
+                                            </button>
+                                            {canManageNote(fn) && (
+                                              <button
+                                                type="button"
+                                                onClick={() => void startEditNote(fn)}
+                                                title={tr('Hariri', 'Edit')}
+                                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-[#0E2640] hover:bg-slate-50"
+                                              >
+                                                <Edit3 className="h-3.5 w-3.5" />
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {/* Level Transition Exam Slot (Accordion) */}
+                      <div className="overflow-hidden rounded-xl border-2 border-amber-300 bg-amber-50/60">
+                        <div className="flex flex-wrap items-center justify-between gap-2 p-3.5">
+                          <button
+                            type="button"
+                            onClick={() => setLevelExamAccordionOpen((prev) => !prev)}
+                            aria-expanded={levelExamAccordionOpen}
+                            className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-mono text-[10px] font-black tracking-wider text-amber-900 uppercase">
+                                {tr(`LEVEL ${activeLevel} · MTIHANI WA KUVUKA LEVEL (CA 40)`, `LEVEL ${activeLevel} · TRANSITION EXAM (CA 40)`)}
+                              </p>
+                              <p className="text-xs font-bold text-[#0E2640]">
+                                {activeLevel < totalLevels
+                                  ? tr(
+                                      `Mtihani wa kufungua Level ${activeLevel + 1}`,
+                                      `Exam required to unlock Level ${activeLevel + 1}`
+                                    )
+                                  : tr(
+                                      `Mtihani wa Level ${activeLevel} kabla ya Mtihani wa Mwisho`,
+                                      `Level ${activeLevel} Exam before Final Course Exam`
+                                    )}
+                              </p>
+                            </div>
+                            <ChevronDown
+                              className={`h-4 w-4 shrink-0 text-amber-900 transition-transform duration-200 ${
+                                levelExamAccordionOpen ? 'rotate-180' : ''
+                              }`}
+                              aria-hidden="true"
+                            />
+                          </button>
+
+                          {canCreateInCourse && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openComposerForCourseSlot(selectedCourse, 'level_exam', activeLevel, 1);
+                              }}
+                              className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-[#0E2640] px-3 text-[11px] font-bold text-white hover:bg-[#163A5F]"
+                            >
+                              <Plus className="h-3.5 w-3.5 text-[#25D366]" />
+                              <span>{tr('Tunga Mtihani wa Level', 'Create Level Exam')}</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {levelExamAccordionOpen && (
+                          <div className="border-t border-amber-200/80 px-3.5 pb-3.5 pt-2.5">
+                            {levelExamNotes.length === 0 ? (
+                              <p className="text-[11px] text-amber-900/80">
+                                {tr(
+                                  'Mtihani wa Level hii haujatungwa bado.',
+                                  'No Level Exam has been created for this level yet.'
+                                )}
                               </p>
                             ) : (
-                              <div className="mt-2.5 space-y-2">
-                                {slotNotes.map((fn) => {
+                              <div className="space-y-2">
+                                {levelExamNotes.map((fn) => {
                                   const acc = evaluateNoteCurriculumAccess(
                                     fn,
                                     notes,
@@ -5358,67 +7639,46 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                   );
                                   const isPassed = passedIdsSet.has(fn.id);
                                   const prog = mySlideProgress.find((p) => p.noteId === fn.id);
-                                  const lockedPay = isNoteLockedForViewer(fn);
-                                  const isBlocked = acc.locked || lockedPay;
-
                                   return (
                                     <div
                                       key={fn.id}
-                                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5"
+                                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white px-3 py-2.5"
                                     >
                                       <button
                                         type="button"
                                         onClick={() => openNoteReader(fn)}
                                         className="min-w-0 flex-1 text-left"
                                       >
-                                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                        <div className="text-[11px] font-bold">
                                           {isPassed ? (
-                                            <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
-                                              <CheckCircle2 className="h-3.5 w-3.5" />
-                                              <span>{tr('Amefaulu', 'Passed')}</span>
-                                            </span>
-                                          ) : isBlocked ? (
-                                            <span className="inline-flex items-center gap-1 font-bold text-amber-800">
-                                              <Lock className="h-3.5 w-3.5" />
-                                              <span>{tr('Imefungwa Kwanza', 'Locked')}</span>
-                                            </span>
+                                            <span className="text-emerald-700">{tr('✓ Umefaulu', '✓ Passed')}</span>
+                                          ) : acc.locked ? (
+                                            <span className="text-amber-800">{tr('🔒 Kamilisha Vipindi 1–5 Kwanza', '🔒 Complete Sessions First')}</span>
                                           ) : (
-                                            <span className="inline-flex items-center gap-1 font-bold text-[#075E54]">
-                                              <BookOpen className="h-3.5 w-3.5" />
-                                              <span>{tr('Wazi Kusoma', 'Open')}</span>
-                                            </span>
-                                          )}
-                                          {fn.quiz?.enabled && fn.quiz.questions.length > 0 && (
-                                            <span className="text-slate-500">
-                                              · {tr(`Maswali ${fn.quiz.questions.length}`, `${fn.quiz.questions.length} Qs`)}
-                                            </span>
+                                            <span className="text-[#0E2640]">{tr('Tayari Kufanya Mtihani', 'Ready for Exam')}</span>
                                           )}
                                           {prog && (
-                                            <span className="font-mono font-bold text-[#0E2640] tabular-nums">
+                                            <span className="ml-2 font-mono text-[#0E2640] tabular-nums">
                                               · {prog.certifiedMarks}/{prog.totalPossibleMarks}
                                             </span>
                                           )}
                                         </div>
-                                        <p className="mt-0.5 truncate font-display text-sm font-bold text-[#0E2640]">
+                                        <p className="truncate font-display text-sm font-bold text-[#0E2640]">
                                           {fn.title}
                                         </p>
                                       </button>
-
                                       <div className="flex items-center gap-1.5">
                                         <button
                                           type="button"
                                           onClick={() => openNoteReader(fn)}
-                                          className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-3 text-xs font-bold text-white ${
-                                            isBlocked ? 'bg-[#0E2640]' : 'bg-[#075E54] hover:bg-[#064E46]'
-                                          }`}
+                                          className="inline-flex min-h-[34px] items-center rounded-lg bg-[#0E2640] px-3 text-xs font-bold text-white hover:bg-[#163A5F]"
                                         >
-                                          <span>{isBlocked ? tr('Kagua', 'Unlock') : tr('Soma', 'Open')}</span>
+                                          {acc.locked ? tr('Kagua', 'Unlock') : tr('Fanya Mtihani', 'Take Exam')}
                                         </button>
                                         {canManageNote(fn) && (
                                           <button
                                             type="button"
                                             onClick={() => void startEditNote(fn)}
-                                            title={tr('Hariri', 'Edit')}
                                             className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-[#0E2640] hover:bg-slate-50"
                                           >
                                             <Edit3 className="h-3.5 w-3.5" />
@@ -5430,112 +7690,6 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                 })}
                               </div>
                             )}
-                          </div>
-                        );
-                      })}
-
-                      {/* Level Transition Exam Slot */}
-                      <div className="rounded-xl border-2 border-amber-300 bg-amber-50/60 p-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="font-mono text-[10px] font-black tracking-wider text-amber-900 uppercase">
-                              {tr(`LEVEL ${activeLevel} · MTIHANI WA KUVUKA LEVEL (CA 40)`, `LEVEL ${activeLevel} · TRANSITION EXAM (CA 40)`)}
-                            </p>
-                            <p className="text-xs font-bold text-[#0E2640]">
-                              {activeLevel < totalLevels
-                                ? tr(
-                                    `Mtihani wa kufungua Level ${activeLevel + 1}`,
-                                    `Exam required to unlock Level ${activeLevel + 1}`
-                                  )
-                                : tr(
-                                    `Mtihani wa Level ${activeLevel} kabla ya Mtihani wa Mwisho`,
-                                    `Level ${activeLevel} Exam before Final Course Exam`
-                                  )}
-                            </p>
-                          </div>
-
-                          {canManageSelectedCourse && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openComposerForCourseSlot(selectedCourse, 'level_exam', activeLevel, 1)
-                              }
-                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#0E2640] px-3 text-[11px] font-bold text-white hover:bg-[#163A5F]"
-                            >
-                              <Plus className="h-3.5 w-3.5 text-[#25D366]" />
-                              <span>{tr('Tunga Mtihani wa Level', 'Create Level Exam')}</span>
-                            </button>
-                          )}
-                        </div>
-
-                        {levelExamNotes.length === 0 ? (
-                          <p className="mt-2 text-[11px] text-amber-900/80">
-                            {tr(
-                              'Mtihani wa Level hii haujatungwa bado.',
-                              'No Level Exam has been created for this level yet.'
-                            )}
-                          </p>
-                        ) : (
-                          <div className="mt-2.5 space-y-2">
-                            {levelExamNotes.map((fn) => {
-                              const acc = evaluateNoteCurriculumAccess(
-                                fn,
-                                notes,
-                                passedIdsSet,
-                                Boolean(isAdmin || (user && fn.authorId === user.uid)),
-                                courseCaContext
-                              );
-                              const isPassed = passedIdsSet.has(fn.id);
-                              const prog = mySlideProgress.find((p) => p.noteId === fn.id);
-                              return (
-                                <div
-                                  key={fn.id}
-                                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white px-3 py-2.5"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => openNoteReader(fn)}
-                                    className="min-w-0 flex-1 text-left"
-                                  >
-                                    <div className="text-[11px] font-bold">
-                                      {isPassed ? (
-                                        <span className="text-emerald-700">{tr('✓ Umefaulu', '✓ Passed')}</span>
-                                      ) : acc.locked ? (
-                                        <span className="text-amber-800">{tr('🔒 Kamilisha Vipindi 1–5 Kwanza', '🔒 Complete Sessions First')}</span>
-                                      ) : (
-                                        <span className="text-[#0E2640]">{tr('Tayari Kufanya Mtihani', 'Ready for Exam')}</span>
-                                      )}
-                                      {prog && (
-                                        <span className="ml-2 font-mono text-[#0E2640] tabular-nums">
-                                          · {prog.certifiedMarks}/{prog.totalPossibleMarks}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <p className="truncate font-display text-sm font-bold text-[#0E2640]">
-                                      {fn.title}
-                                    </p>
-                                  </button>
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => openNoteReader(fn)}
-                                      className="inline-flex min-h-[34px] items-center rounded-lg bg-[#0E2640] px-3 text-xs font-bold text-white hover:bg-[#163A5F]"
-                                    >
-                                      {acc.locked ? tr('Kagua', 'Unlock') : tr('Fanya Mtihani', 'Take Exam')}
-                                    </button>
-                                    {canManageNote(fn) && (
-                                      <button
-                                        type="button"
-                                        onClick={() => void startEditNote(fn)}
-                                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-[#0E2640] hover:bg-slate-50"
-                                      >
-                                        <Edit3 className="h-3.5 w-3.5" />
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
                           </div>
                         )}
                       </div>
@@ -5615,11 +7769,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                   </div>
                   )}
 
-                  {/* Special Carry-Over 40-Mark Exam Card (when CA < 20/40 or Carry-Over exam exists / author enabled) */}
+                  {/* Special Carry-Over 40-Mark Exam Card (Accordion Style) */}
                   {(caSummary.isInCaCarryOver ||
                     caSummary.carryResitPassed ||
                     carryExamNotes.length > 0 ||
-                    canManageSelectedCourse) && (
+                    canCreateInCourse) && (
                     <div
                       className={`overflow-hidden rounded-2xl border-2 bg-white shadow-xs ${
                         caSummary.isInCaCarryOver
@@ -5638,77 +7792,229 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               : 'bg-amber-900 text-white'
                         }`}
                       >
-                        <div>
-                          <p className="font-mono text-[10px] font-black tracking-widest text-amber-200 uppercase">
-                            {tr(
-                              'MTIHANI MAALUM WA CARRY-OVER · ALAMA 40 (NUSU NI 20/40)',
-                              'SPECIAL CARRY-OVER EXAM · 40 MARKS (PASS MARK 20/40)'
-                            )}
-                          </p>
-                          <h3 className="font-display text-base font-bold text-white">
-                            {caSummary.isInCaCarryOver
-                              ? tr(
-                                  `Umeingia Carry-Over (CA yako ni ${caSummary.rawCaOutOf40}/40 — Chini ya 20/40)`,
-                                  `Carry-Over Required (Your CA is ${caSummary.rawCaOutOf40}/40 — Below 20/40)`
-                                )
-                              : caSummary.carryResitPassed
+                        <button
+                          type="button"
+                          onClick={() => setCarryOverAccordionOpen((prev) => !prev)}
+                          aria-expanded={carryOverAccordionOpen || caSummary.isInCaCarryOver}
+                          className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-mono text-[10px] font-black tracking-widest text-amber-200 uppercase">
+                              {tr(
+                                'MTIHANI MAALUM WA CARRY-OVER · ALAMA 40 (BOFYA KUFUNGUA)',
+                                'SPECIAL CARRY-OVER EXAM · 40 MARKS (TAP TO TOGGLE)'
+                              )}
+                            </p>
+                            <h3 className="font-display text-base font-bold text-white">
+                              {caSummary.isInCaCarryOver
                                 ? tr(
-                                    `Carry-Over Imefauliwa (${caSummary.caOutOf40}/40) · Sasa Unaweza Kufanya Final Exam`,
-                                    `Carry-Over Cleared (${caSummary.caOutOf40}/40) · Final Exam Unlocked`
+                                    `Umeingia Carry-Over (CA yako ni ${caSummary.rawCaOutOf40}/40 — Chini ya 20/40)`,
+                                    `Carry-Over Required (Your CA is ${caSummary.rawCaOutOf40}/40 — Below 20/40)`
                                   )
-                                : tr(
-                                    'Mtihani Maalum wa Carry-Over (Kwa Wanaoshindwa Kufikisha 20/40)',
-                                    'Special Carry-Over Exam (For Students Scoring Below 20/40 CA)'
-                                  )}
-                          </h3>
-                        </div>
+                                : caSummary.carryResitPassed
+                                  ? tr(
+                                      `Carry-Over Imefauliwa (${caSummary.caOutOf40}/40) · Final Exam Wazi`,
+                                      `Carry-Over Cleared (${caSummary.caOutOf40}/40) · Final Unlocked`
+                                    )
+                                  : tr(
+                                      'Mtihani Maalum wa Carry-Over (40 Marks)',
+                                      'Special Carry-Over Exam (40 Marks)'
+                                    )}
+                            </h3>
+                          </div>
+                          <ChevronDown
+                            className={`h-4 w-4 shrink-0 text-amber-200 transition-transform duration-200 ${
+                              carryOverAccordionOpen || caSummary.isInCaCarryOver ? 'rotate-180' : ''
+                            }`}
+                            aria-hidden="true"
+                          />
+                        </button>
 
-                        {canManageSelectedCourse && (
+                        {canCreateInCourse && (
                           <button
                             type="button"
-                            onClick={() => openComposerForCourseSlot(selectedCourse, 'carry_exam', 1, 1)}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-amber-300 px-3.5 text-xs font-black text-[#0E2640] hover:bg-amber-200"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openComposerForCourseSlot(selectedCourse, 'carry_exam', 1, 1);
+                            }}
+                            className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-amber-300 px-3.5 text-xs font-black text-[#0E2640] hover:bg-amber-200"
                           >
                             <Plus className="h-3.5 w-3.5" />
                             <span>
                               {tr(
-                                'Tunga Mtihani wa Carry-Over (40 Marks)',
-                                'Create Carry-Over Exam (40)'
+                                'Tunga Carry-Over (40 Marks)',
+                                'Create Carry-Over (40)'
                               )}
                             </span>
                           </button>
                         )}
                       </div>
 
-                      <div className="p-4">
-                        <p className="mb-2.5 text-xs leading-relaxed text-slate-700">
-                          {caSummary.isInCaCarryOver
-                            ? tr(
-                                'Sheria ya Chuo: Lazima upate angalau nusu (20/40) kwenye CA kabla ya kuingia Mtihani wa Mwisho wa Marks 60. Fanya mtihani huu maalum wa alama 40 na upate >= 20/40 ili kufungua Mtihani wa Mwisho (ubora wa cheti utaonyesha ulirudia mtihani).',
-                                'Academic Rule: You must achieve at least 20/40 in CA before taking the 60-Mark Final Exam. Pass this Special 40-Mark Exam (>= 20/40) to qualify (certificate standing will note retake).'
-                              )
-                            : tr(
-                                'Mwanafunzi yeyote anayepata chini ya 20/40 kwenye jumla ya CA atapangiwa kufanya mtihani huu wa alama 40 na kufikisha nusu (20/40) kabla ya Mtihani wa Mwisho wa alama 60.',
-                                'Any student scoring under 20/40 CA must pass this Special 40-Mark Carry-Over Exam (>= 20/40) before sitting for the 60-Mark Final Exam.'
-                              )}
-                        </p>
+                      {(carryOverAccordionOpen || caSummary.isInCaCarryOver) && (
+                        <div className="p-4">
+                          <p className="mb-2.5 text-xs leading-relaxed text-slate-700">
+                            {caSummary.isInCaCarryOver
+                              ? tr(
+                                  'Sheria ya Chuo: Lazima upate angalau nusu (20/40) kwenye CA kabla ya kuingia Mtihani wa Mwisho wa Marks 60. Fanya mtihani huu maalum wa alama 40 na upate >= 20/40 ili kufungua Mtihani wa Mwisho (ubora wa cheti utaonyesha ulirudia mtihani).',
+                                  'Academic Rule: You must achieve at least 20/40 in CA before taking the 60-Mark Final Exam. Pass this Special 40-Mark Exam (>= 20/40) to qualify (certificate standing will note retake).'
+                                )
+                              : tr(
+                                  'Mwanafunzi yeyote anayepata chini ya 20/40 kwenye jumla ya CA atapangiwa kufanya mtihani huu wa alama 40 na kufikisha nusu (20/40) kabla ya Mtihani wa Mwisho wa alama 60.',
+                                  'Any student scoring under 20/40 CA must pass this Special 40-Mark Carry-Over Exam (>= 20/40) before sitting for the 60-Mark Final Exam.'
+                                )}
+                          </p>
 
-                        {carryExamNotes.length === 0 ? (
-                          <p className="text-[11px] text-slate-500 italic">
+                          {carryExamNotes.length === 0 ? (
+                            <p className="text-[11px] text-slate-500 italic">
+                              {tr(
+                                'Bado msimamizi hajatunga Mtihani Maalum wa Carry-Over (40 Marks) kwa Course hii.',
+                                'No Special Carry-Over Exam (40 Marks) has been created for this Course yet.'
+                              )}
+                            </p>
+                          ) : (
+                            <div className="space-y-2">
+                              {carryExamNotes.map((fn) => {
+                                const isPassed = passedIdsSet.has(fn.id);
+                                const prog = mySlideProgress.find((p) => p.noteId === fn.id);
+                                return (
+                                  <div
+                                    key={fn.id}
+                                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/50 px-3.5 py-2.5"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => openNoteReader(fn)}
+                                      className="min-w-0 flex-1 text-left"
+                                    >
+                                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                                        <span className="font-mono text-amber-900">40 MARKS CARRY-OVER</span>
+                                        <span aria-hidden="true">·</span>
+                                        {isPassed ? (
+                                          <span className="text-emerald-700">
+                                            {tr('✓ Umefaulu Carry-Over', '✓ Carry-Over Passed')}
+                                          </span>
+                                        ) : (
+                                          <span className="text-[#0E2640]">
+                                            {tr('Fikia >= 20/40 Ufungue Final', 'Score >= 20/40 to Unlock Final')}
+                                          </span>
+                                        )}
+                                        {prog && (
+                                          <span className="font-mono text-[#0E2640] tabular-nums">
+                                            · {prog.certifiedMarks}/{prog.totalPossibleMarks}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="mt-0.5 truncate font-display text-sm font-bold text-[#0E2640]">
+                                        {fn.title}
+                                      </p>
+                                    </button>
+
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => openNoteReader(fn)}
+                                        className="inline-flex min-h-[36px] items-center rounded-xl bg-amber-700 px-3.5 text-xs font-bold text-white hover:bg-amber-800"
+                                      >
+                                        {tr('Fanya Carry-Over (40)', 'Take Carry-Over (40)')}
+                                      </button>
+                                      {canManageNote(fn) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => void startEditNote(fn)}
+                                          className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0E2640] hover:bg-slate-50"
+                                        >
+                                          <Edit3 className="h-3.5 w-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Final Course Exam Card (60 Marks · Accordion Style) */}
+                  <div className="overflow-hidden rounded-2xl border-2 border-[#0E2640] bg-white shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0E2640] px-4 py-3 text-white sm:px-5">
+                      <button
+                        type="button"
+                        onClick={() => setFinalExamAccordionOpen((prev) => !prev)}
+                        aria-expanded={finalExamAccordionOpen}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono text-[10px] font-black tracking-widest text-amber-300 uppercase">
+                            {tr('MTIHANI WA MWISHO WA COURSE · ALAMA 60 (BOFYA KUFUNGUA)', 'FINAL COURSE EXAM · 60 MARKS (TAP TO TOGGLE)')}
+                          </p>
+                          <h3 className="font-display text-base font-bold text-white">
                             {tr(
-                              'Bado msimamizi hajatunga Mtihani Maalum wa Carry-Over (40 Marks) kwa Course hii.',
-                              'No Special Carry-Over Exam (40 Marks) has been created for this Course yet.'
+                              `Mtihani wa Mwisho (${selectedCourse.title})`,
+                              `Final Course Exam (${selectedCourse.title})`
+                            )}
+                          </h3>
+                        </div>
+                        <ChevronDown
+                          className={`h-4 w-4 shrink-0 text-amber-300 transition-transform duration-200 ${
+                            finalExamAccordionOpen ? 'rotate-180' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+
+                      {canCreateInCourse && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openComposerForCourseSlot(selectedCourse, 'final_exam', 1, 1);
+                          }}
+                          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-[#25D366] px-3.5 text-xs font-black text-[#0E2640] hover:bg-[#1fc05b]"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>{tr('Tunga Mtihani wa Mwisho (60 Marks)', 'Create Final Exam (60)')}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {finalExamAccordionOpen && (
+                      <div className="space-y-3 p-4">
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700">
+                          <strong className="font-display text-[#0E2640]">
+                            {tr('Sheria ya Kuhitimu na Cheti:', 'Graduation & Certification Rules:')}
+                          </strong>{' '}
+                          {tr(
+                            `Kamilisha Levels zote (1–${totalLevels}) na uwe na CA angalau 20/40 (au ufaulu Carry-Over 40 Marks) kisha fanya Mtihani huu wa Mwisho (60 Marks). Ukifaulu vyote utahitimu na kupokea Cheti cha Chuo.`,
+                            `Complete all Levels (1–${totalLevels}), reach CA >= 20/40 (or pass the 40-Mark Carry-Over), then pass this 60-Mark Final Exam to graduate.`
+                          )}
+                        </div>
+
+                        {finalExamNotes.length === 0 ? (
+                          <p className="text-xs text-slate-600">
+                            {tr(
+                              `Mtihani wa mwisho wa alama 60 utapatikana hapa baada ya Levels zote (1–${totalLevels}) kukamilika.`,
+                              `The 60-mark Final Examination will appear here once Levels 1–${totalLevels} are completed.`
                             )}
                           </p>
                         ) : (
-                          <div className="space-y-2">
-                            {carryExamNotes.map((fn) => {
+                          <div className="space-y-2.5">
+                            {finalExamNotes.map((fn) => {
+                              const acc = evaluateNoteCurriculumAccess(
+                                fn,
+                                notes,
+                                passedIdsSet,
+                                Boolean(isAdmin || (user && fn.authorId === user.uid)),
+                                courseCaContext
+                              );
                               const isPassed = passedIdsSet.has(fn.id);
                               const prog = mySlideProgress.find((p) => p.noteId === fn.id);
                               return (
                                 <div
                                   key={fn.id}
-                                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/50 px-3.5 py-2.5"
+                                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3"
                                 >
                                   <button
                                     type="button"
@@ -5716,16 +8022,14 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                     className="min-w-0 flex-1 text-left"
                                   >
                                     <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                                      <span className="font-mono text-amber-900">40 MARKS CARRY-OVER</span>
+                                      <span className="font-mono text-rose-700">60 MARKS FINAL</span>
                                       <span aria-hidden="true">·</span>
                                       {isPassed ? (
-                                        <span className="text-emerald-700">
-                                          {tr('✓ Umefaulu Carry-Over', '✓ Carry-Over Passed')}
-                                        </span>
+                                        <span className="text-emerald-700">{tr('✓ Umefaulu Mtihani wa Mwisho', '✓ Final Exam Passed')}</span>
+                                      ) : acc.locked ? (
+                                        <span className="text-amber-800">{tr('🔒 Kamilisha Levels Zote Kwanza', '🔒 Finish All Levels First')}</span>
                                       ) : (
-                                        <span className="text-[#0E2640]">
-                                          {tr('Fikia >= 20/40 Ufungue Final', 'Score >= 20/40 to Unlock Final')}
-                                        </span>
+                                        <span className="text-[#075E54]">{tr('Wazi Kufanya Mtihani', 'Ready to Take Final Exam')}</span>
                                       )}
                                       {prog && (
                                         <span className="font-mono text-[#0E2640] tabular-nums">
@@ -5737,14 +8041,13 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                       {fn.title}
                                     </p>
                                   </button>
-
                                   <div className="flex items-center gap-1.5">
                                     <button
                                       type="button"
                                       onClick={() => openNoteReader(fn)}
-                                      className="inline-flex min-h-[36px] items-center rounded-xl bg-amber-700 px-3.5 text-xs font-bold text-white hover:bg-amber-800"
+                                      className="inline-flex min-h-[38px] items-center rounded-xl bg-[#0E2640] px-4 text-xs font-bold text-white hover:bg-[#163A5F]"
                                     >
-                                      {tr('Fanya Carry-Over (40)', 'Take Carry-Over (40)')}
+                                      {acc.locked ? tr('Kagua Sharti', 'Check Gate') : tr('Fanya Mtihani (60)', 'Start Final Exam')}
                                     </button>
                                     {canManageNote(fn) && (
                                       <button
@@ -5762,110 +8065,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                           </div>
                         )}
                       </div>
-                    </div>
-                  )}
-
-                  {/* Final Course Exam Card (60 Marks · After All Levels) */}
-                  <div className="overflow-hidden rounded-2xl border-2 border-[#0E2640] bg-white shadow-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0E2640] px-4 py-3 text-white sm:px-5">
-                      <div>
-                        <p className="font-mono text-[10px] font-black tracking-widest text-amber-300 uppercase">
-                          {tr('MTIHANI WA MWISHO WA COURSE · ALAMA 60 (NECTA)', 'FINAL COURSE EXAMINATION · 60 MARKS (NECTA)')}
-                        </p>
-                        <h3 className="font-display text-base font-bold text-white">
-                          {tr(
-                            `Mtihani wa Mwisho (${selectedCourse.title})`,
-                            `Final Course Exam (${selectedCourse.title})`
-                          )}
-                        </h3>
-                      </div>
-
-                      {canManageSelectedCourse && (
-                        <button
-                          type="button"
-                          onClick={() => openComposerForCourseSlot(selectedCourse, 'final_exam', 1, 1)}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#25D366] px-3.5 text-xs font-black text-[#0E2640] hover:bg-[#1fc05b]"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          <span>{tr('Tunga Mtihani wa Mwisho (60 Marks)', 'Create Final Exam (60)')}</span>
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="p-4">
-                      {finalExamNotes.length === 0 ? (
-                        <p className="text-xs text-slate-600">
-                          {tr(
-                            `Mtihani wa mwisho wa alama 60 utapatikana hapa baada ya Levels zote (1–${totalLevels}) kukamilika.`,
-                            `The 60-mark Final Examination will appear here once Levels 1–${totalLevels} are completed.`
-                          )}
-                        </p>
-                      ) : (
-                        <div className="space-y-2.5">
-                          {finalExamNotes.map((fn) => {
-                            const acc = evaluateNoteCurriculumAccess(
-                              fn,
-                              notes,
-                              passedIdsSet,
-                              Boolean(isAdmin || (user && fn.authorId === user.uid)),
-                              courseCaContext
-                            );
-                            const isPassed = passedIdsSet.has(fn.id);
-                            const prog = mySlideProgress.find((p) => p.noteId === fn.id);
-                            return (
-                              <div
-                                key={fn.id}
-                                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => openNoteReader(fn)}
-                                  className="min-w-0 flex-1 text-left"
-                                >
-                                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                                    <span className="font-mono text-rose-700">60 MARKS FINAL</span>
-                                    <span aria-hidden="true">·</span>
-                                    {isPassed ? (
-                                      <span className="text-emerald-700">{tr('✓ Umefaulu Mtihani wa Mwisho', '✓ Final Exam Passed')}</span>
-                                    ) : acc.locked ? (
-                                      <span className="text-amber-800">{tr('🔒 Kamilisha Levels Zote Kwanza', '🔒 Finish All Levels First')}</span>
-                                    ) : (
-                                      <span className="text-[#075E54]">{tr('Wazi Kufanya Mtihani', 'Ready to Take Final Exam')}</span>
-                                    )}
-                                    {prog && (
-                                      <span className="font-mono text-[#0E2640] tabular-nums">
-                                        · {prog.certifiedMarks}/{prog.totalPossibleMarks}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <p className="mt-0.5 truncate font-display text-sm font-bold text-[#0E2640]">
-                                    {fn.title}
-                                  </p>
-                                </button>
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => openNoteReader(fn)}
-                                    className="inline-flex min-h-[38px] items-center rounded-xl bg-[#0E2640] px-4 text-xs font-bold text-white hover:bg-[#163A5F]"
-                                  >
-                                    {acc.locked ? tr('Kagua Sharti', 'Check Gate') : tr('Fanya Mtihani (60)', 'Start Final Exam')}
-                                  </button>
-                                  {canManageNote(fn) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => void startEditNote(fn)}
-                                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0E2640] hover:bg-slate-50"
-                                    >
-                                      <Edit3 className="h-3.5 w-3.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
+                    )}
                   </div>
                 </>
               );
@@ -5879,18 +8079,74 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           </div>
         ) : (
           <div className="space-y-6">
-            {/* Academic Courses Directory (Collapsible Containers with Levels 1-30) */}
+            {/* Academic Courses Directory (Attractive Cards + Quick Delete/Edit/Lock) */}
             {!searchQuery.trim() && (activeFilter === 'all' || activeFilter === 'private') && (
               <section aria-label={tr('Courses za Mafunzo', 'Academic Courses')}>
-                <div className="mb-2.5 flex items-center justify-between px-3 sm:px-0">
-                  <h2 className="flex items-center gap-1.5 text-xs font-extrabold tracking-wide text-[#0E2640] uppercase">
-                    <GraduationCap className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                <div className="mb-3 flex items-center justify-between px-3 sm:px-0">
+                  <h2
+                    className={`flex items-center gap-1.5 text-xs font-extrabold tracking-wide uppercase ${
+                      isBackdropDark ? 'text-white' : 'text-[#0E2640]'
+                    }`}
+                  >
+                    <GraduationCap
+                      className={`h-4 w-4 ${isBackdropDark ? 'text-[#25D366]' : 'text-[#075E54]'}`}
+                      aria-hidden="true"
+                    />
                     <span>{tr('Courses za Mafunzo (Levels 1–30)', 'Structured Courses (Levels 1–30)')}</span>
                   </h2>
-                  <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums ${
+                      isBackdropDark ? 'text-slate-300' : 'text-slate-500'
+                    }`}
+                  >
                     {tr(`Courses ${displayedCourses.length}`, `${displayedCourses.length} course(s)`)}
                   </span>
                 </div>
+
+                {pendingDeleteCourse && (
+                  <div className="mx-2.5 mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border-2 border-red-300 bg-red-50 px-4 py-3 text-xs text-red-950 shadow-xs sm:mx-0">
+                    <div>
+                      <p className="font-display font-extrabold text-red-900">
+                        {tr(`Futa "${pendingDeleteCourse.title}"?`, `Delete "${pendingDeleteCourse.title}"?`)}
+                      </p>
+                      <p className="text-[11px] text-red-800">
+                        {tr(
+                          'Chagua kufuta Course na mafaili yake yote, au kufuta Course pekee bila kugusa mafaili:',
+                          'Choose to delete the Course and all its files, or only the Course container:'
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPendingDeleteCourse(null)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-bold text-slate-700 hover:bg-slate-50"
+                      >
+                        {tr('Ghairi', 'Cancel')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(deletingCourseId)}
+                        onClick={() => void executeDeleteCourse(pendingDeleteCourse, false)}
+                        className="rounded-lg border border-amber-400 bg-amber-100 px-3 py-1.5 font-bold text-amber-950 hover:bg-amber-200 disabled:opacity-50"
+                      >
+                        {deletingCourseId === pendingDeleteCourse.id
+                          ? '...'
+                          : tr('Futa Course Pekee', 'Course Only')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(deletingCourseId)}
+                        onClick={() => void executeDeleteCourse(pendingDeleteCourse, true)}
+                        className="rounded-lg bg-red-600 px-3.5 py-1.5 font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        {deletingCourseId === pendingDeleteCourse.id
+                          ? '...'
+                          : tr('Futa Course + Mafaili Yote', 'Delete Course + All Files')}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {displayedCourses.length === 0 ? (
                   canAuthorNotes && (
@@ -5917,7 +8173,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     </div>
                   )
                 ) : (
-                  <div className="grid grid-cols-1 gap-3.5 px-2.5 sm:grid-cols-2 sm:px-0 lg:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-4 px-2.5 sm:grid-cols-2 sm:px-0 lg:grid-cols-3">
                     {displayedCourses.map((course, idx) => {
                       const metrics = computeCourseMetrics(course.id);
                       const cNotes = metrics.orderedCourseNotes;
@@ -5927,93 +8183,176 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                           ? course.colorTheme
                           : COURSE_FOLDER_COLORS[idx % COURSE_FOLDER_COLORS.length];
                       const palette = COURSE_FOLDER_PALETTES[colorKey];
+                      const canManageThisCourse = Boolean(
+                        user && (isAdmin || (!isSuspended && course.authorId === user.uid))
+                      );
+                      const paidLevelsCount = Object.values(course.lockedLevels || {}).filter(
+                        (cfg) => cfg?.isLocked
+                      ).length;
 
                       return (
-                        <div key={course.id} className="group flex flex-col pt-1">
-                          {/* Distinct Academic Folder Tab */}
-                          <div className="flex items-end justify-between px-3">
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-t-xl px-3 py-1 font-mono text-[10px] font-black tracking-wider uppercase shadow-2xs ${palette.tabBg}`}
-                            >
-                              <GraduationCap className="h-3 w-3 shrink-0" aria-hidden="true" />
-                              <span>{course.code || 'COURSE'}</span>
-                            </span>
-                            <span className="pb-1 text-[10.5px] font-bold text-slate-500 tabular-nums">
-                              {course.totalLevels} {tr('Levels', 'Levels')} · {cNotes.length}{' '}
-                              {tr('mafaili', 'files')}
-                            </span>
-                          </div>
+                        <div
+                          key={course.id}
+                          className={`group flex flex-col overflow-hidden rounded-2xl border-2 bg-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg ${palette.cardBorder}`}
+                        >
+                          {/* Vibrant Institutional Cover Header */}
+                          <div className={`relative bg-gradient-to-br ${palette.coverGradient} px-4 pt-3.5 pb-4 text-white`}>
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2 py-0.5 font-mono text-[10px] font-black tracking-wider text-white uppercase backdrop-blur-xs">
+                                  <GraduationCap className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>{course.code || 'COURSE'}</span>
+                                </span>
+                                <span className="inline-flex items-center gap-1 rounded-lg bg-black/25 px-2 py-0.5 text-[10px] font-bold text-white/90">
+                                  {course.visibility === 'private' ? (
+                                    <EyeOff className="h-2.5 w-2.5" aria-hidden="true" />
+                                  ) : (
+                                    <Globe className="h-2.5 w-2.5" aria-hidden="true" />
+                                  )}
+                                  <span>{course.visibility === 'private' ? 'Private' : 'Public'}</span>
+                                </span>
+                                {paidLevelsCount > 0 && (
+                                  <span className="inline-flex items-center gap-1 rounded-lg bg-amber-400/25 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                                    <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                                    <span>{paidLevelsCount} Paid</span>
+                                  </span>
+                                )}
+                              </div>
 
-                          <div
-                            className={`flex flex-1 flex-col justify-between overflow-hidden rounded-2xl border-2 bg-white shadow-xs transition-all hover:shadow-md ${palette.cardBorder}`}
-                          >
+                              {(canManageThisCourse || isAdmin) && (
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openLevelLockModal(course);
+                                      }}
+                                      title={tr('Funga Level kwa Malipo', 'Lock Levels')}
+                                      className="flex h-7 w-7 items-center justify-center rounded-lg bg-black/25 text-amber-200 transition-colors hover:bg-black/45"
+                                    >
+                                      <Lock className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                  {canManageThisCourse && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openCourseModalForEdit(course);
+                                        }}
+                                        title={tr('Hariri Course', 'Edit Course')}
+                                        className="flex h-7 w-7 items-center justify-center rounded-lg bg-black/25 text-white transition-colors hover:bg-black/45"
+                                      >
+                                        <Edit3 className="h-3.5 w-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setPendingDeleteCourse(course);
+                                        }}
+                                        title={tr('Futa Course', 'Delete Course')}
+                                        className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-600/80 text-white transition-colors hover:bg-red-600"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
                             <button
                               type="button"
                               onClick={() => {
                                 setSelectedCourseId(course.id);
                                 setSelectedCourseLevel(1);
                               }}
-                              className="flex flex-1 flex-col text-left"
+                              className="mt-3 block w-full text-left"
                             >
-                              <div className={`w-full border-b border-slate-100 px-4 py-3 ${palette.headerTint}`}>
-                                <h3 className="font-display text-base font-extrabold leading-snug text-[#0E2640]">
-                                  {course.title}
-                                </h3>
-                                {course.description && (
-                                  <p className="mt-1 line-clamp-2 text-xs text-slate-600">
-                                    {course.description}
-                                  </p>
+                              <h3 className="font-display text-base font-extrabold leading-snug text-white group-hover:underline">
+                                {course.title}
+                              </h3>
+                              <p className="mt-1 text-[11px] font-semibold text-white/80 tabular-nums">
+                                {tr(
+                                  `Levels 1–${course.totalLevels} · Mafaili ${cNotes.length}`,
+                                  `Levels 1–${course.totalLevels} · ${cNotes.length} file(s)`
                                 )}
-                              </div>
-
-                              {/* Reading % and Understanding % Bars */}
-                              <div className="w-full space-y-2 px-4 pt-3 pb-2">
-                                <div>
-                                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 tabular-nums">
-                                    <span>{tr('Usomaji wa Course', 'Course Reading')}</span>
-                                    <span className={palette.accentText}>{metrics.readingPct}%</span>
-                                  </div>
-                                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                                    <div
-                                      className={`h-full rounded-full transition-all duration-300 ${palette.barFill}`}
-                                      style={{ width: `${metrics.readingPct}%` }}
-                                    />
-                                  </div>
-                                </div>
-                                <div>
-                                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 tabular-nums">
-                                    <span>{tr('Uelewa (Mitihani)', 'Understanding (Scores)')}</span>
-                                    <span className="text-[#0E2640]">{metrics.masteryPct}%</span>
-                                  </div>
-                                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                                    <div
-                                      className="h-full rounded-full bg-[#0E2640] transition-all duration-300"
-                                      style={{ width: `${metrics.masteryPct}%` }}
-                                    />
-                                  </div>
-                                </div>
-                              </div>
+                                {course.authorName ? ` · ${course.authorName}` : ''}
+                              </p>
                             </button>
+                          </div>
 
-                            <div className="mt-1 flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-4 py-2.5 text-[11px] tabular-nums">
-                              <span className="font-semibold text-slate-600">
-                                CA: <strong className="text-[#0E2640]">{cSummary.caOutOf40}/40</strong> · Final:{' '}
-                                <strong className="text-rose-700">
-                                  {cSummary.hasFinal ? `${cSummary.finalOutOf60}/60` : '—/60'}
-                                </strong>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedCourseId(course.id);
-                                  setSelectedCourseLevel(1);
-                                }}
-                                className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg px-3 text-xs font-bold transition-opacity hover:opacity-90 ${palette.tabBg}`}
-                              >
-                                <span>{tr('Fungua', 'Open')}</span>
-                                <ChevronRight className="h-3.5 w-3.5" />
-                              </button>
+                          {/* Card Body: Description & Reading/Understanding Progress */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCourseId(course.id);
+                              setSelectedCourseLevel(1);
+                            }}
+                            className="flex flex-1 flex-col justify-between px-4 pt-3 pb-3 text-left"
+                          >
+                            {course.description ? (
+                              <p className="mb-3 line-clamp-2 text-xs leading-relaxed text-slate-600">
+                                {course.description}
+                              </p>
+                            ) : (
+                              <p className="mb-3 text-[11px] text-slate-400 italic">
+                                {tr('Bofya kufungua Levels, Vipindi na Mitihani ya Course.', 'Tap to open Levels, Sessions & Exams.')}
+                              </p>
+                            )}
+
+                            <div className="w-full space-y-2">
+                              <div>
+                                <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 tabular-nums">
+                                  <span>{tr('Usomaji wa Course', 'Course Reading')}</span>
+                                  <span className={palette.accentText}>{metrics.readingPct}%</span>
+                                </div>
+                                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-300 ${palette.barFill}`}
+                                    style={{ width: `${metrics.readingPct}%` }}
+                                  />
+                                </div>
+                              </div>
+                              <div>
+                                <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 tabular-nums">
+                                  <span>{tr('Uelewa (Mitihani)', 'Understanding (Scores)')}</span>
+                                  <span className="text-[#0E2640]">{metrics.masteryPct}%</span>
+                                </div>
+                                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                                  <div
+                                    className="h-full rounded-full bg-[#0E2640] transition-all duration-300"
+                                    style={{ width: `${metrics.masteryPct}%` }}
+                                  />
+                                </div>
+                              </div>
                             </div>
+                          </button>
+
+                          {/* Footer: CA/Final Badges + Open CTA */}
+                          <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/85 px-4 py-2.5 text-[11px] tabular-nums">
+                            <div className="flex items-center gap-1.5 font-semibold text-slate-600">
+                              <span className={`rounded-md px-1.5 py-0.5 font-bold ${palette.badgeBg}`}>
+                                CA {cSummary.caOutOf40}/40
+                              </span>
+                              <span className="rounded-md bg-rose-50 px-1.5 py-0.5 font-bold text-rose-800">
+                                Final {cSummary.hasFinal ? `${cSummary.finalOutOf60}/60` : '—/60'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedCourseId(course.id);
+                                setSelectedCourseLevel(1);
+                              }}
+                              className={`inline-flex min-h-[32px] items-center gap-1 rounded-xl px-3 text-xs font-bold shadow-2xs transition-all hover:opacity-90 active:scale-95 ${palette.tabBg}`}
+                            >
+                              <span>{tr('Fungua', 'Open')}</span>
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         </div>
                       );

@@ -87,6 +87,40 @@ service cloud.firestore {
       );
     }
 
+    function notesSettingsExists() {
+      return exists(/databases/$(database)/documents/site_settings/notes_settings);
+    }
+
+    function notesSettingsData() {
+      return get(/databases/$(database)/documents/site_settings/notes_settings).data;
+    }
+
+    function canCreateSlideOrCourse() {
+      return isAdmin() || (
+        isNotSuspended() && (
+          !notesSettingsExists() ||
+          !('slideCreationMode' in notesSettingsData()) ||
+          notesSettingsData().slideCreationMode == 'all' ||
+          (
+            notesSettingsData().slideCreationMode == 'selected' && (
+              (
+                'allowedCreatorUids' in notesSettingsData() &&
+                request.auth.uid in notesSettingsData().allowedCreatorUids
+              ) ||
+              (
+                'allowedCreatorEmails' in notesSettingsData() &&
+                'email' in request.auth.token &&
+                request.auth.token.email is string &&
+                'email_verified' in request.auth.token &&
+                request.auth.token.email_verified == true &&
+                request.auth.token.email.lower() in notesSettingsData().allowedCreatorEmails
+              )
+            )
+          )
+        )
+      );
+    }
+
     function canReadProtectedNoteContent(noteId) {
       return isAdmin() || (
         isSignedIn() &&
@@ -532,6 +566,7 @@ service cloud.firestore {
       allow create: if isValidId(courseId) && isNotSuspended() && (
         isAdmin() ||
         (
+          canCreateSlideOrCourse() &&
           incoming().authorId == request.auth.uid &&
           incoming().visibility in ['public', 'private'] &&
           incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160 &&
@@ -548,8 +583,10 @@ service cloud.firestore {
         isAdmin() ||
         (
           isNotSuspended() &&
+          'authorId' in existing() &&
           existing().authorId == request.auth.uid &&
           incoming().authorId == existing().authorId &&
+          (!('lockedLevels' in incoming()) || ('lockedLevels' in existing() && incoming().lockedLevels == existing().lockedLevels)) &&
           (!('visibility' in incoming()) || incoming().visibility in ['public', 'private']) &&
           (!('title' in incoming()) || (incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160)) &&
           (!('totalLevels' in incoming()) || (incoming().totalLevels is int && incoming().totalLevels >= 1 && incoming().totalLevels <= 30)) &&
@@ -563,8 +600,62 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidId(courseId) && (
         isAdmin() ||
-        (isNotSuspended() && existing().authorId == request.auth.uid)
+        (
+          isNotSuspended() &&
+          (
+            resource == null ||
+            ('authorId' in existing() && existing().authorId == request.auth.uid)
+          )
+        )
       );
+
+      match /level_access/{accessId} {
+        allow get: if isValidId(courseId) && isValidId(accessId) && (
+          isAdmin() ||
+          (
+            isSignedIn() && (
+              accessId.matches('^[0-9]{1,2}_' + request.auth.uid + '$') ||
+              (resource != null && existing().userId == request.auth.uid)
+            )
+          )
+        );
+        allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+        allow create, update: if isSignedIn() && isValidId(courseId) && isValidId(accessId) && (
+          isAdmin() ||
+          (
+            isNotSuspended() &&
+            accessId.matches('^[0-9]{1,2}_' + request.auth.uid + '$') &&
+            incoming().userId == request.auth.uid &&
+            incoming().courseId == courseId &&
+            incoming().levelNumber is int &&
+            incoming().levelNumber >= 1 &&
+            incoming().levelNumber <= 30 &&
+            incoming().status == 'pending' &&
+            (!('paymentReference' in incoming()) || (incoming().paymentReference is string && incoming().paymentReference.size() <= 240))
+          )
+        );
+        allow delete: if isAdmin() && isValidId(courseId) && isValidId(accessId);
+      }
+    }
+
+    // 8b. Mchart User Slide Read Receipts (Tracks who read vs has not read & where they reached for Owner view)
+    match /mchart_user_reads/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || isOwner(userId));
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isNotSuspended()
+        && incoming().userId == request.auth.uid
+        && (!('userName' in incoming()) || (incoming().userName is string && incoming().userName.size() <= 80))
+        && (!('readNoteIds' in incoming()) || (incoming().readNoteIds is list && incoming().readNoteIds.size() <= 1000 && (incoming().readNoteIds.size() == 0 || incoming().readNoteIds[0] is string)))
+        && (!('lastNoteId' in incoming()) || (incoming().lastNoteId is string && incoming().lastNoteId.size() <= 128))
+        && (!('lastNoteTitle' in incoming()) || (incoming().lastNoteTitle is string && incoming().lastNoteTitle.size() <= 160))
+        && (!('lastCourseId' in incoming()) || (incoming().lastCourseId is string && incoming().lastCourseId.size() <= 128))
+        && (!('lastCourseTitle' in incoming()) || (incoming().lastCourseTitle is string && incoming().lastCourseTitle.size() <= 160))
+        && (!('lastLevelNumber' in incoming()) || incoming().lastLevelNumber is int)
+        && (!('lastSessionNumber' in incoming()) || incoming().lastSessionNumber is int);
+      allow delete: if isValidId(userId) && (isAdmin() || isOwner(userId));
     }
 
     // 8. Mchart Notes & Protected Paid Content (Public/Private member slides + full Owner lock/payment/delete control)
@@ -598,6 +689,7 @@ service cloud.firestore {
       allow create: if isValidId(noteId) && isNotSuspended() && (
         isAdmin() ||
         (
+          canCreateSlideOrCourse() &&
           incoming().authorId == request.auth.uid &&
           incoming().visibility in ['public', 'private'] &&
           incoming().title is string && incoming().title.size() <= 160 &&
@@ -623,8 +715,9 @@ service cloud.firestore {
         isAdmin() ||
         (
           isNotSuspended() &&
+          'authorId' in existing() &&
           existing().authorId == request.auth.uid &&
-          existing().isLocked != true &&
+          (!('isLocked' in existing()) || existing().isLocked != true) &&
           incoming().authorId == existing().authorId &&
           (!('visibility' in incoming()) || incoming().visibility in ['public', 'private']) &&
           (!('title' in incoming()) || (incoming().title is string && incoming().title.size() <= 160)) &&
@@ -641,7 +734,7 @@ service cloud.firestore {
           (!('isPinned' in incoming()) || incoming().isPinned is bool) &&
           (!('quiz' in incoming()) || incoming().quiz == null || incoming().quiz is map) &&
           (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 50000)) &&
-          (!('isLocked' in incoming()) || incoming().isLocked == existing().isLocked) &&
+          (!('isLocked' in incoming()) || !('isLocked' in existing()) || incoming().isLocked == existing().isLocked) &&
           (!('lockPrice' in incoming()) || !('lockPrice' in existing()) || incoming().lockPrice == existing().lockPrice)
         )
       );
@@ -650,8 +743,9 @@ service cloud.firestore {
         isAdmin() ||
         (
           isNotSuspended() &&
+          'authorId' in existing() &&
           existing().authorId == request.auth.uid &&
-          existing().isLocked != true
+          (!('isLocked' in existing()) || existing().isLocked != true)
         )
       );
 
@@ -842,7 +936,7 @@ service cloud.firestore {
       }
     }
 
-    // 13. Site Settings (Navigation, Community Stats, Mchart Group Settings, Retention, Header Theme, Business Showcase, Kijiweni Appearance)
+    // 13. Site Settings (Navigation, Community Stats, Mchart Group Settings, Retention, Header Theme, Business Showcase, Kijiweni Appearance, Notes Settings)
     match /site_settings/{settingId} {
       allow get: if isValidId(settingId) && (
         settingId == 'navigation' ||
@@ -853,12 +947,22 @@ service cloud.firestore {
         settingId == 'header_theme' ||
         settingId == 'business_showcase' ||
         settingId == 'kijiweni_appearance' ||
+        settingId == 'notes_settings' ||
         isAdmin()
       );
       allow list: if isAdmin();
 
       allow create, update: if isValidId(settingId) && (
-        isAdmin() ||
+        (
+          settingId == 'notes_settings' &&
+          isAdmin() &&
+          (!('notesBgColor' in incoming()) || (incoming().notesBgColor is string && incoming().notesBgColor.size() <= 20)) &&
+          (!('notesPaperColor' in incoming()) || (incoming().notesPaperColor is string && incoming().notesPaperColor.size() <= 20)) &&
+          (!('slideCreationMode' in incoming()) || incoming().slideCreationMode in ['all', 'owner_only', 'selected']) &&
+          (!('allowedCreatorUids' in incoming()) || (incoming().allowedCreatorUids is list && incoming().allowedCreatorUids.size() <= 200)) &&
+          (!('allowedCreatorEmails' in incoming()) || (incoming().allowedCreatorEmails is list && incoming().allowedCreatorEmails.size() <= 200))
+        ) ||
+        (settingId != 'notes_settings' && isAdmin()) ||
         (settingId == 'community_stats' && isSignedIn())
       );
 

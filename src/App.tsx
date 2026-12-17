@@ -163,6 +163,8 @@ import { FloatingScrollButton } from './components/FloatingScrollButton';
 import { ForumChatView, type MchartSubTab } from './components/ForumChatView';
 import { MemberProfileModal } from './components/MemberProfileModal';
 import { NotificationPopStack } from './components/NotificationPopStack';
+import { AuthView } from './components/AuthView';
+import { SafetyGuidelinesView } from './components/SafetyGuidelinesView';
 import { TopicDetail } from './components/TopicDetail';
 import { VotingPollsView } from './components/VotingPollsView';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -227,12 +229,6 @@ function lazyWithRetry<T extends ComponentType<any>>(
   });
 }
 
-const SafetyGuidelinesView = lazyWithRetry(() =>
-  import('./components/SafetyGuidelinesView').then((m) => ({ default: m.SafetyGuidelinesView }))
-);
-const AuthView = lazyWithRetry(() =>
-  import('./components/AuthView').then((m) => ({ default: m.AuthView }))
-);
 const VideosFeedView = lazyWithRetry(() =>
   import('./components/VideosFeedView').then((m) => ({ default: m.VideosFeedView }))
 );
@@ -871,9 +867,7 @@ function ForumShell() {
   useEffect(() => {
     initChatAudioUnlock();
     const timer = window.setTimeout(() => {
-      void import('./components/SafetyGuidelinesView');
       void import('./components/VideosFeedView');
-      void import('./components/AuthView');
     }, 250);
     return () => window.clearTimeout(timer);
   }, []);
@@ -1757,7 +1751,7 @@ function ForumShell() {
         });
       },
       (error) => {
-        if (!isTransientFirestoreError(error)) {
+        if ((error as { code?: string })?.code === 'permission-denied') {
           handleFirestoreError(error, OperationType.GET, path);
         }
       }
@@ -1973,7 +1967,7 @@ function ForumShell() {
             (fallbackErr) => {
               setLoadingTopics(false);
               setLoadingMoreCloudTopics(false);
-              if (!isTransientFirestoreError(fallbackErr)) {
+              if ((fallbackErr as { code?: string })?.code === 'permission-denied') {
                 handleFirestoreError(fallbackErr, OperationType.LIST, path);
               }
             }
@@ -1982,7 +1976,7 @@ function ForumShell() {
         }
         setLoadingTopics(false);
         setLoadingMoreCloudTopics(false);
-        if (!isTransientFirestoreError(error)) {
+        if ((error as { code?: string })?.code === 'permission-denied') {
           handleFirestoreError(error, OperationType.LIST, path);
         }
       }
@@ -2279,7 +2273,7 @@ function ForumShell() {
       },
       (error) => {
         setLoadingVideos(false);
-        if (!isTransientFirestoreError(error)) {
+        if ((error as { code?: string })?.code === 'permission-denied') {
           handleFirestoreError(error, OperationType.LIST, path);
         }
       }
@@ -2513,7 +2507,7 @@ function ForumShell() {
         });
       },
       (error) => {
-        if (!isTransientFirestoreError(error)) {
+        if ((error as { code?: string })?.code === 'permission-denied') {
           handleFirestoreError(
             error,
             OperationType.GET,
@@ -5301,7 +5295,7 @@ function ForumShell() {
         }
       },
       (error) => {
-        if (!isTransientFirestoreError(error)) {
+        if ((error as { code?: string })?.code === 'permission-denied') {
           handleFirestoreError(error, OperationType.LIST, path);
         }
       }
@@ -5723,7 +5717,7 @@ function ForumShell() {
         setReports(list);
       },
       (error) => {
-        if (!isTransientFirestoreError(error)) {
+        if ((error as { code?: string })?.code === 'permission-denied') {
           handleFirestoreError(error, OperationType.LIST, path);
         }
       }
@@ -7347,7 +7341,7 @@ function ForumShell() {
   const isVideoView = activeTab === 'video' && !selectedTopic && !selectedTopicId;
   const isMpollView = activeTab === 'votes' && !selectedTopic && !selectedTopicId;
   const isMpollDarkBlue = isMpollView && mpollBgTheme === 'darkblue';
-  const isAuthView = activeTab === 'auth' && authReady && !user && !cachedSession;
+  const isAuthView = activeTab === 'auth' && !user && !cachedSession;
   const isFullStageView = isMchartView || isVideoView;
   const isKijiweniView =
     !isFullStageView &&
@@ -7483,7 +7477,7 @@ function ForumShell() {
   }
 
   if (platformLock.isLocked && !isAdmin) {
-    if (activeTab === 'auth' && authReady && !user) {
+    if (activeTab === 'auth' && !user) {
       return (
         <div className="min-h-screen bg-slate-950 flex flex-col">
           <div className="border-b border-red-800/50 bg-red-950/90 px-4 py-2.5 text-center text-xs font-semibold text-red-100">
@@ -7864,7 +7858,7 @@ function ForumShell() {
             unseenBusinessAdsCount={unseenBusinessAdsCount}
             onMarkBusinessAdsSeen={handleMarkBusinessAdsSeen}
           />
-        ) : activeTab === 'auth' && authReady && !user && !cachedSession ? (
+        ) : activeTab === 'auth' && !user && !cachedSession ? (
           <AuthView
             promptReason={authPromptReason}
             hideGoogleSignIn={hideGoogleSignInForUsers}

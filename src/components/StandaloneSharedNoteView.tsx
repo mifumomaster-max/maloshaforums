@@ -16,10 +16,14 @@ import {
   fetchNoteQuizAttempt,
   fetchProtectedNoteContent,
   fetchSingleMchartNoteForShare,
+  isColorDarkHex,
   listUserSlideProgress,
+  readCachedMchartNotesSettings,
+  subscribeMchartNotesSettings,
 } from '../services/forumService';
 import {
   MchartNote,
+  MchartNotesSettings,
   NoteQuizAttemptRecord,
   SlideProgressSummary,
   UserProfile,
@@ -65,6 +69,16 @@ export const StandaloneSharedNoteView: React.FC<StandaloneSharedNoteViewProps> =
   const [protectedBody, setProtectedBody] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [notesSettings, setNotesSettings] = useState<MchartNotesSettings>(() =>
+    readCachedMchartNotesSettings()
+  );
+
+  useEffect(() => {
+    const unsub = subscribeMchartNotesSettings((next) => setNotesSettings(next));
+    return () => unsub();
+  }, []);
+
+  const isPaperDark = isColorDarkHex(notesSettings.notesPaperColor);
 
   useEffect(() => {
     let cancelled = false;
@@ -193,7 +207,13 @@ export const StandaloneSharedNoteView: React.FC<StandaloneSharedNoteViewProps> =
       : 'text-left';
 
   return (
-    <div className="min-h-screen bg-[#F5F5F2] text-slate-900">
+    <div
+      className="min-h-screen transition-colors"
+      style={{
+        backgroundColor: notesSettings.notesBgColor,
+        color: isPaperDark ? '#F1F5F9' : '#0F172A',
+      }}
+    >
       {/* Focused Single-Note Header — Zero Main Platform Navigation */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-3 sm:px-4">
@@ -291,17 +311,40 @@ export const StandaloneSharedNoteView: React.FC<StandaloneSharedNoteViewProps> =
             )}
           </div>
         ) : (
-          <article className="rounded-none border-x-0 border-y border-t-4 border-emerald-900/15 border-t-[#075E54] bg-white px-4 py-6 shadow-sm sm:rounded-2xl sm:border sm:border-t-4 sm:border-emerald-900/15 sm:border-t-[#075E54] sm:px-10 sm:py-9">
+          <article
+            className={`rounded-none border-x-0 border-y border-t-4 border-t-[#075E54] px-4 py-6 shadow-sm transition-colors sm:rounded-2xl sm:border sm:border-t-4 sm:border-t-[#075E54] sm:px-10 sm:py-9 ${
+              isPaperDark ? 'border-slate-700' : 'border-emerald-900/15'
+            }`}
+            style={{ backgroundColor: notesSettings.notesPaperColor }}
+          >
             {(!isPptxView || blockedByPrereq || (note.isLocked && !protectedBody && !canSkipGate)) && (
-              <div className={`-mx-4 -mt-6 mb-5 border-b border-emerald-100 bg-gradient-to-b from-emerald-50/75 via-amber-50/25 to-white px-4 pt-5 pb-5 sm:-mx-10 sm:-mt-9 sm:mb-6 sm:rounded-t-xl sm:px-10 sm:pt-7 sm:pb-6 ${titleAlignCls}`}>
-                <h1 className="w-full font-display text-2xl font-bold leading-snug text-[#0E2640] whitespace-normal [word-break:normal] sm:text-3xl">
+              <div
+                className={`-mx-4 -mt-6 mb-5 border-b px-4 pt-5 pb-5 sm:-mx-10 sm:-mt-9 sm:mb-6 sm:rounded-t-xl sm:px-10 sm:pt-7 sm:pb-6 ${
+                  isPaperDark
+                    ? 'border-slate-700/80 bg-black/15'
+                    : 'border-emerald-100 bg-gradient-to-b from-emerald-50/75 via-amber-50/25 to-white'
+                } ${titleAlignCls}`}
+              >
+                <h1
+                  className={`w-full font-display text-2xl font-bold leading-snug whitespace-normal [word-break:normal] sm:text-3xl ${
+                    isPaperDark ? 'text-white' : 'text-[#0E2640]'
+                  }`}
+                >
                   {note.title}
                 </h1>
                 {note.subtitle && (
-                  <p className="mt-1.5 text-sm font-medium text-[#2C5270]">{note.subtitle}</p>
+                  <p
+                    className={`mt-1.5 text-sm font-medium ${
+                      isPaperDark ? 'text-sky-200' : 'text-[#2C5270]'
+                    }`}
+                  >
+                    {note.subtitle}
+                  </p>
                 )}
                 <div
-                  className={`mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-500 ${
+                  className={`mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold ${
+                    isPaperDark ? 'text-slate-300' : 'text-slate-500'
+                  } ${
                     note.titleAlign === 'center'
                       ? 'justify-center'
                       : note.titleAlign === 'right'
@@ -320,7 +363,11 @@ export const StandaloneSharedNoteView: React.FC<StandaloneSharedNoteViewProps> =
                     <button
                       type="button"
                       onClick={() => void downloadNoteAsPdf({ ...note, body: effectiveBody })}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-50 px-2 py-0.5 text-[11px] font-bold text-[#0E2640] hover:border-[#075E54]"
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold hover:border-[#075E54] ${
+                        isPaperDark
+                          ? 'border-slate-600 bg-slate-800/80 text-white'
+                          : 'border-slate-300 bg-slate-50 text-[#0E2640]'
+                      }`}
                     >
                       <FileText className="h-3 w-3" />
                       <span>{tr('Pakua PDF', 'PDF')}</span>
@@ -414,6 +461,7 @@ export const StandaloneSharedNoteView: React.FC<StandaloneSharedNoteViewProps> =
                             key={`shared-seg-txt-${seg.segmentIndex}-${segIdx}`}
                             body={seg.body}
                             fontSizeClass="text-[15px]"
+                            darkMode={isPaperDark}
                             suppressToc={seg.segmentIndex > 0}
                             suppressDropCap={seg.segmentIndex > 0}
                             onCopyCodeSuccess={(msg) => {

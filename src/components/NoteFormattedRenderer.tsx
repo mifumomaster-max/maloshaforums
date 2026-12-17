@@ -482,7 +482,8 @@ export function renderRichNoteInline(
 
 export function renderScholarlyListText(
   raw: string,
-  onCopyCodeSuccess?: (message: string) => void
+  onCopyCodeSuccess?: (message: string) => void,
+  darkMode = false
 ): React.ReactNode {
   const colonIdx = raw.indexOf(':');
   if (colonIdx > 1 && colonIdx <= 54) {
@@ -499,7 +500,9 @@ export function renderScholarlyListText(
     ) {
       return (
         <>
-          <strong className="font-bold text-[#0E2640]">{renderLinkedInline(prefix)}:</strong>{' '}
+          <strong className={`font-bold ${darkMode ? 'text-amber-200' : 'text-[#0E2640]'}`}>
+            {renderLinkedInline(prefix)}:
+          </strong>{' '}
           <span>{renderRichNoteInline(rest, onCopyCodeSuccess)}</span>
         </>
       );
@@ -792,7 +795,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
                       aria-hidden="true"
                     />
                     <span className="min-w-0 flex-1 [overflow-wrap:break-word]">
-                      {renderScholarlyListText(item, onCopyCodeSuccess)}
+                      {renderScholarlyListText(item, onCopyCodeSuccess, darkMode)}
                     </span>
                   </li>
                 ))}
@@ -820,7 +823,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
                       {item.num.padStart(2, '0')}
                     </span>
                     <span className="min-w-0 flex-1 [overflow-wrap:break-word]">
-                      {renderScholarlyListText(item.text, onCopyCodeSuccess)}
+                      {renderScholarlyListText(item.text, onCopyCodeSuccess, darkMode)}
                     </span>
                   </li>
                 ))}

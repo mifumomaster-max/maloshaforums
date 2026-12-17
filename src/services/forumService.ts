@@ -28,6 +28,7 @@ import {
   handleFirestoreError,
   isTransientFirestoreError,
   OperationType,
+  runFirestoreWithRetry,
 } from '../firebase';
 import { isFirestoreChatFileUrl } from './chatFileStorage';
 import {
@@ -39,18 +40,22 @@ import {
   ContentRetentionPeriod,
   ContentRetentionSettings,
   CourseFolderColor,
+  CourseLevelLockConfig,
   DirectChatThread,
   HeaderThemeSettings,
   KijiweniAppearanceSettings,
   KijiweniFontStyle,
   MAKALA_COVERS,
   MchartCourse,
+  MchartCourseLevelAccess,
   MchartGroupReadCursor,
   MchartGroupSettings,
   MchartNote,
   MchartNoteAccess,
   MchartNoteContent,
+  MchartNotesSettings,
   MchartStatus,
+  MchartUserReadSummary,
   MemberDirectoryCandidate,
   MemberIdRecord,
   MemberIdVerificationResult,
@@ -68,6 +73,7 @@ import {
   PlatformLockSettings,
   PresenceArea,
   ReportReason,
+  SlideCreationAccessMode,
   SlideProgressSummary,
   StatusPrivacyMode,
   TopicCategory,
@@ -150,22 +156,8 @@ async function enqueueCoalescedWrite(
   return runner;
 }
 
-async function commitWithRetry<T>(task: () => Promise<T>, maxRetries = 2): Promise<T> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    try {
-      return await task();
-    } catch (err) {
-      lastError = err;
-      if (attempt < maxRetries && isTransientFirestoreError(err)) {
-        const delay = 350 * Math.pow(2, attempt);
-        await new Promise<void>((resolve) => setTimeout(resolve, delay));
-        continue;
-      }
-      throw err;
-    }
-  }
-  throw lastError;
+async function commitWithRetry<T>(task: () => Promise<T>, maxRetries = 3): Promise<T> {
+  return runFirestoreWithRetry(task, maxRetries);
 }
 
 const pendingRegMetaByEmail = new Map<
@@ -2976,6 +2968,33 @@ function sanitizeCourseSlotMeta(input: {
   };
 }
 
+function sanitizeCourseLockedLevels(raw: unknown): Record<string, CourseLevelLockConfig> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, CourseLevelLockConfig> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const lvlNum = Number(k);
+    if (!Number.isInteger(lvlNum) || lvlNum < 1 || lvlNum > 30) continue;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+    const item = v as Record<string, unknown>;
+    if (!item.isLocked) continue;
+    const rawPrice = Number(item.price || 0);
+    out[String(lvlNum)] = {
+      levelNumber: lvlNum,
+      isLocked: true,
+      price: Number.isFinite(rawPrice) && rawPrice > 0 ? Math.floor(rawPrice) : 0,
+      currency:
+        typeof item.currency === 'string' && item.currency.trim()
+          ? sanitizeTextInput(item.currency.trim().toUpperCase(), 8)
+          : 'TZS',
+      paymentInstructions:
+        typeof item.paymentInstructions === 'string'
+          ? sanitizeTextInput(item.paymentInstructions, 400)
+          : '',
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function mapMchartCourseDoc(id: string, d: Record<string, unknown>): MchartCourse {
   const rawLevels = Number(d.totalLevels || 5);
   const totalLevels = Number.isFinite(rawLevels) ? Math.max(1, Math.min(30, Math.floor(rawLevels))) : 5;
@@ -2984,6 +3003,7 @@ function mapMchartCourseDoc(id: string, d: Record<string, unknown>): MchartCours
     ? Math.max(1, Math.min(10, Math.floor(rawSessions)))
     : 5;
   const colorTheme = sanitizeCourseColorTheme(d.colorTheme);
+  const lockedLevels = sanitizeCourseLockedLevels(d.lockedLevels);
   return {
     id,
     title: String(d.title || 'Course'),
@@ -2992,6 +3012,7 @@ function mapMchartCourseDoc(id: string, d: Record<string, unknown>): MchartCours
     totalLevels,
     sessionsPerLevel,
     ...(colorTheme ? { colorTheme } : {}),
+    ...(lockedLevels ? { lockedLevels } : {}),
     authorId: String(d.authorId || ''),
     authorName: String(d.authorName || 'Mwalimu'),
     visibility: d.visibility === 'private' ? 'private' : 'public',
@@ -3102,20 +3123,22 @@ export async function createMchartCourse(
   const ref = doc(collection(db, 'mchart_courses'));
   const path = `mchart_courses/${ref.id}`;
   try {
-    await setDoc(ref, {
-      title: cleanTitle,
-      code: cleanCode,
-      description: cleanDesc,
-      totalLevels,
-      sessionsPerLevel: 5,
-      ...(colorTheme ? { colorTheme } : {}),
-      authorId: user.uid,
-      authorName: safeAuthor,
-      visibility,
-      isArchived: false,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await commitWithRetry(() =>
+      setDoc(ref, {
+        title: cleanTitle,
+        code: cleanCode,
+        description: cleanDesc,
+        totalLevels,
+        sessionsPerLevel: 5,
+        ...(colorTheme ? { colorTheme } : {}),
+        authorId: user.uid,
+        authorName: safeAuthor,
+        visibility,
+        isArchived: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
     const nowTs = Timestamp.now();
     return {
       id: ref.id,
@@ -3180,16 +3203,81 @@ export async function updateMchartCourse(
     payload.isArchived = Boolean(updates.isArchived);
   }
   try {
-    await updateDoc(doc(db, 'mchart_courses', courseId), payload);
+    await commitWithRetry(() => updateDoc(doc(db, 'mchart_courses', courseId), payload));
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-export async function deleteMchartCourse(courseId: string): Promise<void> {
+export async function deleteMchartCourse(
+  courseId: string,
+  options?: {
+    deleteNotes?: boolean;
+    notesInCourse?: MchartNote[];
+    isAdmin?: boolean;
+    currentUid?: string;
+  }
+): Promise<{ deletedNotesCount: number; detachedNotesCount: number }> {
   const path = `mchart_courses/${courseId}`;
+  let deletedNotesCount = 0;
+  let detachedNotesCount = 0;
+
+  if (options?.notesInCourse && options.notesInCourse.length > 0) {
+    const canTouchNote = (n: MchartNote) =>
+      Boolean(
+        options.isAdmin ||
+          (options.currentUid && n.authorId === options.currentUid && !n.isLocked)
+      );
+
+    if (options.deleteNotes) {
+      const results = await Promise.allSettled(
+        options.notesInCourse.filter(canTouchNote).map(async (n) => {
+          await commitWithRetry(async () => {
+            await deleteDoc(doc(db, 'mchart_notes', n.id, 'content', 'full')).catch(() => {});
+            await deleteDoc(doc(db, 'mchart_notes', n.id));
+          });
+          return n.id;
+        })
+      );
+      deletedNotesCount = results.filter((r) => r.status === 'fulfilled').length;
+    } else {
+      const results = await Promise.allSettled(
+        options.notesInCourse.filter(canTouchNote).map(async (n) => {
+          await commitWithRetry(() =>
+            updateDoc(doc(db, 'mchart_notes', n.id), {
+              courseId: '',
+              courseTitle: '',
+              levelNumber: 0,
+              sessionNumber: 0,
+              lessonSlotKind: '',
+              updatedAt: serverTimestamp(),
+            })
+          );
+          return n.id;
+        })
+      );
+      detachedNotesCount = results.filter((r) => r.status === 'fulfilled').length;
+    }
+  }
+
   try {
-    await deleteDoc(doc(db, 'mchart_courses', courseId));
+    await commitWithRetry(async () => {
+      const courseRef = doc(db, 'mchart_courses', courseId);
+      const snap = await getDoc(courseRef).catch(() => null);
+      if (snap && !snap.exists()) return;
+      try {
+        await deleteDoc(courseRef);
+      } catch (delErr) {
+        const code =
+          delErr && typeof delErr === 'object' && 'code' in delErr
+            ? String((delErr as { code?: unknown }).code || '')
+            : '';
+        if (code !== 'not-found') {
+          throw delErr;
+        }
+      }
+    });
+    return { deletedNotesCount, detachedNotesCount };
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -3321,69 +3409,71 @@ export async function createMchartNote(
   });
 
   try {
-    await setDoc(noteRef, {
-      authorId: user.uid,
-      authorName:
-        sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama',
-      title: formatted.title,
-      titleAlign: cleanTitleAlign,
-      subtitle: formatted.subtitle,
-      presentationMode: input.presentationMode === 'pptx' ? 'pptx' : 'standard',
-      pptxTheme: sanitizeNotePptxTheme(input.pptxTheme),
-      body: isLocked ? lockedPlaceholderBody : formatted.body,
-      summary: isLocked ? lockedPlaceholderSummary : formatted.summary,
-      fileName: hasPdf && !hasText ? cleanPdfName.slice(0, 120) : formatted.fileName,
-      wordCount: formatted.wordCount,
-      sortOrder: cleanSortOrder,
-      ...(cleanPrereqId ? { prerequisiteNoteId: cleanPrereqId } : { prerequisiteNoteId: '' }),
-      courseId: cleanCourseMeta.courseId,
-      courseTitle: cleanCourseMeta.courseTitle,
-      levelNumber: cleanCourseMeta.levelNumber,
-      sessionNumber: cleanCourseMeta.sessionNumber,
-      lessonSlotKind: cleanCourseMeta.lessonSlotKind,
-      ...(cleanQuiz ? { quiz: cleanQuiz } : { quiz: null }),
-      isArchived: Boolean(input.isArchived),
-      isPinned: Boolean(input.isPinned),
-      pdfUrl: isLocked ? '' : cleanPdfUrl,
-      pdfFileName: cleanPdfName,
-      pdfSize: cleanPdfSize,
-      noteType,
-      isLocked,
-      lockedTargetMode,
-      lockPrice,
-      lockCurrency,
-      paymentInstructions,
-      visibility,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    if (isLocked) {
-      await setDoc(doc(db, 'mchart_notes', noteRef.id, 'content', 'full'), {
-        noteId: noteRef.id,
-        body: formatted.body,
-        pdfUrl: cleanPdfUrl,
+    await commitWithRetry(async () => {
+      await setDoc(noteRef, {
+        authorId: user.uid,
+        authorName:
+          sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama',
+        title: formatted.title,
+        titleAlign: cleanTitleAlign,
+        subtitle: formatted.subtitle,
+        presentationMode: input.presentationMode === 'pptx' ? 'pptx' : 'standard',
+        pptxTheme: sanitizeNotePptxTheme(input.pptxTheme),
+        body: isLocked ? lockedPlaceholderBody : formatted.body,
+        summary: isLocked ? lockedPlaceholderSummary : formatted.summary,
+        fileName: hasPdf && !hasText ? cleanPdfName.slice(0, 120) : formatted.fileName,
+        wordCount: formatted.wordCount,
+        sortOrder: cleanSortOrder,
+        ...(cleanPrereqId ? { prerequisiteNoteId: cleanPrereqId } : { prerequisiteNoteId: '' }),
+        courseId: cleanCourseMeta.courseId,
+        courseTitle: cleanCourseMeta.courseTitle,
+        levelNumber: cleanCourseMeta.levelNumber,
+        sessionNumber: cleanCourseMeta.sessionNumber,
+        lessonSlotKind: cleanCourseMeta.lessonSlotKind,
+        ...(cleanQuiz ? { quiz: cleanQuiz } : { quiz: null }),
+        isArchived: Boolean(input.isArchived),
+        isPinned: Boolean(input.isPinned),
+        pdfUrl: isLocked ? '' : cleanPdfUrl,
         pdfFileName: cleanPdfName,
         pdfSize: cleanPdfSize,
+        noteType,
+        isLocked,
+        lockedTargetMode,
+        lockPrice,
+        lockCurrency,
+        paymentInstructions,
+        visibility,
+        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
-      if (lockedTargetMode === 'selected' && input.lockedUsers?.length) {
-        await Promise.all(
-          input.lockedUsers.map((u) =>
-            setDoc(doc(db, 'mchart_notes', noteRef.id, 'access', u.uid), {
-              noteId: noteRef.id,
-              userId: u.uid,
-              userName: sanitizeTextInput(u.displayName || 'Mwanachama', 80) || 'Mwanachama',
-              status: 'locked',
-              paymentReference: '',
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            })
-          )
-        );
+      if (isLocked) {
+        await setDoc(doc(db, 'mchart_notes', noteRef.id, 'content', 'full'), {
+          noteId: noteRef.id,
+          body: formatted.body,
+          pdfUrl: cleanPdfUrl,
+          pdfFileName: cleanPdfName,
+          pdfSize: cleanPdfSize,
+          updatedAt: serverTimestamp(),
+        });
+
+        if (lockedTargetMode === 'selected' && input.lockedUsers?.length) {
+          await Promise.all(
+            input.lockedUsers.map((u) =>
+              setDoc(doc(db, 'mchart_notes', noteRef.id, 'access', u.uid), {
+                noteId: noteRef.id,
+                userId: u.uid,
+                userName: sanitizeTextInput(u.displayName || 'Mwanachama', 80) || 'Mwanachama',
+                status: 'locked',
+                paymentReference: '',
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              })
+            )
+          );
+        }
       }
-    }
+    });
 
     if (visibility !== 'private' && !input.isArchived) {
       void dispatchBackgroundPush({
@@ -3437,7 +3527,7 @@ export async function updateMchartNote(
   try {
     const cleanQuizUpdate = updates.quiz !== undefined ? (updates.quiz ? sanitizeNoteQuizConfig(updates.quiz) : null) : undefined;
     if (updates.rawText !== undefined) {
-      const existingSnap = await getDoc(noteRef);
+      const existingSnap = await commitWithRetry(() => getDoc(noteRef));
       const existingData = existingSnap.exists() ? existingSnap.data() : {};
       const isCurrentlyLocked = Boolean(existingData?.isLocked);
       const existingHasPdf = Boolean(existingData?.pdfUrl);
@@ -3557,7 +3647,7 @@ export async function updateMchartNote(
       payload.visibility = updates.visibility;
     }
 
-    await updateDoc(noteRef, payload);
+    await commitWithRetry(() => updateDoc(noteRef, payload));
     return { updatedBody };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -3585,89 +3675,91 @@ export async function configureMchartNoteLock(
   const safeMode = config.lockedTargetMode === 'selected' ? 'selected' : 'all';
 
   try {
-    if (config.isLocked) {
-      // Preserve real full content inside protected subdocument before hiding on parent doc
-      let fullBody = note.body;
-      let fullPdfUrl = note.pdfUrl || '';
-      let fullPdfName = note.pdfFileName || '';
-      let fullPdfSize = Number(note.pdfSize || 0);
+    await commitWithRetry(async () => {
+      if (config.isLocked) {
+        // Preserve real full content inside protected subdocument before hiding on parent doc
+        let fullBody = note.body;
+        let fullPdfUrl = note.pdfUrl || '';
+        let fullPdfName = note.pdfFileName || '';
+        let fullPdfSize = Number(note.pdfSize || 0);
 
-      const existingProtected = await getDoc(contentRef);
-      if (existingProtected.exists()) {
-        const pd = existingProtected.data();
-        fullBody = String(pd.body || fullBody);
-        fullPdfUrl = String(pd.pdfUrl || fullPdfUrl);
-        fullPdfName = String(pd.pdfFileName || fullPdfName);
-        fullPdfSize = Number(pd.pdfSize || fullPdfSize);
-      }
-
-      await setDoc(contentRef, {
-        noteId: note.id,
-        body: fullBody.length >= 5 ? fullBody : 'Maudhui ya note.',
-        pdfUrl: fullPdfUrl,
-        pdfFileName: fullPdfName,
-        pdfSize: fullPdfSize,
-        updatedAt: serverTimestamp(),
-      });
-
-      await updateDoc(noteRef, {
-        isLocked: true,
-        lockedTargetMode: safeMode,
-        lockPrice: safePrice,
-        lockCurrency: safeCurrency,
-        paymentInstructions: safeInstructions,
-        body:
-          safePrice > 0
-            ? 'Maudhui ya note hii yamefungwa kwa malipo. Lipia kiasi kilichowekwa ili kufungua na kusoma.'
-            : 'Maudhui ya note hii yamefungwa kabisa na msimamizi. Haiwezi kusomwa bila ruhusa ya msimamizi.',
-        summary:
-          safePrice > 0
-            ? `Imefungwa kwa malipo (${safeCurrency} ${safePrice.toLocaleString()}).`
-            : 'Imefungwa kabisa na msimamizi — haiwezi kusomwa.',
-        pdfUrl: '',
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      // Unlock note globally and restore protected content back to the public note doc
-      let restoredBody = note.body;
-      let restoredPdfUrl = note.pdfUrl || '';
-      let restoredPdfName = note.pdfFileName || '';
-      let restoredPdfSize = Number(note.pdfSize || 0);
-
-      const existingProtected = await getDoc(contentRef);
-      if (existingProtected.exists()) {
-        const pd = existingProtected.data();
-        if (typeof pd.body === 'string' && pd.body.length >= 5) {
-          restoredBody = pd.body;
+        const existingProtected = await getDoc(contentRef);
+        if (existingProtected.exists()) {
+          const pd = existingProtected.data();
+          fullBody = String(pd.body || fullBody);
+          fullPdfUrl = String(pd.pdfUrl || fullPdfUrl);
+          fullPdfName = String(pd.pdfFileName || fullPdfName);
+          fullPdfSize = Number(pd.pdfSize || fullPdfSize);
         }
-        restoredPdfUrl = typeof pd.pdfUrl === 'string' ? pd.pdfUrl : '';
-        restoredPdfName = typeof pd.pdfFileName === 'string' ? pd.pdfFileName : '';
-        restoredPdfSize = Number(pd.pdfSize || 0);
+
+        await setDoc(contentRef, {
+          noteId: note.id,
+          body: fullBody.length >= 5 ? fullBody : 'Maudhui ya note.',
+          pdfUrl: fullPdfUrl,
+          pdfFileName: fullPdfName,
+          pdfSize: fullPdfSize,
+          updatedAt: serverTimestamp(),
+        });
+
+        await updateDoc(noteRef, {
+          isLocked: true,
+          lockedTargetMode: safeMode,
+          lockPrice: safePrice,
+          lockCurrency: safeCurrency,
+          paymentInstructions: safeInstructions,
+          body:
+            safePrice > 0
+              ? 'Maudhui ya note hii yamefungwa kwa malipo. Lipia kiasi kilichowekwa ili kufungua na kusoma.'
+              : 'Maudhui ya note hii yamefungwa kabisa na msimamizi. Haiwezi kusomwa bila ruhusa ya msimamizi.',
+          summary:
+            safePrice > 0
+              ? `Imefungwa kwa malipo (${safeCurrency} ${safePrice.toLocaleString()}).`
+              : 'Imefungwa kabisa na msimamizi — haiwezi kusomwa.',
+          pdfUrl: '',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        // Unlock note globally and restore protected content back to the public note doc
+        let restoredBody = note.body;
+        let restoredPdfUrl = note.pdfUrl || '';
+        let restoredPdfName = note.pdfFileName || '';
+        let restoredPdfSize = Number(note.pdfSize || 0);
+
+        const existingProtected = await getDoc(contentRef);
+        if (existingProtected.exists()) {
+          const pd = existingProtected.data();
+          if (typeof pd.body === 'string' && pd.body.length >= 5) {
+            restoredBody = pd.body;
+          }
+          restoredPdfUrl = typeof pd.pdfUrl === 'string' ? pd.pdfUrl : '';
+          restoredPdfName = typeof pd.pdfFileName === 'string' ? pd.pdfFileName : '';
+          restoredPdfSize = Number(pd.pdfSize || 0);
+        }
+
+        const restoredPlain = restoredBody
+          .replace(/```[\s\S]*?```/g, ' ')
+          .replace(/#{1,3}\s+/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const restoredSummary = sanitizeTextInput(
+          restoredPlain.slice(0, 220) || note.subtitle || 'Notes za Malosha Forums.',
+          240
+        );
+
+        await updateDoc(noteRef, {
+          isLocked: false,
+          lockedTargetMode: 'all',
+          lockPrice: 0,
+          paymentInstructions: safeInstructions,
+          body: restoredBody,
+          summary: restoredSummary,
+          pdfUrl: restoredPdfUrl,
+          pdfFileName: restoredPdfName,
+          pdfSize: restoredPdfSize,
+          updatedAt: serverTimestamp(),
+        });
       }
-
-      const restoredPlain = restoredBody
-        .replace(/```[\s\S]*?```/g, ' ')
-        .replace(/#{1,3}\s+/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      const restoredSummary = sanitizeTextInput(
-        restoredPlain.slice(0, 220) || note.subtitle || 'Notes za Malosha Forums.',
-        240
-      );
-
-      await updateDoc(noteRef, {
-        isLocked: false,
-        lockedTargetMode: 'all',
-        lockPrice: 0,
-        paymentInstructions: safeInstructions,
-        body: restoredBody,
-        summary: restoredSummary,
-        pdfUrl: restoredPdfUrl,
-        pdfFileName: restoredPdfName,
-        pdfSize: restoredPdfSize,
-        updatedAt: serverTimestamp(),
-      });
-    }
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, existingOpPath(notePath, contentPath));
   }
@@ -3682,7 +3774,9 @@ export async function fetchProtectedNoteContent(
 ): Promise<MchartNoteContent | null> {
   const path = `mchart_notes/${noteId}/content/full`;
   try {
-    const snap = await getDoc(doc(db, 'mchart_notes', noteId, 'content', 'full'));
+    const snap = await commitWithRetry(() =>
+      getDoc(doc(db, 'mchart_notes', noteId, 'content', 'full'))
+    );
     if (!snap.exists()) return null;
     const d = snap.data();
     return {
@@ -3738,25 +3832,27 @@ export async function submitNotePaymentRequest(
   const safeRef = sanitizeTextInput(paymentReference || '', 240);
 
   try {
-    const existingSnap = await getDoc(accessRef);
-    if (existingSnap.exists()) {
-      await updateDoc(accessRef, {
-        status: 'pending',
-        userName: safeName,
-        paymentReference: safeRef,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(accessRef, {
-        noteId,
-        userId: user.uid,
-        userName: safeName,
-        status: 'pending',
-        paymentReference: safeRef,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    await commitWithRetry(async () => {
+      const existingSnap = await getDoc(accessRef);
+      if (existingSnap.exists()) {
+        await updateDoc(accessRef, {
+          status: 'pending',
+          userName: safeName,
+          paymentReference: safeRef,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(accessRef, {
+          noteId,
+          userId: user.uid,
+          userName: safeName,
+          status: 'pending',
+          paymentReference: safeRef,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -3777,73 +3873,75 @@ export async function setNoteMemberAccess(
   const safeRef = sanitizeTextInput(paymentReference || '', 240);
 
   try {
-    // If admin locks a specific user on a currently unlocked note, automatically move
-    // full body & PDF into /content/full and lock the parent doc in 'selected' mode
-    if (status === 'locked') {
-      const noteSnap = await getDoc(noteRef);
-      if (noteSnap.exists()) {
-        const nd = noteSnap.data();
-        if (nd.isLocked !== true) {
-          const existingContentSnap = await getDoc(contentRef);
-          const fullBody =
-            existingContentSnap.exists() && typeof existingContentSnap.data().body === 'string'
-              ? String(existingContentSnap.data().body)
-              : String(nd.body || 'Maudhui ya note.');
-          const fullPdfUrl =
-            existingContentSnap.exists() && typeof existingContentSnap.data().pdfUrl === 'string'
-              ? String(existingContentSnap.data().pdfUrl)
-              : String(nd.pdfUrl || '');
-          const fullPdfName =
-            existingContentSnap.exists() && typeof existingContentSnap.data().pdfFileName === 'string'
-              ? String(existingContentSnap.data().pdfFileName)
-              : String(nd.pdfFileName || '');
-          const fullPdfSize =
-            existingContentSnap.exists()
-              ? Number(existingContentSnap.data().pdfSize || 0)
-              : Number(nd.pdfSize || 0);
+    await commitWithRetry(async () => {
+      // If admin locks a specific user on a currently unlocked note, automatically move
+      // full body & PDF into /content/full and lock the parent doc in 'selected' mode
+      if (status === 'locked') {
+        const noteSnap = await getDoc(noteRef);
+        if (noteSnap.exists()) {
+          const nd = noteSnap.data();
+          if (nd.isLocked !== true) {
+            const existingContentSnap = await getDoc(contentRef);
+            const fullBody =
+              existingContentSnap.exists() && typeof existingContentSnap.data().body === 'string'
+                ? String(existingContentSnap.data().body)
+                : String(nd.body || 'Maudhui ya note.');
+            const fullPdfUrl =
+              existingContentSnap.exists() && typeof existingContentSnap.data().pdfUrl === 'string'
+                ? String(existingContentSnap.data().pdfUrl)
+                : String(nd.pdfUrl || '');
+            const fullPdfName =
+              existingContentSnap.exists() && typeof existingContentSnap.data().pdfFileName === 'string'
+                ? String(existingContentSnap.data().pdfFileName)
+                : String(nd.pdfFileName || '');
+            const fullPdfSize =
+              existingContentSnap.exists()
+                ? Number(existingContentSnap.data().pdfSize || 0)
+                : Number(nd.pdfSize || 0);
 
-          await setDoc(contentRef, {
-            noteId,
-            body: fullBody.length >= 5 ? fullBody : 'Maudhui ya note.',
-            pdfUrl: fullPdfUrl,
-            pdfFileName: fullPdfName,
-            pdfSize: fullPdfSize,
-            updatedAt: serverTimestamp(),
-          });
+            await setDoc(contentRef, {
+              noteId,
+              body: fullBody.length >= 5 ? fullBody : 'Maudhui ya note.',
+              pdfUrl: fullPdfUrl,
+              pdfFileName: fullPdfName,
+              pdfSize: fullPdfSize,
+              updatedAt: serverTimestamp(),
+            });
 
-          await updateDoc(noteRef, {
-            isLocked: true,
-            lockedTargetMode: 'selected',
-            lockPrice: Number(nd.lockPrice || 0),
-            lockCurrency: String(nd.lockCurrency || 'TZS'),
-            body: 'Maudhui ya note hii yamefungwa na msimamizi kwa baadhi ya watumiaji.',
-            summary: 'Imefungwa na msimamizi — baadhi ya watumiaji hawana ruhusa ya kusoma.',
-            pdfUrl: '',
-            updatedAt: serverTimestamp(),
-          });
+            await updateDoc(noteRef, {
+              isLocked: true,
+              lockedTargetMode: 'selected',
+              lockPrice: Number(nd.lockPrice || 0),
+              lockCurrency: String(nd.lockCurrency || 'TZS'),
+              body: 'Maudhui ya note hii yamefungwa na msimamizi kwa baadhi ya watumiaji.',
+              summary: 'Imefungwa na msimamizi — baadhi ya watumiaji hawana ruhusa ya kusoma.',
+              pdfUrl: '',
+              updatedAt: serverTimestamp(),
+            });
+          }
         }
       }
-    }
 
-    const existingSnap = await getDoc(accessRef);
-    if (existingSnap.exists()) {
-      await updateDoc(accessRef, {
-        status,
-        userName: safeName,
-        ...(paymentReference ? { paymentReference: safeRef } : {}),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(accessRef, {
-        noteId,
-        userId: targetUid,
-        userName: safeName,
-        status,
-        paymentReference: safeRef,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+      const existingSnap = await getDoc(accessRef);
+      if (existingSnap.exists()) {
+        await updateDoc(accessRef, {
+          status,
+          userName: safeName,
+          ...(paymentReference ? { paymentReference: safeRef } : {}),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(accessRef, {
+          noteId,
+          userId: targetUid,
+          userName: safeName,
+          status,
+          paymentReference: safeRef,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -3855,7 +3953,7 @@ export async function removeNoteMemberAccess(
 ): Promise<void> {
   const path = `mchart_notes/${noteId}/access/${targetUid}`;
   try {
-    await deleteDoc(doc(db, 'mchart_notes', noteId, 'access', targetUid));
+    await commitWithRetry(() => deleteDoc(doc(db, 'mchart_notes', noteId, 'access', targetUid)));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -3864,8 +3962,10 @@ export async function removeNoteMemberAccess(
 export async function deleteMchartNote(noteId: string): Promise<void> {
   const path = `mchart_notes/${noteId}`;
   try {
-    await deleteDoc(doc(db, 'mchart_notes', noteId, 'content', 'full')).catch(() => {});
-    await deleteDoc(doc(db, 'mchart_notes', noteId));
+    await commitWithRetry(async () => {
+      await deleteDoc(doc(db, 'mchart_notes', noteId, 'content', 'full')).catch(() => {});
+      await deleteDoc(doc(db, 'mchart_notes', noteId));
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -3885,16 +3985,18 @@ export async function reorderMchartNotesBatch(
   updates: { noteId: string; sortOrder: number }[]
 ): Promise<void> {
   if (!updates.length) return;
-  const batch = writeBatch(db);
-  for (const item of updates) {
-    if (!item.noteId) continue;
-    batch.update(doc(db, 'mchart_notes', item.noteId), {
-      sortOrder: Math.round(item.sortOrder),
-      updatedAt: serverTimestamp(),
-    });
-  }
   try {
-    await batch.commit();
+    await commitWithRetry(async () => {
+      const batch = writeBatch(db);
+      for (const item of updates) {
+        if (!item.noteId) continue;
+        batch.update(doc(db, 'mchart_notes', item.noteId), {
+          sortOrder: Math.round(item.sortOrder),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, 'mchart_notes');
   }
@@ -4122,10 +4224,12 @@ export async function saveNoteQuizAttemptAndProgress(input: {
       updatedAt: serverTimestamp(),
     };
 
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'mchart_notes', note.id, 'quiz_attempts', user.uid), attemptPayload);
-    batch.set(doc(db, 'slide_progress', progressId), summaryPayload, { merge: true });
-    await batch.commit();
+    await commitWithRetry(async () => {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'mchart_notes', note.id, 'quiz_attempts', user.uid), attemptPayload);
+      batch.set(doc(db, 'slide_progress', progressId), summaryPayload, { merge: true });
+      await batch.commit();
+    });
 
     return {
       id: user.uid,
@@ -8109,4 +8213,358 @@ export async function fetchOwnerPlatformStatistics(): Promise<OwnerPlatformStats
     warnings,
   };
 }
+
+const MCHART_NOTES_SETTINGS_CACHE_KEY = 'malosha_notes_settings_cache_v1';
+
+export const DEFAULT_MCHART_NOTES_SETTINGS: MchartNotesSettings = {
+  notesBgColor: '#F6F4EC',
+  notesPaperColor: '#FFFFFF',
+  slideCreationMode: 'all',
+  allowedCreatorUids: [],
+  allowedCreatorEmails: [],
+  updatedBy: '',
+  updatedAt: null,
+};
+
+export function sanitizeHexColorValue(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toUpperCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const [, r, g, b] = trimmed.split('');
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  return fallback;
+}
+
+export function isColorDarkHex(hex: string): boolean {
+  const clean = sanitizeHexColorValue(hex, '#FFFFFF').slice(1);
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return lum < 0.54;
+}
+
+export function sanitizeMchartNotesSettings(raw: unknown): MchartNotesSettings {
+  const data = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const modeRaw = data.slideCreationMode;
+  const slideCreationMode: SlideCreationAccessMode =
+    modeRaw === 'owner_only' || modeRaw === 'selected' ? modeRaw : 'all';
+  const allowedCreatorUids = Array.isArray(data.allowedCreatorUids)
+    ? Array.from(
+        new Set(
+          data.allowedCreatorUids
+            .filter((v): v is string => typeof v === 'string' && v.trim().length > 0 && v.trim().length <= 128)
+            .map((v) => v.trim())
+        )
+      ).slice(0, 200)
+    : [];
+  const allowedCreatorEmails = Array.from(
+    new Set(
+      (Array.isArray(data.allowedCreatorEmails) ? data.allowedCreatorEmails : [])
+        .filter((v): v is string => typeof v === 'string' && v.trim().length >= 3 && v.trim().length <= 200)
+        .map((v) => v.trim().toLowerCase())
+    )
+  ).slice(0, 200);
+
+  return {
+    notesBgColor: sanitizeHexColorValue(
+      data.notesBgColor,
+      DEFAULT_MCHART_NOTES_SETTINGS.notesBgColor
+    ),
+    notesPaperColor: sanitizeHexColorValue(
+      data.notesPaperColor,
+      DEFAULT_MCHART_NOTES_SETTINGS.notesPaperColor
+    ),
+    slideCreationMode,
+    allowedCreatorUids,
+    allowedCreatorEmails,
+    updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : '',
+    updatedAt: (data.updatedAt as Timestamp | null) || null,
+  };
+}
+
+export function readCachedMchartNotesSettings(): MchartNotesSettings {
+  if (typeof window === 'undefined') return { ...DEFAULT_MCHART_NOTES_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(MCHART_NOTES_SETTINGS_CACHE_KEY);
+    if (!raw) return { ...DEFAULT_MCHART_NOTES_SETTINGS };
+    return sanitizeMchartNotesSettings(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_MCHART_NOTES_SETTINGS };
+  }
+}
+
+function writeCachedMchartNotesSettings(settings: MchartNotesSettings): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      MCHART_NOTES_SETTINGS_CACHE_KEY,
+      JSON.stringify({
+        notesBgColor: settings.notesBgColor,
+        notesPaperColor: settings.notesPaperColor,
+        slideCreationMode: settings.slideCreationMode,
+        allowedCreatorUids: settings.allowedCreatorUids,
+        allowedCreatorEmails: settings.allowedCreatorEmails,
+        updatedBy: settings.updatedBy || '',
+      })
+    );
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function subscribeMchartNotesSettings(
+  onUpdate: (settings: MchartNotesSettings) => void
+): () => void {
+  const ref = doc(db, 'site_settings', 'notes_settings');
+  let unsubscribed = false;
+
+  const unsub = onSnapshot(
+    ref,
+    (snap) => {
+      if (unsubscribed) return;
+      if (!snap.exists()) {
+        if (snap.metadata.fromCache) return;
+        const def = { ...DEFAULT_MCHART_NOTES_SETTINGS };
+        writeCachedMchartNotesSettings(def);
+        onUpdate(def);
+        return;
+      }
+      const clean = sanitizeMchartNotesSettings(snap.data());
+      writeCachedMchartNotesSettings(clean);
+      onUpdate(clean);
+    },
+    () => {
+      // Keep cached settings on transient error
+    }
+  );
+
+  return () => {
+    unsubscribed = true;
+    unsub();
+  };
+}
+
+export async function saveMchartNotesSettings(
+  ownerUid: string,
+  next: MchartNotesSettings
+): Promise<MchartNotesSettings> {
+  const path = 'site_settings/notes_settings';
+  const effectiveUid = auth.currentUser?.uid || ownerUid;
+  const clean = sanitizeMchartNotesSettings(next);
+  const payload = {
+    notesBgColor: clean.notesBgColor,
+    notesPaperColor: clean.notesPaperColor,
+    slideCreationMode: clean.slideCreationMode,
+    allowedCreatorUids: clean.allowedCreatorUids,
+    allowedCreatorEmails: clean.allowedCreatorEmails,
+    updatedBy: effectiveUid,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await commitWithRetry(
+      () => setDoc(doc(db, 'site_settings', 'notes_settings'), payload),
+      2
+    );
+    const saved = { ...clean, updatedBy: effectiveUid };
+    writeCachedMchartNotesSettings(saved);
+    return saved;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function configureCourseLevelLocks(
+  courseId: string,
+  lockedLevels: Record<string, CourseLevelLockConfig>
+): Promise<void> {
+  const path = `mchart_courses/${courseId}`;
+  const cleanMap = sanitizeCourseLockedLevels(lockedLevels) || {};
+  try {
+    await commitWithRetry(() =>
+      updateDoc(doc(db, 'mchart_courses', courseId), {
+        lockedLevels: cleanMap,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeCourseLevelAccess(
+  courseId: string,
+  userId: string | null | undefined,
+  isAdmin: boolean,
+  onUpdate: (records: MchartCourseLevelAccess[]) => void
+): () => void {
+  if (!courseId || !userId) {
+    onUpdate([]);
+    return () => {};
+  }
+  const colRef = collection(db, 'mchart_courses', courseId, 'level_access');
+  const q = isAdmin
+    ? query(colRef, limit(400))
+    : query(colRef, where('userId', '==', userId));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: MchartCourseLevelAccess[] = snap.docs.map((d) => {
+        const data = d.data();
+        const st =
+          data.status === 'unlocked' || data.status === 'locked' || data.status === 'pending'
+            ? data.status
+            : 'pending';
+        return {
+          id: d.id,
+          courseId: String(data.courseId || courseId),
+          levelNumber: Math.max(1, Math.min(30, Number(data.levelNumber) || 1)),
+          userId: String(data.userId || ''),
+          userName: String(data.userName || 'Mwanafunzi'),
+          status: st,
+          paymentReference: String(data.paymentReference || ''),
+          createdAt: (data.createdAt as Timestamp | null) || null,
+          updatedAt: (data.updatedAt as Timestamp | null) || null,
+        };
+      });
+      onUpdate(list);
+    },
+    () => {
+      onUpdate([]);
+    }
+  );
+}
+
+export async function submitCourseLevelPaymentRequest(
+  courseId: string,
+  levelNumber: number,
+  userId: string,
+  userName: string,
+  paymentReference: string
+): Promise<void> {
+  const safeLevel = Math.max(1, Math.min(30, Math.floor(levelNumber)));
+  const effectiveUid = auth.currentUser?.uid || userId;
+  const accessId = `${safeLevel}_${effectiveUid}`;
+  const path = `mchart_courses/${courseId}/level_access/${accessId}`;
+  const ref = doc(db, 'mchart_courses', courseId, 'level_access', accessId);
+  try {
+    await commitWithRetry(() =>
+      setDoc(
+        ref,
+        {
+          courseId,
+          levelNumber: safeLevel,
+          userId: effectiveUid,
+          userName: sanitizeTextInput(userName || 'Mwanafunzi', 80) || 'Mwanafunzi',
+          status: 'pending',
+          paymentReference: sanitizeTextInput(paymentReference, 240),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      )
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function setCourseLevelMemberAccess(
+  courseId: string,
+  levelNumber: number,
+  userId: string,
+  userName: string,
+  status: 'unlocked' | 'locked' | 'pending',
+  paymentReference?: string
+): Promise<void> {
+  const safeLevel = Math.max(1, Math.min(30, Math.floor(levelNumber)));
+  const accessId = `${safeLevel}_${userId}`;
+  const path = `mchart_courses/${courseId}/level_access/${accessId}`;
+  const ref = doc(db, 'mchart_courses', courseId, 'level_access', accessId);
+  try {
+    await commitWithRetry(() =>
+      setDoc(
+        ref,
+        {
+          courseId,
+          levelNumber: safeLevel,
+          userId,
+          userName: sanitizeTextInput(userName || 'Mwanafunzi', 80) || 'Mwanafunzi',
+          status,
+          ...(paymentReference !== undefined
+            ? { paymentReference: sanitizeTextInput(paymentReference, 240) }
+            : {}),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      )
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function recordMchartNoteReadReceipt(
+  userId: string,
+  userName: string,
+  note: MchartNote
+): Promise<void> {
+  const effectiveUid = auth.currentUser?.uid || userId;
+  if (!effectiveUid || !note?.id) return;
+  const ref = doc(db, 'mchart_user_reads', effectiveUid);
+  const payload: Record<string, unknown> = {
+    userId: effectiveUid,
+    userName: sanitizeTextInput(userName || 'Mwanafunzi', 80) || 'Mwanafunzi',
+    readNoteIds: arrayUnion(note.id),
+    lastNoteId: note.id,
+    lastNoteTitle: sanitizeTextInput(note.title || 'Slide', 160),
+    updatedAt: serverTimestamp(),
+  };
+  if (note.courseId) {
+    payload.lastCourseId = note.courseId;
+    payload.lastCourseTitle = sanitizeTextInput(note.courseTitle || 'Course', 160);
+    if (typeof note.levelNumber === 'number' && note.levelNumber > 0) {
+      payload.lastLevelNumber = Math.floor(note.levelNumber);
+    }
+    if (typeof note.sessionNumber === 'number' && note.sessionNumber > 0) {
+      payload.lastSessionNumber = Math.floor(note.sessionNumber);
+    }
+  }
+  try {
+    await setDoc(ref, payload, { merge: true });
+  } catch {
+    // Non-blocking telemetry receipt — never interrupt reading
+  }
+}
+
+export async function listAllUserReadReceiptsForOwner(): Promise<MchartUserReadSummary[]> {
+  const path = 'mchart_user_reads';
+  try {
+    const snap = await commitWithRetry(() => getDocs(query(collection(db, path), limit(500))));
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        userId: String(data.userId || d.id),
+        userName: String(data.userName || 'Mwanafunzi'),
+        readNoteIds: Array.isArray(data.readNoteIds)
+          ? data.readNoteIds.filter((x): x is string => typeof x === 'string')
+          : [],
+        lastNoteId: typeof data.lastNoteId === 'string' ? data.lastNoteId : undefined,
+        lastNoteTitle: typeof data.lastNoteTitle === 'string' ? data.lastNoteTitle : undefined,
+        lastCourseId: typeof data.lastCourseId === 'string' ? data.lastCourseId : undefined,
+        lastCourseTitle: typeof data.lastCourseTitle === 'string' ? data.lastCourseTitle : undefined,
+        lastLevelNumber: typeof data.lastLevelNumber === 'number' ? data.lastLevelNumber : undefined,
+        lastSessionNumber: typeof data.lastSessionNumber === 'number' ? data.lastSessionNumber : undefined,
+        updatedAt: (data.updatedAt as Timestamp | null) || null,
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 

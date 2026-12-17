@@ -115,7 +115,7 @@ export const UserBadgesProvider: React.FC<{ children: React.ReactNode }> = ({
           fetchedRef.current.delete(uid);
           return;
         }
-        handleFirestoreError(error, OperationType.GET, path);
+        console.warn(`Background badge fetch skipped (${path}):`, error);
       });
   }, []);
 

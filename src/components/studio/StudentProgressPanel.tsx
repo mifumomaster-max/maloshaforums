@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { jsPDF } from 'jspdf';
 import {
+  AlertTriangle,
   Award,
+  BookOpen,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Download,
   FileCheck2,
@@ -10,13 +13,18 @@ import {
   GraduationCap,
   Loader2,
   Lock,
+  MapPin,
+  Search,
   ShieldCheck,
   Users,
+  UserX,
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import {
+  fetchForumMembersDirectory,
   listAllSlideProgressForOwner,
+  listAllUserReadReceiptsForOwner,
   listMyIssuedCertificates,
   listTrainingCertificates,
   listUserSlideProgress,
@@ -25,6 +33,8 @@ import {
 import {
   MchartCourse,
   MchartNote,
+  MchartUserReadSummary,
+  MemberDirectoryCandidate,
   SlideProgressSummary,
   TrainingCertificateData,
 } from '../../types';
@@ -85,6 +95,14 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
   const [myCerts, setMyCerts] = useState<TrainingCertificateData[]>([]);
   const [allProgress, setAllProgress] = useState<SlideProgressSummary[]>([]);
   const [allCerts, setAllCerts] = useState<TrainingCertificateData[]>([]);
+  const [allMembers, setAllMembers] = useState<MemberDirectoryCandidate[]>([]);
+  const [allReadReceipts, setAllReadReceipts] = useState<MchartUserReadSummary[]>([]);
+  const [studentFilterStatus, setStudentFilterStatus] = useState<
+    'all' | 'active_readers' | 'unread' | 'passed' | 'carry'
+  >('all');
+  const [studentFilterCourseId, setStudentFilterCourseId] = useState<string>('all');
+  const [studentSearchQuery, setStudentSearchQuery] = useState('');
+  const [expandedStudentUid, setExpandedStudentUid] = useState<string | null>(null);
   const [downloadingCertId, setDownloadingCertId] = useState<string | null>(null);
   const [downloadingTranscript, setDownloadingTranscript] = useState(false);
   const [togglingReleaseId, setTogglingReleaseId] = useState<string | null>(null);
@@ -103,13 +121,17 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
       listMyIssuedCertificates(currentUserId).catch(() => []),
       isAdmin ? listAllSlideProgressForOwner().catch(() => []) : Promise.resolve([]),
       isAdmin ? listTrainingCertificates().catch(() => []) : Promise.resolve([]),
+      isAdmin ? fetchForumMembersDirectory().catch(() => []) : Promise.resolve([]),
+      isAdmin ? listAllUserReadReceiptsForOwner().catch(() => []) : Promise.resolve([]),
     ])
-      .then(([mine, certs, all, adminCerts]) => {
+      .then(([mine, certs, all, adminCerts, members, readReceipts]) => {
         if (cancelled) return;
         setMyProgress(mine);
         setMyCerts(certs);
         setAllProgress(all);
         setAllCerts(adminCerts);
+        setAllMembers(members);
+        setAllReadReceipts(readReceipts);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -204,6 +226,174 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
     }
     return map;
   }, [allCerts]);
+
+  const ownerStudentRows = useMemo(() => {
+    if (!isAdmin) return [];
+    const membersByUid = new Map(allMembers.map((m) => [m.uid, m]));
+    const readsByUid = new Map(allReadReceipts.map((r) => [r.userId, r]));
+    const transcriptsByUid = new Map(studentTranscripts.map((t) => [t.userId, t]));
+
+    const uidSet = new Set<string>();
+    allMembers.forEach((m) => uidSet.add(m.uid));
+    allReadReceipts.forEach((r) => uidSet.add(r.userId));
+    studentTranscripts.forEach((t) => uidSet.add(t.userId));
+    allCerts.forEach((c) => {
+      if (c.recipientUid) uidSet.add(c.recipientUid);
+    });
+
+    const scopeNotes =
+      studentFilterCourseId === 'all'
+        ? notes
+        : notes.filter((n) => n.courseId === studentFilterCourseId);
+    const scopeNoteIds = new Set(scopeNotes.map((n) => n.id));
+    const totalScopeNotes = scopeNotes.length;
+
+    const rows = Array.from(uidSet).map((uid) => {
+      const member = membersByUid.get(uid);
+      const readRec = readsByUid.get(uid) || null;
+      const transcript = transcriptsByUid.get(uid) || null;
+      const certs = certsByRecipientUid.get(uid) || [];
+
+      const rawRecords = transcript?.records || [];
+      const records =
+        studentFilterCourseId === 'all'
+          ? rawRecords
+          : rawRecords.filter((r) => {
+              const linked = notesById.get(r.noteId);
+              return linked?.courseId === studentFilterCourseId;
+            });
+
+      const readSet = new Set<string>();
+      (readRec?.readNoteIds || []).forEach((id) => {
+        if (studentFilterCourseId === 'all' || scopeNoteIds.has(id)) {
+          readSet.add(id);
+        }
+      });
+      records.forEach((r) => readSet.add(r.noteId));
+      const readNoteIds = Array.from(readSet);
+      const readNotesCount = readNoteIds.length;
+      const readPct =
+        totalScopeNotes > 0 ? Math.min(100, Math.round((readNotesCount / totalScopeNotes) * 100)) : 0;
+
+      const summary = computeCaAndFinalSummary(records, notesById);
+      const grouped = groupProgressByCourse(records, notesById, coursesById);
+      const passedCount = records.filter((r) => r.status === 'passed').length;
+      const failedCount = records.filter((r) => r.status !== 'passed').length;
+      const hasActiveCarry =
+        records.some((r) => r.carryUntilMs > nowMs) || summary.isInCaCarryOver;
+
+      const isGraduated =
+        (summary.hasFinal && summary.finalOutOf60 >= 30 && summary.caOutOf40 >= 20) ||
+        certs.some((c) => c.isReleasedToStudent);
+
+      let statusCategory: 'graduated' | 'carry' | 'active_quiz' | 'reading_only' | 'unread' = 'unread';
+      if (isGraduated) statusCategory = 'graduated';
+      else if (hasActiveCarry) statusCategory = 'carry';
+      else if (records.length > 0) statusCategory = 'active_quiz';
+      else if (readNotesCount > 0) statusCategory = 'reading_only';
+
+      let lastLocationText = '';
+      if (readRec?.lastNoteTitle && (studentFilterCourseId === 'all' || readRec.lastCourseId === studentFilterCourseId)) {
+        const parts: string[] = [];
+        if (readRec.lastCourseTitle) parts.push(readRec.lastCourseTitle);
+        if (readRec.lastLevelNumber) parts.push(`Level ${readRec.lastLevelNumber}`);
+        if (readRec.lastSessionNumber) parts.push(`Kipindi ${readRec.lastSessionNumber}`);
+        parts.push(readRec.lastNoteTitle);
+        lastLocationText = parts.join(' · ');
+      } else if (records.length > 0) {
+        const latestRec = [...records].sort((a, b) => {
+          const am = a.updatedAt?.toMillis?.() || a.lastAttemptAtMs || 0;
+          const bm = b.updatedAt?.toMillis?.() || b.lastAttemptAtMs || 0;
+          return bm - am;
+        })[0];
+        const linked = notesById.get(latestRec.noteId);
+        const slot = linked ? getNoteCurriculumSlotLabel(linked, isSw) : '';
+        lastLocationText = slot ? `${slot} · ${latestRec.noteTitle}` : latestRec.noteTitle;
+      }
+
+      const lastActiveMs = Math.max(
+        readRec?.updatedAt?.toMillis?.() || 0,
+        ...records.map((r) => Math.max(r.updatedAt?.toMillis?.() || 0, r.lastAttemptAtMs || 0))
+      );
+
+      const userName =
+        member?.displayName ||
+        readRec?.userName ||
+        transcript?.userName ||
+        certs[0]?.recipientName ||
+        'Mwanafunzi';
+
+      return {
+        userId: uid,
+        userName,
+        photoURL: member?.photoURL || '',
+        isSelfOwner: uid === currentUserId,
+        records,
+        readNoteIds,
+        readNotesCount,
+        totalScopeNotes,
+        readPct,
+        summary,
+        grouped,
+        passedCount,
+        failedCount,
+        hasActiveCarry,
+        certs,
+        statusCategory,
+        lastLocationText,
+        lastActiveMs,
+      };
+    });
+
+    return rows.sort((a, b) => {
+      const aActivity = a.records.length * 100 + a.readNotesCount;
+      const bActivity = b.records.length * 100 + b.readNotesCount;
+      if (bActivity !== aActivity) return bActivity - aActivity;
+      if (b.lastActiveMs !== a.lastActiveMs) return b.lastActiveMs - a.lastActiveMs;
+      return a.userName.localeCompare(b.userName, 'sw');
+    });
+  }, [
+    isAdmin,
+    allMembers,
+    allReadReceipts,
+    studentTranscripts,
+    allCerts,
+    certsByRecipientUid,
+    studentFilterCourseId,
+    notes,
+    notesById,
+    coursesById,
+    nowMs,
+    isSw,
+    currentUserId,
+  ]);
+
+  const ownerOverviewKpis = useMemo(() => {
+    const total = ownerStudentRows.length;
+    const activeReaders = ownerStudentRows.filter((r) => r.statusCategory !== 'unread').length;
+    const unread = ownerStudentRows.filter((r) => r.statusCategory === 'unread').length;
+    const carry = ownerStudentRows.filter((r) => r.statusCategory === 'carry').length;
+    const graduated = ownerStudentRows.filter((r) => r.statusCategory === 'graduated').length;
+    return { total, activeReaders, unread, carry, graduated };
+  }, [ownerStudentRows]);
+
+  const filteredOwnerStudentRows = useMemo(() => {
+    const q = studentSearchQuery.trim().toLowerCase();
+    return ownerStudentRows.filter((row) => {
+      if (studentFilterStatus === 'active_readers' && row.statusCategory === 'unread') return false;
+      if (studentFilterStatus === 'unread' && row.statusCategory !== 'unread') return false;
+      if (studentFilterStatus === 'passed' && row.statusCategory !== 'graduated' && row.passedCount === 0) {
+        return false;
+      }
+      if (studentFilterStatus === 'carry' && row.statusCategory !== 'carry') return false;
+      if (q) {
+        const matchName = row.userName.toLowerCase().includes(q);
+        const matchLoc = row.lastLocationText.toLowerCase().includes(q);
+        if (!matchName && !matchLoc) return false;
+      }
+      return true;
+    });
+  }, [ownerStudentRows, studentFilterStatus, studentSearchQuery]);
 
   const handleDownloadCert = async (cert: TrainingCertificateData) => {
     setDownloadingCertId(cert.certId);
@@ -600,215 +790,495 @@ export const StudentProgressPanel: React.FC<StudentProgressPanelProps> = ({
         </div>
       ) : tab === 'owner_students' && isAdmin ? (
         <div className="space-y-4">
-          {studentTranscripts.length === 0 ? (
+          {/* Owner KPI Overview Cards */}
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+            <button
+              type="button"
+              onClick={() => setStudentFilterStatus('all')}
+              className={`rounded-xl border p-3 text-left transition-all ${
+                studentFilterStatus === 'all'
+                  ? 'border-[#0E2640] bg-[#0E2640] text-white shadow-sm'
+                  : 'border-slate-200 bg-slate-50 text-[#0E2640] hover:border-slate-300'
+              }`}
+            >
+              <div className="text-[10px] font-bold tracking-wide uppercase opacity-80">
+                {tr('Jumla Wanafunzi', 'All Members')}
+              </div>
+              <div className="mt-1 font-mono text-xl font-black tabular-nums">
+                {ownerOverviewKpis.total}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStudentFilterStatus('active_readers')}
+              className={`rounded-xl border p-3 text-left transition-all ${
+                studentFilterStatus === 'active_readers'
+                  ? 'border-[#075E54] bg-[#075E54] text-white shadow-sm'
+                  : 'border-emerald-200 bg-emerald-50/70 text-[#075E54] hover:border-emerald-300'
+              }`}
+            >
+              <div className="text-[10px] font-bold tracking-wide uppercase opacity-85">
+                {tr('Wamesoma / Wanaendelea', 'Active Readers')}
+              </div>
+              <div className="mt-1 font-mono text-xl font-black tabular-nums">
+                {ownerOverviewKpis.activeReaders}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStudentFilterStatus('unread')}
+              className={`rounded-xl border p-3 text-left transition-all ${
+                studentFilterStatus === 'unread'
+                  ? 'border-slate-700 bg-slate-800 text-white shadow-sm'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300'
+              }`}
+            >
+              <div className="text-[10px] font-bold tracking-wide uppercase opacity-85">
+                {tr('Hawajasoma Bado', 'Not Started')}
+              </div>
+              <div className="mt-1 font-mono text-xl font-black tabular-nums">
+                {ownerOverviewKpis.unread}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStudentFilterStatus('carry')}
+              className={`rounded-xl border p-3 text-left transition-all ${
+                studentFilterStatus === 'carry'
+                  ? 'border-rose-700 bg-rose-700 text-white shadow-sm'
+                  : 'border-rose-200 bg-rose-50/70 text-rose-800 hover:border-rose-300'
+              }`}
+            >
+              <div className="text-[10px] font-bold tracking-wide uppercase opacity-85">
+                {tr('Carry-Over / Feli', 'Carry-Over')}
+              </div>
+              <div className="mt-1 font-mono text-xl font-black tabular-nums">
+                {ownerOverviewKpis.carry}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStudentFilterStatus('passed')}
+              className={`col-span-2 rounded-xl border p-3 text-left transition-all sm:col-span-1 ${
+                studentFilterStatus === 'passed'
+                  ? 'border-sky-700 bg-sky-700 text-white shadow-sm'
+                  : 'border-sky-200 bg-sky-50/70 text-sky-900 hover:border-sky-300'
+              }`}
+            >
+              <div className="text-[10px] font-bold tracking-wide uppercase opacity-85">
+                {tr('Waliofaulu / Wahitimu', 'Passed / Graduated')}
+              </div>
+              <div className="mt-1 font-mono text-xl font-black tabular-nums">
+                {ownerOverviewKpis.graduated}
+              </div>
+            </button>
+          </div>
+
+          {/* Search & Course Filter Bar */}
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+            <div className="relative min-w-[200px] flex-1">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={studentSearchQuery}
+                onChange={(e) => setStudentSearchQuery(e.target.value)}
+                placeholder={tr('Tafuta jina la mwanafunzi au alipofikia...', 'Search student name or lesson reached...')}
+                className="min-h-[38px] w-full rounded-xl border border-slate-200 bg-white pr-3 pl-9 text-xs text-slate-900 focus:border-[#075E54] focus:outline-none"
+              />
+            </div>
+
+            {courses.length > 0 && (
+              <select
+                value={studentFilterCourseId}
+                onChange={(e) => setStudentFilterCourseId(e.target.value)}
+                className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-[#0E2640] focus:border-[#075E54] focus:outline-none"
+              >
+                <option value="all">{tr('Courses Zote', 'All Courses')}</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code ? `${c.code} · ${c.title}` : c.title}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {filteredOwnerStudentRows.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-xs text-slate-500">
-              {tr('Hakuna mwanafunzi aliyefanya mitihani ya Slide bado.', 'No student Slide quiz attempts recorded yet.')}
+              {tr(
+                'Hakuna mwanafunzi aliyelingana na chujio hili.',
+                'No students match the selected filter.'
+              )}
             </div>
           ) : (
-            studentTranscripts.map((st) => {
-              const stSummary = computeCaAndFinalSummary(st.records, notesById);
-              const stGrouped = groupProgressByCourse(st.records, notesById, coursesById);
-              const passedTitles = st.records
-                .filter((r) => r.status === 'passed')
-                .map((r) => r.noteTitle)
-                .slice(0, 3);
-              const studentCerts = certsByRecipientUid.get(st.userId) || [];
-              const shortUidCode = st.userId
-                .replace(/[^a-zA-Z0-9]/g, '')
-                .toUpperCase()
-                .slice(-6)
-                .padStart(4, '0');
+            <div className="space-y-3">
+              {filteredOwnerStudentRows.map((st) => {
+                const stSummary = st.summary;
+                const stGrouped = st.grouped;
+                const passedTitles = st.records
+                  .filter((r) => r.status === 'passed')
+                  .map((r) => r.noteTitle)
+                  .slice(0, 3);
+                const studentCerts = st.certs;
+                const isExpanded = expandedStudentUid === st.userId;
+                const shortUidCode = st.userId
+                  .replace(/[^a-zA-Z0-9]/g, '')
+                  .toUpperCase()
+                  .slice(-6)
+                  .padStart(4, '0');
 
-              return (
-                <div
-                  key={st.userId}
-                  className="space-y-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="font-display text-sm font-bold text-[#0E2640]">{st.userName}</h3>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600 tabular-nums">
-                        <span className="font-bold text-[#0E2640]">
-                          CA: {stSummary.caOutOf40}/40
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-bold text-rose-700">
-                          {tr('Mtihani:', 'Final:')} {stSummary.hasFinal ? `${stSummary.finalOutOf60}/60` : '—/60'}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-bold text-[#075E54]">
-                          {tr('Jumla:', 'Total:')} {stSummary.totalOutOf100}/100 ({stSummary.combinedGrade.grade})
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {tr(`Amefaulu ${st.passedCount}`, `Passed ${st.passedCount}`)}
-                        </span>
+                const statusBadge =
+                  st.statusCategory === 'graduated' ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-900">
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      <span>{tr('Amefaulu / Amehitimu', 'Graduated')}</span>
+                    </span>
+                  ) : st.statusCategory === 'carry' ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-900">
+                      <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                      <span>{tr('Carry-Over', 'Carry-Over')}</span>
+                    </span>
+                  ) : st.statusCategory === 'active_quiz' ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-sky-100 px-2 py-0.5 text-[10px] font-extrabold text-sky-900">
+                      <BookOpen className="h-3 w-3" aria-hidden="true" />
+                      <span>{tr('Anasoma & Kufanya Mitihani', 'Studying & Quizzing')}</span>
+                    </span>
+                  ) : st.statusCategory === 'reading_only' ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-900">
+                      <BookOpen className="h-3 w-3" aria-hidden="true" />
+                      <span>{tr('Amesoma Notes Pekee', 'Read Notes Only')}</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-slate-200 px-2 py-0.5 text-[10px] font-extrabold text-slate-700">
+                      <UserX className="h-3 w-3" aria-hidden="true" />
+                      <span>{tr('Hajasoma Bado', 'Not Started')}</span>
+                    </span>
+                  );
+
+                return (
+                  <div
+                    key={st.userId}
+                    className={`space-y-3 rounded-2xl border p-4 transition-colors ${
+                      st.statusCategory === 'unread'
+                        ? 'border-slate-200 bg-slate-50/50'
+                        : st.statusCategory === 'carry'
+                          ? 'border-rose-200 bg-rose-50/30'
+                          : 'border-slate-200 bg-white shadow-2xs'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        {st.photoURL ? (
+                          <img
+                            src={st.photoURL}
+                            alt={st.userName}
+                            className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0E2640] text-xs font-extrabold text-white">
+                            {st.userName.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-display text-sm font-bold text-[#0E2640]">
+                              {st.userName}
+                            </h3>
+                            {st.isSelfOwner && (
+                              <span className="rounded bg-[#0E2640] px-1.5 py-0.5 text-[9px] font-bold text-[#25D366] uppercase">
+                                Owner
+                              </span>
+                            )}
+                            {statusBadge}
+                            {st.lastActiveMs > 0 && (
+                              <span className="text-[10.5px] text-slate-400">
+                                ·{' '}
+                                {new Date(st.lastActiveMs).toLocaleDateString(isSw ? 'sw-KE' : 'en-GB', {
+                                  day: '2-digit',
+                                  month: 'short',
+                                })}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Exact Location Reached */}
+                          <p className="mt-1 flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                            <MapPin className="h-3.5 w-3.5 shrink-0 text-[#075E54]" aria-hidden="true" />
+                            <span>
+                              <strong>{tr('Alipofikia:', 'Reached:')}</strong>{' '}
+                              {st.lastLocationText
+                                ? st.lastLocationText
+                                : tr('Hajaanza kufungua somo lolote bado', 'Has not opened any lesson yet')}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {studentCerts.map((c) => (
+                          <button
+                            key={c.certId}
+                            type="button"
+                            disabled={togglingReleaseId === c.certId}
+                            onClick={() => void handleOwnerToggleRelease(c)}
+                            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-60 ${
+                              c.isReleasedToStudent
+                                ? 'border-emerald-300 bg-emerald-50 text-[#075E54] hover:bg-emerald-100'
+                                : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                            }`}
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>
+                              {c.isReleasedToStudent
+                                ? tr(`Cheti Wazi (${c.serialNumber}) · Zuia`, `Released (${c.serialNumber}) · Hold`)
+                                : tr(`Ruhusu Cheti (${c.serialNumber})`, `Release (${c.serialNumber})`)}
+                            </span>
+                          </button>
+                        ))}
+
+                        {onIssueCertificateForStudent && st.records.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const academic = buildCourseResultsFromProgress(st.records, notesById);
+                              onIssueCertificateForStudent({
+                                certificateFormat: 'academic_transcript',
+                                recipientUid: st.userId,
+                                recipientName: st.userName.toUpperCase(),
+                                indexNumber: `MLF-${new Date().getFullYear()}-${shortUidCode}`,
+                                courseTitle:
+                                  stGrouped.courseGroups.length === 1
+                                    ? stGrouped.courseGroups[0].courseTitle
+                                    : passedTitles.length > 0
+                                      ? passedTitles.join(' · ')
+                                      : tr('Mafunzo ya Mifumo · Malosha', 'Malosha Academic Program'),
+                                gpaText: academic.gpaText,
+                                gradeText: academic.gradeText,
+                                courseResults: academic.courseResults,
+                                hasCarryOverResit: academic.hasCarryOverResit,
+                                courseDetails: tr(
+                                  `CA: ${academic.summary.caOutOf40}/40 · Mtihani wa Mwisho: ${academic.summary.finalOutOf60}/60 · Jumla: ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}${academic.hasCarryOverResit ? ' · Alirudia Mtihani (Carry-Over / Supplementary).' : '.'}`,
+                                  `CA: ${academic.summary.caOutOf40}/40 · Final Exam: ${academic.summary.finalOutOf60}/60 · Total: ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}${academic.hasCarryOverResit ? ' · Carry-Over / Supplementary Resit Recorded.' : '.'}`
+                                ),
+                              });
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#075E54] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#064c44]"
+                          >
+                            <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Toa Cheti (A4)', 'Issue A4')}</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedStudentUid((prev) => (prev === st.userId ? null : st.userId))
+                          }
+                          aria-expanded={isExpanded}
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-[#0E2640] hover:bg-slate-100"
+                        >
+                          <span>{isExpanded ? tr('Ficha Maelezo', 'Hide Details') : tr('Maelezo Yote', 'Full Details')}</span>
+                          <ChevronDown
+                            className={`h-3.5 w-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                            aria-hidden="true"
+                          />
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {studentCerts.map((c) => (
-                        <button
-                          key={c.certId}
-                          type="button"
-                          disabled={togglingReleaseId === c.certId}
-                          onClick={() => void handleOwnerToggleRelease(c)}
-                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors disabled:opacity-60 ${
-                            c.isReleasedToStudent
-                              ? 'border-emerald-300 bg-emerald-50 text-[#075E54] hover:bg-emerald-100'
-                              : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                          }`}
-                        >
-                          <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>
-                            {c.isReleasedToStudent
-                              ? tr(`Cheti Wazi (${c.serialNumber}) · Zuia`, `Released (${c.serialNumber}) · Hold`)
-                              : tr(`Ruhusu Cheti (${c.serialNumber})`, `Release (${c.serialNumber})`)}
+                    {/* Reading Progress & Academic Summary Metrics Row */}
+                    <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50 p-3 text-xs sm:grid-cols-5">
+                      <div className="col-span-2 sm:col-span-2">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 tabular-nums">
+                          <span>{tr('Notes Alizosoma', 'Notes Read')}</span>
+                          <span className="text-[#075E54]">
+                            {st.readNotesCount}/{st.totalScopeNotes} ({st.readPct}%)
                           </span>
-                        </button>
-                      ))}
+                        </div>
+                        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                          <div
+                            className="h-full rounded-full bg-[#075E54] transition-all duration-300"
+                            style={{ width: `${st.readPct}%` }}
+                          />
+                        </div>
+                      </div>
 
-                      {onIssueCertificateForStudent && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const academic = buildCourseResultsFromProgress(st.records, notesById);
-                            onIssueCertificateForStudent({
-                              certificateFormat: 'academic_transcript',
-                              recipientUid: st.userId,
-                              recipientName: st.userName.toUpperCase(),
-                              indexNumber: `MLF-${new Date().getFullYear()}-${shortUidCode}`,
-                              courseTitle:
-                                stGrouped.courseGroups.length === 1
-                                  ? stGrouped.courseGroups[0].courseTitle
-                                  : passedTitles.length > 0
-                                    ? passedTitles.join(' · ')
-                                    : tr('Mafunzo ya Mifumo · Malosha', 'Malosha Academic Program'),
-                              gpaText: academic.gpaText,
-                              gradeText: academic.gradeText,
-                              courseResults: academic.courseResults,
-                              hasCarryOverResit: academic.hasCarryOverResit,
-                              courseDetails: tr(
-                                `CA: ${academic.summary.caOutOf40}/40 · Mtihani wa Mwisho: ${academic.summary.finalOutOf60}/60 · Jumla: ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}${academic.hasCarryOverResit ? ' · Alirudia Mtihani (Carry-Over / Supplementary).' : '.'}`,
-                                `CA: ${academic.summary.caOutOf40}/40 · Final Exam: ${academic.summary.finalOutOf60}/60 · Total: ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}${academic.hasCarryOverResit ? ' · Carry-Over / Supplementary Resit Recorded.' : '.'}`
-                              ),
-                            });
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#075E54] px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-[#064c44]"
-                        >
-                          <Award className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{tr('Toa Cheti (A4)', 'Issue A4 Certificate')}</span>
-                        </button>
-                      )}
+                      <div>
+                        <div className="text-[10px] font-bold text-slate-500 uppercase">CA (/40)</div>
+                        <div className="font-mono text-sm font-black text-[#0E2640] tabular-nums">
+                          {stSummary.caOutOf40}/40
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-[10px] font-bold text-slate-500 uppercase">Final (/60)</div>
+                        <div className="font-mono text-sm font-black text-rose-700 tabular-nums">
+                          {stSummary.hasFinal ? `${stSummary.finalOutOf60}/60` : '—/60'}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-[10px] font-bold text-slate-500 uppercase">
+                          {tr('Jumla (/100)', 'Total (/100)')}
+                        </div>
+                        <div className="font-mono text-sm font-black text-[#075E54] tabular-nums">
+                          {stSummary.totalOutOf100}/100 ({stSummary.combinedGrade.grade})
+                        </div>
+                      </div>
                     </div>
-                  </div>
 
-                  {/* Per-Course Summary Cards & Dedicated Course A4 Issuance */}
-                  {stGrouped.courseGroups.length > 0 && (
-                    <div className="space-y-2">
-                      {stGrouped.courseGroups.map((cg) => (
-                        <div
-                          key={cg.courseId}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white px-3.5 py-2.5"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              {cg.courseCode && (
-                                <span className="font-mono text-[10px] font-bold uppercase text-emerald-800">
-                                  {cg.courseCode}
-                                </span>
-                              )}
-                              <span className="truncate font-display text-xs font-bold text-[#0E2640]">
-                                {cg.courseTitle}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600 tabular-nums">
-                              <span>
-                                {tr('Levels zilizoguswa:', 'Active Levels:')} {cg.levels.length}/{cg.totalLevels}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-bold text-[#0E2640]">CA {cg.summary.caOutOf40}/40</span>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-bold text-rose-700">
-                                Final {cg.summary.hasFinal ? `${cg.summary.finalOutOf60}/60` : '—/60'}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-bold text-[#075E54]">
-                                {cg.summary.totalOutOf100}/100 ({cg.gpaText})
-                              </span>
-                            </div>
+                    {/* Expandable Full Details: Course Summaries, Read Slides & Individual Quiz Scores */}
+                    {isExpanded && (
+                      <div className="space-y-3 border-t border-slate-200 pt-3">
+                        {stGrouped.courseGroups.length > 0 && (
+                          <div className="space-y-2">
+                            <p className="text-[11px] font-extrabold tracking-wide text-[#0E2640] uppercase">
+                              {tr('Mwenendo wa Courses:', 'Course Progress:')}
+                            </p>
+                            {stGrouped.courseGroups.map((cg) => (
+                              <div
+                                key={cg.courseId}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/40 px-3.5 py-2.5"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {cg.courseCode && (
+                                      <span className="font-mono text-[10px] font-bold uppercase text-emerald-800">
+                                        {cg.courseCode}
+                                      </span>
+                                    )}
+                                    <span className="truncate font-display text-xs font-bold text-[#0E2640]">
+                                      {cg.courseTitle}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600 tabular-nums">
+                                    <span>
+                                      {tr('Levels:', 'Levels:')} {cg.levels.length}/{cg.totalLevels}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-bold text-[#0E2640]">CA {cg.summary.caOutOf40}/40</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-bold text-rose-700">
+                                      Final {cg.summary.hasFinal ? `${cg.summary.finalOutOf60}/60` : '—/60'}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-bold text-[#075E54]">
+                                      {cg.summary.totalOutOf100}/100 ({cg.gpaText})
+                                    </span>
+                                  </div>
+                                </div>
+                                {onIssueCertificateForStudent && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const academic = buildCourseResultsFromProgress(
+                                        st.records,
+                                        notesById,
+                                        cg.courseId
+                                      );
+                                      onIssueCertificateForStudent({
+                                        certificateFormat: 'academic_transcript',
+                                        recipientUid: st.userId,
+                                        recipientName: st.userName.toUpperCase(),
+                                        indexNumber: `MLF-${new Date().getFullYear()}-${shortUidCode}`,
+                                        courseTitle: cg.courseTitle,
+                                        gpaText: academic.gpaText,
+                                        gradeText: academic.gradeText,
+                                        courseResults: academic.courseResults,
+                                        hasCarryOverResit: academic.hasCarryOverResit,
+                                        courseDetails: tr(
+                                          `${cg.courseTitle}: CA ${academic.summary.caOutOf40}/40 · Mtihani wa Mwisho ${academic.summary.finalOutOf60}/60 · Jumla ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}${academic.hasCarryOverResit ? ' · Alirudia Mtihani (Carry-Over / Supplementary).' : '.'}`,
+                                          `${cg.courseTitle}: CA ${academic.summary.caOutOf40}/40 · Final Exam ${academic.summary.finalOutOf60}/60 · Total ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}${academic.hasCarryOverResit ? ' · Carry-Over / Supplementary Resit Recorded.' : '.'}`
+                                        ),
+                                      });
+                                    }}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-600 bg-white px-2.5 py-1 text-[11px] font-extrabold text-[#075E54] hover:bg-emerald-100"
+                                  >
+                                    <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>{tr('Toa Cheti (Course)', 'Issue Course A4')}</span>
+                                  </button>
+                                )}
+                              </div>
+                            ))}
                           </div>
-                          {onIssueCertificateForStudent && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const academic = buildCourseResultsFromProgress(
-                                  st.records,
-                                  notesById,
-                                  cg.courseId
+                        )}
+
+                        {st.readNoteIds.length > 0 && (
+                          <div>
+                            <p className="mb-1.5 text-[11px] font-extrabold tracking-wide text-[#0E2640] uppercase">
+                              {tr(`Slides Alizofungua (${st.readNoteIds.length}):`, `Opened Notes (${st.readNoteIds.length}):`)}
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {st.readNoteIds.map((nid) => {
+                                const nObj = notesById.get(nid);
+                                return (
+                                  <span
+                                    key={nid}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700"
+                                  >
+                                    <CheckCircle2 className="h-3 w-3 text-[#075E54]" aria-hidden="true" />
+                                    <span className="max-w-[200px] truncate">
+                                      {nObj?.title || nid}
+                                    </span>
+                                  </span>
                                 );
-                                onIssueCertificateForStudent({
-                                  certificateFormat: 'academic_transcript',
-                                  recipientUid: st.userId,
-                                  recipientName: st.userName.toUpperCase(),
-                                  indexNumber: `MLF-${new Date().getFullYear()}-${shortUidCode}`,
-                                  courseTitle: cg.courseTitle,
-                                  gpaText: academic.gpaText,
-                                  gradeText: academic.gradeText,
-                                  courseResults: academic.courseResults,
-                                  hasCarryOverResit: academic.hasCarryOverResit,
-                                  courseDetails: tr(
-                                    `${cg.courseTitle}: CA ${academic.summary.caOutOf40}/40 · Mtihani wa Mwisho ${academic.summary.finalOutOf60}/60 · Jumla ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}${academic.hasCarryOverResit ? ' · Alirudia Mtihani (Carry-Over / Supplementary).' : '.'}`,
-                                    `${cg.courseTitle}: CA ${academic.summary.caOutOf40}/40 · Final Exam ${academic.summary.finalOutOf60}/60 · Total ${academic.summary.totalOutOf100}/100 · GPA ${academic.gpaText}${academic.hasCarryOverResit ? ' · Carry-Over / Supplementary Resit Recorded.' : '.'}`
-                                  ),
-                                });
-                              }}
-                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-600 bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-[#075E54] hover:bg-emerald-100"
-                            >
-                              <Award className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>{tr('Toa Cheti (Course)', 'Issue Course A4')}</span>
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {st.records.map((rec) => {
-                      const role = resolveRecordAssessmentRole(rec, notesById);
-                      const linked = notesById.get(rec.noteId);
-                      const slotLabel = linked ? getNoteCurriculumSlotLabel(linked, isSw) : '';
-                      return (
-                        <div
-                          key={rec.progressId}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate font-bold text-slate-800">{rec.noteTitle}</div>
-                            <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
-                              {slotLabel ? `${slotLabel} · ` : ''}
-                              {role === 'final_exam'
-                                ? tr('Mtihani (60)', 'Final Exam (60)')
-                                : role === 'ca_exercise'
-                                  ? tr('Zoezi (CA 40)', 'CA Exercise (40)')
-                                  : tr('Mazoezi', 'Practice')}
+                              })}
                             </div>
                           </div>
-                          <span
-                            className={`shrink-0 font-mono font-bold tabular-nums ${
-                              rec.status === 'passed' ? 'text-emerald-700' : 'text-amber-700'
-                            }`}
-                          >
-                            {rec.certifiedMarks}/{rec.totalPossibleMarks}
-                          </span>
-                        </div>
-                      );
-                    })}
+                        )}
+
+                        {st.records.length > 0 && (
+                          <div>
+                            <p className="mb-1.5 text-[11px] font-extrabold tracking-wide text-[#0E2640] uppercase">
+                              {tr('Matokeo ya Mitihani & Mazoezi:', 'Quiz & Exam Scores:')}
+                            </p>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                              {st.records.map((rec) => {
+                                const role = resolveRecordAssessmentRole(rec, notesById);
+                                const linked = notesById.get(rec.noteId);
+                                const slotLabel = linked ? getNoteCurriculumSlotLabel(linked, isSw) : '';
+                                return (
+                                  <div
+                                    key={rec.progressId}
+                                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate font-bold text-slate-800">{rec.noteTitle}</div>
+                                      <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                                        {slotLabel ? `${slotLabel} · ` : ''}
+                                        {role === 'final_exam'
+                                          ? tr('Mtihani (60)', 'Final Exam (60)')
+                                          : role === 'ca_exercise'
+                                            ? tr('Zoezi (CA 40)', 'CA Exercise (40)')
+                                            : tr('Mazoezi', 'Practice')}
+                                      </div>
+                                    </div>
+                                    <span
+                                      className={`shrink-0 font-mono font-bold tabular-nums ${
+                                        rec.status === 'passed' ? 'text-emerald-700' : 'text-amber-700'
+                                      }`}
+                                    >
+                                      {rec.certifiedMarks}/{rec.totalPossibleMarks}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                </div>
-              );
-            })
+                );
+              })}
+            </div>
           )}
         </div>
       ) : (
