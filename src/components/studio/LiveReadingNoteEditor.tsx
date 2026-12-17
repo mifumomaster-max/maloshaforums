@@ -627,10 +627,18 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
   const headings = useMemo(
     () =>
       blocks.filter(
-        (b): b is Extract<NoteBlock, { type: 'h2' | 'h3' }> => b.type === 'h2' || b.type === 'h3'
+        (b): b is Extract<NoteBlock, { type: 'h2' }> => b.type === 'h2'
       ),
     [blocks]
   );
+
+  const formatTocHeadingLabel = (rawText: string) =>
+    rawText
+      .replace(/\[(?:color|bg)=[^\]]+\]|\[\/(?:color|bg)\]/gi, '')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+      .trim();
 
   const hasStandfirst =
     blocks.length >= 2 && blocks[0].type === 'paragraph' && blocks[0].text.length <= 360;
@@ -1405,29 +1413,36 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
         </div>
       ) : (
         <div className="w-full min-w-0 border-t border-emerald-200/70 pt-5">
-          {/* Same Scholarly Table of Sections when >= 2 headings */}
+          {/* Scholarly Table of Contents ("Yaliyomo" — Vichwa Vikuu Tu) */}
           {headings.length >= 2 && (
             <nav
-              aria-label={tr('Katika faili hili', 'In this file')}
+              aria-label={tr('Yaliyomo', 'Table of Contents')}
               className="mb-7 rounded-xl border border-emerald-200/85 bg-gradient-to-r from-emerald-50/80 via-teal-50/40 to-amber-50/45 px-4 py-3.5 sm:px-5"
             >
               <div className="mb-2.5 flex items-center gap-2 text-[11px] font-bold tracking-widest text-[#075E54] uppercase">
                 <ListTree className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{tr('Katika Faili Hili', 'In This Study File')}</span>
+                <span>{tr('Yaliyomo', 'Table of Contents')}</span>
               </div>
               <ol className="grid grid-cols-1 gap-x-8 gap-y-1.5 sm:grid-cols-2">
                 {headings.map((h, i) => (
                   <li key={h.id} className="min-w-0">
-                    <div
-                      className={`flex min-h-[28px] w-full min-w-0 items-baseline gap-2.5 py-0.5 text-left text-[13px] leading-snug ${
-                        h.type === 'h2' ? 'font-bold text-[#0E2640]' : 'pl-3 font-medium text-slate-700'
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const el = document.getElementById(h.id);
+                        if (el) {
+                          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }
+                      }}
+                      className="flex min-h-[28px] w-full min-w-0 items-baseline gap-2.5 py-0.5 text-left text-[13px] font-bold leading-snug text-[#0E2640] transition-colors hover:text-[#075E54]"
                     >
                       <span className="shrink-0 font-mono text-[11px] font-bold text-[#075E54] tabular-nums">
                         {String(i + 1).padStart(2, '0')}
                       </span>
-                      <span className="min-w-0 flex-1 whitespace-normal">{h.text}</span>
-                    </div>
+                      <span className="min-w-0 flex-1 whitespace-normal underline-offset-2 hover:underline">
+                        {formatTocHeadingLabel(h.text)}
+                      </span>
+                    </button>
                   </li>
                 ))}
               </ol>
@@ -1523,7 +1538,7 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
               if (block.type === 'h2') {
                 const alignCls = getAlignClass(block.align || 'left');
                 return (
-                  <div key={`edit-h2-${idx}`} className="group/blk mt-7 mb-2">
+                  <div key={`edit-h2-${idx}`} id={block.id} className="group/blk scroll-mt-24 mt-7 mb-2">
                     <div className="border-b-2 border-[#075E54]/25 pb-2">
                       <AutoGrowTextarea
                         innerRef={(el) => {

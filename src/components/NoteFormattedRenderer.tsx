@@ -631,11 +631,18 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
   const headings = useMemo(
     () =>
       blocks.filter(
-        (b): b is Extract<NoteBlock, { type: 'h2' | 'h3' }> =>
-          b.type === 'h2' || b.type === 'h3'
+        (b): b is Extract<NoteBlock, { type: 'h2' }> => b.type === 'h2'
       ),
     [blocks]
   );
+
+  const formatTocHeadingLabel = (rawText: string) =>
+    rawText
+      .replace(/\[(?:color|bg)=[^\]]+\]|\[\/(?:color|bg)\]/gi, '')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+      .trim();
 
   const hasStandfirst =
     !suppressDropCap &&
@@ -675,10 +682,10 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
 
   return (
     <div className="w-full min-w-0">
-      {/* Scholarly Section Outline ("Katika Faili Hili") */}
+      {/* Scholarly Section Outline ("Yaliyomo" — Vichwa Vikuu Tu) */}
       {!previewMode && !suppressToc && renderSegment !== 'second_half' && headings.length >= 2 && (
         <nav
-          aria-label={tr('Katika faili hili', 'In this file')}
+          aria-label={tr('Yaliyomo', 'Table of Contents')}
           className={`mb-7 rounded-xl border px-4 py-3.5 sm:px-5 ${
             darkMode
               ? 'border-slate-700 bg-slate-800/50'
@@ -691,7 +698,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
             }`}
           >
             <ListTree className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{tr('Katika Faili Hili', 'In This Study File')}</span>
+            <span>{tr('Yaliyomo', 'Table of Contents')}</span>
           </div>
           <ol className="grid grid-cols-1 gap-x-8 gap-y-1.5 sm:grid-cols-2">
             {headings.map((h, i) => (
@@ -699,14 +706,10 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
                 <button
                   type="button"
                   onClick={() => scrollToSection(h.id)}
-                  className={`flex min-h-[28px] w-full min-w-0 items-baseline gap-2.5 py-0.5 text-left text-[13px] leading-snug transition-colors ${
+                  className={`flex min-h-[28px] w-full min-w-0 items-baseline gap-2.5 py-0.5 text-left text-[13px] font-bold leading-snug transition-colors ${
                     darkMode
-                      ? h.type === 'h2'
-                        ? 'font-bold text-slate-100 hover:text-amber-300'
-                        : 'pl-3 font-medium text-slate-300 hover:text-amber-300'
-                      : h.type === 'h2'
-                        ? 'font-bold text-[#0E2640] hover:text-[#075E54]'
-                        : 'pl-3 font-medium text-slate-700 hover:text-[#075E54]'
+                      ? 'text-slate-100 hover:text-amber-300'
+                      : 'text-[#0E2640] hover:text-[#075E54]'
                   }`}
                 >
                   <span
@@ -717,7 +720,7 @@ export const NoteFormattedRenderer: React.FC<NoteFormattedRendererProps> = ({
                     {String(i + 1).padStart(2, '0')}
                   </span>
                   <span className="min-w-0 flex-1 whitespace-normal underline-offset-2 hover:underline">
-                    {h.text}
+                    {formatTocHeadingLabel(h.text)}
                   </span>
                 </button>
               </li>
