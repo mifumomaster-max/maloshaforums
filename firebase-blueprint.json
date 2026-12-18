@@ -217,6 +217,7 @@
         "totalLevels": { "type": "integer" },
         "sessionsPerLevel": { "type": "integer" },
         "colorTheme": { "type": "string", "enum": ["emerald", "navy", "amber", "crimson", "teal", "plum"] },
+        "sortOrder": { "type": "integer" },
         "lockedLevels": { "type": "object", "description": "Owner-configured per-level payment lock map keyed by level number string (1..30)." },
         "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
@@ -226,6 +227,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "totalLevels", "sessionsPerLevel", "authorId", "authorName", "visibility", "isArchived", "createdAt", "updatedAt"]
+    },
+    "UniqueNameReservation": {
+      "title": "UniqueNameReservation",
+      "description": "Zero-PII SHA-256 hash lock preventing duplicate full names during registration on Spark plan.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "UniquePhoneReservation": {
+      "title": "UniquePhoneReservation",
+      "description": "Zero-PII SHA-256 hash lock preventing duplicate phone numbers during registration and profile updates on Spark plan.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
     },
     "MchartNote": {
       "title": "MchartNote",
@@ -1596,6 +1617,14 @@
     "/business_ads/{adId}": {
       "schema": { "$ref": "#/entities/BusinessAd" },
       "description": "Owner-managed business advertisements shown inline inside Kijiweni posts."
+    },
+    "/unique_names/{nameHash}": {
+      "schema": { "$ref": "#/entities/UniqueNameReservation" },
+      "description": "Hashed full-name uniqueness reservation preventing duplicate registrations without exposing PII."
+    },
+    "/unique_phones/{phoneHash}": {
+      "schema": { "$ref": "#/entities/UniquePhoneReservation" },
+      "description": "Hashed phone-number uniqueness reservation preventing duplicate registrations without exposing PII."
     }
   }
 }

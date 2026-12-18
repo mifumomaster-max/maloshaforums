@@ -1321,6 +1321,7 @@ export interface MchartCourse {
   totalLevels: number; // 1..30
   sessionsPerLevel: number; // default 5
   colorTheme?: CourseFolderColor;
+  sortOrder?: number;
   lockedLevels?: Record<string, CourseLevelLockConfig>;
   authorId: string;
   authorName: string;

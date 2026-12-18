@@ -5,6 +5,7 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowLeft,
+  ArrowRight,
   ArrowUp,
   BookMarked,
   BookOpen,
@@ -18,6 +19,7 @@ import {
   Download,
   Edit3,
   Eye,
+  EyeOff,
   FileCode2,
   FileDown,
   FilePlus2,
@@ -484,6 +486,9 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [newPinInput, setNewPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [showPinEntry, setShowPinEntry] = useState(false);
+  const [showNewPin, setShowNewPin] = useState(false);
+  const [showConfirmPin, setShowConfirmPin] = useState(false);
 
   // Navigation & Filtering State ('files' is the default Slide-like sealed file cabinet!)
   const [searchQuery, setSearchQuery] = useState('');
@@ -499,6 +504,8 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [saveFileMenuOpen, setSaveFileMenuOpen] = useState(false);
   const [readerMenuOpen, setReaderMenuOpen] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [openEntryMenuId, setOpenEntryMenuId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [diaryHeaderConfig, setDiaryHeaderConfig] = useState<DiaryExportHeaderConfig>(() =>
     loadDiaryExportHeaderConfig()
@@ -1340,48 +1347,92 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
     onToast(tr('PIN imeondolewa.', 'Diary PIN lock removed.'));
   };
 
-  // 1. Auth Gate (Hardcover Diary Cover)
+  // 1. Modern Portal Auth Gate (Matches Main Login Experience)
   if (!user) {
     return (
-      <div className="flex h-full flex-col items-center justify-center bg-[#EFEAE2] px-6 py-12 text-center">
-        <div className="relative w-full max-w-sm overflow-hidden rounded-2xl border border-[#D4AF37]/50 bg-gradient-to-br from-[#0E2640] via-[#0B3936] to-[#075E54] p-7 text-white shadow-xl">
-          <div className="absolute top-0 bottom-0 left-0 w-3 bg-[#061A2B]" aria-hidden="true" />
-          <div className="mx-auto flex justify-center">
-            <DiaryBrandCrest className="h-14 w-14" />
+      <div className="bg-login-doodle-portal flex h-full w-full flex-col items-center justify-center overflow-y-auto px-3 py-6 sm:px-6">
+        <section className="relative my-auto w-full max-w-[440px] overflow-hidden rounded-xl border border-slate-200/90 bg-white text-slate-900 shadow-[0_14px_38px_rgba(15,23,42,0.14)]">
+          {/* Switch-on Volumetric Torch Spotlight Beam IN FRONT */}
+          <div
+            key="diary-auth-torch"
+            aria-hidden="true"
+            className="animate-malosha-torch-switch-on pointer-events-none absolute inset-x-0 top-[116px] bottom-0 z-20 overflow-hidden"
+          >
+            <div
+              className="animate-malosha-torch-beam absolute inset-0"
+              style={{
+                clipPath: 'polygon(41% 0%, 59% 0%, 100% 100%, 0% 100%)',
+                background:
+                  'linear-gradient(180deg, rgba(251,191,36,0.30) 0%, rgba(56,189,248,0.18) 32%, rgba(251,191,36,0.12) 68%, rgba(56,189,248,0.09) 100%)',
+              }}
+            />
+            <div
+              className="animate-malosha-torch-beam absolute inset-0"
+              style={{
+                clipPath: 'polygon(46% 0%, 54% 0%, 82% 100%, 18% 100%)',
+                background:
+                  'linear-gradient(180deg, rgba(255,255,255,0.40) 0%, rgba(253,230,138,0.22) 34%, rgba(186,230,253,0.12) 72%, rgba(251,191,36,0.08) 100%)',
+              }}
+            />
           </div>
-          <p className="mt-4 text-[10px] font-bold tracking-[0.2em] text-[#FBBF24] uppercase">
-            Malosha Personal Archive
-          </p>
-          <h2 className="mt-1 font-serif text-2xl font-bold text-white">
-            My Private Diary
-          </h2>
-          <p className="mt-2.5 text-xs leading-relaxed text-slate-200">
-            {tr(
-              'Daftari lako la siri la kuhifadhi notes, vikao, maombi, mahubiri, video, picha na nyaraka. Ingia kwenye akaunti yako kuanza.',
-              'Your leather-bound private notebook for notes, meetings, prayers, sermons, videos, photos, and documents. Sign in to open.'
-            )}
-          </p>
-          {onSignIn && (
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="mt-6 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#D97706] px-5 py-2.5 text-xs font-bold text-white shadow-md transition-colors hover:bg-[#B45309]"
-            >
-              <Lock className="h-4 w-4" aria-hidden="true" />
-              <span>{tr('Ingia / Fungua My Private Diary', 'Sign In to Open Diary')}</span>
-            </button>
-          )}
-          {onBack && (
-            <button
-              type="button"
-              onClick={onBack}
-              className="mt-2.5 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-white/20"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              <span>{tr('Rudi Nyuma', 'Go Back')}</span>
-            </button>
-          )}
-        </div>
+
+          <div className="relative z-10 px-6 pt-7 pb-6 text-center sm:px-8">
+            <div className="mx-auto flex flex-col items-center">
+              <div className="flex h-[80px] w-full items-center justify-center">
+                <div className="animate-malosha-login-logo-morph flex h-[80px] w-[80px] items-center justify-center overflow-hidden bg-gradient-to-br from-[#075E54] via-[#0B3534] to-[#0E2640] p-1.5 shadow-sm ring-2 ring-amber-400/75">
+                  <img
+                    src="/icon.svg"
+                    alt="MALOSHA FORUMS"
+                    className="h-full w-full rounded-[inherit] bg-white object-cover"
+                  />
+                </div>
+              </div>
+
+              <div aria-hidden="true" className="relative mt-1.5 flex flex-col items-center">
+                <div className="flex h-2.5 w-16 items-center justify-center rounded-full border border-slate-700/80 bg-gradient-to-r from-slate-900 via-slate-700 to-slate-900 px-1.5 shadow-xs">
+                  <span className="animate-malosha-torch-led-ignition h-1 w-10 rounded-full bg-gradient-to-r from-amber-300 via-white to-sky-300 shadow-[0_0_12px_3px_rgba(245,158,11,0.85)]" />
+                </div>
+              </div>
+
+              <h2 className="mt-3 text-[20px] font-black uppercase leading-tight">
+                <span className="animate-malosha-brand-motion-colors">MALOSHA FORUMS</span>
+              </h2>
+              <p className="mt-1 text-xs font-semibold text-slate-600">
+                {tr('My Private Diary · Daftari la Siri', 'My Private Diary')}
+              </p>
+              <p className="mt-2 max-w-[300px] text-xs leading-relaxed text-slate-500">
+                {tr(
+                  'Hifadhi notes zako binafsi, vikao, picha, video na nyaraka kwa usalama. Ingia kwenye akaunti yako kuanza.',
+                  'Securely store your private notes, meetings, media, and documents. Sign in to open.'
+                )}
+              </p>
+            </div>
+
+            <div className="mt-5 space-y-2.5">
+              {onSignIn && (
+                <button
+                  type="button"
+                  onClick={onSignIn}
+                  className="flex h-[42px] w-full items-center justify-center gap-2 rounded-[4px] bg-[#009CE6] px-4 text-sm font-semibold text-white shadow-xs transition-all hover:brightness-95 active:scale-[0.99]"
+                >
+                  <Lock className="h-4 w-4" aria-hidden="true" />
+                  <span>{tr('Ingia / Fungua Diary', 'Sign In to Open Diary')}</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="inline-flex h-[38px] w-full items-center justify-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#0E2640] transition-colors"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Rudi Nyuma', 'Go Back')}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
       </div>
     );
   }
@@ -1397,231 +1448,250 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
     }, 180);
   };
 
-  // Mandatory PIN Setup OR Sealed PIN Lock (Rendered as Floating Pop-up Modal over a masked notebook shell)
+  // Modern Inline Portal PIN Setup / Unlock Screen (Replaces Heavy Dark Hardcover Popup)
   if (!storedPinHash || !isUnlocked) {
     const isSetupMode = !storedPinHash;
     const handleExitDiaryLock = () => {
       setPinEntryInput('');
       setNewPinInput('');
       setConfirmPinInput('');
+      setShowPinEntry(false);
+      setShowNewPin(false);
+      setShowConfirmPin(false);
       onBack?.();
     };
-    const modalContent = (
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={
-          isSetupMode
-            ? tr('Weka Ulinzi wa Dayari', 'Set Diary Security PIN')
-            : tr('Fungua Dayari kwa PIN', 'Unlock Diary with PIN')
-        }
-        onClick={(e) => {
-          if (e.target === e.currentTarget && onBack) {
-            handleExitDiaryLock();
-          }
-        }}
-        className="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto overscroll-contain bg-black/65 p-4 pt-6 pb-[max(20rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:items-center sm:pt-4 sm:pb-6"
-      >
-        <div className="relative my-auto w-full max-w-sm overflow-hidden rounded-3xl border-2 border-[#D4AF37]/80 bg-gradient-to-br from-[#0B2239] via-[#0B3534] to-[#074E45] p-6 pl-8 text-center text-white shadow-2xl sm:p-7 sm:pl-9">
-          <div
-            className="absolute top-0 bottom-0 left-0 w-3.5 border-r border-dashed border-[#D4AF37]/40 bg-[#061624]"
-            aria-hidden="true"
-          />
-          {onBack && (
-            <div className="mb-2 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={handleExitDiaryLock}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-xs font-bold text-white transition-colors hover:bg-white/20"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{tr('Rudi Nyuma', 'Go Back')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleExitDiaryLock}
-                aria-label={tr('Funga na urudi nyuma', 'Close and go back')}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white/85 transition-colors hover:bg-white/20 hover:text-white"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          )}
-          <div className="mx-auto flex justify-center">
-            <DiaryBrandCrest className="h-14 w-14" />
-          </div>
-          <p className="mt-3 text-[10px] font-extrabold tracking-[0.22em] text-[#FBBF24] uppercase">
-            {isSetupMode
-              ? tr('Weka Ulinzi wa Daftari', 'Set Diary Security PIN')
-              : tr('Daftari Limefungwa · PIN Inahitajika', 'Sealed Notebook · PIN Protected')}
-          </p>
-          <h2 className="mt-1 font-serif text-2xl font-bold text-white">
-            {isSetupMode
-              ? tr('Nenosiri la Dayari', 'Private Diary Lock')
-              : 'My Private Diary'}
-          </h2>
-          <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
-            {isSetupMode
-              ? tr(
-                  'Kwa faragha yako, weka PIN ya tarakimu 4 hadi 6 kabla ya kutumia Dayari yako.',
-                  'To protect your private records, set a 4–6 digit PIN before opening your diary.'
-                )
-              : tr(
-                  'Ingiza PIN yako ya siri ili kufungua kurasa zako za faragha.',
-                  'Enter your secret PIN to unlock and read your private diary entries.'
-                )}
-          </p>
-
-          {isSetupMode ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const p1 = newPinInput.trim();
-                const p2 = confirmPinInput.trim();
-                if (!/^\d{4,6}$/.test(p1)) {
-                  onToast(
-                    tr('PIN lazima iwe tarakimu 4 hadi 6 pekee.', 'PIN must be 4 to 6 digits only.'),
-                    'error'
-                  );
-                  return;
-                }
-                if (p1 !== p2) {
-                  onToast(
-                    tr('PIN ulizoingiza hazilingani. Jaribu tena.', 'PINs do not match. Try again.'),
-                    'error'
-                  );
-                  return;
-                }
-                const hashed = hashDiaryPin(uid, p1);
-                window.localStorage.setItem(pinStorageKey, hashed);
-                setStoredPinHash(hashed);
-                setNewPinInput('');
-                setConfirmPinInput('');
-                setIsUnlocked(true);
-                onToast(tr('Dayari imelindwa kwa mafanikio!', 'Diary secured successfully!'));
-              }}
-              className="mt-5 space-y-3 text-left"
-            >
-              <div>
-                <label className="mb-1 block text-xs font-bold text-amber-200">
-                  {tr('Weka PIN Mpya (Tarakimu 4–6)', 'New PIN (4–6 Digits)')}
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  pattern="\d{4,6}"
-                  maxLength={6}
-                  required
-                  value={newPinInput}
-                  onFocus={(e) => focusPinInputSafe(e.currentTarget)}
-                  onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, ''))}
-                  placeholder="• • • •"
-                  className="w-full rounded-xl border border-white/35 bg-white/95 px-4 py-3 text-center font-mono text-xl font-extrabold tracking-[0.45em] text-slate-900 focus:border-[#FBBF24] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-amber-200">
-                  {tr('Thibitisha PIN', 'Confirm PIN')}
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  pattern="\d{4,6}"
-                  maxLength={6}
-                  required
-                  value={confirmPinInput}
-                  onFocus={(e) => focusPinInputSafe(e.currentTarget)}
-                  onChange={(e) => setConfirmPinInput(e.target.value.replace(/\D/g, ''))}
-                  placeholder="• • • •"
-                  className="w-full rounded-xl border border-white/35 bg-white/95 px-4 py-3 text-center font-mono text-xl font-extrabold tracking-[0.45em] text-slate-900 focus:border-[#FBBF24] focus:outline-none"
-                />
-              </div>
-              <button
-                type="submit"
-                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#D97706] px-5 py-2.5 text-sm font-extrabold text-white shadow-lg transition-colors hover:bg-[#B45309]"
-              >
-                <KeyRound className="h-4.5 w-4.5" aria-hidden="true" />
-                <span>{tr('Weka Ulinzi & Fungua Daftari', 'Secure & Open Diary')}</span>
-              </button>
-              {onBack && (
-                <button
-                  type="button"
-                  onClick={handleExitDiaryLock}
-                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-white/20"
-                >
-                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                  <span>{tr('Sitaki Sasa — Rudi Nyuma', 'Cancel — Go Back')}</span>
-                </button>
-              )}
-            </form>
-          ) : (
-            <form onSubmit={handleUnlockPin} className="mt-5 space-y-3">
-              <input
-                type="password"
-                inputMode="numeric"
-                pattern="\d{4,6}"
-                maxLength={6}
-                autoFocus
-                value={pinEntryInput}
-                onFocus={(e) => focusPinInputSafe(e.currentTarget)}
-                onChange={(e) => setPinEntryInput(e.target.value.replace(/\D/g, ''))}
-                placeholder="• • • •"
-                className="w-full rounded-xl border border-white/30 bg-white/95 px-4 py-3 text-center font-mono text-xl font-extrabold tracking-[0.45em] text-slate-900 focus:border-[#FBBF24] focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#D97706] px-4 py-2.5 text-sm font-extrabold text-white shadow-lg transition-colors hover:bg-[#B45309]"
-              >
-                <Unlock className="h-4.5 w-4.5" aria-hidden="true" />
-                <span>{tr('Fungua Daftari', 'Unlock Notebook')}</span>
-              </button>
-              {onBack && (
-                <button
-                  type="button"
-                  onClick={handleExitDiaryLock}
-                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-white/20"
-                >
-                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                  <span>{tr('Rudi Nyuma', 'Go Back')}</span>
-                </button>
-              )}
-            </form>
-          )}
-        </div>
-      </div>
-    );
 
     return (
-      <div className="relative flex h-full flex-col overflow-hidden bg-[#ECE6DA]">
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b-2 border-[#D4AF37]/75 bg-gradient-to-r from-[#0B2239] via-[#0E3140] to-[#074E45] px-4 py-3 text-white">
-          <div className="flex items-center gap-3">
-            {onBack && (
-              <button
-                type="button"
-                onClick={handleExitDiaryLock}
-                aria-label={tr('Rudi Nyuma', 'Go Back')}
-                className="inline-flex h-9 items-center gap-1 rounded-full bg-white/15 px-2.5 text-xs font-bold text-white hover:bg-white/25"
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                <span className="hidden sm:inline">{tr('Rudi', 'Back')}</span>
-              </button>
-            )}
-            <DiaryBrandCrest className="h-9 w-9 shrink-0" />
-            <div>
-              <h2 className="font-serif text-base font-bold text-white">My Private Diary</h2>
-              <p className="text-[11px] text-emerald-100/80">
-                {tr('Imefungwa kwa Ulinzi wa PIN', 'Protected by PIN Security')}
+      <div className="bg-login-doodle-portal flex h-full w-full flex-col items-center justify-center overflow-y-auto overscroll-y-contain px-3 py-6 sm:px-6">
+        <section
+          aria-label={
+            isSetupMode
+              ? tr('Weka Ulinzi wa Dayari', 'Set Diary Security PIN')
+              : tr('Fungua Dayari kwa PIN', 'Unlock Diary with PIN')
+          }
+          className="relative my-auto w-full max-w-[440px] overflow-hidden rounded-xl border border-slate-200/90 bg-white text-slate-900 shadow-[0_14px_38px_rgba(15,23,42,0.14)]"
+        >
+          {/* Switch-on Volumetric Torch Spotlight Beam IN FRONT */}
+          <div
+            key={isSetupMode ? 'diary-pin-setup-torch' : 'diary-pin-unlock-torch'}
+            aria-hidden="true"
+            className="animate-malosha-torch-switch-on pointer-events-none absolute inset-x-0 top-[116px] bottom-0 z-20 overflow-hidden"
+          >
+            <div
+              className="animate-malosha-torch-beam absolute inset-0"
+              style={{
+                clipPath: 'polygon(41% 0%, 59% 0%, 100% 100%, 0% 100%)',
+                background:
+                  'linear-gradient(180deg, rgba(251,191,36,0.30) 0%, rgba(56,189,248,0.18) 32%, rgba(251,191,36,0.12) 68%, rgba(56,189,248,0.09) 100%)',
+              }}
+            />
+            <div
+              className="animate-malosha-torch-beam absolute inset-0"
+              style={{
+                clipPath: 'polygon(46% 0%, 54% 0%, 82% 100%, 18% 100%)',
+                background:
+                  'linear-gradient(180deg, rgba(255,255,255,0.40) 0%, rgba(253,230,138,0.22) 34%, rgba(186,230,253,0.12) 72%, rgba(251,191,36,0.08) 100%)',
+              }}
+            />
+            <div
+              className="absolute inset-x-0 bottom-0 h-14"
+              style={{
+                background:
+                  'radial-gradient(ellipse at 50% 100%, rgba(251,191,36,0.20) 0%, rgba(56,189,248,0.10) 45%, transparent 75%)',
+              }}
+            />
+          </div>
+
+          <div className="relative z-10 px-6 pt-6 pb-6 sm:px-8">
+            <div className="mx-auto flex flex-col items-center text-center">
+              <div className="flex h-[80px] w-full items-center justify-center">
+                <div className="animate-malosha-login-logo-morph flex h-[80px] w-[80px] items-center justify-center overflow-hidden bg-gradient-to-br from-[#075E54] via-[#0B3534] to-[#0E2640] p-1.5 shadow-sm ring-2 ring-amber-400/75">
+                  <img
+                    src="/icon.svg"
+                    alt="MALOSHA FORUMS"
+                    className="h-full w-full rounded-[inherit] bg-white object-cover"
+                  />
+                </div>
+              </div>
+
+              <div aria-hidden="true" className="relative mt-1.5 flex flex-col items-center">
+                <div className="flex h-2.5 w-16 items-center justify-center rounded-full border border-slate-700/80 bg-gradient-to-r from-slate-900 via-slate-700 to-slate-900 px-1.5 shadow-xs">
+                  <span className="animate-malosha-torch-led-ignition h-1 w-10 rounded-full bg-gradient-to-r from-amber-300 via-white to-sky-300 shadow-[0_0_12px_3px_rgba(245,158,11,0.85)]" />
+                </div>
+              </div>
+
+              <h2 className="mt-3 text-[20px] font-black uppercase leading-tight">
+                <span className="animate-malosha-brand-motion-colors">
+                  {isSetupMode ? tr('ULINZI WA DIARY', 'DIARY SECURITY') : 'MY PRIVATE DIARY'}
+                </span>
+              </h2>
+              <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
+                {isSetupMode
+                  ? tr(
+                      'Weka PIN ya tarakimu 4 hadi 6 kulinda kumbukumbu zako binafsi.',
+                      'Set a 4–6 digit PIN to protect your private records.'
+                    )
+                  : tr(
+                      'Ingiza PIN yako ya siri kufungua kurasa zako za faragha.',
+                      'Enter your secret PIN to unlock your private diary.'
+                    )}
               </p>
             </div>
+
+            {isSetupMode ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const p1 = newPinInput.trim();
+                  const p2 = confirmPinInput.trim();
+                  if (!/^\d{4,6}$/.test(p1)) {
+                    onToast(
+                      tr('PIN lazima iwe tarakimu 4 hadi 6 pekee.', 'PIN must be 4 to 6 digits only.'),
+                      'error'
+                    );
+                    return;
+                  }
+                  if (p1 !== p2) {
+                    onToast(
+                      tr('PIN ulizoingiza hazilingani. Jaribu tena.', 'PINs do not match. Try again.'),
+                      'error'
+                    );
+                    return;
+                  }
+                  const hashed = hashDiaryPin(uid, p1);
+                  window.localStorage.setItem(pinStorageKey, hashed);
+                  setStoredPinHash(hashed);
+                  setNewPinInput('');
+                  setConfirmPinInput('');
+                  setIsUnlocked(true);
+                  onToast(tr('Dayari imelindwa kwa mafanikio!', 'Diary secured successfully!'));
+                }}
+                className="mt-5 space-y-3"
+              >
+                <div className="relative">
+                  <Lock
+                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type={showNewPin ? 'text' : 'password'}
+                    inputMode="numeric"
+                    pattern="\d{4,6}"
+                    maxLength={6}
+                    required
+                    value={newPinInput}
+                    onFocus={(e) => focusPinInputSafe(e.currentTarget)}
+                    onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, ''))}
+                    placeholder={tr('Weka PIN Mpya (tarakimu 4–6)', 'New PIN (4–6 digits)')}
+                    className="h-[42px] w-full rounded-[4px] border border-slate-300 bg-white pr-10 pl-9 text-sm font-semibold tracking-widest text-slate-800 placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:border-[#009CE6] focus:ring-1 focus:ring-[#009CE6] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPin((p) => !p)}
+                    aria-label={showNewPin ? tr('Ficha PIN', 'Hide PIN') : tr('Onyesha PIN', 'Show PIN')}
+                    className="absolute top-1/2 right-1 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded text-slate-400 hover:text-slate-700"
+                  >
+                    {showNewPin ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                  </button>
+                </div>
+
+                <div className="relative">
+                  <ShieldCheck
+                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type={showConfirmPin ? 'text' : 'password'}
+                    inputMode="numeric"
+                    pattern="\d{4,6}"
+                    maxLength={6}
+                    required
+                    value={confirmPinInput}
+                    onFocus={(e) => focusPinInputSafe(e.currentTarget)}
+                    onChange={(e) => setConfirmPinInput(e.target.value.replace(/\D/g, ''))}
+                    placeholder={tr('Thibitisha PIN', 'Confirm PIN')}
+                    className="h-[42px] w-full rounded-[4px] border border-slate-300 bg-white pr-10 pl-9 text-sm font-semibold tracking-widest text-slate-800 placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:border-[#009CE6] focus:ring-1 focus:ring-[#009CE6] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPin((p) => !p)}
+                    aria-label={showConfirmPin ? tr('Ficha PIN', 'Hide PIN') : tr('Onyesha PIN', 'Show PIN')}
+                    className="absolute top-1/2 right-1 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded text-slate-400 hover:text-slate-700"
+                  >
+                    {showConfirmPin ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                  </button>
+                </div>
+
+                <button
+                  type="submit"
+                  className="flex h-[42px] w-full items-center justify-center gap-2 rounded-[4px] bg-[#009CE6] px-4 text-sm font-semibold text-white shadow-xs transition-all hover:brightness-95 active:scale-[0.99]"
+                >
+                  <KeyRound className="h-4 w-4" aria-hidden="true" />
+                  <span>{tr('Weka Ulinzi & Fungua', 'Secure & Open')}</span>
+                </button>
+                {onBack && (
+                  <button
+                    type="button"
+                    onClick={handleExitDiaryLock}
+                    className="inline-flex h-[38px] w-full items-center justify-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#0E2640] transition-colors"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{tr('Sitaki Sasa — Rudi Nyuma', 'Cancel — Go Back')}</span>
+                  </button>
+                )}
+              </form>
+            ) : (
+              <form onSubmit={handleUnlockPin} className="mt-5 space-y-3">
+                <div className="relative">
+                  <Lock
+                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type={showPinEntry ? 'text' : 'password'}
+                    inputMode="numeric"
+                    pattern="\d{4,6}"
+                    maxLength={6}
+                    autoFocus
+                    required
+                    value={pinEntryInput}
+                    onFocus={(e) => focusPinInputSafe(e.currentTarget)}
+                    onChange={(e) => setPinEntryInput(e.target.value.replace(/\D/g, ''))}
+                    placeholder={tr('Ingiza PIN ya Diary', 'Enter Diary PIN')}
+                    className="h-[42px] w-full rounded-[4px] border border-slate-300 bg-white pr-10 pl-9 text-center font-mono text-base font-bold tracking-[0.35em] text-slate-800 placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:border-[#009CE6] focus:ring-1 focus:ring-[#009CE6] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPinEntry((p) => !p)}
+                    aria-label={showPinEntry ? tr('Ficha PIN', 'Hide PIN') : tr('Onyesha PIN', 'Show PIN')}
+                    className="absolute top-1/2 right-1 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded text-slate-400 hover:text-slate-700"
+                  >
+                    {showPinEntry ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                  </button>
+                </div>
+
+                <button
+                  type="submit"
+                  className="flex h-[42px] w-full items-center justify-center gap-2 rounded-[4px] bg-[#009CE6] px-4 text-sm font-semibold text-white shadow-xs transition-all hover:brightness-95 active:scale-[0.99]"
+                >
+                  <Unlock className="h-4 w-4" aria-hidden="true" />
+                  <span>{tr('Fungua Diary', 'Unlock Diary')}</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+                {onBack && (
+                  <button
+                    type="button"
+                    onClick={handleExitDiaryLock}
+                    className="inline-flex h-[38px] w-full items-center justify-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#0E2640] transition-colors"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{tr('Rudi Nyuma', 'Go Back')}</span>
+                  </button>
+                )}
+              </form>
+            )}
           </div>
-        </div>
-        <div className="flex flex-1 flex-col items-center justify-center p-6 text-center opacity-50 select-none">
-          <Lock className="h-10 w-10 text-stone-500" aria-hidden="true" />
-          <p className="mt-2 text-xs font-semibold text-stone-600">
-            {tr('Daftari limefungwa kwa usalama.', 'Notebook contents sealed.')}
-          </p>
-        </div>
-        {typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent}
+        </section>
       </div>
     );
   }
@@ -3337,7 +3407,7 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
 
       {/* Hardcover Notebook Masthead Header */}
       <div className="shrink-0 border-b-2 border-[#D4AF37]/75 bg-gradient-to-r from-[#0B2239] via-[#0E3140] to-[#074E45] px-3.5 py-3 text-white shadow-sm sm:px-5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center justify-between gap-2.5">
           <div className="flex min-w-0 items-center gap-3">
             <DiaryBrandCrest className="h-10 w-10 shrink-0" />
             <div className="min-w-0">
@@ -3353,87 +3423,118 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {storedPinHash && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsUnlocked(false);
-                  setSelectedEntryId(null);
-                }}
-                title={tr('Funga haraka kwa PIN', 'Lock notebook now')}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-bold text-white whitespace-nowrap hover:bg-white/20"
-              >
-                <Lock className="h-3.5 w-3.5 text-[#FBBF24]" aria-hidden="true" />
-                <span className="hidden sm:inline">{tr('Funga', 'Lock')}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setPinModalOpen(true)}
-              title={tr('Kufuli ya PIN ya Dayari', 'Diary PIN Lock Settings')}
-              className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg border px-2.5 text-xs font-bold whitespace-nowrap transition-colors ${
-                storedPinHash
-                  ? 'border-[#FBBF24]/60 bg-[#FBBF24]/15 text-[#FDE68A]'
-                  : 'border-white/20 bg-white/10 text-white hover:bg-white/20'
-              }`}
-            >
-              <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden md:inline">
-                {storedPinHash ? tr('PIN Imewashwa', 'PIN On') : tr('Weka PIN', 'Set PIN')}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => importFileRef.current?.click()}
-              title={tr('Ingiza faili (.txt, .md, .pdf)', 'Import file (.txt, .md, .pdf)')}
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-bold text-white whitespace-nowrap hover:bg-white/20"
-            >
-              <FilePlus2 className="h-3.5 w-3.5 text-emerald-200" aria-hidden="true" />
-              <span className="hidden sm:inline">{tr('Ingiza', 'Import')}</span>
-            </button>
-
-            {entries.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  exportAllDiaryEntriesAsJsonBackup(entries, userDisplayName);
-                  onToast(tr('Backup ya mafaili yote imepakuliwa (.json)!', 'Full diary backup exported (.json)!'));
-                }}
-                title={tr('Pakua Backup Yote (.json)', 'Export All Backup (.json)')}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-bold text-white whitespace-nowrap hover:bg-white/20"
-              >
-                <Download className="h-3.5 w-3.5 text-emerald-200" aria-hidden="true" />
-                <span className="hidden md:inline">{tr('Backup', 'Backup')}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                setPendingDownloadAction(null);
-                setHeaderEditorOpen(true);
-              }}
-              title={tr(
-                'Hariri au safisha maneno na logo ya Header ya PDF/Word',
-                'Edit or clear PDF/Word export header & logo'
-              )}
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-bold text-white whitespace-nowrap hover:bg-white/20"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[#FBBF24]" aria-hidden="true" />
-              <span className="hidden sm:inline">{tr('Header', 'Export Header')}</span>
-            </button>
-
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => openNewComposer('diary')}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#D97706] px-3.5 text-xs font-bold text-white whitespace-nowrap shadow-sm hover:bg-[#B45309]"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#D97706] px-3 text-xs font-bold text-white whitespace-nowrap shadow-sm hover:bg-[#B45309] sm:px-3.5"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               <span>{tr('Andika Mpya', 'New Entry')}</span>
             </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenEntryMenuId(null);
+                  setHeaderMenuOpen((v) => !v);
+                }}
+                aria-label={tr('Menu ya Dayari', 'Diary Options Menu')}
+                className="flex h-[38px] w-[38px] items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/20"
+              >
+                <MoreVertical className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              {headerMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setHeaderMenuOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="absolute top-11 right-0 z-50 w-60 rounded-2xl border border-stone-200 bg-white py-1.5 text-slate-800 shadow-2xl">
+                    <p className="border-b border-stone-100 px-4 py-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                      {tr('Zana za Dayari', 'Diary Tools')}
+                    </p>
+
+                    {storedPinHash && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHeaderMenuOpen(false);
+                          setIsUnlocked(false);
+                          setSelectedEntryId(null);
+                        }}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 px-4 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                      >
+                        <Lock className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                        <span>{tr('Funga Haraka (PIN)', 'Lock Notebook Now')}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setPinModalOpen(true);
+                      }}
+                      className="flex min-h-[40px] w-full items-center gap-2.5 px-4 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                    >
+                      <KeyRound
+                        className={`h-4 w-4 ${storedPinHash ? 'text-amber-600' : 'text-slate-500'}`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {storedPinHash
+                          ? tr('Mipangilio ya PIN (Imewashwa)', 'PIN Settings (On)')
+                          : tr('Weka Kufuli ya PIN', 'Set PIN Lock')}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        importFileRef.current?.click();
+                      }}
+                      className="flex min-h-[40px] w-full items-center gap-2.5 px-4 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                    >
+                      <FilePlus2 className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                      <span>{tr('Ingiza Faili (.txt, .md, .pdf)', 'Import File (.txt, .md, .pdf)')}</span>
+                    </button>
+
+                    {entries.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHeaderMenuOpen(false);
+                          exportAllDiaryEntriesAsJsonBackup(entries, userDisplayName);
+                          onToast(tr('Backup ya mafaili yote imepakuliwa (.json)!', 'Full diary backup exported (.json)!'));
+                        }}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 px-4 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                      >
+                        <Download className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                        <span>{tr('Pakua Backup Yote (.json)', 'Export Full Backup (.json)')}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setPendingDownloadAction(null);
+                        setHeaderEditorOpen(true);
+                      }}
+                      className="flex min-h-[40px] w-full items-center gap-2.5 border-t border-stone-100 px-4 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                    >
+                      <SlidersHorizontal className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                      <span>{tr('Header ya PDF / Word', 'PDF / Word Export Header')}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -3629,13 +3730,13 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
           </div>
         ) : viewMode === 'files' ? (
           /* Sealed Slide-Style File Cabinet (Grouped by Notebook Folder, ZERO exposed body text!) */
-          <div className="mx-auto max-w-5xl space-y-5 pb-8">
+          <div className="mx-auto max-w-5xl space-y-5 pb-16">
             {groupedByFolder.map(([folderName, items]) => (
               <section
                 key={folderName}
-                className="overflow-hidden rounded-xl border border-stone-300 bg-white shadow-2xs"
+                className="rounded-xl border border-stone-300 bg-white shadow-2xs"
               >
-                <div className="flex items-center justify-between border-b border-stone-200 bg-[#F7F3EA] px-4 py-2.5">
+                <div className="flex items-center justify-between rounded-t-xl border-b border-stone-200 bg-[#F7F3EA] px-4 py-2.5">
                   <div className="flex items-center gap-2">
                     <FolderOpen className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
                     <h3 className="font-serif text-sm font-bold text-[#0E2640]">{folderName}</h3>
@@ -3646,7 +3747,7 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
                 </div>
 
                 <div className="divide-y divide-stone-200">
-                  {items.map((entry) => {
+                  {items.map((entry, idx) => {
                     const cat = getCategoryMeta(entry.category);
                     const vidCount = entry.attachments.filter((a) => a.type === 'video').length;
                     const imgCount = entry.attachments.filter((a) => a.type === 'image').length;
@@ -3654,16 +3755,23 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
                     const audioCount = entry.attachments.filter((a) => a.type === 'audio').length;
                     const readMins = Math.max(1, Math.ceil((entry.wordCount || 1) / 180));
                     const isDownloadingThis = downloadingKey === `pdf_${entry.id}`;
+                    const isMenuOpen = openEntryMenuId === entry.id;
+                    const isLastRow = idx === items.length - 1;
 
                     return (
                       <div
                         key={entry.id}
-                        className="flex flex-col justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-[#FCF9F2] sm:flex-row sm:items-center"
+                        className={`relative flex items-center justify-between gap-2 px-4 py-3.5 transition-colors hover:bg-[#FCF9F2] ${
+                          isLastRow ? 'rounded-b-xl' : ''
+                        }`}
                       >
-                        {/* Clickable Sealed File Row (Opens Reader) */}
+                        {/* Clickable Sealed File Row (Opens Reader Directly) */}
                         <button
                           type="button"
-                          onClick={() => setSelectedEntryId(entry.id)}
+                          onClick={() => {
+                            setOpenEntryMenuId(null);
+                            setSelectedEntryId(entry.id);
+                          }}
                           className="group flex min-w-0 flex-1 items-start gap-3 text-left"
                         >
                           {/* Hardcover Notebook Spine Emblem (Closed File Icon) */}
@@ -3743,57 +3851,157 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
                                   <span>{tr(`Nyaraka ${docCount}`, `${docCount} doc(s)`)}</span>
                                 </>
                               )}
-                              <span aria-hidden="true">·</span>
-                              <span className="truncate font-mono text-[10px] text-slate-400">
-                                {entry.fileName}
-                              </span>
                             </div>
                           </div>
                         </button>
 
-                        {/* Sealed File Quick Actions: Open & Read + Branded PDF Download + Edit/Delete */}
-                        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:shrink-0">
+                        {/* Clean Single Three-Dots Menu for All Secondary Actions */}
+                        <div className="relative shrink-0">
                           <button
                             type="button"
-                            onClick={() => setSelectedEntryId(entry.id)}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#075E54] px-3 text-xs font-bold text-white whitespace-nowrap hover:bg-[#064E46]"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setHeaderMenuOpen(false);
+                              setOpenEntryMenuId((prev) => (prev === entry.id ? null : entry.id));
+                            }}
+                            aria-label={tr('Chaguzi za faili', 'File options')}
+                            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-stone-200/70 hover:text-slate-800"
                           >
-                            <BookOpen className="h-3.5 w-3.5 text-[#FBBF24]" aria-hidden="true" />
-                            <span>{tr('Fungua Kusoma', 'Open & Read')}</span>
+                            <MoreVertical className="h-4 w-4" aria-hidden="true" />
                           </button>
 
-                          <button
-                            type="button"
-                            disabled={isDownloadingThis}
-                            onClick={() => void handleExportPdf(entry)}
-                            title={tr('Pakua PDF yenye header na logo ya kisasa', 'Download branded PDF with logo')}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-[#0E2640] whitespace-nowrap hover:bg-stone-100 disabled:opacity-60"
-                          >
-                            {isDownloadingThis ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#075E54]" aria-hidden="true" />
-                            ) : (
-                              <FileDown className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
-                            )}
-                            <span>PDF</span>
-                          </button>
+                          {isMenuOpen && (
+                            <>
+                              <div
+                                className="fixed inset-0 z-40"
+                                onClick={() => setOpenEntryMenuId(null)}
+                                aria-hidden="true"
+                              />
+                              <div className="absolute top-10 right-0 z-50 w-56 rounded-2xl border border-stone-200 bg-white py-1.5 shadow-2xl">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenEntryMenuId(null);
+                                    setSelectedEntryId(entry.id);
+                                  }}
+                                  className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-[#075E54] hover:bg-stone-50"
+                                >
+                                  <BookOpen className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                                  <span>{tr('Fungua Kusoma', 'Open & Read')}</span>
+                                </button>
 
-                          <button
-                            type="button"
-                            onClick={() => startEditEntry(entry)}
-                            title={tr('Hariri', 'Edit')}
-                            className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-slate-700 hover:bg-stone-100"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                                <button
+                                  type="button"
+                                  disabled={isDownloadingThis}
+                                  onClick={() => {
+                                    setOpenEntryMenuId(null);
+                                    void handleExportPdf(entry);
+                                  }}
+                                  className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-stone-50 disabled:opacity-60"
+                                >
+                                  {isDownloadingThis ? (
+                                    <Loader2 className="h-4 w-4 animate-spin text-[#075E54]" aria-hidden="true" />
+                                  ) : (
+                                    <FileDown className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                                  )}
+                                  <span>{tr('Pakua PDF', 'Download PDF')}</span>
+                                </button>
 
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteEntry(entry)}
-                            title={tr('Futa', 'Delete')}
-                            className="flex h-9 w-9 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-red-600 hover:bg-red-100"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenEntryMenuId(null);
+                                    void patchDiaryEntryFlags(user.uid, entry.id, {
+                                      isFavorite: !entry.isFavorite,
+                                    });
+                                  }}
+                                  className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                                >
+                                  <Star
+                                    className={`h-4 w-4 ${
+                                      entry.isFavorite ? 'fill-amber-400 text-amber-500' : 'text-slate-500'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{entry.isFavorite ? tr('Ondoa Kipendwa', 'Unstar') : tr('Weka Kipendwa', 'Star Entry')}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenEntryMenuId(null);
+                                    void patchDiaryEntryFlags(user.uid, entry.id, {
+                                      isPinned: !entry.isPinned,
+                                    });
+                                  }}
+                                  className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                                >
+                                  <Pin className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                                  <span>{entry.isPinned ? tr('Ondoa Pin', 'Unpin') : tr('Bandika Juu (Pin)', 'Pin to Top')}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenEntryMenuId(null);
+                                    startEditEntry(entry);
+                                  }}
+                                  className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                                >
+                                  <Edit3 className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+                                  <span>{tr('Hariri', 'Edit Entry')}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenEntryMenuId(null);
+                                    handleDuplicateEntry(entry);
+                                  }}
+                                  className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                                >
+                                  <Copy className="h-4 w-4 text-slate-600" aria-hidden="true" />
+                                  <span>{tr('Nakili kama Mpya', 'Duplicate as New')}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenEntryMenuId(null);
+                                    void patchDiaryEntryFlags(user.uid, entry.id, {
+                                      isArchived: !entry.isArchived,
+                                    }).then(() =>
+                                      onToast(
+                                        entry.isArchived
+                                          ? tr('Imerejeshwa kwenye mafaili hai.', 'Restored to active diary.')
+                                          : tr('Imehamishiwa kwenye kumbukumbu.', 'Moved to archive.')
+                                      )
+                                    );
+                                  }}
+                                  className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                                >
+                                  {entry.isArchived ? (
+                                    <ArchiveRestore className="h-4 w-4 text-teal-600" aria-hidden="true" />
+                                  ) : (
+                                    <Archive className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                                  )}
+                                  <span>{entry.isArchived ? tr('Rejesha', 'Restore') : tr('Hifadhi Nyuma (Archive)', 'Archive')}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenEntryMenuId(null);
+                                    handleDeleteEntry(entry);
+                                  }}
+                                  className="flex min-h-[38px] w-full items-center gap-2.5 border-t border-stone-100 px-3.5 text-left text-xs font-bold text-red-600 hover:bg-red-50"
+                                >
+                                  <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
+                                  <span>{tr('Futa Faili', 'Delete Entry')}</span>
+                                </button>
+                              </div>
+                            </>
+                          )}
                         </div>
                       </div>
                     );
@@ -3804,22 +4012,26 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
           </div>
         ) : (
           /* Closed Hardcover Diary Notebooks Shelf Grid (Sealed Physical Journal Covers!) */
-          <div className="mx-auto grid max-w-5xl grid-cols-1 gap-4 pb-8 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mx-auto grid max-w-5xl grid-cols-1 gap-4 pb-16 sm:grid-cols-2 lg:grid-cols-3">
             {filteredEntries.map((entry) => {
               const cat = getCategoryMeta(entry.category);
               const isDownloadingThis = downloadingKey === `pdf_${entry.id}`;
               const attachmentTotal = entry.attachments.length;
+              const isMenuOpen = openEntryMenuId === entry.id;
 
               return (
                 <article
                   key={entry.id}
-                  className="group relative flex flex-col justify-between overflow-hidden rounded-r-2xl rounded-l-md border border-stone-400/50 bg-[#FCF9F2] shadow-md transition-transform duration-150 hover:-translate-y-0.5 hover:shadow-lg"
+                  className="group relative flex flex-col justify-between rounded-r-2xl rounded-l-md border border-stone-400/50 bg-[#FCF9F2] shadow-md transition-transform duration-150 hover:-translate-y-0.5 hover:shadow-lg"
                 >
-                  {/* Closed Hardcover Front Cover */}
+                  {/* Closed Hardcover Front Cover (Tap to Open & Read) */}
                   <button
                     type="button"
-                    onClick={() => setSelectedEntryId(entry.id)}
-                    className={`relative flex flex-1 flex-col justify-between bg-gradient-to-br ${cat.coverBgClass} p-5 pl-7 text-left text-white`}
+                    onClick={() => {
+                      setOpenEntryMenuId(null);
+                      setSelectedEntryId(entry.id);
+                    }}
+                    className={`relative flex flex-1 flex-col justify-between overflow-hidden rounded-r-2xl rounded-l-md bg-gradient-to-br ${cat.coverBgClass} p-5 pl-7 text-left text-white`}
                   >
                     {/* Physical Stitched Book Spine */}
                     <div
@@ -3855,56 +4067,161 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
                     </div>
 
                     {/* Bottom Cover Footer */}
-                    <div className="flex items-center justify-between text-[11px] text-slate-200 tabular-nums">
+                    <div className="flex items-center justify-between pr-10 text-[11px] text-slate-200 tabular-nums">
                       <span>
                         {entry.wordCount} {tr('maneno', 'words')}
                         {attachmentTotal > 0 ? ` · ${attachmentTotal} ${tr('faili', 'att.')}` : ''}
                       </span>
-                      <span className="font-semibold text-[#FBBF24]">
-                        {tr('Gusa Kufungua →', 'Tap to Open →')}
-                      </span>
                     </div>
                   </button>
 
-                  {/* Bottom Page Edge Action Bar */}
-                  <div className="flex items-center justify-between border-t border-stone-300 bg-[#F7F3EA] px-3.5 py-2 pl-5">
+                  {/* Single Clean Three-Dots Menu on Cover Bottom-Right */}
+                  <div className="absolute right-2.5 bottom-2.5 z-20">
                     <button
                       type="button"
-                      onClick={() => setSelectedEntryId(entry.id)}
-                      className="inline-flex items-center gap-1 text-xs font-bold text-[#075E54] hover:underline"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setHeaderMenuOpen(false);
+                        setOpenEntryMenuId((prev) => (prev === entry.id ? null : entry.id));
+                      }}
+                      aria-label={tr('Chaguzi za daftari', 'Notebook options')}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg bg-black/25 text-white/90 transition-colors hover:bg-black/45"
                     >
-                      <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{tr('Soma', 'Read')}</span>
+                      <MoreVertical className="h-4 w-4" aria-hidden="true" />
                     </button>
 
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={isDownloadingThis}
-                        onClick={() => void handleExportPdf(entry)}
-                        title={tr('Pakua PDF yenye Logo', 'Download Branded PDF')}
-                        className="inline-flex h-7 items-center gap-1 rounded border border-stone-300 bg-white px-2 text-[11px] font-bold text-[#0E2640] hover:bg-stone-100"
-                      >
-                        <FileDown className="h-3 w-3 text-[#075E54]" aria-hidden="true" />
-                        <span>PDF</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => startEditEntry(entry)}
-                        title={tr('Hariri', 'Edit')}
-                        className="flex h-7 w-7 items-center justify-center rounded border border-stone-300 bg-white text-slate-700 hover:bg-stone-100"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteEntry(entry)}
-                        title={tr('Futa', 'Delete')}
-                        className="flex h-7 w-7 items-center justify-center rounded border border-red-200 bg-white text-red-600 hover:bg-red-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
+                    {isMenuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-40"
+                          onClick={() => setOpenEntryMenuId(null)}
+                          aria-hidden="true"
+                        />
+                        <div className="absolute right-0 bottom-10 z-50 w-56 rounded-2xl border border-stone-200 bg-white py-1.5 text-slate-800 shadow-2xl">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenEntryMenuId(null);
+                              setSelectedEntryId(entry.id);
+                            }}
+                            className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-[#075E54] hover:bg-stone-50"
+                          >
+                            <BookOpen className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                            <span>{tr('Fungua Kusoma', 'Open & Read')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isDownloadingThis}
+                            onClick={() => {
+                              setOpenEntryMenuId(null);
+                              void handleExportPdf(entry);
+                            }}
+                            className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-stone-50 disabled:opacity-60"
+                          >
+                            {isDownloadingThis ? (
+                              <Loader2 className="h-4 w-4 animate-spin text-[#075E54]" aria-hidden="true" />
+                            ) : (
+                              <FileDown className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                            )}
+                            <span>{tr('Pakua PDF', 'Download PDF')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenEntryMenuId(null);
+                              void patchDiaryEntryFlags(user.uid, entry.id, {
+                                isFavorite: !entry.isFavorite,
+                              });
+                            }}
+                            className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                          >
+                            <Star
+                              className={`h-4 w-4 ${
+                                entry.isFavorite ? 'fill-amber-400 text-amber-500' : 'text-slate-500'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span>{entry.isFavorite ? tr('Ondoa Kipendwa', 'Unstar') : tr('Weka Kipendwa', 'Star Entry')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenEntryMenuId(null);
+                              void patchDiaryEntryFlags(user.uid, entry.id, {
+                                isPinned: !entry.isPinned,
+                              });
+                            }}
+                            className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                          >
+                            <Pin className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                            <span>{entry.isPinned ? tr('Ondoa Pin', 'Unpin') : tr('Bandika Juu (Pin)', 'Pin to Top')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenEntryMenuId(null);
+                              startEditEntry(entry);
+                            }}
+                            className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                          >
+                            <Edit3 className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+                            <span>{tr('Hariri', 'Edit Entry')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenEntryMenuId(null);
+                              handleDuplicateEntry(entry);
+                            }}
+                            className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                          >
+                            <Copy className="h-4 w-4 text-slate-600" aria-hidden="true" />
+                            <span>{tr('Nakili kama Mpya', 'Duplicate as New')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenEntryMenuId(null);
+                              void patchDiaryEntryFlags(user.uid, entry.id, {
+                                isArchived: !entry.isArchived,
+                              }).then(() =>
+                                onToast(
+                                  entry.isArchived
+                                    ? tr('Imerejeshwa kwenye mafaili hai.', 'Restored to active diary.')
+                                    : tr('Imehamishiwa kwenye kumbukumbu.', 'Moved to archive.')
+                                )
+                              );
+                            }}
+                            className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-stone-50"
+                          >
+                            {entry.isArchived ? (
+                              <ArchiveRestore className="h-4 w-4 text-teal-600" aria-hidden="true" />
+                            ) : (
+                              <Archive className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                            )}
+                            <span>{entry.isArchived ? tr('Rejesha', 'Restore') : tr('Hifadhi Nyuma (Archive)', 'Archive')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenEntryMenuId(null);
+                              handleDeleteEntry(entry);
+                            }}
+                            className="flex min-h-[38px] w-full items-center gap-2.5 border-t border-stone-100 px-3.5 text-left text-xs font-bold text-red-600 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
+                            <span>{tr('Futa Faili', 'Delete Entry')}</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </article>
               );

@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -19,18 +20,36 @@ import {
   KeyRound,
   Lock,
   Phone,
+  RefreshCw,
+  ShieldCheck,
   User as UserIcon,
+  Wand2,
   X,
 } from 'lucide-react';
 import { auth, signInWithGooglePopup } from '../firebase';
 import { uploadImageToCloudinary } from '../services/cloudinaryService';
 import {
+  claimUniqueIdentityOnRegister,
   clearPendingRegistrationMeta,
   setPendingRegistrationMeta,
   syncUserProfile,
+  UniqueIdentityConflictError,
 } from '../services/forumService';
 import { useLanguage } from '../context/LanguageContext';
 import { AuthPromptReason } from '../types';
+import {
+  AuthChallenge,
+  clearAuthFailures,
+  evaluatePasswordStrength,
+  generateSecurityChallenge,
+  generateStrongPassword,
+  getAuthLockoutRemainingSec,
+  normalizeEmail,
+  recordAuthFailure,
+  validateEmailSecurity,
+  validateFullNameSecurity,
+  validatePhoneSecurity,
+} from '../utils/authSecurity';
 import { ImageResizeModal } from './ImageResizeModal';
 
 interface AuthViewProps {
@@ -39,8 +58,6 @@ interface AuthViewProps {
   onBack: () => void;
   onSuccess: (user: User, isNewUser: boolean, phoneNumber?: string) => void | Promise<void>;
 }
-
-const LOGIN_WELCOME_WORDS = ['Karibu', 'sana', 'kwenye', 'MALOSHA', 'FORUMS'] as const;
 
 const GoogleGIcon: React.FC = () => (
   <svg className="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -102,6 +119,70 @@ async function storeBrowserPasswordCredential(
   }
 }
 
+interface RecentLoginEmail {
+  email: string;
+  name?: string;
+}
+
+const RECENT_EMAILS_STORAGE_KEY = 'malosha_recent_login_emails_v1';
+
+function readRecentLoginEmails(): RecentLoginEmail[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(RECENT_EMAILS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is RecentLoginEmail =>
+          Boolean(item && typeof item === 'object' && typeof item.email === 'string' && item.email.includes('@'))
+      )
+      .slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentLoginEmail(email: string, name?: string | null): RecentLoginEmail[] {
+  const cleanEmail = normalizeEmail(email);
+  if (!cleanEmail || !cleanEmail.includes('@') || typeof window === 'undefined') {
+    return readRecentLoginEmails();
+  }
+  const cleanName = typeof name === 'string' ? name.trim().slice(0, 60) : '';
+  const prev = readRecentLoginEmails().filter((item) => normalizeEmail(item.email) !== cleanEmail);
+  const next: RecentLoginEmail[] = [
+    { email: cleanEmail, ...(cleanName ? { name: cleanName } : {}) },
+    ...prev,
+  ].slice(0, 5);
+  try {
+    window.localStorage.setItem(RECENT_EMAILS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota restrictions
+  }
+  return next;
+}
+
+function removeRecentLoginEmail(email: string): RecentLoginEmail[] {
+  const cleanEmail = normalizeEmail(email);
+  const next = readRecentLoginEmails().filter((item) => normalizeEmail(item.email) !== cleanEmail);
+  try {
+    window.localStorage.setItem(RECENT_EMAILS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota restrictions
+  }
+  return next;
+}
+
+function supportsBrowserPasswordPicker(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'PasswordCredential' in window &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.credentials?.get === 'function'
+  );
+}
+
 export const AuthView: React.FC<AuthViewProps> = ({
   promptReason = null,
   hideGoogleSignIn = false,
@@ -114,7 +195,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [phoneNumber, setPhoneNumber] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [honeypot, setHoneypot] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [challenge, setChallenge] = useState<AuthChallenge>(() => generateSecurityChallenge());
+  const [challengeAnswer, setChallengeAnswer] = useState('');
+  const [lockoutSec, setLockoutSec] = useState(0);
+  const [generatedNote, setGeneratedNote] = useState('');
 
   // Registration Profile Picture & Crop/Resize State
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -134,48 +223,51 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [infoMsg, setInfoMsg] = useState('');
   const googlePopupLockRef = useRef(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
   const focusScrollTimersRef = useRef<number[]>([]);
+  const credentialPromptedRef = useRef(false);
+  const [recentEmails, setRecentEmails] = useState<RecentLoginEmail[]>(() => readRecentLoginEmails());
+  const [emailFocused, setEmailFocused] = useState(false);
   const [viewportState, setViewportState] = useState<{
     height: number | null;
     keyboardInset: number;
   }>({ height: null, keyboardInset: 0 });
-  const [typedWordCount, setTypedWordCount] = useState<number>(1);
+  const canUsePasswordPicker = supportsBrowserPasswordPicker();
 
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
 
+  const passwordReport = useMemo(
+    () => evaluatePasswordStrength(password, { email, fullName }),
+    [password, email, fullName]
+  );
+
+  // Sync client-side lockout countdown whenever mode changes or while locked
   useEffect(() => {
-    if (mode !== 'login') {
-      setTypedWordCount(LOGIN_WELCOME_WORDS.length);
-      return;
-    }
-    setTypedWordCount(1);
-    let cancelled = false;
-    let timerId: number | null = null;
-
-    const step = (count: number) => {
-      if (cancelled) return;
-      if (count < LOGIN_WELCOME_WORDS.length) {
-        timerId = window.setTimeout(() => {
-          if (cancelled) return;
-          const next = count + 1;
-          setTypedWordCount(next);
-          step(next);
-        }, 420);
-      } else {
-        timerId = window.setTimeout(() => {
-          if (cancelled) return;
-          setTypedWordCount(1);
-          step(1);
-        }, 4200);
-      }
-    };
-
-    step(1);
-    return () => {
-      cancelled = true;
-      if (timerId !== null) window.clearTimeout(timerId);
-    };
+    const syncLock = () => setLockoutSec(getAuthLockoutRemainingSec(mode));
+    syncLock();
+    const timer = window.setInterval(syncLock, 1000);
+    return () => window.clearInterval(timer);
   }, [mode]);
+
+  const handleGenerateStrongPassword = () => {
+    const strong = generateStrongPassword();
+    setPassword(strong);
+    setConfirmPassword(strong);
+    setShowPassword(true);
+    setShowConfirmPassword(true);
+    setErrorMsg('');
+    setGeneratedNote(
+      tr(
+        'Nenosiri imara limetengenezwa na kujazwa. Lihifadhi mahali salama!',
+        'Strong password generated and filled. Keep it safe!'
+      )
+    );
+  };
+
+  const refreshChallenge = () => {
+    setChallenge(generateSecurityChallenge());
+    setChallengeAnswer('');
+  };
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -204,6 +296,61 @@ export const AuthView: React.FC<AuthViewProps> = ({
     };
   }, []);
 
+  // Scroll back to top smoothly when switching between Login / Register / Forgot
+  useEffect(() => {
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+    setEmailFocused(false);
+  }, [mode]);
+
+  // Offer browser Password Manager saved email+password suggestion on Login when supported
+  useEffect(() => {
+    if (mode !== 'login' || credentialPromptedRef.current || !supportsBrowserPasswordPicker()) return;
+    credentialPromptedRef.current = true;
+    let cancelled = false;
+    const req = navigator.credentials.get({
+      password: true,
+      mediation: 'optional',
+    } as CredentialRequestOptions);
+    req
+      .then((cred) => {
+        if (cancelled || !cred) return;
+        const pwCred = cred as Credential & { id?: string; password?: string };
+        if (typeof pwCred.id === 'string' && pwCred.id) {
+          setEmail(pwCred.id);
+        }
+        if (typeof pwCred.password === 'string' && pwCred.password) {
+          setPassword(pwCred.password);
+        }
+      })
+      .catch(() => {
+        // Silent fallback when user dismisses or browser blocks auto-prompt
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode]);
+
+  const handleRequestSavedCredentials = async () => {
+    if (!supportsBrowserPasswordPicker()) return;
+    try {
+      const cred = await navigator.credentials.get({
+        password: true,
+        mediation: 'required',
+      } as CredentialRequestOptions);
+      if (!cred) return;
+      const pwCred = cred as Credential & { id?: string; password?: string };
+      if (typeof pwCred.id === 'string' && pwCred.id) {
+        setEmail(pwCred.id);
+      }
+      if (typeof pwCred.password === 'string' && pwCred.password) {
+        setPassword(pwCred.password);
+      }
+      setErrorMsg('');
+    } catch {
+      // User cancelled or no saved credentials
+    }
+  };
+
   const handleFormFocusCapture = (e: React.FocusEvent<HTMLFormElement>) => {
     const target = e.target as HTMLElement | null;
     if (!target || !['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
@@ -213,14 +360,24 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
     const scrollTargetIntoView = () => {
       try {
-        target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+        const container = scrollContainerRef.current;
+        if (container) {
+          const cRect = container.getBoundingClientRect();
+          const tRect = target.getBoundingClientRect();
+          const delta = tRect.top - cRect.top - Math.max(72, cRect.height * 0.28);
+          if (Math.abs(delta) > 12) {
+            container.scrollBy({ top: delta, behavior: 'smooth' });
+          }
+        } else {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+        }
       } catch {
         // Ignore on older browsers
       }
     };
 
-    const t1 = window.setTimeout(scrollTargetIntoView, 90);
-    const t2 = window.setTimeout(scrollTargetIntoView, 280);
+    const t1 = window.setTimeout(scrollTargetIntoView, 120);
+    const t2 = window.setTimeout(scrollTargetIntoView, 360);
     focusScrollTimersRef.current.push(t1, t2);
   };
 
@@ -323,39 +480,91 @@ export const AuthView: React.FC<AuthViewProps> = ({
     e.preventDefault();
     setErrorMsg('');
     setInfoMsg('');
+    setGeneratedNote('');
+
+    // Silent anti-bot honeypot guard
+    if (honeypot.trim().length > 0) {
+      setErrorMsg(
+        tr('Ombi limekataliwa kwa sababu za kiusalama.', 'Request rejected for security reasons.')
+      );
+      return;
+    }
+
+    const activeLock = getAuthLockoutRemainingSec(mode);
+    if (activeLock > 0) {
+      setLockoutSec(activeLock);
+      setErrorMsg(
+        tr(
+          `Umejaribu mara nyingi bila mafanikio. Subiri sekunde ${activeLock} kabla ya kujaribu tena.`,
+          `Too many failed attempts. Please wait ${activeLock} seconds before trying again.`
+        )
+      );
+      return;
+    }
 
     if (mode === 'forgot') {
       await handleForgotPasswordSubmit();
       return;
     }
 
-    const cleanEmail = email.trim();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setErrorMsg(tr('Tafadhali weka barua pepe sahihi.', 'Please enter a valid email address.'));
-      return;
-    }
-
-    if (password.length < 6) {
-      setErrorMsg(
-        tr('Nenosiri lazima liwe na herufi angalau 6.', 'Password must be at least 6 characters.')
-      );
+    const cleanEmail = normalizeEmail(email);
+    const emailCheck = validateEmailSecurity(cleanEmail);
+    if (!emailCheck.ok) {
+      setErrorMsg(tr(emailCheck.errorSw || 'Barua pepe si sahihi.', emailCheck.errorEn || 'Invalid email.'));
       return;
     }
 
     if (mode === 'register') {
-      const cleanName = fullName.trim();
-      const cleanPhone = phoneNumber.trim();
-      const digitsOnly = cleanPhone.replace(/\D/g, '');
-
-      if (cleanName.length < 2) {
-        setErrorMsg(tr('Tafadhali andika jina lako kamili.', 'Please enter your full name.'));
+      const nameCheck = validateFullNameSecurity(fullName);
+      if (!nameCheck.ok) {
+        setErrorMsg(tr(nameCheck.errorSw || 'Jina si sahihi.', nameCheck.errorEn || 'Invalid name.'));
         return;
       }
-      if (cleanPhone.length > 0 && (digitsOnly.length < 9 || cleanPhone.length > 30)) {
+      const cleanName = fullName.trim().replace(/\s+/g, ' ');
+
+      const phoneCheck = validatePhoneSecurity(phoneNumber, true);
+      if (!phoneCheck.ok) {
+        setErrorMsg(tr(phoneCheck.errorSw || 'Namba ya simu si sahihi.', phoneCheck.errorEn || 'Invalid phone number.'));
+        return;
+      }
+      const cleanPhone = phoneNumber.trim();
+
+      if (!passwordReport.okForRegister) {
         setErrorMsg(
           tr(
-            'Weka namba sahihi ya simu (tarakimu 9+) au acha wazi.',
-            'Enter a valid phone number (9+ digits) or leave blank.'
+            passwordReport.errorSw || 'Chagua nenosiri imara zaidi.',
+            passwordReport.errorEn || 'Please choose a stronger password.'
+          )
+        );
+        return;
+      }
+
+      if (password !== confirmPassword) {
+        setErrorMsg(
+          tr(
+            'Nenosiri la uthibitisho halifanani na nenosiri uliloandika.',
+            'Confirm password does not match your password.'
+          )
+        );
+        return;
+      }
+
+      if (Number(challengeAnswer.trim()) !== challenge.answer) {
+        setErrorMsg(
+          tr(
+            'Jibu la uthibitisho wa kiusalama si sahihi. Jaribu tena.',
+            'Security verification answer is incorrect. Please try again.'
+          )
+        );
+        refreshChallenge();
+        return;
+      }
+
+      if (!acceptedTerms) {
+        setErrorMsg(
+          tr(
+            'Tafadhali kubali Masharti na Sera ya Faragha kabla ya kujisajili.',
+            'Please accept the Terms & Privacy Policy before registering.'
           )
         );
         return;
@@ -363,6 +572,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
       setFormBusy(true);
       let uploadedPhotoUrl = '';
+      let createdUser: User | null = null;
 
       try {
         if (profilePhotoFile) {
@@ -384,11 +594,31 @@ export const AuthView: React.FC<AuthViewProps> = ({
         setUploadStageLabel(tr('Inatengeneza akaunti...', 'Creating account...'));
         setPendingRegistrationMeta(cleanEmail, {
           displayName: cleanName,
-          phoneNumber: cleanPhone || undefined,
+          phoneNumber: cleanPhone,
           photoURL: uploadedPhotoUrl || undefined,
         });
 
         const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+        createdUser = cred.user;
+
+        // Enforce unique full name + phone atomically via hashed reservations (Spark-plan safe)
+        setUploadStageLabel(tr('Inahakiki usalama wa taarifa...', 'Verifying unique identity...'));
+        try {
+          await claimUniqueIdentityOnRegister(cred.user.uid, cleanName, cleanPhone);
+        } catch (conflictErr) {
+          if (conflictErr instanceof UniqueIdentityConflictError) {
+            clearPendingRegistrationMeta(cleanEmail);
+            await deleteUser(cred.user).catch(() => {});
+            createdUser = null;
+            setErrorMsg(conflictErr.message);
+            refreshChallenge();
+            return;
+          }
+          console.warn('Reservation check skipped:', conflictErr);
+        }
+
+        clearAuthFailures('register');
+        setRecentEmails(saveRecentLoginEmail(cleanEmail, cleanName));
         void storeBrowserPasswordCredential(cleanEmail, password, cleanName);
         void updateProfile(cred.user, {
           displayName: cleanName,
@@ -396,7 +626,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
         }).catch(() => {});
         void syncUserProfile(cred.user, {
           displayName: cleanName,
-          phoneNumber: cleanPhone || undefined,
+          phoneNumber: cleanPhone,
           photoURL: uploadedPhotoUrl || undefined,
         }).catch((syncErr) => {
           console.warn('Background register profile sync:', syncErr);
@@ -405,6 +635,14 @@ export const AuthView: React.FC<AuthViewProps> = ({
         await onSuccess(cred.user, true, cleanPhone);
       } catch (err) {
         clearPendingRegistrationMeta(cleanEmail);
+        if (err instanceof UniqueIdentityConflictError) {
+          if (createdUser) {
+            await deleteUser(createdUser).catch(() => {});
+          }
+          setErrorMsg(err.message);
+          refreshChallenge();
+          return;
+        }
         const { code, message } = extractErrorDetails(err);
 
         if (code === 'auth/email-already-in-use') {
@@ -417,7 +655,10 @@ export const AuthView: React.FC<AuthViewProps> = ({
           );
         } else if (code === 'auth/weak-password') {
           setErrorMsg(
-            tr('Nenosiri ni dhaifu. Tumia angalau herufi 6.', 'Password is too weak. Use at least 6 characters.')
+            tr(
+              'Nenosiri ni dhaifu. Tumia angalau herufi 8 zenye namba.',
+              'Password is too weak. Use at least 8 characters with letters and numbers.'
+            )
           );
         } else if (code === 'auth/invalid-email') {
           setErrorMsg(tr('Barua pepe si sahihi.', 'Invalid email address.'));
@@ -440,6 +681,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
         } else if (message.includes('Cloudinary') || message.includes('picha')) {
           setErrorMsg(message);
         } else {
+          const fail = recordAuthFailure('register');
+          if (fail.lockSeconds > 0) setLockoutSec(fail.lockSeconds);
+          refreshChallenge();
           setErrorMsg(
             tr('Imeshindwa kusajili akaunti. Tafadhali jaribu tena.', 'Could not create account. Please try again.')
           );
@@ -452,9 +696,18 @@ export const AuthView: React.FC<AuthViewProps> = ({
     }
 
     // Login mode (Persistent auto-login until explicit sign out)
+    if (password.length < 6) {
+      setErrorMsg(
+        tr('Nenosiri lazima liwe na herufi angalau 6.', 'Password must be at least 6 characters.')
+      );
+      return;
+    }
+
     setFormBusy(true);
     try {
       const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+      clearAuthFailures('login');
+      setRecentEmails(saveRecentLoginEmail(cleanEmail, cred.user.displayName || ''));
       void storeBrowserPasswordCredential(
         cleanEmail,
         password,
@@ -466,6 +719,10 @@ export const AuthView: React.FC<AuthViewProps> = ({
       await onSuccess(cred.user, false);
     } catch (err) {
       const { code } = extractErrorDetails(err);
+      const fail = recordAuthFailure('login');
+      if (fail.lockSeconds > 0) {
+        setLockoutSec(fail.lockSeconds);
+      }
 
       if (
         code === 'auth/invalid-credential' ||
@@ -473,10 +730,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
         code === 'auth/user-not-found'
       ) {
         setErrorMsg(
-          tr(
-            'Barua pepe au nenosiri si sahihi. Kama umesahau nenosiri, gusa "Umesahau nenosiri?".',
-            'Incorrect email or password. If you forgot your password, tap "Forgot password?".'
-          )
+          fail.lockSeconds > 0
+            ? tr(
+                `Majaribio mengi yameshindikana. Subiri sekunde ${fail.lockSeconds} kwa usalama wa akaunti.`,
+                `Too many failed attempts. Please wait ${fail.lockSeconds}s for account security.`
+              )
+            : tr(
+                'Barua pepe au nenosiri si sahihi. Kama umesahau nenosiri, gusa "Umesahau nenosiri?".',
+                'Incorrect email or password. If you forgot your password, tap "Forgot password?".'
+              )
         );
       } else if (code === 'auth/too-many-requests') {
         setErrorMsg(
@@ -512,12 +774,13 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const handleForgotPasswordSubmit = async () => {
     setErrorMsg('');
     setInfoMsg('');
-    const cleanEmail = email.trim();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
+    const cleanEmail = normalizeEmail(email);
+    const emailCheck = validateEmailSecurity(cleanEmail);
+    if (!emailCheck.ok) {
       setErrorMsg(
         tr(
-          'Andika barua pepe yako hapo chini ili tukutumie ujumbe wa kubadilisha nenosiri.',
-          'Enter your email address below to receive a password reset email.'
+          'Andika barua pepe yako sahihi ili tukutumie ujumbe wa kubadilisha nenosiri.',
+          'Enter your valid email address below to receive a password reset email.'
         )
       );
       return;
@@ -526,24 +789,28 @@ export const AuthView: React.FC<AuthViewProps> = ({
     setFormBusy(true);
     try {
       await sendPasswordResetEmail(auth, cleanEmail);
+      clearAuthFailures('forgot');
       setInfoMsg(
         tr(
-          `Ujumbe wa kubadilisha nenosiri umetumwa kwenda ${cleanEmail}. Fungua email yako (angalia Inbox au Spam) kubadilisha nenosiri lako.`,
-          `Password reset email sent to ${cleanEmail}. Check your Inbox or Spam folder to set a new password.`
+          `Kama akaunti ya ${cleanEmail} ipo kwenye mfumo, link ya kubadilisha nenosiri imetumwa (angalia Inbox au Spam).`,
+          `If an account exists for ${cleanEmail}, a password reset link has been sent (check Inbox or Spam).`
         )
       );
     } catch (err) {
       const { code } = extractErrorDetails(err);
       if (code === 'auth/user-not-found') {
-        setErrorMsg(
+        // Generic response prevents account enumeration
+        setInfoMsg(
           tr(
-            'Hakuna akaunti yenye barua pepe hiyo. Hakikisha umeandika sawa au jisajili upya.',
-            'No account found with that email address. Please check or create a new account.'
+            `Kama akaunti ya ${cleanEmail} ipo kwenye mfumo, link ya kubadilisha nenosiri imetumwa (angalia Inbox au Spam).`,
+            `If an account exists for ${cleanEmail}, a password reset link has been sent (check Inbox or Spam).`
           )
         );
       } else if (code === 'auth/invalid-email') {
         setErrorMsg(tr('Barua pepe si sahihi.', 'Please enter a valid email address.'));
       } else if (code === 'auth/too-many-requests') {
+        const fail = recordAuthFailure('forgot');
+        if (fail.lockSeconds > 0) setLockoutSec(fail.lockSeconds);
         setErrorMsg(
           tr('Maombi mengi kwa muda mfupi. Subiri kidogo kisha jaribu tena.', 'Too many requests. Wait briefly and try again.')
         );
@@ -569,54 +836,59 @@ export const AuthView: React.FC<AuthViewProps> = ({
             : null;
 
   const keyboardOpen = viewportState.keyboardInset > 90;
-  const isLoginSpotlight = mode === 'login';
 
   return (
     <div
       ref={scrollContainerRef}
       style={{
         height: viewportState.height ? `${viewportState.height}px` : '100dvh',
+        WebkitOverflowScrolling: 'touch',
+        paddingBottom: keyboardOpen
+          ? `${Math.max(180, viewportState.keyboardInset + 96)}px`
+          : '48px',
         scrollPaddingTop: '24px',
-        scrollPaddingBottom: keyboardOpen ? '120px' : '32px',
+        scrollPaddingBottom: keyboardOpen ? '160px' : '48px',
       }}
-      className="bg-login-doodle-portal w-full overflow-x-hidden overflow-y-auto overscroll-y-contain px-2.5 py-4 sm:px-6 flex flex-col items-center justify-center"
+      className="bg-login-doodle-portal w-full overflow-x-hidden overflow-y-auto overscroll-y-contain px-2.5 pt-4 sm:px-6 sm:pt-6 flex flex-col items-center justify-start sm:justify-center"
     >
-      <section
-        style={keyboardOpen ? { paddingBottom: '48px' } : undefined}
-        className="relative my-auto w-full max-w-[460px] overflow-hidden rounded-xl border border-slate-200/90 bg-white text-slate-900 shadow-[0_14px_38px_rgba(15,23,42,0.16)] flex flex-col"
-      >
-        {/* Modern Downward Torch Spotlight Beam (Shines IN FRONT of Login form down to bottom, pointer-events-none) */}
-        {isLoginSpotlight && !pendingCropPhoto && (
+      <section className="relative shrink-0 sm:my-auto w-full max-w-[460px] rounded-xl border border-slate-200/90 bg-white text-slate-900 shadow-[0_14px_38px_rgba(15,23,42,0.16)] flex flex-col">
+        {/* Switch-On Volumetric Torch Spotlight Beam IN FRONT of Login, Register & Forgot */}
+        {!pendingCropPhoto && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-[120px] bottom-0 z-20 overflow-hidden"
+            className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-xl"
           >
-            {/* Outer warm-amber & sky volumetric light cone */}
             <div
-              className="animate-malosha-torch-beam absolute inset-0"
-              style={{
-                clipPath: 'polygon(40% 0%, 60% 0%, 100% 100%, 0% 100%)',
-                background:
-                  'linear-gradient(180deg, rgba(251,191,36,0.34) 0%, rgba(56,189,248,0.20) 28%, rgba(251,191,36,0.14) 64%, rgba(56,189,248,0.11) 100%)',
-              }}
-            />
-            {/* Inner focused bright torch beam core */}
-            <div
-              className="animate-malosha-torch-beam absolute inset-0"
-              style={{
-                clipPath: 'polygon(46% 0%, 54% 0%, 82% 100%, 18% 100%)',
-                background:
-                  'linear-gradient(180deg, rgba(255,255,255,0.42) 0%, rgba(253,230,138,0.24) 32%, rgba(186,230,253,0.14) 70%, rgba(251,191,36,0.09) 100%)',
-              }}
-            />
-            {/* Illuminated floor pool at the very bottom */}
-            <div
-              className="absolute inset-x-0 bottom-0 h-16"
-              style={{
-                background:
-                  'radial-gradient(ellipse at 50% 100%, rgba(251,191,36,0.22) 0%, rgba(56,189,248,0.12) 45%, transparent 75%)',
-              }}
-            />
+              key={`torch-beam-${mode}`}
+              className="animate-malosha-torch-switch-on absolute inset-x-0 top-[118px] bottom-0 overflow-hidden"
+            >
+              {/* Outer warm-amber & sky volumetric light cone */}
+              <div
+                className="animate-malosha-torch-beam absolute inset-0"
+                style={{
+                  clipPath: 'polygon(41% 0%, 59% 0%, 100% 100%, 0% 100%)',
+                  background:
+                    'linear-gradient(180deg, rgba(251,191,36,0.34) 0%, rgba(56,189,248,0.20) 28%, rgba(251,191,36,0.14) 64%, rgba(56,189,248,0.11) 100%)',
+                }}
+              />
+              {/* Inner focused bright torch beam core */}
+              <div
+                className="animate-malosha-torch-beam absolute inset-0"
+                style={{
+                  clipPath: 'polygon(46% 0%, 54% 0%, 82% 100%, 18% 100%)',
+                  background:
+                    'linear-gradient(180deg, rgba(255,255,255,0.44) 0%, rgba(253,230,138,0.24) 32%, rgba(186,230,253,0.14) 70%, rgba(251,191,36,0.09) 100%)',
+                }}
+              />
+              {/* Illuminated floor pool at the very bottom */}
+              <div
+                className="absolute inset-x-0 bottom-0 h-16"
+                style={{
+                  background:
+                    'radial-gradient(ellipse at 50% 100%, rgba(251,191,36,0.24) 0%, rgba(56,189,248,0.12) 45%, transparent 75%)',
+                }}
+              />
+            </div>
           </div>
         )}
 
@@ -644,81 +916,59 @@ export const AuthView: React.FC<AuthViewProps> = ({
           </div>
         ) : (
           <div className="relative z-10 px-5 pt-6 pb-5 sm:px-8">
-            {/* Emblem Logo + Torch Lens + Word-by-Word Welcome */}
+            {/* Continuous Morphing Logo Only + Modern Switch-On Torch Head */}
             <div className="mx-auto flex flex-col items-center text-center">
-              {isLoginSpotlight ? (
-                <>
-                  <div className="animate-malosha-login-logo-morph h-[88px] w-[88px] flex items-center justify-center overflow-hidden bg-gradient-to-br from-[#075E54] via-[#0B3534] to-[#0E2640] p-1.5 shadow-sm ring-2 ring-amber-400/75">
-                    <img
-                      src="/icon.svg"
-                      alt="MALOSHA FORUMS"
-                      className="h-full w-full rounded-[inherit] bg-white object-cover"
-                    />
-                  </div>
-
-                  {/* Compact Modern Torch Emitter Head right below Logo */}
-                  <div
-                    aria-hidden="true"
-                    className="relative mt-1.5 flex flex-col items-center"
-                  >
-                    <div className="flex h-2.5 w-16 items-center justify-center rounded-full border border-slate-700/80 bg-gradient-to-r from-slate-900 via-slate-700 to-slate-900 px-1.5 shadow-xs">
-                      <span className="h-1 w-10 rounded-full bg-gradient-to-r from-amber-300 via-white to-sky-300 shadow-[0_0_12px_3px_rgba(245,158,11,0.8)]" />
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="h-[88px] w-[88px] flex items-center justify-center rounded-full bg-gradient-to-br from-[#075E54] via-[#0B3534] to-[#0E2640] p-1.5 shadow-sm ring-2 ring-amber-400/70">
+              <div className="flex h-[88px] w-full items-center justify-center">
+                <div className="animate-malosha-login-logo-morph flex h-[88px] w-[88px] items-center justify-center overflow-hidden bg-gradient-to-br from-[#075E54] via-[#0B3534] to-[#0E2640] p-1.5 shadow-sm ring-2 ring-amber-400/75">
                   <img
                     src="/icon.svg"
-                    alt="Malosha Forums"
-                    className="h-full w-full rounded-full bg-white object-cover"
+                    alt="MALOSHA FORUMS"
+                    className="h-full w-full rounded-[inherit] bg-white object-cover"
                   />
                 </div>
-              )}
+              </div>
+
+              {/* Modern Torch Emitter Head right below Logo (All Modes) */}
+              <div
+                key={`torch-head-${mode}`}
+                aria-hidden="true"
+                className="relative mt-1.5 flex flex-col items-center"
+              >
+                <div className="flex h-2.5 w-16 items-center justify-center rounded-full border border-slate-700/80 bg-gradient-to-r from-slate-900 via-slate-700 to-slate-900 px-1.5 shadow-xs">
+                  <span className="animate-malosha-torch-led-ignition h-1 w-10 rounded-full bg-gradient-to-r from-amber-300 via-white to-sky-300 shadow-[0_0_12px_3px_rgba(245,158,11,0.85)]" />
+                </div>
+              </div>
 
               {mode === 'register' ? (
                 <h1 className="mt-3.5 text-[18px] leading-snug font-normal text-slate-800">
-                  {tr('Jisajili kwenye ', 'Create your ')}
-                  <strong className="font-bold text-slate-900">Malosha Forums</strong>
-                  {tr(' akaunti', ' account')}
+                  {tr('Jisajili ', 'Register at ')}
+                  <strong className="animate-malosha-brand-motion-colors font-extrabold uppercase">
+                    MALOSHA FORUMS
+                  </strong>
                 </h1>
               ) : mode === 'forgot' ? (
                 <h1 className="mt-3.5 text-[18px] leading-snug font-normal text-slate-800">
-                  {tr('Rejesha nenosiri la ', 'Reset your ')}
-                  <strong className="font-bold text-slate-900">Malosha Forums</strong>
+                  {tr('Rejesha nenosiri ', 'Reset password ')}
+                  <strong className="animate-malosha-brand-colors font-extrabold uppercase">
+                    MALOSHA FORUMS
+                  </strong>
                 </h1>
               ) : (
                 <h1
-                  aria-label="Karibu sana kwenye MALOSHA FORUMS"
-                  className="mt-3 flex min-h-[28px] flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-center text-[17px] leading-snug text-slate-800 sm:text-[18px]"
+                  aria-label="MALOSHA FORUMS"
+                  className="mt-3 flex min-h-[32px] items-center justify-center text-center"
                 >
-                  {LOGIN_WELCOME_WORDS.slice(0, typedWordCount).map((word, idx) => {
-                    const isBrandUpper = word === 'MALOSHA' || word === 'FORUMS';
-                    return (
-                      <span
-                        key={`${word}_${idx}`}
-                        className={`animate-malosha-word-in inline-block ${
-                          isBrandUpper
-                            ? 'font-extrabold tracking-wide text-[#0E2640] uppercase'
-                            : 'font-normal text-slate-800'
-                        }`}
-                      >
-                        {word}
-                      </span>
-                    );
-                  })}
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-4 w-[2px] rounded-full bg-[#009CE6] animate-pulse"
-                  />
+                  <span className="animate-malosha-brand-motion-colors text-[22px] sm:text-[24px] font-black uppercase leading-tight">
+                    MALOSHA FORUMS
+                  </span>
                 </h1>
               )}
               <p className="mt-1 text-[12px] font-medium text-slate-500">
                 {mode === 'register'
-                  ? tr('Jaza taarifa zako hapa chini', 'Fill in your details below')
+                  ? tr('Jaza taarifa zako sahihi kwa usalama', 'Fill in your verified details securely')
                   : mode === 'forgot'
                     ? tr('Weka barua pepe yako kupata link mpya', 'Enter your email to reset password')
-                    : promptHintText || 'Your credentials'}
+                    : promptHintText || tr('Ingia kwenye akaunti yako', 'Your credentials')}
               </p>
             </div>
 
@@ -787,13 +1037,25 @@ export const AuthView: React.FC<AuthViewProps> = ({
               )}
 
               <form
+                key={`auth-form-${mode}`}
+                id={`auth-form-${mode}`}
                 onSubmit={handleSubmitForm}
                 onFocusCapture={handleFormFocusCapture}
                 autoComplete="on"
                 method="post"
-                action="#"
                 className="space-y-3"
               >
+                {/* Invisible anti-bot honeypot field */}
+                <input
+                  type="text"
+                  name="company_website"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-hidden="true"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                  className="pointer-events-none absolute -left-[9999px] h-0 w-0 opacity-0"
+                />
                 {mode === 'register' && (
                   <>
                     {/* Profile Picture + Resize Row */}
@@ -890,7 +1152,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                       />
                     </div>
 
-                    {/* Phone */}
+                    {/* Phone (Required & Unique) */}
                     <div className="relative">
                       <Phone
                         className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -900,41 +1162,123 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         id="auth-page-phone"
                         name="tel"
                         type="tel"
+                        required
                         maxLength={30}
                         autoComplete="tel"
                         value={phoneNumber}
                         onChange={(e) => setPhoneNumber(e.target.value)}
-                        placeholder={tr('Namba ya Simu (Hiari)', 'Phone (Optional)')}
+                        placeholder={tr('Namba ya Simu (mfano: 0712345678)', 'Phone Number (required)')}
                         className="h-[42px] w-full rounded-[4px] border border-slate-300 bg-white pr-3 pl-9 text-[15px] sm:text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#009CE6] focus:ring-1 focus:ring-[#009CE6] focus:outline-none"
                       />
                     </div>
                   </>
                 )}
 
-                {/* Username / Email Input (Exact Clean White Input with Left Gray Icon) */}
-                <div className="relative">
-                  <UserIcon
-                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="auth-page-email"
-                    name="email"
-                    type="email"
-                    inputMode="email"
-                    required
-                    autoComplete={mode === 'register' ? 'email' : 'username'}
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder={tr('Username/Email', 'Username/Email')}
-                    className="h-[42px] w-full rounded-[4px] border border-slate-300 bg-white pr-3 pl-9 text-[15px] sm:text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#009CE6] focus:ring-1 focus:ring-[#009CE6] focus:outline-none transition-colors"
-                  />
+                {/* Username / Email Input with Browser Autofill & One-Tap Recent Email Suggestions */}
+                <div className="space-y-1.5">
+                  <div className="relative">
+                    <UserIcon
+                      className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id={mode === 'login' ? 'auth-login-username' : 'auth-page-email'}
+                      name={mode === 'login' ? 'username' : 'email'}
+                      type="email"
+                      inputMode="email"
+                      required
+                      list={mode === 'login' && recentEmails.length > 0 ? 'malosha-recent-emails' : undefined}
+                      autoComplete={mode === 'register' ? 'email' : 'username'}
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={email}
+                      onFocus={() => setEmailFocused(true)}
+                      onBlur={() => {
+                        window.setTimeout(() => setEmailFocused(false), 160);
+                      }}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder={tr('Username/Email', 'Username/Email')}
+                      className="h-[42px] w-full rounded-[4px] border border-slate-300 bg-white pr-3 pl-9 text-[15px] sm:text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#009CE6] focus:ring-1 focus:ring-[#009CE6] focus:outline-none transition-colors"
+                    />
+                    {mode === 'login' && recentEmails.length > 0 && (
+                      <datalist id="malosha-recent-emails">
+                        {recentEmails.map((entry) => (
+                          <option key={entry.email} value={entry.email}>
+                            {entry.name || entry.email}
+                          </option>
+                        ))}
+                      </datalist>
+                    )}
+                  </div>
+
+                  {/* Quick tappable saved email suggestions on Login (never stores plaintext password) */}
+                  {mode === 'login' && recentEmails.length > 0 && (emailFocused || !email.trim()) && (
+                    <div className="rounded-[4px] border border-slate-200 bg-slate-50/90 p-1.5 space-y-1">
+                      <p className="px-1.5 text-[10.5px] font-semibold text-slate-500">
+                        {tr('Gusa barua pepe kujijaza:', 'Tap an email to autofill:')}
+                      </p>
+                      <div className="flex flex-col gap-1">
+                        {recentEmails.slice(0, 3).map((entry) => (
+                          <div
+                            key={entry.email}
+                            className="flex items-center gap-1 rounded-[4px] bg-white border border-slate-200/80 px-2 py-1"
+                          >
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                setEmail(entry.email);
+                                setEmailFocused(false);
+                                window.setTimeout(() => passwordInputRef.current?.focus(), 60);
+                              }}
+                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs text-slate-800 hover:text-[#009CE6]"
+                            >
+                              <UserIcon className="h-3.5 w-3.5 shrink-0 text-[#009CE6]" aria-hidden="true" />
+                              <span className="truncate font-medium">{entry.email}</span>
+                              {entry.name && (
+                                <span className="hidden sm:inline truncate text-[10.5px] text-slate-400">
+                                  · {entry.name}
+                                </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => setRecentEmails(removeRecentLoginEmail(entry.email))}
+                              aria-label={tr('Ondoa pendekezo', 'Remove suggestion')}
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                            >
+                              <X className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {mode === 'login' && canUsePasswordPicker && (
+                    <div className="flex justify-start">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleRequestSavedCredentials();
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#009CE6] hover:underline"
+                      >
+                        <KeyRound className="h-3 w-3" aria-hidden="true" />
+                        <span>
+                          {tr(
+                            'Jaza email & nenosiri ulilohifadhi',
+                            'Fill saved email & password'
+                          )}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {/* Password Input + Eye Toggle */}
+                {/* Password Input + Eye Toggle + Strong Password Generator & Confirm Password */}
                 {mode !== 'forgot' && (
                   <div className="space-y-2">
                     <div className="relative">
@@ -943,15 +1287,23 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         aria-hidden="true"
                       />
                       <input
-                        id="auth-page-password"
+                        ref={passwordInputRef}
+                        id={mode === 'login' ? 'auth-login-password' : 'auth-page-password'}
                         name="password"
                         type={showPassword ? 'text' : 'password'}
                         required
-                        minLength={6}
+                        minLength={mode === 'register' ? 8 : 6}
                         autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                         value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder={mode === 'register' ? tr('Nenosiri (herufi 6+)', 'Password (6+ chars)') : 'Password'}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          if (generatedNote) setGeneratedNote('');
+                        }}
+                        placeholder={
+                          mode === 'register'
+                            ? tr('Nenosiri imara (herufi 8+)', 'Strong password (8+ chars)')
+                            : 'Password'
+                        }
                         className="h-[42px] w-full rounded-[4px] border border-slate-300 bg-white pr-10 pl-9 text-[15px] sm:text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#009CE6] focus:ring-1 focus:ring-[#009CE6] focus:outline-none transition-colors"
                       />
                       <button
@@ -971,6 +1323,161 @@ export const AuthView: React.FC<AuthViewProps> = ({
                         )}
                       </button>
                     </div>
+
+                    {mode === 'register' && (
+                      <>
+                        {/* Strong Password Generator Action */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={handleGenerateStrongPassword}
+                            className="inline-flex min-h-[30px] items-center gap-1.5 rounded-[4px] border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-[#0369A1] hover:bg-sky-100 transition-colors"
+                          >
+                            <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Tengeneza Nenosiri Imara', 'Generate Strong Password')}</span>
+                          </button>
+                          <span className="text-[11px] font-semibold text-slate-600">
+                            {password ? tr(passwordReport.labelSw, passwordReport.labelEn) : ''}
+                          </span>
+                        </div>
+
+                        {generatedNote && (
+                          <p className="text-[11px] font-medium text-emerald-700">{generatedNote}</p>
+                        )}
+
+                        {/* Compact Strength Bar & Criteria */}
+                        {password.length > 0 && (
+                          <div className="space-y-1.5">
+                            <div className="grid grid-cols-4 gap-1">
+                              {[1, 2, 3, 4].map((seg) => (
+                                <div
+                                  key={seg}
+                                  className={`h-1.5 rounded-full transition-colors ${
+                                    passwordReport.score >= seg
+                                      ? passwordReport.barColor
+                                      : 'bg-slate-200'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                            <p className="text-[10.5px] leading-snug text-slate-500">
+                              <span className={passwordReport.checks.minLength ? 'text-emerald-700 font-semibold' : ''}>
+                                8+ {tr('herufi', 'chars')}
+                              </span>
+                              {' · '}
+                              <span className={passwordReport.checks.hasLetter ? 'text-emerald-700 font-semibold' : ''}>
+                                {tr('Herufi', 'Letters')}
+                              </span>
+                              {' · '}
+                              <span className={passwordReport.checks.hasNumber ? 'text-emerald-700 font-semibold' : ''}>
+                                {tr('Namba', 'Numbers')}
+                              </span>
+                              {' · '}
+                              <span className={passwordReport.checks.hasUpper ? 'text-emerald-700 font-semibold' : ''}>
+                                A-Z
+                              </span>
+                              {' · '}
+                              <span className={passwordReport.checks.hasSymbol ? 'text-emerald-700 font-semibold' : ''}>
+                                {!passwordReport.checks.hasSymbol ? '!@#' : '!@# ✓'}
+                              </span>
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Confirm Password */}
+                        <div className="relative">
+                          <Lock
+                            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                            aria-hidden="true"
+                          />
+                          <input
+                            id="auth-page-confirm-password"
+                            name="confirm-password"
+                            type={showConfirmPassword ? 'text' : 'password'}
+                            required
+                            minLength={8}
+                            autoComplete="new-password"
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            placeholder={tr('Thibitisha Nenosiri', 'Confirm Password')}
+                            className={`h-[42px] w-full rounded-[4px] border bg-white pr-10 pl-9 text-[15px] sm:text-sm text-slate-800 placeholder:text-slate-400 focus:ring-1 focus:outline-none transition-colors ${
+                              confirmPassword && confirmPassword !== password
+                                ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500'
+                                : 'border-slate-300 focus:border-[#009CE6] focus:ring-[#009CE6]'
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowConfirmPassword((p) => !p)}
+                            aria-label={
+                              showConfirmPassword
+                                ? tr('Ficha uthibitisho', 'Hide confirm password')
+                                : tr('Onyesha uthibitisho', 'Show confirm password')
+                            }
+                            className="absolute top-1/2 right-1 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded text-slate-400 hover:text-slate-700"
+                          >
+                            {showConfirmPassword ? (
+                              <EyeOff className="h-4 w-4" aria-hidden="true" />
+                            ) : (
+                              <Eye className="h-4 w-4" aria-hidden="true" />
+                            )}
+                          </button>
+                        </div>
+                        {confirmPassword && confirmPassword !== password && (
+                          <p className="text-[11px] font-medium text-rose-600">
+                            {tr('Nenosiri hazifanani.', 'Passwords do not match.')}
+                          </p>
+                        )}
+                        {confirmPassword && confirmPassword === password && password.length >= 8 && (
+                          <p className="text-[11px] font-medium text-emerald-700">
+                            {tr('Nenosiri zimethibitishwa (zinafanana).', 'Passwords match.')}
+                          </p>
+                        )}
+
+                        {/* Security Math Challenge */}
+                        <div className="flex items-center gap-2 rounded-[4px] border border-slate-200 bg-slate-50 px-2.5 py-2">
+                          <ShieldCheck className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                          <span className="shrink-0 text-xs font-bold text-slate-800">
+                            {challenge.label}
+                          </span>
+                          <input
+                            id="auth-security-challenge"
+                            type="text"
+                            inputMode="numeric"
+                            required
+                            maxLength={4}
+                            value={challengeAnswer}
+                            onChange={(e) => setChallengeAnswer(e.target.value.replace(/[^\d]/g, ''))}
+                            placeholder={tr('Jibu', 'Ans')}
+                            className="h-[34px] w-full min-w-0 rounded-[4px] border border-slate-300 bg-white px-2.5 text-sm font-semibold text-slate-800 focus:border-[#009CE6] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={refreshChallenge}
+                            aria-label={tr('Badilisha swali', 'New challenge')}
+                            className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[4px] border border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+
+                        {/* Terms Acceptance Checkbox */}
+                        <label className="flex cursor-pointer items-start gap-2 pt-0.5 text-[11px] leading-snug text-slate-600">
+                          <input
+                            type="checkbox"
+                            checked={acceptedTerms}
+                            onChange={(e) => setAcceptedTerms(e.target.checked)}
+                            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#009CE6] focus:ring-[#009CE6]"
+                          />
+                          <span>
+                            {tr(
+                              'Nakubali Masharti na Sera ya Faragha, na nathibitisha kuwa taarifa hizi ni zangu halisi.',
+                              'I accept the Terms & Privacy Policy and confirm these details are mine.'
+                            )}
+                          </span>
+                        </label>
+                      </>
+                    )}
 
                     {mode === 'login' && (
                       <div className="flex justify-end pt-0.5">
@@ -995,12 +1502,16 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 <div className="pt-1">
                   <button
                     type="submit"
-                    disabled={formBusy || googleBusy}
+                    disabled={formBusy || googleBusy || lockoutSec > 0}
                     className={`flex h-[42px] w-full items-center justify-center gap-2 rounded-[4px] px-4 text-sm font-semibold text-white shadow-xs transition-all hover:brightness-95 active:scale-[0.99] disabled:opacity-60 ${
                       mode === 'register' ? 'bg-[#43A047]' : 'bg-[#009CE6]'
                     }`}
                   >
-                    {formBusy ? (
+                    {lockoutSec > 0 ? (
+                      <span>
+                        {tr(`Subiri sekunde ${lockoutSec}...`, `Wait ${lockoutSec}s...`)}
+                      </span>
+                    ) : formBusy ? (
                       <span>
                         {uploadStageLabel ||
                           (mode === 'forgot'

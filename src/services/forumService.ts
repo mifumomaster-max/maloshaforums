@@ -15,6 +15,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -103,7 +104,124 @@ import {
   writeCachedKijiweniAppearance,
 } from '../utils/kijiweniAppearance';
 import { sanitizeTextInput } from '../utils/formatters';
+import {
+  normalizeNameForRegistry,
+  normalizePhoneForRegistry,
+  sha256Hex,
+} from '../utils/authSecurity';
 import { dispatchBackgroundPush } from './fcmService';
+
+export class UniqueIdentityConflictError extends Error {
+  field: 'name' | 'phone';
+  constructor(field: 'name' | 'phone', message: string) {
+    super(message);
+    this.name = 'UniqueIdentityConflictError';
+    this.field = field;
+  }
+}
+
+const IDENTITY_SYNC_KEY_PREFIX = 'malosha_id_res_v1_';
+
+function isIgnorableReservationError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const code = (err as { code?: string })?.code || '';
+  return (
+    code === 'permission-denied' ||
+    code === 'unavailable' ||
+    msg.includes('offline') ||
+    msg.includes('Missing or insufficient permissions')
+  );
+}
+
+export async function claimUniqueIdentityOnRegister(
+  uid: string,
+  fullName: string,
+  phoneNumber: string
+): Promise<void> {
+  const normName = normalizeNameForRegistry(fullName);
+  const normPhone = normalizePhoneForRegistry(phoneNumber);
+  if (!uid || !normName || !normPhone) return;
+
+  const [nameHash, phoneHash] = await Promise.all([
+    sha256Hex(`name:${normName}`),
+    sha256Hex(`phone:${normPhone}`),
+  ]);
+
+  const nameRef = doc(db, 'unique_names', nameHash);
+  const phoneRef = doc(db, 'unique_phones', phoneHash);
+
+  await runTransaction(db, async (tx) => {
+    const [nameSnap, phoneSnap] = await Promise.all([tx.get(nameRef), tx.get(phoneRef)]);
+    if (nameSnap.exists() && nameSnap.data()?.uid !== uid) {
+      throw new UniqueIdentityConflictError(
+        'name',
+        'Jina hili tayari limeshasajiliwa na mwanachama mwingine. Tafadhali tumia jina lako lingine au ongeza jina la tatu.'
+      );
+    }
+    if (phoneSnap.exists() && phoneSnap.data()?.uid !== uid) {
+      throw new UniqueIdentityConflictError(
+        'phone',
+        'Namba hii ya simu tayari imeshasajiliwa kwenye akaunti nyingine. Tafadhali ingia (Login) au tumia namba nyingine.'
+      );
+    }
+    if (!nameSnap.exists()) {
+      tx.set(nameRef, { uid, createdAt: serverTimestamp() });
+    }
+    if (!phoneSnap.exists()) {
+      tx.set(phoneRef, { uid, createdAt: serverTimestamp() });
+    }
+  });
+}
+
+async function syncExistingUniqueIdentityOnce(
+  uid: string,
+  fullName?: string,
+  phoneNumber?: string
+): Promise<void> {
+  if (!uid || typeof window === 'undefined') return;
+  const cacheKey = `${IDENTITY_SYNC_KEY_PREFIX}${uid}`;
+  try {
+    if (window.localStorage.getItem(cacheKey) === '1') return;
+  } catch {
+    return;
+  }
+
+  const normName = fullName && fullName !== 'Mwanachama' ? normalizeNameForRegistry(fullName) : '';
+  const normPhone = phoneNumber ? normalizePhoneForRegistry(phoneNumber) : '';
+  if (!normName && !normPhone) return;
+
+  try {
+    if (normName) {
+      const nameHash = await sha256Hex(`name:${normName}`);
+      const nameRef = doc(db, 'unique_names', nameHash);
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(nameRef);
+        if (!snap.exists()) {
+          tx.set(nameRef, { uid, createdAt: serverTimestamp() });
+        }
+      });
+    }
+    if (normPhone && normPhone.length >= 9) {
+      const phoneHash = await sha256Hex(`phone:${normPhone}`);
+      const phoneRef = doc(db, 'unique_phones', phoneHash);
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(phoneRef);
+        if (!snap.exists()) {
+          tx.set(phoneRef, { uid, createdAt: serverTimestamp() });
+        }
+      });
+    }
+    try {
+      window.localStorage.setItem(cacheKey, '1');
+    } catch {
+      // Ignore quota errors
+    }
+  } catch (err) {
+    if (!isIgnorableReservationError(err)) {
+      console.warn('Unique identity sync skipped:', err);
+    }
+  }
+}
 
 const syncQueueByUid = new Map<string, Promise<void>>();
 const docWriteInFlight = new Map<string, Promise<void>>();
@@ -394,6 +512,10 @@ async function runSyncUserProfile(
   if (emailKey && pendingMeta) {
     pendingRegMetaByEmail.delete(emailKey);
   }
+
+  const syncName = extra?.displayName || pendingMeta?.displayName || user.displayName || '';
+  const syncPhone = extra?.phoneNumber || pendingMeta?.phoneNumber || user.phoneNumber || '';
+  void syncExistingUniqueIdentityOnce(user.uid, syncName, syncPhone);
 }
 
 export async function syncUserProfile(
@@ -439,12 +561,49 @@ export async function updatePrivatePhoneNumber(
 ): Promise<void> {
   const privatePath = `users/${uid}/private/info`;
   const cleanPhone = sanitizeTextInput(phoneNumber, 30);
+  const newNorm = normalizePhoneForRegistry(cleanPhone);
   try {
-    await updateDoc(doc(db, 'users', uid, 'private', 'info'), {
+    const privateRef = doc(db, 'users', uid, 'private', 'info');
+    const prevSnap = await getDoc(privateRef).catch(() => null);
+    const prevPhone = prevSnap && prevSnap.exists() ? String(prevSnap.data()?.phoneNumber || '') : '';
+    const prevNorm = normalizePhoneForRegistry(prevPhone);
+
+    if (newNorm && newNorm !== prevNorm && newNorm.length >= 9) {
+      const newHash = await sha256Hex(`phone:${newNorm}`);
+      const prevHash = prevNorm && prevNorm.length >= 9 ? await sha256Hex(`phone:${prevNorm}`) : '';
+      await runTransaction(db, async (tx) => {
+        const newRef = doc(db, 'unique_phones', newHash);
+        const newSnap = await tx.get(newRef);
+        if (newSnap.exists() && newSnap.data()?.uid !== uid) {
+          throw new UniqueIdentityConflictError(
+            'phone',
+            'Namba hii ya simu tayari inatumika na akaunti nyingine.'
+          );
+        }
+        const prevRef = prevHash ? doc(db, 'unique_phones', prevHash) : null;
+        const prevResSnap = prevRef ? await tx.get(prevRef) : null;
+        if (!newSnap.exists()) {
+          tx.set(newRef, { uid, createdAt: serverTimestamp() });
+        }
+        if (prevRef && prevResSnap && prevResSnap.exists() && prevResSnap.data()?.uid === uid) {
+          tx.delete(prevRef);
+        }
+        tx.update(privateRef, {
+          phoneNumber: cleanPhone,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      return;
+    }
+
+    await updateDoc(privateRef, {
       phoneNumber: cleanPhone,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (error instanceof UniqueIdentityConflictError) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, privatePath);
   }
 }
@@ -528,11 +687,40 @@ export async function updateUserProfile(
       payload.nameChangedAt = serverTimestamp();
       payload.nameChangedAtMs = nowMs;
       payload.previousNames = nextPreviousNames;
+      const newNormName = normalizeNameForRegistry(cleanName);
+      const oldNormName = normalizeNameForRegistry(existingName);
+      if (newNormName && newNormName !== oldNormName) {
+        const newNameHash = await sha256Hex(`name:${newNormName}`);
+        const oldNameHash =
+          oldNormName && oldNormName !== 'mwanachama'
+            ? await sha256Hex(`name:${oldNormName}`)
+            : '';
+        await runTransaction(db, async (tx) => {
+          const newRef = doc(db, 'unique_names', newNameHash);
+          const newSnap = await tx.get(newRef);
+          if (newSnap.exists() && newSnap.data()?.uid !== uid) {
+            throw new UniqueIdentityConflictError(
+              'name',
+              'Jina hili tayari linatumika na mwanachama mwingine. Tafadhali chagua jina jingine.'
+            );
+          }
+          const oldRef = oldNameHash ? doc(db, 'unique_names', oldNameHash) : null;
+          const oldSnap = oldRef ? await tx.get(oldRef) : null;
+          if (!newSnap.exists()) {
+            tx.set(newRef, { uid, createdAt: serverTimestamp() });
+          }
+          if (oldRef && oldSnap && oldSnap.exists() && oldSnap.data()?.uid === uid) {
+            tx.delete(oldRef);
+          }
+          tx.update(userRef, payload);
+        });
+      } else {
+        await updateDoc(userRef, payload);
+      }
     } else {
       payload.displayName = cleanName;
+      await updateDoc(userRef, payload);
     }
-
-    await updateDoc(userRef, payload);
 
     const cardId = formatMemberCode(uid);
     const [idSnap, dirSnap] = await Promise.all([
@@ -589,8 +777,9 @@ export async function updateUserProfile(
     };
   } catch (error) {
     if (
-      error instanceof Error &&
-      error.message.includes('Ulishabadilisha jina hivi karibuni')
+      error instanceof UniqueIdentityConflictError ||
+      (error instanceof Error &&
+        error.message.includes('Ulishabadilisha jina hivi karibuni'))
     ) {
       throw error;
     }
@@ -3004,6 +3193,10 @@ function mapMchartCourseDoc(id: string, d: Record<string, unknown>): MchartCours
     : 5;
   const colorTheme = sanitizeCourseColorTheme(d.colorTheme);
   const lockedLevels = sanitizeCourseLockedLevels(d.lockedLevels);
+  const sortOrder =
+    typeof d.sortOrder === 'number' && Number.isFinite(d.sortOrder)
+      ? Math.round(d.sortOrder)
+      : undefined;
   return {
     id,
     title: String(d.title || 'Course'),
@@ -3013,6 +3206,7 @@ function mapMchartCourseDoc(id: string, d: Record<string, unknown>): MchartCours
     sessionsPerLevel,
     ...(colorTheme ? { colorTheme } : {}),
     ...(lockedLevels ? { lockedLevels } : {}),
+    ...(sortOrder !== undefined ? { sortOrder } : {}),
     authorId: String(d.authorId || ''),
     authorName: String(d.authorName || 'Mwalimu'),
     visibility: d.visibility === 'private' ? 'private' : 'public',
@@ -3020,6 +3214,19 @@ function mapMchartCourseDoc(id: string, d: Record<string, unknown>): MchartCours
     createdAt: (d.createdAt as Timestamp | null) || null,
     updatedAt: (d.updatedAt as Timestamp | null) || null,
   };
+}
+
+function compareCoursesByOrder(a: MchartCourse, b: MchartCourse): number {
+  const aHas = typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder);
+  const bHas = typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder);
+  if (aHas && bHas && a.sortOrder !== b.sortOrder) {
+    return (a.sortOrder as number) - (b.sortOrder as number);
+  }
+  if (aHas && !bHas) return -1;
+  if (!aHas && bHas) return 1;
+  const ma = a.createdAt ? a.createdAt.toMillis() : Number.MAX_SAFE_INTEGER;
+  const mb = b.createdAt ? b.createdAt.toMillis() : Number.MAX_SAFE_INTEGER;
+  return mb - ma;
 }
 
 export function subscribeMchartCourses(
@@ -3038,7 +3245,10 @@ export function subscribeMchartCourses(
     return onSnapshot(
       qAdmin,
       (snap) => {
-        onUpdate(snap.docs.map((docSnap) => mapMchartCourseDoc(docSnap.id, docSnap.data())));
+        const list = snap.docs
+          .map((docSnap) => mapMchartCourseDoc(docSnap.id, docSnap.data()))
+          .sort(compareCoursesByOrder);
+        onUpdate(list);
       },
       () => {
         onUpdate([]);
@@ -3056,11 +3266,7 @@ export function subscribeMchartCourses(
     const byId = new Map<string, MchartCourse>();
     publicCourses.forEach((c) => byId.set(c.id, c));
     ownCourses.forEach((c) => byId.set(c.id, c));
-    const list = Array.from(byId.values()).sort((a, b) => {
-      const ma = a.createdAt ? a.createdAt.toMillis() : Number.MAX_SAFE_INTEGER;
-      const mb = b.createdAt ? b.createdAt.toMillis() : Number.MAX_SAFE_INTEGER;
-      return mb - ma;
-    });
+    const list = Array.from(byId.values()).sort(compareCoursesByOrder);
     onUpdate(list);
   };
 
@@ -3206,6 +3412,27 @@ export async function updateMchartCourse(
     await commitWithRetry(() => updateDoc(doc(db, 'mchart_courses', courseId), payload));
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function reorderMchartCoursesBatch(
+  updates: { courseId: string; sortOrder: number }[]
+): Promise<void> {
+  if (!updates.length) return;
+  try {
+    await commitWithRetry(async () => {
+      const batch = writeBatch(db);
+      for (const item of updates) {
+        if (!item.courseId) continue;
+        batch.update(doc(db, 'mchart_courses', item.courseId), {
+          sortOrder: Math.round(item.sortOrder),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'mchart_courses');
   }
 }
 

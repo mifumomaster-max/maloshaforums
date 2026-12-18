@@ -575,6 +575,7 @@ service cloud.firestore {
           (!('code' in incoming()) || (incoming().code is string && incoming().code.size() <= 32)) &&
           (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 2000)) &&
           (!('colorTheme' in incoming()) || incoming().colorTheme in ['emerald', 'navy', 'amber', 'crimson', 'teal', 'plum']) &&
+          (!('sortOrder' in incoming()) || incoming().sortOrder is int) &&
           (!('isArchived' in incoming()) || incoming().isArchived is bool)
         )
       );
@@ -594,6 +595,7 @@ service cloud.firestore {
           (!('code' in incoming()) || (incoming().code is string && incoming().code.size() <= 32)) &&
           (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 2000)) &&
           (!('colorTheme' in incoming()) || incoming().colorTheme in ['emerald', 'navy', 'amber', 'crimson', 'teal', 'plum']) &&
+          (!('sortOrder' in incoming()) || incoming().sortOrder is int) &&
           (!('isArchived' in incoming()) || incoming().isArchived is bool)
         )
       );
@@ -1508,6 +1510,43 @@ service cloud.firestore {
         && incoming().adId == adId
         && incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin() && isValidId(adId);
+    }
+
+    function isValidHashKey(hash) {
+      return hash is string && hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidUniqueReservation(data) {
+      return data.keys().hasAll(['uid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'createdAt'])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.createdAt == request.time;
+    }
+
+    // 22. Zero-PII Unique Identity Reservations (Spark-plan safe, O(1) get only, no list scans)
+    match /unique_names/{nameHash} {
+      allow get: if isSignedIn() && isValidHashKey(nameHash);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidHashKey(nameHash)
+        && isValidUniqueReservation(incoming());
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidHashKey(nameHash)
+        && (isAdmin() || (resource != null && resource.data.uid == request.auth.uid));
+    }
+
+    match /unique_phones/{phoneHash} {
+      allow get: if isSignedIn() && isValidHashKey(phoneHash);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidHashKey(phoneHash)
+        && isValidUniqueReservation(incoming());
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidHashKey(phoneHash)
+        && (isAdmin() || (resource != null && resource.data.uid == request.auth.uid));
     }
   }
 }
