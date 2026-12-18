@@ -845,13 +845,13 @@ export const AuthView: React.FC<AuthViewProps> = ({
         WebkitOverflowScrolling: 'touch',
         paddingBottom: keyboardOpen
           ? `${Math.max(180, viewportState.keyboardInset + 96)}px`
-          : '48px',
+          : '24px',
         scrollPaddingTop: '24px',
-        scrollPaddingBottom: keyboardOpen ? '160px' : '48px',
+        scrollPaddingBottom: keyboardOpen ? '160px' : '24px',
       }}
-      className="bg-login-doodle-portal w-full overflow-x-hidden overflow-y-auto overscroll-y-contain px-2.5 pt-4 sm:px-6 sm:pt-6 flex flex-col items-center justify-start sm:justify-center"
+      className="bg-login-doodle-portal flex w-full flex-col items-center overflow-x-hidden overflow-y-auto overscroll-y-contain px-2.5 pt-6 sm:px-6 sm:pt-8"
     >
-      <section className="relative shrink-0 sm:my-auto w-full max-w-[460px] rounded-xl border border-slate-200/90 bg-white text-slate-900 shadow-[0_14px_38px_rgba(15,23,42,0.16)] flex flex-col">
+      <section className="relative my-auto flex w-full max-w-[460px] shrink-0 flex-col rounded-xl border border-slate-200/90 bg-white text-slate-900 shadow-[0_14px_38px_rgba(15,23,42,0.16)]">
         {/* Switch-On Volumetric Torch Spotlight Beam IN FRONT of Login, Register & Forgot */}
         {!pendingCropPhoto && (
           <div
