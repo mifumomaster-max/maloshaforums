@@ -716,6 +716,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const [levelExamAccordionOpen, setLevelExamAccordionOpen] = useState<boolean>(true);
   const [carryOverAccordionOpen, setCarryOverAccordionOpen] = useState<boolean>(false);
   const [finalExamAccordionOpen, setFinalExamAccordionOpen] = useState<boolean>(false);
+  const [courseSpecialExamsOpen, setCourseSpecialExamsOpen] = useState<boolean>(false);
 
   // Paid Level Gate state (Owner locks specific Course Levels behind payment)
   const [levelAccessByCourseId, setLevelAccessByCourseId] = useState<
@@ -1532,14 +1533,18 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     [mySlideProgress]
   );
 
-  // Merge Firestore courses with any virtual course references present on notes
+  // Merge Firestore courses with any virtual course references owned by the current user/admin
   const mergedCourses = useMemo<MchartCourse[]>(() => {
     const map = new Map<string, MchartCourse>();
     for (const c of courses) {
+      const canSeeCourse = isAdmin || Boolean(user && c.authorId === user.uid) || c.visibility !== 'private';
+      if (!canSeeCourse) continue;
       map.set(c.id, c);
     }
     for (const n of notes) {
       if (!n.courseId || map.has(n.courseId)) continue;
+      const isOwnerOrAdmin = isAdmin || Boolean(user && n.authorId === user.uid);
+      if (!isOwnerOrAdmin) continue;
       map.set(n.courseId, {
         id: n.courseId,
         title: n.courseTitle || 'Course',
@@ -1556,7 +1561,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
       });
     }
     return Array.from(map.values()).filter((c) => !c.isArchived);
-  }, [courses, notes]);
+  }, [courses, notes, isAdmin, user]);
 
   const coursesById = useMemo(
     () => new Map(mergedCourses.map((c) => [c.id, c])),
@@ -1626,6 +1631,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const sortedNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const filtered = notes.filter((n) => {
+      const isOwnerOrAdmin = isAdmin || Boolean(user && n.authorId === user.uid);
+      if (!isOwnerOrAdmin && (n.visibility === 'private' || n.isArchived)) {
+        return false;
+      }
       if (!q) return true;
       return (
         n.title.toLowerCase().includes(q) ||
@@ -1637,7 +1646,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
       );
     });
     return sortMchartNotesList(filtered);
-  }, [notes, searchQuery]);
+  }, [notes, searchQuery, isAdmin, user]);
 
   const filterCounts = useMemo(() => {
     const nonArchived = sortedNotes.filter((n) => !n.isArchived);
@@ -2165,15 +2174,28 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     setSavingCourse(true);
     try {
       if (editingCourseId) {
-        await updateMchartCourse(editingCourseId, {
-          title: courseTitleInput,
-          code: courseCodeInput,
-          description: courseDescInput,
-          totalLevels: courseTotalLevelsInput,
-          colorTheme: courseColorInput,
-          visibility: courseVisibilityInput,
-        });
-        onToast(tr('Course imesasishwa!', 'Course updated!'));
+        const childNotes = notes.filter((n) => n.courseId === editingCourseId);
+        await updateMchartCourse(
+          editingCourseId,
+          {
+            title: courseTitleInput,
+            code: courseCodeInput,
+            description: courseDescInput,
+            totalLevels: courseTotalLevelsInput,
+            colorTheme: courseColorInput,
+            visibility: courseVisibilityInput,
+          },
+          {
+            childNotes,
+            actorUid: user.uid,
+            isAdmin,
+          }
+        );
+        onToast(
+          courseVisibilityInput === 'private'
+            ? tr('Course na mafaili yake yote yamefichwa (Private)!', 'Course and all its files are now Private!')
+            : tr('Course na mafaili yake yote yamesasishwa kuwa Public!', 'Course updated and visible!')
+        );
       } else {
         const created = await createMchartCourse(user, userDisplayName, {
           title: courseTitleInput,
@@ -2755,6 +2777,49 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     } catch (err) {
       onToast(
         err instanceof Error ? err.message : tr('Imeshindwa kusasisha.', 'Update failed.'),
+        'error'
+      );
+    }
+  };
+
+  const handleToggleCourseVisibility = async (course: MchartCourse) => {
+    if (!user) return;
+    const canManage = isAdmin || (!isSuspended && course.authorId === user.uid);
+    if (!canManage) return;
+    const nextVis: 'public' | 'private' = course.visibility === 'private' ? 'public' : 'private';
+    try {
+      const childNotes = notes.filter((n) => n.courseId === course.id);
+      await updateMchartCourse(
+        course.id,
+        { visibility: nextVis },
+        { childNotes, actorUid: user.uid, isAdmin }
+      );
+      onToast(
+        nextVis === 'private'
+          ? tr('Course na mafaili yake yote yamefichwa (Private)!', 'Course and all its files hidden (Private)!')
+          : tr('Course na mafaili yake sasa yanaonekana Public!', 'Course and its files are now Public!')
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : tr('Imeshindwa kubadili uonekano.', 'Failed to update visibility.'),
+        'error'
+      );
+    }
+  };
+
+  const handleToggleNoteVisibility = async (note: MchartNote) => {
+    if (!canManageNote(note)) return;
+    const nextVis: 'public' | 'private' = note.visibility === 'private' ? 'public' : 'private';
+    try {
+      await updateMchartNote(note.id, { visibility: nextVis });
+      onToast(
+        nextVis === 'private'
+          ? tr('Faili limefichwa (Private) — halionekani public!', 'File hidden (Private) from public!')
+          : tr('Faili sasa linaonekana Public!', 'File is now Public!')
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : tr('Imeshindwa kubadili uonekano.', 'Failed to update visibility.'),
         'error'
       );
     }
@@ -7016,7 +7081,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => setSelectedCourseId(null)}
+                            onClick={() => {
+                              setCourseSpecialExamsOpen(false);
+                              setSelectedCourseId(null);
+                            }}
                             className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-white/20"
                           >
                             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -7030,6 +7098,29 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                           >
                             <Palette className="h-3.5 w-3.5 text-[#25D366]" aria-hidden="true" />
                             <span>{tr('Themes za Notes', 'Note Themes')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setCourseSpecialExamsOpen((prev) => !prev)}
+                            aria-expanded={courseSpecialExamsOpen}
+                            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                              courseSpecialExamsOpen
+                                ? 'border-amber-300 bg-amber-300 text-[#0E2640]'
+                                : 'border-amber-300/50 bg-amber-400/15 text-amber-200 hover:bg-amber-400/25'
+                            }`}
+                          >
+                            <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Mitihani Maalum (Carry-Over & Final)', 'Special Exams (Carry-Over & Final)')}</span>
+                            {caSummary.isInCaCarryOver && !courseSpecialExamsOpen && (
+                              <span className="h-2 w-2 rounded-full bg-rose-400" aria-hidden="true" />
+                            )}
+                            <ChevronDown
+                              className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                                courseSpecialExamsOpen ? 'rotate-180' : ''
+                              }`}
+                              aria-hidden="true"
+                            />
                           </button>
 
                           {isAdmin && (
@@ -8012,11 +8103,30 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                   </div>
                   )}
 
-                  {/* Special Carry-Over 40-Mark Exam Card (Accordion Style) */}
-                  {(caSummary.isInCaCarryOver ||
-                    caSummary.carryResitPassed ||
-                    carryExamNotes.length > 0 ||
-                    canCreateInCourse) && (
+                  {/* Dedicated Hidden Panel for Carry-Over (40) & Final Exam (60) — opens only on tap */}
+                  {courseSpecialExamsOpen && (
+                    <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5 sm:p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-extrabold tracking-wide text-[#0E2640] uppercase">
+                          {tr(
+                            `Mitihani Maalum — ${selectedCourse.title}`,
+                            `Special Exams — ${selectedCourse.title}`
+                          )}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setCourseSpecialExamsOpen(false)}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                        >
+                          {tr('Ficha', 'Hide')}
+                        </button>
+                      </div>
+
+                      {/* Special Carry-Over 40-Mark Exam Card (Accordion Style) */}
+                      {(caSummary.isInCaCarryOver ||
+                        caSummary.carryResitPassed ||
+                        carryExamNotes.length > 0 ||
+                        canCreateInCourse) && (
                     <div
                       className={`rounded-2xl border-2 bg-white shadow-xs ${
                         caSummary.isInCaCarryOver
@@ -8404,6 +8514,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       </div>
                     )}
                   </div>
+                    </div>
+                  )}
                 </>
               );
             })()}
@@ -8609,6 +8721,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                     type="button"
                                     onClick={() => {
                                       setOpenCourseMenuId(null);
+                                      setCourseSpecialExamsOpen(false);
                                       setSelectedCourseId(course.id);
                                       setSelectedCourseLevel(1);
                                     }}
@@ -8663,6 +8776,25 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
 
                                   {canManageThisCourse && (
                                     <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setOpenCourseMenuId(null);
+                                          void handleToggleCourseVisibility(course);
+                                        }}
+                                        className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                                      >
+                                        {course.visibility === 'private' ? (
+                                          <Globe className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                                        ) : (
+                                          <EyeOff className="h-4 w-4 text-slate-600" aria-hidden="true" />
+                                        )}
+                                        <span>
+                                          {course.visibility === 'private'
+                                            ? tr('Weka Public (Wote Waone)', 'Make Public')
+                                            : tr('Ficha (Weka Private)', 'Hide (Make Private)')}
+                                        </span>
+                                      </button>
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -8977,6 +9109,28 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                   {fileNote.isPinned
                                     ? tr('Ondoa Pin', 'Unpin File')
                                     : tr('Bandika Juu (Pin)', 'Pin to Top')}
+                                </span>
+                              </button>
+                            )}
+
+                            {canManageNote(fileNote) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenNoteMenuId(null);
+                                  void handleToggleNoteVisibility(fileNote);
+                                }}
+                                className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                              >
+                                {fileNote.visibility === 'private' ? (
+                                  <Globe className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                                ) : (
+                                  <EyeOff className="h-4 w-4 text-slate-600" aria-hidden="true" />
+                                )}
+                                <span>
+                                  {fileNote.visibility === 'private'
+                                    ? tr('Weka Public (Wote Waone)', 'Make Public')
+                                    : tr('Ficha (Weka Private)', 'Hide (Make Private)')}
                                 </span>
                               </button>
                             )}

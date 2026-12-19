@@ -3376,6 +3376,11 @@ export async function updateMchartCourse(
     colorTheme?: CourseFolderColor;
     visibility?: 'public' | 'private';
     isArchived?: boolean;
+  },
+  syncOptions?: {
+    childNotes?: { id: string; authorId?: string; visibility?: 'public' | 'private' }[];
+    actorUid?: string | null;
+    isAdmin?: boolean;
   }
 ): Promise<void> {
   const path = `mchart_courses/${courseId}`;
@@ -3410,6 +3415,32 @@ export async function updateMchartCourse(
   }
   try {
     await commitWithRetry(() => updateDoc(doc(db, 'mchart_courses', courseId), payload));
+
+    if (
+      (updates.visibility === 'public' || updates.visibility === 'private') &&
+      syncOptions?.childNotes &&
+      syncOptions.childNotes.length > 0
+    ) {
+      const targetVis = updates.visibility;
+      const eligibleNotes = syncOptions.childNotes.filter((n) => {
+        if (n.visibility === targetVis) return false;
+        if (syncOptions.isAdmin) return true;
+        return Boolean(syncOptions.actorUid && n.authorId === syncOptions.actorUid);
+      });
+
+      const chunkSize = 400;
+      for (let i = 0; i < eligibleNotes.length; i += chunkSize) {
+        const chunk = eligibleNotes.slice(i, i + chunkSize);
+        const batch = writeBatch(db);
+        for (const n of chunk) {
+          batch.update(doc(db, 'mchart_notes', n.id), {
+            visibility: targetVis,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await commitWithRetry(() => batch.commit());
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

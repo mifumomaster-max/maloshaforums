@@ -543,9 +543,11 @@ service cloud.firestore {
         (
           isNotSuspended() && (
             resource == null ||
-            !('visibility' in existing()) ||
-            existing().visibility != 'private' ||
-            existing().authorId == request.auth.uid
+            existing().authorId == request.auth.uid ||
+            (
+              (!('visibility' in existing()) || existing().visibility != 'private') &&
+              (!('isArchived' in existing()) || existing().isArchived != true)
+            )
           )
         ) ||
         (
@@ -667,9 +669,11 @@ service cloud.firestore {
         (
           isNotSuspended() && (
             resource == null ||
-            !('visibility' in existing()) ||
-            existing().visibility != 'private' ||
-            existing().authorId == request.auth.uid
+            existing().authorId == request.auth.uid ||
+            (
+              (!('visibility' in existing()) || existing().visibility != 'private') &&
+              (!('isArchived' in existing()) || existing().isArchived != true)
+            )
           )
         ) ||
         (
