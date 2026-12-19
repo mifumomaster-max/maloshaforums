@@ -617,6 +617,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const readerMoreMenuRef = useRef<HTMLDivElement>(null);
   const [quickThemeMenuOpen, setQuickThemeMenuOpen] = useState(false);
   const quickThemeMenuRef = useRef<HTMLDivElement>(null);
+  const [openCourseMenuId, setOpenCourseMenuId] = useState<string | null>(null);
+  const [openNoteMenuId, setOpenNoteMenuId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<NoteFileFilter>('all');
   const pdfInputRef = useRef<HTMLInputElement>(null);
@@ -7519,9 +7521,9 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         return (
                           <div
                             key={sesNum}
-                            className={`overflow-hidden rounded-xl border transition-colors ${sesPalette.card}`}
+                            className={`rounded-xl border transition-colors ${sesPalette.card}`}
                           >
-                            <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 ${sesPalette.headerBg}`}>
+                            <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 ${isSesOpen ? 'rounded-t-xl' : 'rounded-xl'} ${sesPalette.headerBg}`}>
                               <button
                                 type="button"
                                 onClick={() => toggleSessionAccordion(sesNum)}
@@ -7596,11 +7598,14 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                       return (
                                         <div
                                           key={fn.id}
-                                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5"
+                                          className="relative flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 transition-colors hover:bg-slate-50"
                                         >
                                           <button
                                             type="button"
-                                            onClick={() => openNoteReader(fn)}
+                                            onClick={() => {
+                                              setOpenNoteMenuId(null);
+                                              openNoteReader(fn);
+                                            }}
                                             className="min-w-0 flex-1 text-left"
                                           >
                                             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -7636,25 +7641,101 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                             </p>
                                           </button>
 
-                                          <div className="flex items-center gap-1.5">
+                                          <div className="relative shrink-0">
                                             <button
                                               type="button"
-                                              onClick={() => openNoteReader(fn)}
-                                              className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-3 text-xs font-bold text-white ${
-                                                isBlocked ? 'bg-[#0E2640]' : 'bg-[#075E54] hover:bg-[#064E46]'
-                                              }`}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setOpenCourseMenuId(null);
+                                                setOpenNoteMenuId((prev) => (prev === fn.id ? null : fn.id));
+                                              }}
+                                              aria-label={tr('Chaguzi za faili', 'File options')}
+                                              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
                                             >
-                                              <span>{isBlocked ? tr('Kagua', 'Unlock') : tr('Soma', 'Open')}</span>
+                                              <MoreVertical className="h-4 w-4" aria-hidden="true" />
                                             </button>
-                                            {canManageNote(fn) && (
-                                              <button
-                                                type="button"
-                                                onClick={() => void startEditNote(fn)}
-                                                title={tr('Hariri', 'Edit')}
-                                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-[#0E2640] hover:bg-slate-50"
-                                              >
-                                                <Edit3 className="h-3.5 w-3.5" />
-                                              </button>
+                                            {openNoteMenuId === fn.id && (
+                                              <>
+                                                <div
+                                                  className="fixed inset-0 z-40"
+                                                  onClick={() => setOpenNoteMenuId(null)}
+                                                  aria-hidden="true"
+                                                />
+                                                <div className="absolute top-10 right-0 z-50 w-52 rounded-2xl border border-slate-200 bg-white py-1.5 shadow-2xl">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                      setOpenNoteMenuId(null);
+                                                      openNoteReader(fn);
+                                                    }}
+                                                    className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-[#075E54] hover:bg-slate-50"
+                                                  >
+                                                    <BookOpen className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                                                    <span>{isBlocked ? tr('Kagua / Fungua', 'Unlock / Open') : tr('Fungua Kusoma', 'Open & Read')}</span>
+                                                  </button>
+                                                  {!isBlocked && (
+                                                    <button
+                                                      type="button"
+                                                      disabled={downloadingId === fn.id}
+                                                      onClick={() => {
+                                                        setOpenNoteMenuId(null);
+                                                        void handleDownloadPdf(fn);
+                                                      }}
+                                                      className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+                                                    >
+                                                      {downloadingId === fn.id ? (
+                                                        <Loader2 className="h-4 w-4 animate-spin text-[#075E54]" aria-hidden="true" />
+                                                      ) : (
+                                                        <Download className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                                                      )}
+                                                      <span>{tr('Pakua PDF', 'Download PDF')}</span>
+                                                    </button>
+                                                  )}
+                                                  {canManageNote(fn) && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        setOpenNoteMenuId(null);
+                                                        void startEditNote(fn);
+                                                      }}
+                                                      className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                                                    >
+                                                      <Edit3 className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />
+                                                      <span>{tr('Hariri', 'Edit')}</span>
+                                                    </button>
+                                                  )}
+                                                  {isAdmin && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        setOpenNoteMenuId(null);
+                                                        setLockModalNote(fn);
+                                                      }}
+                                                      className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                                                    >
+                                                      {fn.isLocked ? (
+                                                        <Lock className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                                                      ) : (
+                                                        <LockOpen className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                                                      )}
+                                                      <span>{tr('Dhibiti Kufuli', 'Manage Lock')}</span>
+                                                    </button>
+                                                  )}
+                                                  {canManageNote(fn) && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        setOpenNoteMenuId(null);
+                                                        handleDeleteNote(fn);
+                                                      }}
+                                                      className="flex min-h-[38px] w-full items-center gap-2.5 border-t border-slate-100 px-3.5 text-left text-xs font-bold text-red-600 hover:bg-red-50"
+                                                    >
+                                                      <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
+                                                      <span>{tr('Futa Faili', 'Delete')}</span>
+                                                    </button>
+                                                  )}
+                                                </div>
+                                              </>
                                             )}
                                           </div>
                                         </div>
@@ -7669,7 +7750,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       })}
 
                       {/* Level Transition Exam Slot (Accordion) */}
-                      <div className="overflow-hidden rounded-xl border-2 border-amber-300 bg-amber-50/60">
+                      <div className="rounded-xl border-2 border-amber-300 bg-amber-50/60">
                         <div className="flex flex-wrap items-center justify-between gap-2 p-3.5">
                           <button
                             type="button"
@@ -7740,11 +7821,14 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                   return (
                                     <div
                                       key={fn.id}
-                                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white px-3 py-2.5"
+                                      className="relative flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white px-3 py-2.5 transition-colors hover:bg-amber-50/40"
                                     >
                                       <button
                                         type="button"
-                                        onClick={() => openNoteReader(fn)}
+                                        onClick={() => {
+                                          setOpenNoteMenuId(null);
+                                          openNoteReader(fn);
+                                        }}
                                         className="min-w-0 flex-1 text-left"
                                       >
                                         <div className="text-[11px] font-bold">
@@ -7765,22 +7849,83 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                           {fn.title}
                                         </p>
                                       </button>
-                                      <div className="flex items-center gap-1.5">
+                                      <div className="relative shrink-0">
                                         <button
                                           type="button"
-                                          onClick={() => openNoteReader(fn)}
-                                          className="inline-flex min-h-[34px] items-center rounded-lg bg-[#0E2640] px-3 text-xs font-bold text-white hover:bg-[#163A5F]"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setOpenCourseMenuId(null);
+                                            setOpenNoteMenuId((prev) => (prev === fn.id ? null : fn.id));
+                                          }}
+                                          aria-label={tr('Chaguzi za mtihani', 'Exam options')}
+                                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"
                                         >
-                                          {acc.locked ? tr('Kagua', 'Unlock') : tr('Fanya Mtihani', 'Take Exam')}
+                                          <MoreVertical className="h-4 w-4" aria-hidden="true" />
                                         </button>
-                                        {canManageNote(fn) && (
-                                          <button
-                                            type="button"
-                                            onClick={() => void startEditNote(fn)}
-                                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-[#0E2640] hover:bg-slate-50"
-                                          >
-                                            <Edit3 className="h-3.5 w-3.5" />
-                                          </button>
+                                        {openNoteMenuId === fn.id && (
+                                          <>
+                                            <div
+                                              className="fixed inset-0 z-40"
+                                              onClick={() => setOpenNoteMenuId(null)}
+                                              aria-hidden="true"
+                                            />
+                                            <div className="absolute top-10 right-0 z-50 w-52 rounded-2xl border border-slate-200 bg-white py-1.5 shadow-2xl">
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setOpenNoteMenuId(null);
+                                                  openNoteReader(fn);
+                                                }}
+                                                className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-[#0E2640] hover:bg-slate-50"
+                                              >
+                                                <BookOpen className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />
+                                                <span>{acc.locked ? tr('Kagua Sharti', 'Check Gate') : tr('Fanya Mtihani', 'Take Exam')}</span>
+                                              </button>
+                                              {canManageNote(fn) && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setOpenNoteMenuId(null);
+                                                    void startEditNote(fn);
+                                                  }}
+                                                  className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                                                >
+                                                  <Edit3 className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />
+                                                  <span>{tr('Hariri', 'Edit')}</span>
+                                                </button>
+                                              )}
+                                              {isAdmin && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setOpenNoteMenuId(null);
+                                                    setLockModalNote(fn);
+                                                  }}
+                                                  className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                                                >
+                                                  {fn.isLocked ? (
+                                                    <Lock className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                                                  ) : (
+                                                    <LockOpen className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                                                  )}
+                                                  <span>{tr('Dhibiti Kufuli', 'Manage Lock')}</span>
+                                                </button>
+                                              )}
+                                              {canManageNote(fn) && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setOpenNoteMenuId(null);
+                                                    handleDeleteNote(fn);
+                                                  }}
+                                                  className="flex min-h-[38px] w-full items-center gap-2.5 border-t border-slate-100 px-3.5 text-left text-xs font-bold text-red-600 hover:bg-red-50"
+                                                >
+                                                  <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
+                                                  <span>{tr('Futa Mtihani', 'Delete')}</span>
+                                                </button>
+                                              )}
+                                            </div>
+                                          </>
                                         )}
                                       </div>
                                     </div>
@@ -7873,7 +8018,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     carryExamNotes.length > 0 ||
                     canCreateInCourse) && (
                     <div
-                      className={`overflow-hidden rounded-2xl border-2 bg-white shadow-xs ${
+                      className={`rounded-2xl border-2 bg-white shadow-xs ${
                         caSummary.isInCaCarryOver
                           ? 'border-rose-400'
                           : caSummary.carryResitPassed
@@ -7882,7 +8027,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       }`}
                     >
                       <div
-                        className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5 ${
+                        className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5 ${carryOverAccordionOpen ? 'rounded-t-[14px]' : 'rounded-[14px]'} ${
                           caSummary.isInCaCarryOver
                             ? 'bg-rose-900 text-white'
                             : caSummary.carryResitPassed
@@ -7977,11 +8122,14 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                 return (
                                   <div
                                     key={fn.id}
-                                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/50 px-3.5 py-2.5"
+                                    className="relative flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/50 px-3.5 py-2.5 transition-colors hover:bg-amber-50"
                                   >
                                     <button
                                       type="button"
-                                      onClick={() => openNoteReader(fn)}
+                                      onClick={() => {
+                                        setOpenNoteMenuId(null);
+                                        openNoteReader(fn);
+                                      }}
                                       className="min-w-0 flex-1 text-left"
                                     >
                                       <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
@@ -8007,22 +8155,66 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                       </p>
                                     </button>
 
-                                    <div className="flex items-center gap-1.5">
+                                    <div className="relative shrink-0">
                                       <button
                                         type="button"
-                                        onClick={() => openNoteReader(fn)}
-                                        className="inline-flex min-h-[36px] items-center rounded-xl bg-amber-700 px-3.5 text-xs font-bold text-white hover:bg-amber-800"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setOpenCourseMenuId(null);
+                                          setOpenNoteMenuId((prev) => (prev === fn.id ? null : fn.id));
+                                        }}
+                                        aria-label={tr('Chaguzi za mtihani', 'Exam options')}
+                                        className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-amber-100/80"
                                       >
-                                        {tr('Fanya Carry-Over (40)', 'Take Carry-Over (40)')}
+                                        <MoreVertical className="h-4 w-4" aria-hidden="true" />
                                       </button>
-                                      {canManageNote(fn) && (
-                                        <button
-                                          type="button"
-                                          onClick={() => void startEditNote(fn)}
-                                          className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0E2640] hover:bg-slate-50"
-                                        >
-                                          <Edit3 className="h-3.5 w-3.5" />
-                                        </button>
+                                      {openNoteMenuId === fn.id && (
+                                        <>
+                                          <div
+                                            className="fixed inset-0 z-40"
+                                            onClick={() => setOpenNoteMenuId(null)}
+                                            aria-hidden="true"
+                                          />
+                                          <div className="absolute top-10 right-0 z-50 w-52 rounded-2xl border border-slate-200 bg-white py-1.5 shadow-2xl">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOpenNoteMenuId(null);
+                                                openNoteReader(fn);
+                                              }}
+                                              className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-amber-800 hover:bg-slate-50"
+                                            >
+                                              <BookOpen className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                                              <span>{tr('Fanya Carry-Over (40)', 'Take Carry-Over (40)')}</span>
+                                            </button>
+                                            {canManageNote(fn) && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setOpenNoteMenuId(null);
+                                                  void startEditNote(fn);
+                                                }}
+                                                className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                                              >
+                                                <Edit3 className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />
+                                                <span>{tr('Hariri', 'Edit')}</span>
+                                              </button>
+                                            )}
+                                            {canManageNote(fn) && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setOpenNoteMenuId(null);
+                                                  handleDeleteNote(fn);
+                                                }}
+                                                className="flex min-h-[38px] w-full items-center gap-2.5 border-t border-slate-100 px-3.5 text-left text-xs font-bold text-red-600 hover:bg-red-50"
+                                              >
+                                                <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
+                                                <span>{tr('Futa Mtihani', 'Delete')}</span>
+                                              </button>
+                                            )}
+                                          </div>
+                                        </>
                                       )}
                                     </div>
                                   </div>
@@ -8036,8 +8228,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                   )}
 
                   {/* Final Course Exam Card (60 Marks · Accordion Style) */}
-                  <div className="overflow-hidden rounded-2xl border-2 border-[#0E2640] bg-white shadow-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0E2640] px-4 py-3 text-white sm:px-5">
+                  <div className="rounded-2xl border-2 border-[#0E2640] bg-white shadow-xs">
+                    <div className={`flex flex-wrap items-center justify-between gap-2 bg-[#0E2640] px-4 py-3 text-white sm:px-5 ${finalExamAccordionOpen ? 'rounded-t-[14px]' : 'rounded-[14px]'}`}>
                       <button
                         type="button"
                         onClick={() => setFinalExamAccordionOpen((prev) => !prev)}
@@ -8112,11 +8304,14 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               return (
                                 <div
                                   key={fn.id}
-                                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3"
+                                  className="relative flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 transition-colors hover:bg-slate-100/70"
                                 >
                                   <button
                                     type="button"
-                                    onClick={() => openNoteReader(fn)}
+                                    onClick={() => {
+                                      setOpenNoteMenuId(null);
+                                      openNoteReader(fn);
+                                    }}
                                     className="min-w-0 flex-1 text-left"
                                   >
                                     <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
@@ -8139,22 +8334,66 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                       {fn.title}
                                     </p>
                                   </button>
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="relative shrink-0">
                                     <button
                                       type="button"
-                                      onClick={() => openNoteReader(fn)}
-                                      className="inline-flex min-h-[38px] items-center rounded-xl bg-[#0E2640] px-4 text-xs font-bold text-white hover:bg-[#163A5F]"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setOpenCourseMenuId(null);
+                                        setOpenNoteMenuId((prev) => (prev === fn.id ? null : fn.id));
+                                      }}
+                                      aria-label={tr('Chaguzi za mtihani', 'Exam options')}
+                                      className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200/70"
                                     >
-                                      {acc.locked ? tr('Kagua Sharti', 'Check Gate') : tr('Fanya Mtihani (60)', 'Start Final Exam')}
+                                      <MoreVertical className="h-4 w-4" aria-hidden="true" />
                                     </button>
-                                    {canManageNote(fn) && (
-                                      <button
-                                        type="button"
-                                        onClick={() => void startEditNote(fn)}
-                                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#0E2640] hover:bg-slate-50"
-                                      >
-                                        <Edit3 className="h-3.5 w-3.5" />
-                                      </button>
+                                    {openNoteMenuId === fn.id && (
+                                      <>
+                                        <div
+                                          className="fixed inset-0 z-40"
+                                          onClick={() => setOpenNoteMenuId(null)}
+                                          aria-hidden="true"
+                                        />
+                                        <div className="absolute top-10 right-0 z-50 w-52 rounded-2xl border border-slate-200 bg-white py-1.5 shadow-2xl">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenNoteMenuId(null);
+                                              openNoteReader(fn);
+                                            }}
+                                            className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-[#0E2640] hover:bg-slate-50"
+                                          >
+                                            <BookOpen className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />
+                                            <span>{acc.locked ? tr('Kagua Sharti', 'Check Gate') : tr('Fanya Mtihani (60)', 'Start Final Exam')}</span>
+                                          </button>
+                                          {canManageNote(fn) && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOpenNoteMenuId(null);
+                                                void startEditNote(fn);
+                                              }}
+                                              className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                                            >
+                                              <Edit3 className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />
+                                              <span>{tr('Hariri', 'Edit')}</span>
+                                            </button>
+                                          )}
+                                          {canManageNote(fn) && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOpenNoteMenuId(null);
+                                                handleDeleteNote(fn);
+                                              }}
+                                              className="flex min-h-[38px] w-full items-center gap-2.5 border-t border-slate-100 px-3.5 text-left text-xs font-bold text-red-600 hover:bg-red-50"
+                                            >
+                                              <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
+                                              <span>{tr('Futa Mtihani', 'Delete')}</span>
+                                            </button>
+                                          )}
+                                        </div>
+                                      </>
                                     )}
                                   </div>
                                 </div>
@@ -8176,7 +8415,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             <div className="h-20 animate-pulse rounded-2xl bg-white" />
           </div>
         ) : (
-          <div className="space-y-6">
+          <div className="space-y-6 pb-20">
             {/* Academic Courses Directory (Attractive Cards + Quick Delete/Edit/Lock) */}
             {!searchQuery.trim() && (activeFilter === 'all' || activeFilter === 'private') && (
               <section aria-label={tr('Courses za Mafunzo', 'Academic Courses')}>
@@ -8288,19 +8527,22 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         (cfg) => cfg?.isLocked
                       ).length;
 
+                      const isCourseMenuOpen = openCourseMenuId === course.id;
+
                       return (
                         <div
                           key={course.id}
-                          className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-colors hover:border-slate-300 hover:bg-slate-50/40"
+                          className="group relative flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-colors hover:border-slate-300 hover:bg-slate-50/40"
                         >
-                          {/* Compact Closed Office Folder Header */}
+                          {/* Clean Closed Office Folder (Tap Directly to Open) */}
                           <button
                             type="button"
                             onClick={() => {
+                              setOpenCourseMenuId(null);
                               setSelectedCourseId(course.id);
                               setSelectedCourseLevel(1);
                             }}
-                            className="flex w-full items-start gap-3 px-3.5 pt-3.5 pb-2.5 text-left"
+                            className="flex min-w-0 flex-1 items-start gap-3 text-left"
                           >
                             <div
                               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br text-white shadow-xs ${palette.coverGradient}`}
@@ -8340,74 +8582,114 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                             </div>
                           </button>
 
-                          {/* Clean Office Folder Action Strip */}
-                          <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-3 py-2">
-                            <div className="flex items-center gap-1">
-                              {canManageThisCourse && displayedCourses.length > 1 && (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={idx === 0 || reorderingCourseId === course.id}
-                                    onClick={() => void handleMoveCourseOrder(course, 'up')}
-                                    title={tr('Pandisha juu (weka ya kwanza)', 'Move course up')}
-                                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 disabled:opacity-35"
-                                  >
-                                    <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={idx === displayedCourses.length - 1 || reorderingCourseId === course.id}
-                                    onClick={() => void handleMoveCourseOrder(course, 'down')}
-                                    title={tr('Shusha chini', 'Move course down')}
-                                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 disabled:opacity-35"
-                                  >
-                                    <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
-                                </>
-                              )}
-                              {isAdmin && (
-                                <button
-                                  type="button"
-                                  onClick={() => openLevelLockModal(course)}
-                                  title={tr('Funga Level kwa Malipo', 'Lock Levels')}
-                                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-amber-700 transition-colors hover:bg-amber-50"
-                                >
-                                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                                </button>
-                              )}
-                              {canManageThisCourse && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => openCourseModalForEdit(course)}
-                                    title={tr('Hariri Course', 'Edit Course')}
-                                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-[#0E2640] transition-colors hover:bg-slate-100"
-                                  >
-                                    <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setPendingDeleteCourse(course)}
-                                    title={tr('Futa Course', 'Delete Course')}
-                                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-red-200 bg-white text-red-600 transition-colors hover:bg-red-50"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
-                                </>
-                              )}
-                            </div>
-
+                          {/* Single Clean Three-Dots Menu for All Course Actions */}
+                          <div className="relative shrink-0">
                             <button
                               type="button"
-                              onClick={() => {
-                                setSelectedCourseId(course.id);
-                                setSelectedCourseLevel(1);
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenNoteMenuId(null);
+                                setOpenCourseMenuId((prev) => (prev === course.id ? null : course.id));
                               }}
-                              className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-[#075E54] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#064E46]"
+                              aria-label={tr('Chaguzi za course', 'Course options')}
+                              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-800"
                             >
-                              <span>{tr('Fungua', 'Open')}</span>
-                              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                              <MoreVertical className="h-4 w-4" aria-hidden="true" />
                             </button>
+
+                            {isCourseMenuOpen && (
+                              <>
+                                <div
+                                  className="fixed inset-0 z-40"
+                                  onClick={() => setOpenCourseMenuId(null)}
+                                  aria-hidden="true"
+                                />
+                                <div className="absolute top-10 right-0 z-50 w-56 rounded-2xl border border-slate-200 bg-white py-1.5 shadow-2xl">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenCourseMenuId(null);
+                                      setSelectedCourseId(course.id);
+                                      setSelectedCourseLevel(1);
+                                    }}
+                                    className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-[#075E54] hover:bg-slate-50"
+                                  >
+                                    <FolderOpen className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                                    <span>{tr('Fungua Course', 'Open Course')}</span>
+                                  </button>
+
+                                  {canManageThisCourse && displayedCourses.length > 1 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={idx === 0 || reorderingCourseId === course.id}
+                                        onClick={() => {
+                                          setOpenCourseMenuId(null);
+                                          void handleMoveCourseOrder(course, 'up');
+                                        }}
+                                        className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
+                                      >
+                                        <ArrowUp className="h-4 w-4 text-slate-600" aria-hidden="true" />
+                                        <span>{tr('Pandisha Juu', 'Move Up')}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={idx === displayedCourses.length - 1 || reorderingCourseId === course.id}
+                                        onClick={() => {
+                                          setOpenCourseMenuId(null);
+                                          void handleMoveCourseOrder(course, 'down');
+                                        }}
+                                        className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
+                                      >
+                                        <ArrowDown className="h-4 w-4 text-slate-600" aria-hidden="true" />
+                                        <span>{tr('Shusha Chini', 'Move Down')}</span>
+                                      </button>
+                                    </>
+                                  )}
+
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenCourseMenuId(null);
+                                        openLevelLockModal(course);
+                                      }}
+                                      className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                                    >
+                                      <Lock className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                                      <span>{tr('Funga Level kwa Malipo', 'Lock Levels')}</span>
+                                    </button>
+                                  )}
+
+                                  {canManageThisCourse && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setOpenCourseMenuId(null);
+                                          openCourseModalForEdit(course);
+                                        }}
+                                        className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                                      >
+                                        <Edit3 className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />
+                                        <span>{tr('Hariri Course', 'Edit Course')}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setOpenCourseMenuId(null);
+                                          setPendingDeleteCourse(course);
+                                        }}
+                                        className="flex min-h-[38px] w-full items-center gap-2.5 border-t border-slate-100 px-3.5 text-left text-xs font-bold text-red-600 hover:bg-red-50"
+                                      >
+                                        <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
+                                        <span>{tr('Futa Course', 'Delete Course')}</span>
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </>
+                            )}
                           </div>
                         </div>
                       );
@@ -8490,8 +8772,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                   )}
                 </div>
 
-                <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] mx-2.5 sm:mx-0">
-                  {standaloneDisplayedFiles.map((fileNote) => {
+                <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] mx-2.5 sm:mx-0">
+                  {standaloneDisplayedFiles.map((fileNote, fileIdx) => {
                 const hasPdf = Boolean(fileNote.pdfUrl || fileNote.pdfFileName);
                 const hasCode = noteHasCodeBlock(fileNote);
                 const isQuizOnlyItem = fileNote.noteType === 'quiz';
@@ -8532,17 +8814,26 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 );
                 const questionCount = fileNote.quiz?.enabled ? fileNote.quiz.questions.length : 0;
 
+                const isNoteMenuOpen = openNoteMenuId === fileNote.id;
+                const isFirstRow = fileIdx === 0;
+                const isLastRow = fileIdx === standaloneDisplayedFiles.length - 1;
+
                 return (
                   <div
                     key={fileNote.id}
-                    className={`flex flex-col justify-between gap-2.5 px-3.5 py-3 transition-colors hover:bg-slate-50 sm:flex-row sm:items-center ${
+                    className={`relative flex items-center justify-between gap-2 px-3.5 py-3 transition-colors hover:bg-slate-50 ${
+                      isFirstRow ? 'rounded-t-xl' : ''
+                    } ${isLastRow ? 'rounded-b-xl' : ''} ${
                       fileNote.isPinned ? 'bg-amber-50/30' : isUnreadItem ? 'bg-emerald-50/25' : ''
                     }`}
                   >
-                    {/* Closed Office Document Row */}
+                    {/* Closed Office Document Row (Tap Directly to Open & Read) */}
                     <button
                       type="button"
-                      onClick={() => openNoteReader(fileNote)}
+                      onClick={() => {
+                        setOpenNoteMenuId(null);
+                        openNoteReader(fileNote);
+                      }}
                       className="group flex min-w-0 flex-1 items-center gap-3 text-left"
                     >
                       <div
@@ -8605,178 +8896,215 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       </div>
                     </button>
 
-                    {/* Compact Office File Actions */}
-                    <div className="flex flex-wrap items-center justify-end gap-1.5 sm:shrink-0">
+                    {/* Single Clean Three-Dots Menu for All File Actions */}
+                    <div className="relative shrink-0">
                       <button
                         type="button"
-                        onClick={() => openNoteReader(fileNote)}
-                        className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-3 text-xs font-semibold text-white transition-colors ${
-                          lockedForViewer || cardStartLocked
-                            ? 'bg-[#0E2640] hover:bg-[#163A5F]'
-                            : 'bg-[#075E54] hover:bg-[#064E46]'
-                        }`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenCourseMenuId(null);
+                          setOpenNoteMenuId((prev) => (prev === fileNote.id ? null : fileNote.id));
+                        }}
+                        aria-label={tr('Chaguzi za faili', 'File options')}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-800"
                       >
-                        {lockedForViewer || cardStartLocked ? (
-                          <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                        ) : null}
-                        <span>
-                          {lockedForViewer
-                            ? tr('Fungua', 'Unlock')
-                            : cardStartLocked
-                              ? tr('Mtihani', 'Quiz')
-                              : tr('Fungua', 'Open')}
-                        </span>
+                        <MoreVertical className="h-4 w-4" aria-hidden="true" />
                       </button>
 
-                      {!lockedForViewer && !cardStartLocked && (
-                        <button
-                          type="button"
-                          disabled={downloadingId === fileNote.id}
-                          onClick={() => void handleDownloadPdf(fileNote)}
-                          aria-label={tr(
-                            `Pakua PDF ${fileNote.title}`,
-                            `Download PDF ${fileNote.title}`
-                          )}
-                          className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
-                        >
-                          {downloadingId === fileNote.id ? (
-                            <Loader2
-                              className="h-3.5 w-3.5 animate-spin text-[#075E54]"
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <Download
-                              className="h-3.5 w-3.5 text-[#075E54]"
-                              aria-hidden="true"
-                            />
-                          )}
-                          <span>PDF</span>
-                        </button>
-                      )}
-
-                      {canManageNote(fileNote) && (
-                        <button
-                          type="button"
-                          onClick={() => void handleTogglePin(fileNote)}
-                          title={
-                            fileNote.isPinned
-                              ? tr('Ondoa Pin', 'Unpin file')
-                              : tr('Bandika juu (Pin)', 'Pin file to top')
-                          }
-                          className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
-                            fileNote.isPinned
-                              ? 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100'
-                              : 'border-slate-200 text-slate-600 hover:bg-slate-100'
-                          }`}
-                        >
-                          <Pin className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-
-                      {canManageNote(fileNote) && (
-                        <button
-                          type="button"
-                          disabled={loadingEditNoteId === fileNote.id}
-                          onClick={() => void startEditNote(fileNote)}
-                          title={tr('Hariri Faili', 'Edit File')}
-                          className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-[#0E2640] hover:bg-slate-100"
-                        >
-                          {loadingEditNoteId === fileNote.id ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                          )}
-                        </button>
-                      )}
-
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          onClick={() => setLockModalNote(fileNote)}
-                          title={
-                            fileNote.visibility === 'private'
-                              ? tr('Funga / Dhibiti Slide ya Binafsi', 'Lock Private Slide')
-                              : tr('Dhibiti Kufuli / Malipo', 'Manage Lock / Payment')
-                          }
-                          className={`flex h-9 w-9 items-center justify-center rounded-xl border ${
-                            fileNote.isLocked
-                              ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                              : 'border-slate-200 text-slate-600 hover:bg-slate-100'
-                          }`}
-                        >
-                          {fileNote.isLocked ? (
-                            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                          ) : (
-                            <LockOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                          )}
-                        </button>
-                      )}
-
-                      {fileNote.visibility !== 'private' && (
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyShortLink(fileNote)}
-                          title={tr('Nakili link fupi (/n/...) kushiriki slide hii pekee', 'Copy short share link (/n/...)')}
-                          className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-[#075E54] hover:bg-emerald-50"
-                        >
-                          {copiedShareId === fileNote.id ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                          ) : (
-                            <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          )}
-                        </button>
-                      )}
-
-                      {canManageNote(fileNote) && activeFilter === 'all' && !searchQuery.trim() && (
+                      {isNoteMenuOpen && (
                         <>
-                          <button
-                            type="button"
-                            disabled={reorderingNoteId === fileNote.id}
-                            onClick={() => void handleMoveNoteOrder(fileNote, 'up')}
-                            title={tr('Pandisha juu kwenye mpangilio', 'Move up in order')}
-                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-                          >
-                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={reorderingNoteId === fileNote.id}
-                            onClick={() => void handleMoveNoteOrder(fileNote, 'down')}
-                            title={tr('Shusha chini kwenye mpangilio', 'Move down in order')}
-                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                        </>
-                      )}
+                          <div
+                            className="fixed inset-0 z-40"
+                            onClick={() => setOpenNoteMenuId(null)}
+                            aria-hidden="true"
+                          />
+                          <div className="absolute top-10 right-0 z-50 w-56 rounded-2xl border border-slate-200 bg-white py-1.5 shadow-2xl">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenNoteMenuId(null);
+                                openNoteReader(fileNote);
+                              }}
+                              className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-[#075E54] hover:bg-slate-50"
+                            >
+                              {lockedForViewer || cardStartLocked ? (
+                                <Lock className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />
+                              ) : (
+                                <BookOpen className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                              )}
+                              <span>
+                                {lockedForViewer
+                                  ? tr('Fungua (Unlock)', 'Unlock File')
+                                  : cardStartLocked
+                                    ? tr('Fanya Mtihani', 'Take Quiz')
+                                    : tr('Fungua Kusoma', 'Open & Read')}
+                              </span>
+                            </button>
 
-                      {canManageNote(fileNote) && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleArchive(fileNote)}
-                            title={
-                              fileNote.isArchived
-                                ? tr('Rejesha Kwenye Mafaili', 'Restore to Files')
-                                : tr('Hifadhi Kwenye Kumbukumbu', 'Archive File')
-                            }
-                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100"
-                          >
-                            {fileNote.isArchived ? (
-                              <ArchiveRestore className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
-                            ) : (
-                              <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                            {!lockedForViewer && !cardStartLocked && (
+                              <button
+                                type="button"
+                                disabled={downloadingId === fileNote.id}
+                                onClick={() => {
+                                  setOpenNoteMenuId(null);
+                                  void handleDownloadPdf(fileNote);
+                                }}
+                                className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+                              >
+                                {downloadingId === fileNote.id ? (
+                                  <Loader2 className="h-4 w-4 animate-spin text-[#075E54]" aria-hidden="true" />
+                                ) : (
+                                  <Download className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                                )}
+                                <span>{tr('Pakua PDF', 'Download PDF')}</span>
+                              </button>
                             )}
-                          </button>
 
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteNote(fileNote)}
-                            title={tr('Futa Faili', 'Delete file')}
-                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-red-200 text-red-600 hover:bg-red-50"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                            {canManageNote(fileNote) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenNoteMenuId(null);
+                                  void handleTogglePin(fileNote);
+                                }}
+                                className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                              >
+                                <Pin
+                                  className={`h-4 w-4 ${fileNote.isPinned ? 'text-amber-600' : 'text-slate-500'}`}
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {fileNote.isPinned
+                                    ? tr('Ondoa Pin', 'Unpin File')
+                                    : tr('Bandika Juu (Pin)', 'Pin to Top')}
+                                </span>
+                              </button>
+                            )}
+
+                            {canManageNote(fileNote) && (
+                              <button
+                                type="button"
+                                disabled={loadingEditNoteId === fileNote.id}
+                                onClick={() => {
+                                  setOpenNoteMenuId(null);
+                                  void startEditNote(fileNote);
+                                }}
+                                className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                              >
+                                {loadingEditNoteId === fileNote.id ? (
+                                  <Loader2 className="h-4 w-4 animate-spin text-[#0E2640]" aria-hidden="true" />
+                                ) : (
+                                  <Edit3 className="h-4 w-4 text-[#0E2640]" aria-hidden="true" />
+                                )}
+                                <span>{tr('Hariri Faili', 'Edit File')}</span>
+                              </button>
+                            )}
+
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenNoteMenuId(null);
+                                  setLockModalNote(fileNote);
+                                }}
+                                className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                              >
+                                {fileNote.isLocked ? (
+                                  <Lock className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                                ) : (
+                                  <LockOpen className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                                )}
+                                <span>
+                                  {fileNote.visibility === 'private'
+                                    ? tr('Funga / Dhibiti Slide', 'Lock Private Slide')
+                                    : tr('Dhibiti Kufuli / Malipo', 'Manage Lock / Payment')}
+                                </span>
+                              </button>
+                            )}
+
+                            {fileNote.visibility !== 'private' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenNoteMenuId(null);
+                                  void handleCopyShortLink(fileNote);
+                                }}
+                                className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                              >
+                                {copiedShareId === fileNote.id ? (
+                                  <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                                ) : (
+                                  <Share2 className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                                )}
+                                <span>{tr('Nakili Link ya Kushiriki', 'Copy Share Link')}</span>
+                              </button>
+                            )}
+
+                            {canManageNote(fileNote) && activeFilter === 'all' && !searchQuery.trim() && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={reorderingNoteId === fileNote.id}
+                                  onClick={() => {
+                                    setOpenNoteMenuId(null);
+                                    void handleMoveNoteOrder(fileNote, 'up');
+                                  }}
+                                  className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
+                                >
+                                  <ArrowUp className="h-4 w-4 text-slate-600" aria-hidden="true" />
+                                  <span>{tr('Pandisha Juu', 'Move Up')}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={reorderingNoteId === fileNote.id}
+                                  onClick={() => {
+                                    setOpenNoteMenuId(null);
+                                    void handleMoveNoteOrder(fileNote, 'down');
+                                  }}
+                                  className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
+                                >
+                                  <ArrowDown className="h-4 w-4 text-slate-600" aria-hidden="true" />
+                                  <span>{tr('Shusha Chini', 'Move Down')}</span>
+                                </button>
+                              </>
+                            )}
+
+                            {canManageNote(fileNote) && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenNoteMenuId(null);
+                                    void handleToggleArchive(fileNote);
+                                  }}
+                                  className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                                >
+                                  {fileNote.isArchived ? (
+                                    <ArchiveRestore className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                                  ) : (
+                                    <Archive className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                                  )}
+                                  <span>
+                                    {fileNote.isArchived
+                                      ? tr('Rejesha Kwenye Mafaili', 'Restore to Files')
+                                      : tr('Hifadhi Kwenye Kumbukumbu', 'Archive File')}
+                                  </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenNoteMenuId(null);
+                                    handleDeleteNote(fileNote);
+                                  }}
+                                  className="flex min-h-[38px] w-full items-center gap-2.5 border-t border-slate-100 px-3.5 text-left text-xs font-bold text-red-600 hover:bg-red-50"
+                                >
+                                  <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
+                                  <span>{tr('Futa Faili', 'Delete File')}</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </>
                       )}
                     </div>
