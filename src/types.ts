@@ -1327,6 +1327,8 @@ export interface MchartCourse {
   authorName: string;
   visibility: 'public' | 'private';
   isArchived: boolean;
+  startDate?: string;
+  endDate?: string;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
@@ -2208,6 +2210,7 @@ export interface MchartNotesSettings {
   slideCreationMode: SlideCreationAccessMode;
   allowedCreatorUids: string[];
   allowedCreatorEmails: string[];
+  instituteName?: string;
   updatedBy?: string;
   updatedAt?: Timestamp | null;
 }

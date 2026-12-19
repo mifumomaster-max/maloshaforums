@@ -578,7 +578,9 @@ service cloud.firestore {
           (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 2000)) &&
           (!('colorTheme' in incoming()) || incoming().colorTheme in ['emerald', 'navy', 'amber', 'crimson', 'teal', 'plum']) &&
           (!('sortOrder' in incoming()) || incoming().sortOrder is int) &&
-          (!('isArchived' in incoming()) || incoming().isArchived is bool)
+          (!('isArchived' in incoming()) || incoming().isArchived is bool) &&
+          (!('startDate' in incoming()) || (incoming().startDate is string && incoming().startDate.size() <= 32)) &&
+          (!('endDate' in incoming()) || (incoming().endDate is string && incoming().endDate.size() <= 32))
         )
       );
 
@@ -598,7 +600,9 @@ service cloud.firestore {
           (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 2000)) &&
           (!('colorTheme' in incoming()) || incoming().colorTheme in ['emerald', 'navy', 'amber', 'crimson', 'teal', 'plum']) &&
           (!('sortOrder' in incoming()) || incoming().sortOrder is int) &&
-          (!('isArchived' in incoming()) || incoming().isArchived is bool)
+          (!('isArchived' in incoming()) || incoming().isArchived is bool) &&
+          (!('startDate' in incoming()) || (incoming().startDate is string && incoming().startDate.size() <= 32)) &&
+          (!('endDate' in incoming()) || (incoming().endDate is string && incoming().endDate.size() <= 32))
         )
       );
 
@@ -966,7 +970,8 @@ service cloud.firestore {
           (!('notesPaperColor' in incoming()) || (incoming().notesPaperColor is string && incoming().notesPaperColor.size() <= 20)) &&
           (!('slideCreationMode' in incoming()) || incoming().slideCreationMode in ['all', 'owner_only', 'selected']) &&
           (!('allowedCreatorUids' in incoming()) || (incoming().allowedCreatorUids is list && incoming().allowedCreatorUids.size() <= 200)) &&
-          (!('allowedCreatorEmails' in incoming()) || (incoming().allowedCreatorEmails is list && incoming().allowedCreatorEmails.size() <= 200))
+          (!('allowedCreatorEmails' in incoming()) || (incoming().allowedCreatorEmails is list && incoming().allowedCreatorEmails.size() <= 200)) &&
+          (!('instituteName' in incoming()) || (incoming().instituteName is string && incoming().instituteName.size() >= 2 && incoming().instituteName.size() <= 140))
         ) ||
         (settingId != 'notes_settings' && isAdmin()) ||
         (settingId == 'community_stats' && isSignedIn())

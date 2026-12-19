@@ -3184,6 +3184,16 @@ function sanitizeCourseLockedLevels(raw: unknown): Record<string, CourseLevelLoc
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function sanitizeCourseDateIso(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim().slice(0, 32);
+  if (!trimmed) return undefined;
+  if (/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 function mapMchartCourseDoc(id: string, d: Record<string, unknown>): MchartCourse {
   const rawLevels = Number(d.totalLevels || 5);
   const totalLevels = Number.isFinite(rawLevels) ? Math.max(1, Math.min(30, Math.floor(rawLevels))) : 5;
@@ -3197,6 +3207,8 @@ function mapMchartCourseDoc(id: string, d: Record<string, unknown>): MchartCours
     typeof d.sortOrder === 'number' && Number.isFinite(d.sortOrder)
       ? Math.round(d.sortOrder)
       : undefined;
+  const startDate = sanitizeCourseDateIso(d.startDate);
+  const endDate = sanitizeCourseDateIso(d.endDate);
   return {
     id,
     title: String(d.title || 'Course'),
@@ -3207,6 +3219,8 @@ function mapMchartCourseDoc(id: string, d: Record<string, unknown>): MchartCours
     ...(colorTheme ? { colorTheme } : {}),
     ...(lockedLevels ? { lockedLevels } : {}),
     ...(sortOrder !== undefined ? { sortOrder } : {}),
+    ...(startDate ? { startDate } : {}),
+    ...(endDate ? { endDate } : {}),
     authorId: String(d.authorId || ''),
     authorName: String(d.authorName || 'Mwalimu'),
     visibility: d.visibility === 'private' ? 'private' : 'public',
@@ -3312,6 +3326,8 @@ export async function createMchartCourse(
     totalLevels?: number;
     colorTheme?: CourseFolderColor;
     visibility?: 'public' | 'private';
+    startDate?: string;
+    endDate?: string;
   }
 ): Promise<MchartCourse> {
   const cleanTitle = sanitizeTextInput(input.title || '', 160);
@@ -3325,6 +3341,8 @@ export async function createMchartCourse(
   const colorTheme = sanitizeCourseColorTheme(input.colorTheme);
   const visibility: 'public' | 'private' = input.visibility === 'private' ? 'private' : 'public';
   const safeAuthor = sanitizeTextInput(displayName || user.displayName || 'Mwalimu', 80) || 'Mwalimu';
+  const startDate = sanitizeCourseDateIso(input.startDate);
+  const endDate = sanitizeCourseDateIso(input.endDate);
 
   const ref = doc(collection(db, 'mchart_courses'));
   const path = `mchart_courses/${ref.id}`;
@@ -3337,6 +3355,8 @@ export async function createMchartCourse(
         totalLevels,
         sessionsPerLevel: 5,
         ...(colorTheme ? { colorTheme } : {}),
+        ...(startDate ? { startDate } : {}),
+        ...(endDate ? { endDate } : {}),
         authorId: user.uid,
         authorName: safeAuthor,
         visibility,
@@ -3354,6 +3374,8 @@ export async function createMchartCourse(
       totalLevels,
       sessionsPerLevel: 5,
       ...(colorTheme ? { colorTheme } : {}),
+      ...(startDate ? { startDate } : {}),
+      ...(endDate ? { endDate } : {}),
       authorId: user.uid,
       authorName: safeAuthor,
       visibility,
@@ -3376,6 +3398,8 @@ export async function updateMchartCourse(
     colorTheme?: CourseFolderColor;
     visibility?: 'public' | 'private';
     isArchived?: boolean;
+    startDate?: string;
+    endDate?: string;
   },
   syncOptions?: {
     childNotes?: { id: string; authorId?: string; visibility?: 'public' | 'private' }[];
@@ -3412,6 +3436,14 @@ export async function updateMchartCourse(
   }
   if (updates.isArchived !== undefined) {
     payload.isArchived = Boolean(updates.isArchived);
+  }
+  if (updates.startDate !== undefined) {
+    const cleanStart = sanitizeCourseDateIso(updates.startDate);
+    payload.startDate = cleanStart || '';
+  }
+  if (updates.endDate !== undefined) {
+    const cleanEnd = sanitizeCourseDateIso(updates.endDate);
+    payload.endDate = cleanEnd || '';
   }
   try {
     await commitWithRetry(() => updateDoc(doc(db, 'mchart_courses', courseId), payload));
@@ -8474,12 +8506,15 @@ export async function fetchOwnerPlatformStatistics(): Promise<OwnerPlatformStats
 
 const MCHART_NOTES_SETTINGS_CACHE_KEY = 'malosha_notes_settings_cache_v1';
 
+export const DEFAULT_INSTITUTE_NAME = 'Malosha Development Academy Institute (MDAI)';
+
 export const DEFAULT_MCHART_NOTES_SETTINGS: MchartNotesSettings = {
   notesBgColor: '#F6F4EC',
   notesPaperColor: '#FFFFFF',
   slideCreationMode: 'all',
   allowedCreatorUids: [],
   allowedCreatorEmails: [],
+  instituteName: DEFAULT_INSTITUTE_NAME,
   updatedBy: '',
   updatedAt: null,
 };
@@ -8502,6 +8537,12 @@ export function isColorDarkHex(hex: string): boolean {
   const b = parseInt(clean.slice(4, 6), 16) / 255;
   const lum = 0.299 * r + 0.587 * g + 0.114 * b;
   return lum < 0.54;
+}
+
+export function sanitizeInstituteNameValue(value: unknown): string {
+  if (typeof value !== 'string') return DEFAULT_INSTITUTE_NAME;
+  const trimmed = value.trim().replace(/\s+/g, ' ').slice(0, 140);
+  return trimmed.length >= 2 ? trimmed : DEFAULT_INSTITUTE_NAME;
 }
 
 export function sanitizeMchartNotesSettings(raw: unknown): MchartNotesSettings {
@@ -8538,6 +8579,7 @@ export function sanitizeMchartNotesSettings(raw: unknown): MchartNotesSettings {
     slideCreationMode,
     allowedCreatorUids,
     allowedCreatorEmails,
+    instituteName: sanitizeInstituteNameValue(data.instituteName),
     updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : '',
     updatedAt: (data.updatedAt as Timestamp | null) || null,
   };
@@ -8565,6 +8607,7 @@ function writeCachedMchartNotesSettings(settings: MchartNotesSettings): void {
         slideCreationMode: settings.slideCreationMode,
         allowedCreatorUids: settings.allowedCreatorUids,
         allowedCreatorEmails: settings.allowedCreatorEmails,
+        instituteName: sanitizeInstituteNameValue(settings.instituteName),
         updatedBy: settings.updatedBy || '',
       })
     );
@@ -8618,6 +8661,7 @@ export async function saveMchartNotesSettings(
     slideCreationMode: clean.slideCreationMode,
     allowedCreatorUids: clean.allowedCreatorUids,
     allowedCreatorEmails: clean.allowedCreatorEmails,
+    instituteName: sanitizeInstituteNameValue(clean.instituteName),
     updatedBy: effectiveUid,
     updatedAt: serverTimestamp(),
   };

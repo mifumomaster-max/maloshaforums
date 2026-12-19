@@ -223,6 +223,8 @@
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "visibility": { "type": "string", "enum": ["public", "private"] },
         "isArchived": { "type": "boolean" },
+        "startDate": { "type": "string", "maxLength": 32, "description": "Optional ISO start date (YYYY-MM-DD) for the course schedule." },
+        "endDate": { "type": "string", "maxLength": 32, "description": "Optional ISO end date (YYYY-MM-DD) after which the course auto-archives." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1365,6 +1367,7 @@
         "slideCreationMode": { "type": "string", "enum": ["all", "owner_only", "selected"] },
         "allowedCreatorUids": { "type": "array", "description": "Up to 200 member UIDs permitted to create slides/courses when slideCreationMode is selected." },
         "allowedCreatorEmails": { "type": "array", "description": "Up to 200 lowercase member email addresses permitted to create slides/courses when slideCreationMode is selected." },
+        "instituteName": { "type": "string", "maxLength": 140, "description": "Owner-editable academic institute name displayed in opened Course headers." },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

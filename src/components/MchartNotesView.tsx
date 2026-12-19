@@ -65,6 +65,7 @@ import {
   configureCourseLevelLocks,
   createMchartCourse,
   createMchartNote,
+  DEFAULT_INSTITUTE_NAME,
   DEFAULT_MCHART_NOTES_SETTINGS,
   deleteMchartCourse,
   deleteMchartNote,
@@ -81,6 +82,7 @@ import {
   reorderMchartCoursesBatch,
   reorderMchartNotesBatch,
   sanitizeHexColorValue,
+  sanitizeInstituteNameValue,
   saveMchartNotesSettings,
   setCourseLevelMemberAccess,
   submitCourseLevelPaymentRequest,
@@ -92,8 +94,17 @@ import {
   updateMchartNote,
 } from '../services/forumService';
 import {
+  computeCourseScheduleStatus,
+  CourseCelebrationOverlay,
+  CourseCelebrationPayload,
+  CourseGuideBookPanel,
+  InstituteCrestLogo,
+  isCourseExpiredByDate,
+} from './MchartCourseAcademic';
+import {
   CourseFolderColor,
   CourseLevelLockConfig,
+  formatMemberCode,
   MchartCourse,
   MchartCourseLevelAccess,
   MchartNote,
@@ -574,6 +585,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const [toolbarToolsExpanded, setToolbarToolsExpanded] = useState(false);
   const cabinetScrollRef = useRef<HTMLDivElement>(null);
   const composerFormRef = useRef<HTMLFormElement>(null);
+  const courseFormRef = useRef<HTMLFormElement>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [loadingEditNoteId, setLoadingEditNoteId] = useState<string | null>(null);
   const [rawText, setRawText] = useState('');
@@ -704,19 +716,25 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const [courseTotalLevelsInput, setCourseTotalLevelsInput] = useState<number>(5);
   const [courseVisibilityInput, setCourseVisibilityInput] = useState<'public' | 'private'>('public');
   const [courseColorInput, setCourseColorInput] = useState<CourseFolderColor>('emerald');
+  const [courseStartDateInput, setCourseStartDateInput] = useState('');
+  const [courseEndDateInput, setCourseEndDateInput] = useState('');
+  const [courseNowMs, setCourseNowMs] = useState<number>(() => Date.now());
+  const autoArchivedCourseIdsRef = useRef<Set<string>>(new Set());
   const [savingCourse, setSavingCourse] = useState(false);
   const [pendingDeleteCourse, setPendingDeleteCourse] = useState<MchartCourse | null>(null);
   const [deletingCourseId, setDeletingCourseId] = useState<string | null>(null);
 
-  // Accordion state inside opened Course (overview, vipindi 1..5, level exam, carry-over 40, final 60)
+  // Author/teacher toggle inside opened Course (hides "Ongeza Kipindi / Faili" & "Tunga Mtihani wa Level" until explicitly enabled from ⋮)
   const [courseOverviewOpen, setCourseOverviewOpen] = useState<boolean>(true);
-  const [openSessionAccordions, setOpenSessionAccordions] = useState<Set<number>>(
-    () => new Set([1])
-  );
-  const [levelExamAccordionOpen, setLevelExamAccordionOpen] = useState<boolean>(true);
+  const [showCourseAuthorTools, setShowCourseAuthorTools] = useState<boolean>(false);
   const [carryOverAccordionOpen, setCarryOverAccordionOpen] = useState<boolean>(false);
   const [finalExamAccordionOpen, setFinalExamAccordionOpen] = useState<boolean>(false);
   const [courseSpecialExamsOpen, setCourseSpecialExamsOpen] = useState<boolean>(false);
+  const [courseHeaderMenuOpen, setCourseHeaderMenuOpen] = useState<boolean>(false);
+  const [courseGuideBookOpen, setCourseGuideBookOpen] = useState<boolean>(false);
+  const [editingInstituteNameOpen, setEditingInstituteNameOpen] = useState<boolean>(false);
+  const [instituteNameDraft, setInstituteNameDraft] = useState<string>('');
+  const [savingInstituteName, setSavingInstituteName] = useState<boolean>(false);
 
   // Paid Level Gate state (Owner locks specific Course Levels behind payment)
   const [levelAccessByCourseId, setLevelAccessByCourseId] = useState<
@@ -782,6 +800,41 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     });
     return () => unsub();
   }, []);
+
+  // Keep course countdown fresh every minute
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setCourseNowMs(Date.now());
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Auto-archive courses once their endDate has passed (guarded once per course per session)
+  useEffect(() => {
+    if (!user || isSuspended || courses.length === 0) return;
+    const expired = courses.filter((c) => {
+      if (c.isArchived) return false;
+      if (!isCourseExpiredByDate(c.endDate, courseNowMs)) return false;
+      if (autoArchivedCourseIdsRef.current.has(c.id)) return false;
+      return isAdmin || c.authorId === user.uid;
+    });
+    if (expired.length === 0) return;
+    for (const c of expired) {
+      autoArchivedCourseIdsRef.current.add(c.id);
+      void updateMchartCourse(c.id, { isArchived: true })
+        .then(() => {
+          onToast(
+            tr(
+              `Muda wa "${c.title}" umeisha — imehifadhiwa moja kwa moja kwenye Kumbukumbu.`,
+              `"${c.title}" has expired and was automatically archived.`
+            )
+          );
+        })
+        .catch(() => {
+          autoArchivedCourseIdsRef.current.delete(c.id);
+        });
+    }
+  }, [courses, courseNowMs, user, isAdmin, isSuspended, onToast, tr]);
 
   const activeLevelAccessCourseId =
     levelLockModalCourse?.id || selectedCourseId || selectedNote?.courseId || '';
@@ -898,13 +951,59 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const sessionWelcomeTimerRef = useRef<number | null>(null);
   const lastWelcomedSessionRef = useRef<string>('');
 
+  const [courseCelebration, setCourseCelebration] =
+    useState<CourseCelebrationPayload | null>(null);
+  const courseCelebrationTimerRef = useRef<number | null>(null);
+  const celebratedPassIdsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     return () => {
       if (sessionWelcomeTimerRef.current !== null) {
         window.clearTimeout(sessionWelcomeTimerRef.current);
       }
+      if (courseCelebrationTimerRef.current !== null) {
+        window.clearTimeout(courseCelebrationTimerRef.current);
+      }
     };
   }, []);
+
+  const triggerCourseCelebration = (
+    kind: 'trophy' | 'crown',
+    title: string,
+    subtitle?: string
+  ) => {
+    if (sessionWelcomeTimerRef.current !== null) {
+      window.clearTimeout(sessionWelcomeTimerRef.current);
+      sessionWelcomeTimerRef.current = null;
+    }
+    setSessionWelcomePopup(null);
+    if (courseCelebrationTimerRef.current !== null) {
+      window.clearTimeout(courseCelebrationTimerRef.current);
+    }
+    setCourseCelebration({
+      id: `${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      kind,
+      title,
+      subtitle,
+    });
+    courseCelebrationTimerRef.current = window.setTimeout(
+      () => {
+        setCourseCelebration(null);
+        courseCelebrationTimerRef.current = null;
+      },
+      kind === 'crown' ? 3050 : 2150
+    );
+  };
+
+  const scrollToCourseForm = () => {
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        cabinetScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        courseFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    });
+  };
 
   const triggerSessionWelcomePopup = (
     sessionNum: number,
@@ -915,19 +1014,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     const cleanLvl = Math.max(1, Math.round(levelNum || 1));
     const sessionKey = `${courseTitle || 'course'}_L${cleanLvl}_S${cleanSes}`;
     lastWelcomedSessionRef.current = sessionKey;
-    if (sessionWelcomeTimerRef.current !== null) {
-      window.clearTimeout(sessionWelcomeTimerRef.current);
-    }
-    setSessionWelcomePopup({
-      key: `${sessionKey}_${Date.now()}`,
-      sessionNum: cleanSes,
-      levelNum: cleanLvl,
-      courseTitle,
-    });
-    sessionWelcomeTimerRef.current = window.setTimeout(() => {
-      setSessionWelcomePopup(null);
-      sessionWelcomeTimerRef.current = null;
-    }, 3950);
+    triggerCourseCelebration(
+      'trophy',
+      tr(`Kipindi ${cleanSes} · Level ${cleanLvl}`, `Session ${cleanSes} · Level ${cleanLvl}`),
+      courseTitle || tr('Endelea kujifunza kwa bidii', 'Keep learning!')
+    );
   };
 
   const scrollToComposerForm = () => {
@@ -944,18 +1035,6 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     });
   };
 
-  const toggleSessionAccordion = (sesNum: number) => {
-    const willOpen = !openSessionAccordions.has(sesNum);
-    setOpenSessionAccordions((prev) => {
-      const next = new Set(prev);
-      if (next.has(sesNum)) next.delete(sesNum);
-      else next.add(sesNum);
-      return next;
-    });
-    if (willOpen) {
-      triggerSessionWelcomePopup(sesNum, selectedCourseLevel, selectedCourse?.title);
-    }
-  };
 
   const openLevelLockModal = (course: MchartCourse) => {
     if (!isAdmin) return;
@@ -1534,12 +1613,14 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   );
 
   // Merge Firestore courses with any virtual course references owned by the current user/admin
-  const mergedCourses = useMemo<MchartCourse[]>(() => {
+  const allCoursesMerged = useMemo<MchartCourse[]>(() => {
     const map = new Map<string, MchartCourse>();
     for (const c of courses) {
-      const canSeeCourse = isAdmin || Boolean(user && c.authorId === user.uid) || c.visibility !== 'private';
-      if (!canSeeCourse) continue;
-      map.set(c.id, c);
+      const isOwnerOrAdmin = isAdmin || Boolean(user && c.authorId === user.uid);
+      const expiredNow = isCourseExpiredByDate(c.endDate, courseNowMs);
+      const effectivelyArchived = Boolean(c.isArchived || expiredNow);
+      if (!isOwnerOrAdmin && (c.visibility === 'private' || effectivelyArchived)) continue;
+      map.set(c.id, effectivelyArchived && !c.isArchived ? { ...c, isArchived: true } : c);
     }
     for (const n of notes) {
       if (!n.courseId || map.has(n.courseId)) continue;
@@ -1560,12 +1641,25 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         updatedAt: n.updatedAt,
       });
     }
-    return Array.from(map.values()).filter((c) => !c.isArchived);
-  }, [courses, notes, isAdmin, user]);
+    return Array.from(map.values());
+  }, [courses, notes, isAdmin, user, courseNowMs]);
+
+  const mergedCourses = useMemo<MchartCourse[]>(
+    () => allCoursesMerged.filter((c) => !c.isArchived),
+    [allCoursesMerged]
+  );
+
+  const archivedCourses = useMemo<MchartCourse[]>(
+    () =>
+      allCoursesMerged.filter(
+        (c) => Boolean(c.isArchived) && (isAdmin || Boolean(user && c.authorId === user.uid))
+      ),
+    [allCoursesMerged, isAdmin, user]
+  );
 
   const coursesById = useMemo(
-    () => new Map(mergedCourses.map((c) => [c.id, c])),
-    [mergedCourses]
+    () => new Map(allCoursesMerged.map((c) => [c.id, c])),
+    [allCoursesMerged]
   );
 
   const selectedCourse = useMemo(
@@ -1610,7 +1704,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
 
   const displayedCourses = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return mergedCourses.filter((c) => {
+    const baseList = activeFilter === 'archived' ? archivedCourses : mergedCourses;
+    return baseList.filter((c) => {
       if (activeFilter === 'private' && c.visibility !== 'private') return false;
       if (!q) return true;
       const inCourseMeta =
@@ -1626,7 +1721,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             n.body.toLowerCase().includes(q))
       );
     });
-  }, [mergedCourses, activeFilter, searchQuery, notes]);
+  }, [mergedCourses, archivedCourses, activeFilter, searchQuery, notes]);
 
   const sortedNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1657,10 +1752,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
       private: nonArchived.filter((n) => n.visibility === 'private').length,
       code: nonArchived.filter((n) => noteHasCodeBlock(n)).length,
       pdf: nonArchived.filter((n) => Boolean(n.pdfUrl || n.pdfFileName)).length,
-      archived: archived.length,
+      archived: archived.length + archivedCourses.length,
       publicTotal: sortedNotes.filter((n) => n.visibility !== 'private').length,
     };
-  }, [sortedNotes]);
+  }, [sortedNotes, archivedCourses]);
 
   const displayedFiles = useMemo(() => {
     if (activeFilter === 'archived') {
@@ -2150,7 +2245,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     setCourseTotalLevelsInput(5);
     setCourseVisibilityInput('public');
     setCourseColorInput(COURSE_FOLDER_COLORS[mergedCourses.length % COURSE_FOLDER_COLORS.length]);
+    setCourseStartDateInput('');
+    setCourseEndDateInput('');
     setCourseModalOpen(true);
+    scrollToCourseForm();
   };
 
   const openCourseModalForEdit = (course: MchartCourse) => {
@@ -2161,7 +2259,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     setCourseTotalLevelsInput(Math.min(30, Math.max(1, Number(course.totalLevels) || 1)));
     setCourseVisibilityInput(course.visibility === 'private' ? 'private' : 'public');
     setCourseColorInput(course.colorTheme || 'emerald');
+    setCourseStartDateInput(course.startDate ? course.startDate.slice(0, 10) : '');
+    setCourseEndDateInput(course.endDate ? course.endDate.slice(0, 10) : '');
     setCourseModalOpen(true);
+    scrollToCourseForm();
   };
 
   const handleSaveCourse = async (e: React.FormEvent) => {
@@ -2171,10 +2272,24 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
       onToast(tr('Weka jina la Course kwanza.', 'Please enter a course title.'), 'error');
       return;
     }
+    if (courseStartDateInput && courseEndDateInput && courseEndDateInput < courseStartDateInput) {
+      onToast(
+        tr(
+          'Tarehe ya kuisha Course haiwezi kuwa kabla ya tarehe ya kuanza.',
+          'Course end date cannot be earlier than start date.'
+        ),
+        'error'
+      );
+      return;
+    }
     setSavingCourse(true);
     try {
+      const nextExpired = isCourseExpiredByDate(courseEndDateInput, Date.now());
       if (editingCourseId) {
         const childNotes = notes.filter((n) => n.courseId === editingCourseId);
+        if (!nextExpired) {
+          autoArchivedCourseIdsRef.current.delete(editingCourseId);
+        }
         await updateMchartCourse(
           editingCourseId,
           {
@@ -2184,6 +2299,9 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
             totalLevels: courseTotalLevelsInput,
             colorTheme: courseColorInput,
             visibility: courseVisibilityInput,
+            startDate: courseStartDateInput,
+            endDate: courseEndDateInput,
+            ...(nextExpired ? { isArchived: true } : {}),
           },
           {
             childNotes,
@@ -2192,9 +2310,14 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           }
         );
         onToast(
-          courseVisibilityInput === 'private'
-            ? tr('Course na mafaili yake yote yamefichwa (Private)!', 'Course and all its files are now Private!')
-            : tr('Course na mafaili yake yote yamesasishwa kuwa Public!', 'Course updated and visible!')
+          nextExpired
+            ? tr(
+                'Course imesasishwa na kuhifadhiwa kwenye Kumbukumbu kwa kuwa muda wake umeisha.',
+                'Course updated and archived because its end date has passed.'
+              )
+            : courseVisibilityInput === 'private'
+              ? tr('Course na mafaili yake yote yamefichwa (Private)!', 'Course and all its files are now Private!')
+              : tr('Course na mafaili yake yote yamesasishwa!', 'Course updated successfully!')
         );
       } else {
         const created = await createMchartCourse(user, userDisplayName, {
@@ -2204,6 +2327,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           totalLevels: courseTotalLevelsInput,
           colorTheme: courseColorInput,
           visibility: courseVisibilityInput,
+          startDate: courseStartDateInput,
+          endDate: courseEndDateInput,
         });
         setSelectedCourseId(created.id);
         setSelectedCourseLevel(1);
@@ -2807,6 +2932,56 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     }
   };
 
+  const handleToggleCourseArchive = async (course: MchartCourse) => {
+    if (!user) return;
+    const canManage = isAdmin || (!isSuspended && course.authorId === user.uid);
+    if (!canManage) return;
+    const nextArchived = !course.isArchived;
+    try {
+      await updateMchartCourse(course.id, { isArchived: nextArchived });
+      onToast(
+        nextArchived
+          ? tr('Course imehifadhiwa kwenye Kumbukumbu!', 'Course moved to Archive!')
+          : tr('Course imerejeshwa kwenye orodha ya sasa!', 'Course restored to Active!')
+      );
+      if (nextArchived && selectedCourseId === course.id && activeFilter !== 'archived') {
+        setCourseHeaderMenuOpen(false);
+        setCourseGuideBookOpen(false);
+        setCourseSpecialExamsOpen(false);
+        setSelectedCourseId(null);
+      }
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : tr('Imeshindwa kuhifadhi Course.', 'Failed to update archive status.'),
+        'error'
+      );
+    }
+  };
+
+  const handleSaveInstituteName = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!user || !isAdmin) return;
+    const cleanName = sanitizeInstituteNameValue(instituteNameDraft);
+    setSavingInstituteName(true);
+    try {
+      const next: MchartNotesSettings = {
+        ...notesSettings,
+        instituteName: cleanName,
+      };
+      const saved = await saveMchartNotesSettings(user.uid, next);
+      setNotesSettings(saved);
+      setEditingInstituteNameOpen(false);
+      onToast(tr('Jina la chuo limehifadhiwa!', 'Institute name updated!'));
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : tr('Imeshindwa kuhifadhi jina la chuo.', 'Failed to save institute name.'),
+        'error'
+      );
+    } finally {
+      setSavingInstituteName(false);
+    }
+  };
+
   const handleToggleNoteVisibility = async (note: MchartNote) => {
     if (!canManageNote(note)) return;
     const nextVis: 'public' | 'private' = note.visibility === 'private' ? 'public' : 'private';
@@ -2959,6 +3134,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         initialSelectedText={tableBuilderState?.selectedText || ''}
         onInsertTable={handleInsertMarkdownTable}
       />
+
+      {courseCelebration &&
+        typeof document !== 'undefined' &&
+        createPortal(<CourseCelebrationOverlay celebration={courseCelebration} />, document.body)}
 
       {sessionWelcomePopup &&
         typeof document !== 'undefined' &&
@@ -4485,6 +4664,61 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       <span>{tr('Pakua PDF', 'Save PDF')}</span>
                     </button>
                   )}
+
+                  {canManageNote(liveSelectedNote) && (
+                    <div className="border-t border-slate-100 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReaderMoreMenuOpen(false);
+                          void handleToggleNoteVisibility(liveSelectedNote);
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left font-bold text-slate-700 hover:bg-slate-50"
+                      >
+                        {liveSelectedNote.visibility === 'private' ? (
+                          <Globe className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                        ) : (
+                          <EyeOff className="h-4 w-4 text-slate-600" aria-hidden="true" />
+                        )}
+                        <span>
+                          {liveSelectedNote.visibility === 'private'
+                            ? tr('Weka Public (Wote Waone)', 'Make Public')
+                            : tr('Ficha (Weka Private)', 'Hide (Make Private)')}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReaderMoreMenuOpen(false);
+                          void handleToggleArchive(liveSelectedNote);
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left font-bold text-slate-700 hover:bg-slate-50"
+                      >
+                        {liveSelectedNote.isArchived ? (
+                          <>
+                            <ArchiveRestore className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                            <span>{tr('Rejesha Mafaili ya Sasa', 'Restore to Active')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Archive className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                            <span>{tr('Hifadhi Kwenye Kumbukumbu', 'Archive File')}</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReaderMoreMenuOpen(false);
+                          handleDeleteNote(liveSelectedNote);
+                        }}
+                        className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left font-bold text-red-600 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
+                        <span>{tr('Futa Faili', 'Delete File')}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -5112,6 +5346,31 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               attempt={activeNoteAttempt}
                               onAttemptUpdated={(nextAtt) => {
                                 setActiveNoteAttempt(nextAtt);
+                                const chkPass = Boolean(
+                                  nextAtt && seg.checkpoint && isCheckpointPassed(seg.checkpoint, nextAtt, activeQuiz)
+                                );
+                                const fullPass = nextAtt?.status === 'passed';
+                                if (fullPass) {
+                                  const key = `note_pass_${liveSelectedNote.id}`;
+                                  if (!celebratedPassIdsRef.current.has(key)) {
+                                    celebratedPassIdsRef.current.add(key);
+                                    triggerCourseCelebration(
+                                      'crown',
+                                      tr('Hongera! Umefaulu Mtihani!', 'Congratulations! Exam Passed!'),
+                                      liveSelectedNote.title
+                                    );
+                                  }
+                                } else if (chkPass && seg.checkpoint?.id) {
+                                  const key = `chk_pass_${liveSelectedNote.id}_${seg.checkpoint.id}`;
+                                  if (!celebratedPassIdsRef.current.has(key)) {
+                                    celebratedPassIdsRef.current.add(key);
+                                    triggerCourseCelebration(
+                                      'crown',
+                                      tr('Hongera! Umefaulu Maswali!', 'Congratulations! Passed!'),
+                                      liveSelectedNote.title
+                                    );
+                                  }
+                                }
                                 if (user) {
                                   void listUserSlideProgress(user.uid).then(setMySlideProgress);
                                 }
@@ -5256,83 +5515,6 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 </div>
               );
             })()}
-
-            {(isAdmin || canManageNote(liveSelectedNote)) && (
-              <div className={`mt-8 flex flex-wrap items-center gap-2 border-t pt-5 ${isPaperDark ? 'border-slate-700' : 'border-slate-200'}`}>
-                {canManageNote(liveSelectedNote) && (
-                  <button
-                    type="button"
-                    onClick={() => void handleTogglePin(liveSelectedNote)}
-                    className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold ${
-                      liveSelectedNote.isPinned
-                        ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                        : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Pin className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                    <span>
-                      {liveSelectedNote.isPinned
-                        ? tr('Ondoa Pin', 'Unpin File')
-                        : tr('Bandika Juu (Pin)', 'Pin File')}
-                    </span>
-                  </button>
-                )}
-                {canManageNote(liveSelectedNote) && (
-                  <button
-                    type="button"
-                    disabled={loadingEditNoteId === liveSelectedNote.id}
-                    onClick={() => void startEditNote(liveSelectedNote)}
-                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-[#0E2640] hover:bg-slate-50"
-                  >
-                    <Edit3 className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
-                    <span>{tr('Hariri Faili Hili', 'Edit File')}</span>
-                  </button>
-                )}
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setLockModalNote(liveSelectedNote)}
-                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
-                  >
-                    <Lock className="h-4 w-4" aria-hidden="true" />
-                    <span>
-                      {liveSelectedNote.visibility === 'private'
-                        ? tr('Funga / Dhibiti Slide ya Binafsi', 'Lock Private Slide')
-                        : tr('Kufuli, Bei & Wanachama', 'Lock, Price & Members')}
-                    </span>
-                  </button>
-                )}
-                {canManageNote(liveSelectedNote) && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleArchive(liveSelectedNote)}
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
-                    >
-                      {liveSelectedNote.isArchived ? (
-                        <>
-                          <ArchiveRestore className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
-                          <span>{tr('Rejesha Mafaili ya Sasa', 'Restore to Active')}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Archive className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                          <span>{tr('Hifadhi Kwenye Kumbukumbu', 'Archive File')}</span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteNote(liveSelectedNote)}
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      <span>{tr('Futa Faili', 'Delete')}</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
 
             {pendingDeleteNote?.id === liveSelectedNote.id && (
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900">
@@ -6777,16 +6959,25 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
           </form>
         )}
 
-        {/* Course Creator / Editor Modal */}
+        {/* Course Creator / Editor In-Page Scrollable Panel */}
         {courseModalOpen && canAuthorNotes && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+          <section className="mx-auto mb-5 max-w-2xl px-0 sm:px-0">
             <form
+              ref={courseFormRef}
               onSubmit={(e) => void handleSaveCourse(e)}
-              className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+              className="rounded-none border-x-0 border-y border-slate-200 bg-white p-4 shadow-sm sm:rounded-2xl sm:border sm:p-6"
             >
               <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-                <div className="flex items-center gap-2">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0E2640] text-white">
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setCourseModalOpen(false)}
+                    aria-label={tr('Rudi', 'Back')}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-[#0E2640] hover:bg-slate-100"
+                  >
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0E2640] text-white">
                     <GraduationCap className="h-5 w-5 text-[#25D366]" aria-hidden="true" />
                   </div>
                   <div>
@@ -6895,6 +7086,40 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="course-start-date-input" className="block text-xs font-bold text-slate-700">
+                      {tr('Tarehe ya Kuanza Course', 'Course Start Date')}
+                    </label>
+                    <input
+                      id="course-start-date-input"
+                      type="date"
+                      value={courseStartDateInput}
+                      onChange={(e) => setCourseStartDateInput(e.target.value)}
+                      className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-[#0E2640] focus:border-[#075E54] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="course-end-date-input" className="block text-xs font-bold text-slate-700">
+                      {tr('Tarehe ya Kuisha Course', 'Course End Date')}
+                    </label>
+                    <input
+                      id="course-end-date-input"
+                      type="date"
+                      value={courseEndDateInput}
+                      min={courseStartDateInput || undefined}
+                      onChange={(e) => setCourseEndDateInput(e.target.value)}
+                      className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-[#0E2640] focus:border-[#075E54] focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <p className="-mt-1 text-[11px] text-slate-500">
+                  {tr(
+                    'Hiari: Muda wa kuisha ukifika, Course itahifadhiwa moja kwa moja kwenye Kumbukumbu.',
+                    'Optional: Once the end date passes, the course is automatically moved to Archive.'
+                  )}
+                </p>
+
                 <div>
                   <span className="block text-xs font-bold text-slate-700">
                     {tr('Rangi ya Jalada la Course', 'Course Folder Color')}
@@ -6949,12 +7174,12 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 </button>
               </div>
             </form>
-          </div>
+          </section>
         )}
 
         {/* Selected Course Folder Interior: Levels 1..30 -> Vipindi 1..5 -> Level Exam -> Final Exam (60) */}
-        {!loading && selectedCourse && !searchQuery.trim() ? (
-          <section className="mx-auto max-w-6xl space-y-4 px-2.5 sm:px-0">
+        {!loading && !courseModalOpen && selectedCourse && !searchQuery.trim() ? (
+          <section className="mx-auto max-w-6xl space-y-3 px-0 sm:space-y-4">
             {(() => {
               const courseMetrics = computeCourseMetrics(selectedCourse.id);
               const orderedCourseNotes = courseMetrics.orderedCourseNotes;
@@ -7051,115 +7276,322 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                             `Academic Track: Read each session and pass every Level quiz (${passedLevelsCount}/${totalLevels}) to reach CA >= 20/40 before taking the 60-Mark Final Exam.`
                           );
 
+              const activeInstituteName =
+                sanitizeInstituteNameValue(notesSettings.instituteName) || DEFAULT_INSTITUTE_NAME;
+              const isSwLang = tr('sw', 'en') === 'sw';
+              const courseSchedule = computeCourseScheduleStatus(
+                selectedCourse.startDate,
+                selectedCourse.endDate,
+                courseNowMs,
+                isSwLang
+              );
+              const studentDisplayLabel =
+                userDisplayName || user?.displayName || tr('Mwanafunzi Mgeni', 'Guest Student');
+              const studentRegNo = user ? formatMemberCode(user.uid) : '—';
+
               return (
                 <>
-                  {/* Scholarly Institutional Dark-Blue Course Header */}
-                  <div className="overflow-hidden rounded-2xl border-2 border-[#0E2640] bg-white shadow-sm">
-                    <div className="bg-gradient-to-br from-[#0B1F35] via-[#0E2640] to-[#133256] px-4 py-4 text-white sm:px-6">
-                      {/* Institutional Crest & Portal Masthead */}
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[#B8862D]/40 pb-3">
-                        <div className="flex items-center gap-2.5">
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#B8862D]/60 bg-[#081728] text-amber-300 shadow-xs">
-                            <Award className="h-5 w-5" aria-hidden="true" />
-                          </div>
-                          <div>
-                            <p className="font-mono text-[10px] font-black tracking-widest text-amber-300 uppercase">
-                              {tr(
-                                'TAASISI YA TAALUMA · MALOSHA ACADEMIC SENATE',
-                                'MALOSHA ACADEMIC INSTITUTE · SENATE CURRICULUM'
-                              )}
-                            </p>
-                            <p className="text-[11px] font-semibold text-slate-300">
-                              {tr(
-                                'Mfumo Rasmi wa Mafunzo ya Chuo (CA 40% + Mtihani wa Mwisho 60%)',
-                                'Official Collegiate Assessment Track (CA 40% + Final 60%)'
-                              )}
-                            </p>
-                          </div>
-                        </div>
+                  {/* Clean Full-Page Centered Collegiate Academic Paper Header */}
+                  <div className="rounded-none border-x-0 border-y border-slate-200 bg-white shadow-xs sm:rounded-2xl sm:border">
+                    <div className="px-4 py-4 text-slate-900 sm:px-6 sm:py-5">
+                      {/* Minimal Corner Bar: Back Arrow (left) & Single Three-Dots Menu (right) */}
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCourseHeaderMenuOpen(false);
+                            setCourseSpecialExamsOpen(false);
+                            setCourseGuideBookOpen(false);
+                            setEditingInstituteNameOpen(false);
+                            setShowCourseAuthorTools(false);
+                            setSelectedCourseId(null);
+                          }}
+                          aria-label={tr('Rudi Orodha ya Courses', 'Back to Courses')}
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-[#0E2640] transition-colors hover:bg-slate-100"
+                        >
+                          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                        </button>
 
-                        <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[10px] font-bold tracking-widest text-slate-400 uppercase">
+                          {selectedCourse.code || 'COURSE'} · {tr(`Levels 1–${totalLevels}`, `Levels 1–${totalLevels}`)}
+                        </span>
+
+                        {/* Single Three-Dots Menu Containing All Header Actions */}
+                        <div className="relative shrink-0">
                           <button
                             type="button"
-                            onClick={() => {
-                              setCourseSpecialExamsOpen(false);
-                              setSelectedCourseId(null);
-                            }}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-white/20"
+                            onClick={() => setCourseHeaderMenuOpen((prev) => !prev)}
+                            aria-label={tr('Chaguzi za Course', 'Course Options')}
+                            aria-expanded={courseHeaderMenuOpen}
+                            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-[#0E2640] transition-colors hover:bg-slate-100"
                           >
-                            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>{tr('Rudi Orodha ya Courses', 'All Courses')}</span>
+                            <MoreVertical className="h-4 w-4" aria-hidden="true" />
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={openColorSettingsModal}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-emerald-300/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 transition-colors hover:bg-emerald-500/25"
-                          >
-                            <Palette className="h-3.5 w-3.5 text-[#25D366]" aria-hidden="true" />
-                            <span>{tr('Themes za Notes', 'Note Themes')}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setCourseSpecialExamsOpen((prev) => !prev)}
-                            aria-expanded={courseSpecialExamsOpen}
-                            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
-                              courseSpecialExamsOpen
-                                ? 'border-amber-300 bg-amber-300 text-[#0E2640]'
-                                : 'border-amber-300/50 bg-amber-400/15 text-amber-200 hover:bg-amber-400/25'
-                            }`}
-                          >
-                            <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>{tr('Mitihani Maalum (Carry-Over & Final)', 'Special Exams (Carry-Over & Final)')}</span>
-                            {caSummary.isInCaCarryOver && !courseSpecialExamsOpen && (
-                              <span className="h-2 w-2 rounded-full bg-rose-400" aria-hidden="true" />
-                            )}
-                            <ChevronDown
-                              className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                                courseSpecialExamsOpen ? 'rotate-180' : ''
-                              }`}
-                              aria-hidden="true"
-                            />
-                          </button>
-
-                          {isAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => openLevelLockModal(selectedCourse)}
-                              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-amber-300/40 bg-amber-400/15 px-2.5 text-[11px] font-bold text-amber-200 hover:bg-amber-400/25"
-                            >
-                              <Lock className="h-3 w-3" />
-                              <span>{tr('Funga Level (Malipo)', 'Lock Levels (Paid)')}</span>
-                            </button>
-                          )}
-
-                          {canManageSelectedCourse && (
+                          {courseHeaderMenuOpen && (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => openCourseModalForEdit(selectedCourse)}
-                                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-2.5 text-[11px] font-bold text-white hover:bg-white/20"
-                              >
-                                <Edit3 className="h-3 w-3" />
-                                <span>{tr('Hariri Course', 'Edit Course')}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setPendingDeleteCourse(selectedCourse)}
-                                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-red-500/20 px-2.5 text-[11px] font-bold text-red-200 hover:bg-red-500/35"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                                <span>{tr('Futa Course', 'Delete')}</span>
-                              </button>
+                              <div
+                                className="fixed inset-0 z-40"
+                                onClick={() => setCourseHeaderMenuOpen(false)}
+                                aria-hidden="true"
+                              />
+                              <div className="absolute top-11 right-0 z-50 w-64 rounded-2xl border border-slate-200 bg-white py-1.5 text-xs shadow-2xl">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCourseHeaderMenuOpen(false);
+                                    setCourseGuideBookOpen((prev) => !prev);
+                                  }}
+                                  className="flex min-h-[40px] w-full items-center gap-2.5 px-3.5 text-left font-bold text-[#075E54] hover:bg-emerald-50/70"
+                                >
+                                  <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                  <span>
+                                    {courseGuideBookOpen
+                                      ? tr('Ficha Mwongozo wa Chuo', 'Hide Guide Book')
+                                      : tr('Mwongozo wa Chuo (Guide Book)', 'Academic Guide Book')}
+                                  </span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCourseHeaderMenuOpen(false);
+                                    setCourseSpecialExamsOpen((prev) => !prev);
+                                  }}
+                                  className="flex min-h-[40px] w-full items-center justify-between gap-2 px-3.5 text-left font-bold text-[#0E2640] hover:bg-slate-50"
+                                >
+                                  <span className="flex items-center gap-2.5">
+                                    <ClipboardCheck className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                                    <span>
+                                      {courseSpecialExamsOpen
+                                        ? tr('Ficha Mitihani Maalum', 'Hide Special Exams')
+                                        : tr('Mitihani Maalum (Carry & Final)', 'Special Exams (Carry & Final)')}
+                                    </span>
+                                  </span>
+                                  {caSummary.isInCaCarryOver && !courseSpecialExamsOpen && (
+                                    <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" aria-hidden="true" />
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCourseHeaderMenuOpen(false);
+                                    openColorSettingsModal();
+                                  }}
+                                  className="flex min-h-[40px] w-full items-center gap-2.5 px-3.5 text-left font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Palette className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                                  <span>{tr('Themes za Notes', 'Note Themes')}</span>
+                                </button>
+
+                                {canCreateInCourse && (
+                                  <div className="my-1 border-t border-slate-100 pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCourseHeaderMenuOpen(false);
+                                        setShowCourseAuthorTools((prev) => !prev);
+                                      }}
+                                      className="flex min-h-[40px] w-full items-center gap-2.5 px-3.5 text-left font-bold text-[#075E54] hover:bg-emerald-50/70"
+                                    >
+                                      <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                      <span>
+                                        {showCourseAuthorTools
+                                          ? tr('Ficha Kuongeza Kipindi / Mtihani', 'Hide Add Session & Exam')
+                                          : tr('Ongeza Kipindi / Mtihani wa Level', 'Add Session / Level Exam')}
+                                      </span>
+                                    </button>
+                                  </div>
+                                )}
+
+                                {isAdmin && (
+                                  <div className="my-1 border-t border-slate-100 pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCourseHeaderMenuOpen(false);
+                                        setInstituteNameDraft(activeInstituteName);
+                                        setEditingInstituteNameOpen(true);
+                                      }}
+                                      className="flex min-h-[40px] w-full items-center gap-2.5 px-3.5 text-left font-bold text-[#0E2640] hover:bg-slate-50"
+                                    >
+                                      <Edit3 className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                                      <span>{tr('Badili Jina la Chuo', 'Edit Institute Name')}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCourseHeaderMenuOpen(false);
+                                        openLevelLockModal(selectedCourse);
+                                      }}
+                                      className="flex min-h-[40px] w-full items-center gap-2.5 px-3.5 text-left font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      <Lock className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                                      <span>{tr('Funga Level (Malipo)', 'Lock Levels (Paid)')}</span>
+                                    </button>
+                                  </div>
+                                )}
+
+                                {canManageSelectedCourse && (
+                                  <div className="my-1 border-t border-slate-100 pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCourseHeaderMenuOpen(false);
+                                        void handleToggleCourseVisibility(selectedCourse);
+                                      }}
+                                      className="flex min-h-[40px] w-full items-center gap-2.5 px-3.5 text-left font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      {selectedCourse.visibility === 'private' ? (
+                                        <Globe className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                                      ) : (
+                                        <EyeOff className="h-4 w-4 shrink-0 text-slate-600" aria-hidden="true" />
+                                      )}
+                                      <span>
+                                        {selectedCourse.visibility === 'private'
+                                          ? tr('Weka Public (Wote Waone)', 'Make Public')
+                                          : tr('Ficha (Weka Private)', 'Hide (Make Private)')}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCourseHeaderMenuOpen(false);
+                                        void handleToggleCourseArchive(selectedCourse);
+                                      }}
+                                      className="flex min-h-[40px] w-full items-center gap-2.5 px-3.5 text-left font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      {selectedCourse.isArchived ? (
+                                        <>
+                                          <ArchiveRestore className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                                          <span>{tr('Rejesha Course Kutoka Kumbukumbu', 'Restore from Archive')}</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Archive className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+                                          <span>{tr('Hifadhi Kwenye Kumbukumbu', 'Archive Course')}</span>
+                                        </>
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCourseHeaderMenuOpen(false);
+                                        openCourseModalForEdit(selectedCourse);
+                                      }}
+                                      className="flex min-h-[40px] w-full items-center gap-2.5 px-3.5 text-left font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      <Edit3 className="h-4 w-4 shrink-0 text-[#0E2640]" aria-hidden="true" />
+                                      <span>{tr('Hariri Course', 'Edit Course')}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCourseHeaderMenuOpen(false);
+                                        setPendingDeleteCourse(selectedCourse);
+                                      }}
+                                      className="flex min-h-[40px] w-full items-center gap-2.5 border-t border-slate-100 px-3.5 text-left font-bold text-red-600 hover:bg-red-50"
+                                    >
+                                      <Trash2 className="h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+                                      <span>{tr('Futa Course', 'Delete Course')}</span>
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
                             </>
                           )}
                         </div>
                       </div>
 
+                      {/* Centered Large University Crest & Full Un-Truncated Institute Name */}
+                      <div className="mt-2 flex flex-col items-center border-b border-slate-200 pb-4 text-center">
+                        <InstituteCrestLogo name={activeInstituteName} size={76} />
+                        <h1 className="mt-2.5 max-w-xl text-center font-display text-[17px] font-extrabold leading-snug tracking-tight text-[#0E2640] break-words sm:text-xl">
+                          {activeInstituteName}
+                        </h1>
+                        <p className="mt-0.5 text-[11px] font-semibold tracking-wide text-[#075E54] uppercase">
+                          {tr(
+                            'Mfumo Rasmi wa Mafunzo · CA 40% + Final 60%',
+                            'Official Academic Track · CA 40% + Final 60%'
+                          )}
+                        </p>
+                        {selectedCourse.description && (
+                          <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-slate-600">
+                            {selectedCourse.description}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Archived Notice Banner */}
+                      {selectedCourse.isArchived && (
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                          <span className="font-semibold">
+                            {tr(
+                              'Course hii imehifadhiwa kwenye Kumbukumbu (inaonekana kwa mmiliki pekee).',
+                              'This course is archived (visible to owner only).'
+                            )}
+                          </span>
+                          {canManageSelectedCourse && (
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleCourseArchive(selectedCourse)}
+                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#075E54] px-3 text-[11px] font-bold text-white hover:bg-[#054a42]"
+                            >
+                              <ArchiveRestore className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{tr('Rejesha', 'Restore')}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Owner-Only Inline Institute Name Editor (No Popup) */}
+                      {isAdmin && editingInstituteNameOpen && (
+                        <form
+                          onSubmit={(e) => void handleSaveInstituteName(e)}
+                          className="mt-3 flex flex-col gap-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 text-xs sm:flex-row sm:items-end"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <label
+                              htmlFor="mdai-institute-name-input"
+                              className="mb-1 block text-[11px] font-bold text-[#075E54]"
+                            >
+                              {tr('Jina Rasmi la Chuo (Mmiliki Pekee):', 'Official Institute Name (Owner Only):')}
+                            </label>
+                            <input
+                              id="mdai-institute-name-input"
+                              type="text"
+                              value={instituteNameDraft}
+                              onChange={(e) => setInstituteNameDraft(e.target.value)}
+                              maxLength={140}
+                              placeholder="Malosha Development Academy Institute (MDAI)"
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0E2640] outline-none focus:border-[#075E54] focus:ring-2 focus:ring-emerald-100"
+                            />
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingInstituteNameOpen(false)}
+                              className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 font-bold text-slate-700 hover:bg-slate-50"
+                            >
+                              {tr('Ghairi', 'Cancel')}
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={savingInstituteName || instituteNameDraft.trim().length < 2}
+                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#075E54] px-3.5 font-bold text-white hover:bg-[#054a42] disabled:opacity-50"
+                            >
+                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{savingInstituteName ? '...' : tr('Hifadhi', 'Save')}</span>
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      {/* Delete Confirmation */}
                       {pendingDeleteCourse?.id === selectedCourse.id && (
-                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-red-300 bg-red-950/80 px-3.5 py-2.5 text-xs">
-                          <span className="font-bold text-red-100">
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900">
+                          <span className="font-bold">
                             {tr(
                               `Futa "${selectedCourse.title}"? Chagua kama ufute na mafaili yake yote au Course pekee:`,
                               `Delete "${selectedCourse.title}"? Choose whether to delete its files too or only the container:`
@@ -7169,7 +7601,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setPendingDeleteCourse(null)}
-                              className="rounded-lg bg-white/15 px-3 py-1 font-bold text-white hover:bg-white/25"
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-1 font-bold text-slate-700 hover:bg-slate-50"
                             >
                               {tr('Ghairi', 'Cancel')}
                             </button>
@@ -7177,7 +7609,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               type="button"
                               disabled={Boolean(deletingCourseId)}
                               onClick={() => void executeDeleteCourse(selectedCourse, false)}
-                              className="rounded-lg border border-amber-300/60 bg-amber-500/25 px-3 py-1 font-bold text-amber-100 hover:bg-amber-500/40 disabled:opacity-50"
+                              className="rounded-lg border border-amber-300 bg-amber-100 px-3 py-1 font-bold text-amber-950 hover:bg-amber-200 disabled:opacity-50"
                             >
                               {deletingCourseId ? '...' : tr('Futa Course Pekee', 'Course Only')}
                             </button>
@@ -7193,131 +7625,209 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                         </div>
                       )}
 
-                      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-                        <div className="min-w-0 flex-1">
-                          <p className="font-mono text-[11px] font-bold tracking-wider text-[#25D366] uppercase">
-                            {selectedCourse.code || 'COURSE'} · {tr(`Levels 1–${totalLevels}`, `Levels 1–${totalLevels}`)} · {tr('Vipindi 5 / Level', '5 Sessions / Level')}
-                          </p>
-                          <h2 className="mt-0.5 font-display text-xl font-extrabold text-white sm:text-2xl">
-                            {selectedCourse.title}
-                          </h2>
-                          {selectedCourse.description && (
-                            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-300">
-                              {selectedCourse.description}
+                      {/* Official Student & Course Schedule Summary Grid (Horizontal & Vertical) */}
+                      <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/40 text-xs">
+                        <div className="grid grid-cols-2 divide-x divide-y divide-slate-200 sm:grid-cols-3">
+                          <div className="px-3 py-2.5">
+                            <p className="text-[10px] font-bold tracking-wide text-slate-500 uppercase">
+                              {tr('Jina la Mwanafunzi', 'Student Name')}
                             </p>
-                          )}
-                        </div>
+                            <p className="mt-0.5 font-display text-[12.5px] font-bold leading-snug text-[#0E2640] break-words">
+                              {studentDisplayLabel}
+                            </p>
+                          </div>
 
-                        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#B8862D]/40 bg-[#081728]/85 px-4 py-2.5 text-xs tabular-nums shadow-inner">
-                          <div className="min-w-[66px]">
-                            <div className="text-[10px] font-bold text-slate-300 uppercase">
-                              {tr('Usomaji', 'Reading')}
-                            </div>
-                            <div className="font-mono text-sm font-black text-sky-300">
-                              {courseMetrics.readingPct}%
-                            </div>
-                            <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/15">
-                              <div
-                                className="h-full rounded-full bg-sky-400 transition-all duration-300"
-                                style={{ width: `${courseMetrics.readingPct}%` }}
-                              />
-                            </div>
+                          <div className="px-3 py-2.5">
+                            <p className="text-[10px] font-bold tracking-wide text-slate-500 uppercase">
+                              {tr('No. ya Usajili', 'Registration No.')}
+                            </p>
+                            <p className="mt-0.5 font-mono text-[12px] font-extrabold text-[#075E54] tabular-nums">
+                              {studentRegNo}
+                            </p>
                           </div>
-                          <div className="h-8 w-px bg-white/20" />
-                          <div className="min-w-[66px]">
-                            <div className="text-[10px] font-bold text-slate-300 uppercase">
-                              {tr('Uelewa', 'Mastery')}
-                            </div>
-                            <div className="font-mono text-sm font-black text-emerald-300">
-                              {courseMetrics.masteryPct}%
-                            </div>
-                            <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/15">
-                              <div
-                                className="h-full rounded-full bg-[#25D366] transition-all duration-300"
-                                style={{ width: `${courseMetrics.masteryPct}%` }}
-                              />
-                            </div>
+
+                          <div className="col-span-2 px-3 py-2.5 sm:col-span-1">
+                            <p className="text-[10px] font-bold tracking-wide text-slate-500 uppercase">
+                              {tr('Jina la Course', 'Course Title')}
+                            </p>
+                            <p className="mt-0.5 font-display text-[12.5px] font-bold leading-snug text-[#0E2640] break-words">
+                              {selectedCourse.title}
+                              {selectedCourse.visibility === 'private' && (
+                                <span className="ml-1.5 font-mono text-[10px] font-semibold text-slate-500">
+                                  ({tr('Private', 'Private')})
+                                </span>
+                              )}
+                            </p>
                           </div>
-                          <div className="h-8 w-px bg-white/20" />
-                          <div>
-                            <div className="text-[10px] font-bold text-slate-300 uppercase">CA (/40)</div>
-                            <div
-                              className={`font-mono text-sm font-black ${
-                                caSummary.isInCaCarryOver ? 'text-rose-300' : 'text-[#25D366]'
+
+                          <div className="px-3 py-2.5">
+                            <p className="text-[10px] font-bold tracking-wide text-slate-500 uppercase">
+                              {tr('Muda wa Kuanza', 'Start Date')}
+                            </p>
+                            <p className="mt-0.5 font-mono text-[12px] font-bold text-[#0E2640] tabular-nums">
+                              {courseSchedule.startLabel}
+                            </p>
+                          </div>
+
+                          <div className="px-3 py-2.5">
+                            <p className="text-[10px] font-bold tracking-wide text-slate-500 uppercase">
+                              {tr('Muda wa Kuisha', 'End Date')}
+                            </p>
+                            <p className="mt-0.5 font-mono text-[12px] font-bold text-[#0E2640] tabular-nums">
+                              {courseSchedule.endLabel}
+                            </p>
+                          </div>
+
+                          <div className="col-span-2 px-3 py-2.5 sm:col-span-1">
+                            <p className="text-[10px] font-bold tracking-wide text-slate-500 uppercase">
+                              {tr('Muda Uliobaki', 'Time Remaining')}
+                            </p>
+                            <p
+                              className={`mt-0.5 font-mono text-[12px] font-extrabold tabular-nums ${
+                                courseSchedule.tone === 'expired'
+                                  ? 'text-rose-700'
+                                  : courseSchedule.tone === 'urgent'
+                                    ? 'text-amber-700'
+                                    : courseSchedule.tone === 'active'
+                                      ? 'text-[#075E54]'
+                                      : 'text-slate-600'
                               }`}
                             >
-                              {caSummary.caOutOf40}/40
-                            </div>
-                          </div>
-                          <div className="h-8 w-px bg-white/20" />
-                          <div>
-                            <div className="text-[10px] font-bold text-slate-300 uppercase">Final (/60)</div>
-                            <div className="font-mono text-sm font-black text-amber-300">
-                              {caSummary.hasFinal ? `${caSummary.finalOutOf60}/60` : '—/60'}
-                            </div>
-                          </div>
-                          <div className="h-8 w-px bg-white/20" />
-                          <div>
-                            <div className="text-[10px] font-bold text-slate-300 uppercase">Jumla (/100)</div>
-                            <div className="font-mono text-sm font-black text-white">
-                              {caSummary.totalOutOf100}/100 ({caSummary.combinedGrade.grade})
-                            </div>
+                              {courseSchedule.remainingLabel}
+                            </p>
                           </div>
                         </div>
                       </div>
 
-                      {/* Accordion Academic Trajectory & Rules Summary */}
-                      <div
-                        className={`mt-3 overflow-hidden rounded-xl border text-xs ${
-                          caSummary.isInCaCarryOver
-                            ? 'border-rose-400/50 bg-rose-950/55 text-rose-100'
-                            : 'border-[#B8862D]/40 bg-white/10 text-slate-100'
-                        }`}
-                      >
+                      {/* Compact University Assessment Results Table */}
+                      <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                        <table className="w-full min-w-[320px] border-collapse text-center text-xs tabular-nums">
+                          <thead>
+                            <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold tracking-wide text-slate-600 uppercase">
+                              <th className="border-r border-slate-200 px-2 py-2">
+                                {tr('Usomaji', 'Reading')}
+                              </th>
+                              <th className="border-r border-slate-200 px-2 py-2">
+                                {tr('Uelewa', 'Mastery')}
+                              </th>
+                              <th className="border-r border-slate-200 px-2 py-2">
+                                CA (/40)
+                              </th>
+                              <th className="border-r border-slate-200 px-2 py-2">
+                                Final (/60)
+                              </th>
+                              <th className="px-2 py-2">
+                                {tr('Jumla (/100)', 'Total (/100)')}
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr>
+                              <td className="border-r border-slate-200 px-2 py-2.5 align-middle">
+                                <div className="font-mono text-[13px] font-extrabold text-[#0E2640]">
+                                  {courseMetrics.readingPct}%
+                                </div>
+                                <div className="mx-auto mt-1 h-1 max-w-[52px] overflow-hidden rounded-full bg-slate-200">
+                                  <div
+                                    className="h-full rounded-full bg-[#075E54] transition-all duration-300"
+                                    style={{ width: `${courseMetrics.readingPct}%` }}
+                                  />
+                                </div>
+                              </td>
+                              <td className="border-r border-slate-200 px-2 py-2.5 align-middle">
+                                <div className="font-mono text-[13px] font-extrabold text-[#075E54]">
+                                  {courseMetrics.masteryPct}%
+                                </div>
+                                <div className="mx-auto mt-1 h-1 max-w-[52px] overflow-hidden rounded-full bg-slate-200">
+                                  <div
+                                    className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+                                    style={{ width: `${courseMetrics.masteryPct}%` }}
+                                  />
+                                </div>
+                              </td>
+                              <td className="border-r border-slate-200 px-2 py-2.5 align-middle">
+                                <span
+                                  className={`font-mono text-[13px] font-extrabold ${
+                                    caSummary.isInCaCarryOver ? 'text-rose-700' : 'text-[#075E54]'
+                                  }`}
+                                >
+                                  {caSummary.caOutOf40}/40
+                                </span>
+                              </td>
+                              <td className="border-r border-slate-200 px-2 py-2.5 align-middle">
+                                <span className="font-mono text-[13px] font-extrabold text-[#0E2640]">
+                                  {caSummary.hasFinal ? `${caSummary.finalOutOf60}/60` : '—/60'}
+                                </span>
+                              </td>
+                              <td className="px-2 py-2.5 align-middle">
+                                <span className="font-mono text-[13px] font-extrabold text-[#0E2640]">
+                                  {caSummary.totalOutOf100}/100
+                                </span>
+                                <span className="ml-1 font-mono text-[11px] font-bold text-[#075E54]">
+                                  ({caSummary.combinedGrade.grade})
+                                </span>
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Quiet Inline Trajectory & Hidden Guide Book Trigger */}
+                      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
                         <button
                           type="button"
                           onClick={() => setCourseOverviewOpen((prev) => !prev)}
                           aria-expanded={courseOverviewOpen}
-                          className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-white/5"
+                          className="inline-flex items-center gap-1 font-semibold text-slate-600 hover:text-[#0E2640]"
                         >
-                          <div className="min-w-0 flex-1">
-                            <span className="font-mono text-[10px] font-black tracking-wider text-amber-300 uppercase">
-                              {tr('Mwenendo wa Course & Maelekezo (Accordion)', 'Course Trajectory & Academic Rules')}
-                            </span>
-                            {!courseOverviewOpen && (
-                              <p className="mt-0.5 truncate text-[11px] text-slate-300">
-                                {trajectorySummaryText}
-                              </p>
-                            )}
-                          </div>
+                          <span>{tr('Mwenendo wa Course', 'Course Status')}</span>
                           <ChevronDown
-                            className={`h-4 w-4 shrink-0 text-amber-300 transition-transform duration-200 ${
+                            className={`h-3.5 w-3.5 transition-transform duration-200 ${
                               courseOverviewOpen ? 'rotate-180' : ''
                             }`}
                             aria-hidden="true"
                           />
                         </button>
-                        {courseOverviewOpen && (
-                          <div className="space-y-2 border-t border-white/10 px-3.5 py-2.5 leading-relaxed">
-                            <p>{trajectorySummaryText}</p>
-                            <div className="grid grid-cols-1 gap-1.5 rounded-lg bg-[#081728]/70 p-2.5 text-[11px] text-slate-300 sm:grid-cols-3">
-                              <div>
-                                <strong className="text-amber-300">1. CA (40%):</strong>{' '}
-                                {tr('Kila Level ina Vipindi 5 + Mtihani wa Level. Lazima ufikishe nusu (20/40).', '5 Sessions + Level Exam per Level. Min 20/40 required.')}
-                              </div>
-                              <div>
-                                <strong className="text-rose-300">2. Carry-Over:</strong>{' '}
-                                {tr('Chini ya 20/40 huruhusiwi Final 60; utafanya Mtihani Maalum wa 40 Marks.', 'Under 20/40 triggers a 40-Mark Special Carry-Over Exam.')}
-                              </div>
-                              <div>
-                                <strong className="text-emerald-300">3. Final (60%):</strong>{' '}
-                                {tr('Alama 60 mwishoni + CA 40 = 100% kwa Cheti Rasmi cha Chuo.', 'Final 60 + CA 40 = 100% toward Official Certificate.')}
-                              </div>
-                            </div>
-                          </div>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => setCourseGuideBookOpen((prev) => !prev)}
+                          aria-expanded={courseGuideBookOpen}
+                          className="inline-flex items-center gap-1.5 font-bold text-[#075E54] hover:underline"
+                        >
+                          <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>
+                            {courseGuideBookOpen
+                              ? tr('Ficha Mwongozo wa Chuo', 'Hide Guide Book')
+                              : tr('Mwongozo & Kanuni za Chuo', 'Academic Guide Book')}
+                          </span>
+                        </button>
                       </div>
+
+                      {courseOverviewOpen && (
+                        <p className="mt-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700">
+                          {trajectorySummaryText}
+                        </p>
+                      )}
                     </div>
+
+                    {/* In-Page Academic Guide Book (Hidden by Default, Never a Popup) */}
+                    {courseGuideBookOpen && (
+                      <div className="border-t border-slate-200 bg-slate-50/60 p-0 sm:p-4">
+                        <CourseGuideBookPanel
+                          instituteName={activeInstituteName}
+                          courseTitle={selectedCourse.title}
+                          courseCode={selectedCourse.code}
+                          totalLevels={totalLevels}
+                          sessionsPerLevel={selectedCourse.sessionsPerLevel || 5}
+                          caOutOf40={caSummary.caOutOf40}
+                          finalOutOf60={caSummary.finalOutOf60}
+                          hasFinal={caSummary.hasFinal}
+                          isInCaCarryOver={caSummary.isInCaCarryOver}
+                          isSw={isSwLang}
+                          onClose={() => setCourseGuideBookOpen(false)}
+                        />
+                      </div>
+                    )}
 
                     {/* Levels 1..30 Selector Strip */}
                     <div className="border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-6">
@@ -7378,6 +7888,21 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                   return;
                                 }
                                 setSelectedCourseLevel(lvl);
+                                if (lvl !== activeLevel) {
+                                  if (lvlCompleted) {
+                                    triggerCourseCelebration(
+                                      'crown',
+                                      tr(`Hongera! Umekamilisha Level ${lvl}`, `Level ${lvl} Completed!`),
+                                      selectedCourse.title
+                                    );
+                                  } else {
+                                    triggerCourseCelebration(
+                                      'trophy',
+                                      tr(`Level ${lvl}`, `Level ${lvl}`),
+                                      selectedCourse.title
+                                    );
+                                  }
+                                }
                               }}
                               aria-disabled={prevUnpassed}
                               title={
@@ -7560,113 +8085,152 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       )}
                     </div>
                   ) : (
-                    /* Level L Curriculum: 5 Vipindi + Level Exam (Accordion Style) */
+                    /* Level L Curriculum: Files Directly Open + Reading Progress % + Animated Green Checkmark */
                     <div ref={levelCurriculumCardRef} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
                       <div>
                         <h3 className="font-display text-base font-extrabold text-[#0E2640]">
-                          {tr(`Level ${activeLevel} · Vipindi 5 & Mtihani wa Level`, `Level ${activeLevel} · 5 Sessions & Level Exam`)}
+                          {tr(`Level ${activeLevel} · Vipindi & Mafaili`, `Level ${activeLevel} · Sessions & Files`)}
                         </h3>
                         <p className="text-[11px] text-slate-500">
                           {tr(
-                            'Bofya kichwa cha Kipindi au Mtihani kufungua au kufunga maelezo yake (Accordion).',
-                            'Tap any Session or Exam heading to expand or collapse its details.'
+                            'Mafaili yako wazi moja kwa moja — gusa faili lolote kusoma.',
+                            'All session files are open directly — tap any file to read.'
                           )}
                         </p>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      {canCreateInCourse && showCourseAuthorTools && (
                         <button
                           type="button"
-                          onClick={() => {
-                            const allOpen =
-                              openSessionAccordions.size >= 5 && levelExamAccordionOpen;
-                            if (allOpen) {
-                              setOpenSessionAccordions(new Set());
-                              setLevelExamAccordionOpen(false);
-                            } else {
-                              setOpenSessionAccordions(new Set([1, 2, 3, 4, 5]));
-                              setLevelExamAccordionOpen(true);
-                            }
-                          }}
-                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-bold text-[#0E2640] hover:bg-slate-100"
+                          onClick={() => setShowCourseAuthorTools(false)}
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-bold text-[#075E54] hover:bg-emerald-100"
                         >
-                          <Layers className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
-                          <span>
-                            {openSessionAccordions.size >= 5 && levelExamAccordionOpen
-                              ? tr('Funga Zote', 'Collapse All')
-                              : tr('Fungua Zote', 'Expand All')}
-                          </span>
+                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{tr('Ficha Zana', 'Hide Tools')}</span>
                         </button>
-                      </div>
+                      )}
                     </div>
 
-                    <div className="mt-3.5 space-y-2.5">
-                      {[1, 2, 3, 4, 5].map((sesNum) => {
-                        const slotNotes = currentLevelNotes.filter(
-                          (n) => (n.lessonSlotKind || 'session') === 'session' && (n.sessionNumber || 1) === sesNum
+                    <div className="mt-3.5 space-y-3">
+                      {(() => {
+                        const showEmptySessions = Boolean(canCreateInCourse && showCourseAuthorTools);
+                        const hasAnySessionFiles = currentLevelNotes.some(
+                          (n) => (n.lessonSlotKind || 'session') === 'session'
                         );
-                        const isSesOpen = openSessionAccordions.has(sesNum);
-                        const passedInSlot = slotNotes.filter((n) => passedIdsSet.has(n.id)).length;
-                        const sesPalette = SESSION_CARD_PALETTES[sesNum] || SESSION_CARD_PALETTES[1];
-
-                        return (
-                          <div
-                            key={sesNum}
-                            className={`rounded-xl border transition-colors ${sesPalette.card}`}
-                          >
-                            <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 ${isSesOpen ? 'rounded-t-xl' : 'rounded-xl'} ${sesPalette.headerBg}`}>
-                              <button
-                                type="button"
-                                onClick={() => toggleSessionAccordion(sesNum)}
-                                aria-expanded={isSesOpen}
-                                className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                              >
-                                <span
-                                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-black ${sesPalette.badge}`}
-                                >
-                                  {sesNum}
-                                </span>
-                                <span className={`text-xs font-extrabold ${sesPalette.title}`}>
-                                  {tr(`Kipindi ${sesNum}`, `Session ${sesNum}`)}
-                                </span>
-                                <span className={`text-[11px] font-semibold ${sesPalette.meta}`}>
-                                  · Level {activeLevel} ·{' '}
-                                  {slotNotes.length > 0
-                                    ? tr(`Mafaili ${slotNotes.length}`, `${slotNotes.length} file(s)`)
-                                    : tr('Tupu', 'Empty')}
-                                </span>
-                                {slotNotes.length > 0 && passedInSlot === slotNotes.length && (
-                                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
-                                )}
-                                <ChevronDown
-                                  className={`ml-auto h-4 w-4 shrink-0 transition-transform duration-200 ${
-                                    isSesOpen ? `rotate-180 ${sesPalette.chevron}` : sesPalette.meta
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                              </button>
-
-                              {canCreateInCourse && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openComposerForCourseSlot(selectedCourse, 'session', activeLevel, sesNum);
-                                  }}
-                                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${sesPalette.addBtn}`}
-                                >
-                                  <Plus className="h-3.5 w-3.5" />
-                                  <span>
-                                    {slotNotes.length > 0
-                                      ? tr('Ongeza Faili', 'Add File')
-                                      : tr(`Andaa Kipindi ${sesNum}`, `Create Session ${sesNum}`)}
-                                  </span>
-                                </button>
+                        if (!hasAnySessionFiles && !showEmptySessions) {
+                          return (
+                            <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3.5 py-4 text-center text-xs text-slate-500">
+                              {tr(
+                                'Bado hakuna vipindi au mafaili katika Level hii.',
+                                'No sessions or files have been added to this Level yet.'
                               )}
-                            </div>
+                            </p>
+                          );
+                        }
 
-                            {isSesOpen && (
-                              <div className={`border-t bg-white/85 px-3 py-2.5 ${sesPalette.bodyBorder}`}>
+                        return [1, 2, 3, 4, 5].map((sesNum) => {
+                          const slotNotes = currentLevelNotes.filter(
+                            (n) => (n.lessonSlotKind || 'session') === 'session' && (n.sessionNumber || 1) === sesNum
+                          );
+                          if (slotNotes.length === 0 && !showEmptySessions) {
+                            return null;
+                          }
+                          const readInSlot = slotNotes.filter(
+                            (n) => passedIdsSet.has(n.id) || Boolean(readNoteIds?.has(n.id))
+                          ).length;
+                          const sesReadPct =
+                            slotNotes.length > 0 ? Math.round((readInSlot / slotNotes.length) * 100) : 0;
+                          const sesDone = slotNotes.length > 0 && readInSlot === slotNotes.length;
+                          const sesPalette = SESSION_CARD_PALETTES[sesNum] || SESSION_CARD_PALETTES[1];
+
+                          return (
+                            <div
+                              key={sesNum}
+                              className={`rounded-xl border transition-colors ${sesPalette.card}`}
+                            >
+                              <div className={`flex flex-wrap items-center justify-between gap-2 rounded-t-xl px-3 py-2.5 ${sesPalette.headerBg}`}>
+                                <div className="flex min-w-0 flex-1 items-center gap-2">
+                                  <span
+                                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-black ${sesPalette.badge}`}
+                                  >
+                                    {sesNum}
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className={`text-xs font-extrabold ${sesPalette.title}`}>
+                                        {tr(`Kipindi ${sesNum}`, `Session ${sesNum}`)}
+                                      </span>
+                                      <span className={`text-[11px] font-semibold ${sesPalette.meta}`}>
+                                        ·{' '}
+                                        {slotNotes.length > 0
+                                          ? tr(`Mafaili ${slotNotes.length}`, `${slotNotes.length} file(s)`)
+                                          : tr('Tupu', 'Empty')}
+                                      </span>
+                                    </div>
+                                    {slotNotes.length > 0 && (
+                                      <div className="mt-1 flex items-center gap-2">
+                                        <div className="h-1.5 max-w-[140px] flex-1 overflow-hidden rounded-full bg-white/80">
+                                          <div
+                                            className={`h-full rounded-full transition-all duration-500 ${
+                                              sesDone ? 'bg-emerald-500' : 'bg-[#075E54]'
+                                            }`}
+                                            style={{ width: `${sesReadPct}%` }}
+                                          />
+                                        </div>
+                                        <span
+                                          className={`font-mono text-[10px] font-extrabold tabular-nums ${
+                                            sesDone ? 'text-emerald-700' : sesPalette.title
+                                          }`}
+                                        >
+                                          {sesReadPct}%
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-2">
+                                  {sesDone && (
+                                    <span
+                                      aria-label={tr('Kipindi kimekamilika', 'Session completed')}
+                                      title={tr('Umemaliza Kipindi hiki!', 'Session completed!')}
+                                      className="animate-malosha-tick-pop inline-flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-white shadow-sm"
+                                    >
+                                      <svg
+                                        className="h-4 w-4"
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="3.2"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        aria-hidden="true"
+                                      >
+                                        <path className="animate-malosha-tick-draw" d="M5 13l4 4L19 7" />
+                                      </svg>
+                                    </span>
+                                  )}
+
+                                  {canCreateInCourse && showCourseAuthorTools && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openComposerForCourseSlot(selectedCourse, 'session', activeLevel, sesNum)
+                                      }
+                                      className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${sesPalette.addBtn}`}
+                                    >
+                                      <Plus className="h-3.5 w-3.5" />
+                                      <span>
+                                        {slotNotes.length > 0
+                                          ? tr('Ongeza Faili', 'Add File')
+                                          : tr(`Andaa Kipindi ${sesNum}`, `Create Session ${sesNum}`)}
+                                      </span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className={`rounded-b-xl border-t bg-white/90 px-3 py-2.5 ${sesPalette.bodyBorder}`}>
                                 {slotNotes.length === 0 ? (
                                   <p className="text-[11px] text-slate-400 italic">
                                     {tr('Bado hakuna notes katika kipindi hiki.', 'No lesson notes added to this session yet.')}
@@ -7682,6 +8246,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                         courseCaContext
                                       );
                                       const isPassed = passedIdsSet.has(fn.id);
+                                      const isRead = Boolean(readNoteIds?.has(fn.id));
                                       const prog = mySlideProgress.find((p) => p.noteId === fn.id);
                                       const lockedPay = isNoteLockedForViewer(fn);
                                       const isBlocked = acc.locked || lockedPay;
@@ -7704,6 +8269,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                                 <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
                                                   <CheckCircle2 className="h-3.5 w-3.5" />
                                                   <span>{tr('Amefaulu', 'Passed')}</span>
+                                                </span>
+                                              ) : isRead ? (
+                                                <span className="inline-flex items-center gap-1 font-bold text-emerald-600">
+                                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                                  <span>{tr('Imesomwa', 'Read')}</span>
                                                 </span>
                                               ) : isBlocked ? (
                                                 <span className="inline-flex items-center gap-1 font-bold text-amber-800">
@@ -7835,21 +8405,16 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                   </div>
                                 )}
                               </div>
-                            )}
-                          </div>
-                        );
-                      })}
+                            </div>
+                          );
+                        });
+                      })()}
 
-                      {/* Level Transition Exam Slot (Accordion) */}
-                      <div className="rounded-xl border-2 border-amber-300 bg-amber-50/60">
-                        <div className="flex flex-wrap items-center justify-between gap-2 p-3.5">
-                          <button
-                            type="button"
-                            onClick={() => setLevelExamAccordionOpen((prev) => !prev)}
-                            aria-expanded={levelExamAccordionOpen}
-                            className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
-                          >
-                            <div className="min-w-0">
+                      {/* Level Transition Exam Slot — visible when an exam exists or author tools are explicitly toggled ON */}
+                      {(levelExamNotes.length > 0 || (canCreateInCourse && showCourseAuthorTools)) && (
+                        <div className="rounded-xl border-2 border-amber-300 bg-amber-50/60">
+                          <div className="flex flex-wrap items-center justify-between gap-2 p-3.5">
+                            <div className="min-w-0 flex-1">
                               <p className="font-mono text-[10px] font-black tracking-wider text-amber-900 uppercase">
                                 {tr(`LEVEL ${activeLevel} · MTIHANI WA KUVUKA LEVEL (CA 40)`, `LEVEL ${activeLevel} · TRANSITION EXAM (CA 40)`)}
                               </p>
@@ -7865,30 +8430,21 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                     )}
                               </p>
                             </div>
-                            <ChevronDown
-                              className={`h-4 w-4 shrink-0 text-amber-900 transition-transform duration-200 ${
-                                levelExamAccordionOpen ? 'rotate-180' : ''
-                              }`}
-                              aria-hidden="true"
-                            />
-                          </button>
 
-                          {canCreateInCourse && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openComposerForCourseSlot(selectedCourse, 'level_exam', activeLevel, 1);
-                              }}
-                              className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-[#0E2640] px-3 text-[11px] font-bold text-white hover:bg-[#163A5F]"
-                            >
-                              <Plus className="h-3.5 w-3.5 text-[#25D366]" />
-                              <span>{tr('Tunga Mtihani wa Level', 'Create Level Exam')}</span>
-                            </button>
-                          )}
-                        </div>
+                            {canCreateInCourse && showCourseAuthorTools && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openComposerForCourseSlot(selectedCourse, 'level_exam', activeLevel, 1)
+                                }
+                                className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-[#0E2640] px-3 text-[11px] font-bold text-white hover:bg-[#163A5F]"
+                              >
+                                <Plus className="h-3.5 w-3.5 text-[#25D366]" />
+                                <span>{tr('Tunga Mtihani wa Level', 'Create Level Exam')}</span>
+                              </button>
+                            )}
+                          </div>
 
-                        {levelExamAccordionOpen && (
                           <div className="border-t border-amber-200/80 px-3.5 pb-3.5 pt-2.5">
                             {levelExamNotes.length === 0 ? (
                               <p className="text-[11px] text-amber-900/80">
@@ -8025,8 +8581,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               </div>
                             )}
                           </div>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
 
                     {/* Next Level Progression Footer (strictly blocked unless current Level is passed) */}
@@ -8063,6 +8619,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                             onClick={() => {
                               if (!canAdvanceToNextLevel) return;
                               setSelectedCourseLevel(activeLevel + 1);
+                              triggerCourseCelebration(
+                                'crown',
+                                tr(`Hongera! Umevuka Level ${activeLevel}!`, `Passed Level ${activeLevel}!`),
+                                tr(`Karibu Level ${activeLevel + 1}`, `Welcome to Level ${activeLevel + 1}`)
+                              );
                               window.setTimeout(() => {
                                 levelCurriculumCardRef.current?.scrollIntoView({
                                   behavior: 'smooth',
@@ -8087,6 +8648,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               type="button"
                               onClick={() => {
                                 setSelectedCourseLevel(activeLevel + 1);
+                                triggerCourseCelebration(
+                                  'crown',
+                                  tr(`Hongera! Umevuka Level ${activeLevel}!`, `Passed Level ${activeLevel}!`),
+                                  tr(`Karibu Level ${activeLevel + 1}`, `Welcome to Level ${activeLevel + 1}`)
+                                );
                                 openNoteReader(nextLevelFirstNote);
                               }}
                               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0E2640] px-4 text-xs font-bold text-white transition-all hover:bg-[#163A5F] active:scale-95"
@@ -8520,7 +9086,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               );
             })()}
           </section>
-        ) : loading ? (
+        ) : courseModalOpen ? null : loading ? (
           <div className="space-y-3 py-4">
             <div className="h-20 animate-pulse rounded-2xl bg-white" />
             <div className="h-20 animate-pulse rounded-2xl bg-white" />
@@ -8529,7 +9095,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
         ) : (
           <div className="space-y-6 pb-20">
             {/* Academic Courses Directory (Attractive Cards + Quick Delete/Edit/Lock) */}
-            {!searchQuery.trim() && (activeFilter === 'all' || activeFilter === 'private') && (
+            {!searchQuery.trim() && (activeFilter === 'all' || activeFilter === 'private' || (activeFilter === 'archived' && displayedCourses.length > 0)) && (
               <section aria-label={tr('Courses za Mafunzo', 'Academic Courses')}>
                 <div className="mb-3 flex items-center justify-between px-3 sm:px-0">
                   <h2
@@ -8541,7 +9107,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                       className={`h-4 w-4 ${isBackdropDark ? 'text-[#25D366]' : 'text-[#075E54]'}`}
                       aria-hidden="true"
                     />
-                    <span>{tr('Courses za Mafunzo (Levels 1–30)', 'Structured Courses (Levels 1–30)')}</span>
+                    <span>
+                      {activeFilter === 'archived'
+                        ? tr('Courses Zilizohifadhiwa (Kumbukumbu)', 'Archived Courses')
+                        : tr('Courses za Mafunzo (Levels 1–30)', 'Structured Courses (Levels 1–30)')}
+                    </span>
                   </h2>
                   <span
                     className={`text-[11px] font-semibold tabular-nums ${
@@ -8653,6 +9223,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                               setOpenCourseMenuId(null);
                               setSelectedCourseId(course.id);
                               setSelectedCourseLevel(1);
+                              triggerCourseCelebration(
+                                'trophy',
+                                course.title,
+                                tr('Karibu kusoma Course', 'Opening Course')
+                              );
                             }}
                             className="flex min-w-0 flex-1 items-start gap-3 text-left"
                           >
@@ -8690,6 +9265,9 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                 )}
                                 {cSummary.caOutOf40 > 0 ? ` · CA ${cSummary.caOutOf40}/40` : ''}
                                 {metrics.readingPct > 0 ? ` · ${metrics.readingPct}%` : ''}
+                                {course.endDate
+                                  ? ` · ${computeCourseScheduleStatus(course.startDate, course.endDate, courseNowMs, tr('sw', 'en') === 'sw').remainingLabel}`
+                                  : ''}
                               </p>
                             </div>
                           </button>
@@ -8724,6 +9302,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                       setCourseSpecialExamsOpen(false);
                                       setSelectedCourseId(course.id);
                                       setSelectedCourseLevel(1);
+                                      triggerCourseCelebration(
+                                        'trophy',
+                                        course.title,
+                                        tr('Karibu kusoma Course', 'Opening Course')
+                                      );
                                     }}
                                     className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-[#075E54] hover:bg-slate-50"
                                   >
@@ -8794,6 +9377,26 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                                             ? tr('Weka Public (Wote Waone)', 'Make Public')
                                             : tr('Ficha (Weka Private)', 'Hide (Make Private)')}
                                         </span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setOpenCourseMenuId(null);
+                                          void handleToggleCourseArchive(course);
+                                        }}
+                                        className="flex min-h-[38px] w-full items-center gap-2.5 px-3.5 text-left text-xs font-bold text-slate-800 hover:bg-slate-50"
+                                      >
+                                        {course.isArchived ? (
+                                          <>
+                                            <ArchiveRestore className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                                            <span>{tr('Rejesha Course', 'Restore Course')}</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Archive className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                                            <span>{tr('Hifadhi Kwenye Kumbukumbu', 'Archive Course')}</span>
+                                          </>
+                                        )}
                                       </button>
                                       <button
                                         type="button"
