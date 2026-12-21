@@ -72,8 +72,9 @@ export default defineConfig(() => {
         },
         workbox: {
           importScripts: ['/sw-notifications.js'],
-          globPatterns: ['**/*.{js,mjs,css,html,ico,svg,woff,woff2}', 'pwa-*.png', 'apple-touch-icon.png'],
-          maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
+          globPatterns: ['**/*.{html,css,ico,svg}', 'pwa-*.png', 'apple-touch-icon.png'],
+          cleanupOutdatedCaches: true,
+          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/share-target/, /^\/api\//, /^\/robots\.txt$/],
           runtimeCaching: [

@@ -89,10 +89,40 @@ function getStorageKey(uid: string | null): string {
   return `${STORAGE_KEY_PREFIX}:${uid || 'signed_out'}`;
 }
 
+function isFirebaseHostingDomain(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return (
+    host === 'maloshaforums.web.app' ||
+    host === 'maloshaforums.firebaseapp.com' ||
+    host.endsWith('.web.app') ||
+    host.endsWith('.firebaseapp.com')
+  );
+}
+
 function shouldCallWorkerDirectly(): boolean {
   if (typeof window === 'undefined') return true;
-  const host = window.location.hostname.toLowerCase();
-  return host === 'maloshaforums.web.app' || host === 'maloshaforums.firebaseapp.com';
+  return isFirebaseHostingDomain();
+}
+
+function isHtmlSpaPayload(text: string, contentType = ''): boolean {
+  const ct = contentType.toLowerCase();
+  if (ct.includes('text/html') || ct.includes('application/xhtml')) return true;
+  const head = text.trimStart().slice(0, 400).toLowerCase();
+  return (
+    head.startsWith('<!doctype html') ||
+    head.startsWith('<html') ||
+    (head.includes('<meta charset=') && head.includes('malosha forums'))
+  );
+}
+
+function isCorruptedIndexHtmlMessage(content: string): boolean {
+  const lower = content.trimStart().toLowerCase();
+  return (
+    lower.startsWith('<!doctype html') &&
+    lower.includes('malosha forums') &&
+    (lower.includes('google-site-verification') || lower.includes('<meta name="viewport"'))
+  );
 }
 
 function makeId(prefix: string): string {
@@ -130,14 +160,159 @@ export function deriveConversationTitle(firstUserMessage: string): string {
   return clean.length > 48 ? `${clean.slice(0, 48).trim()}…` : clean;
 }
 
-const DAILY_BRIEF_CACHE_KEY = 'malosha_mai_daily_brief_v1';
+const DAILY_BRIEF_CACHE_KEY = 'malosha_mai_daily_brief_v2';
 
-export function sortConversations(list: MaloshaAiConversation[]): MaloshaAiConversation[] {
-  return [...list].sort((a, b) => {
-    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
-    if (pinDiff !== 0) return pinDiff;
-    return b.updatedAt - a.updatedAt;
-  });
+function stripHtmlSummary(input: string): string {
+  return (input || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 180);
+}
+
+function normalizeNewsDate(raw?: string | null): string {
+  if (raw && raw.trim()) {
+    const parsed = Date.parse(raw.replace(' ', 'T') + (/[zZ]|[+-]\d{2}:\d{2}$/.test(raw) ? '' : 'Z'));
+    if (!Number.isNaN(parsed)) return new Date(parsed).toISOString();
+    const direct = Date.parse(raw);
+    if (!Number.isNaN(direct)) return new Date(direct).toISOString();
+  }
+  return new Date().toISOString();
+}
+
+interface Rss2JsonItem {
+  title?: string;
+  description?: string;
+  content?: string;
+  link?: string;
+  guid?: string;
+  pubDate?: string | null;
+}
+
+interface Rss2JsonResponse {
+  status?: string;
+  items?: Rss2JsonItem[];
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer =
+    typeof window !== 'undefined' ? window.setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    if (timer !== null && typeof window !== 'undefined') window.clearTimeout(timer);
+  }
+}
+
+async function fetchRssViaJson(
+  rssUrl: string,
+  source: string,
+  category: 'tech' | 'world',
+  limit = 6
+): Promise<DailyNewsItem[]> {
+  const endpoint = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`;
+  const resp = await fetchWithTimeout(
+    endpoint,
+    {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    },
+    10000
+  );
+  if (!resp.ok) return [];
+  const data = (await resp.json()) as Rss2JsonResponse;
+  if (!Array.isArray(data.items)) return [];
+
+  return data.items
+    .filter((item) => item?.title && (item.link || item.guid))
+    .slice(0, limit)
+    .map((item, idx) => ({
+      id: `${source.toLowerCase().replace(/\s+/g, '-')}-${idx}-${(item.link || item.title || '').slice(-16)}`,
+      title: stripHtmlSummary(item.title || ''),
+      summary: stripHtmlSummary(item.description || item.content || ''),
+      link: (item.link || item.guid || '').trim(),
+      source,
+      category,
+      publishedAt: normalizeNewsDate(item.pubDate),
+    }));
+}
+
+async function fetchHackerNewsTech(limit = 6): Promise<DailyNewsItem[]> {
+  const resp = await fetchWithTimeout(
+    `https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=${limit}`,
+    {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    },
+    10000
+  );
+  if (!resp.ok) return [];
+  const data = (await resp.json()) as {
+    hits?: Array<{
+      objectID?: string;
+      title?: string;
+      url?: string;
+      created_at?: string;
+      points?: number;
+      num_comments?: number;
+    }>;
+  };
+  if (!Array.isArray(data.hits)) return [];
+
+  return data.hits
+    .filter((h) => h?.title)
+    .slice(0, limit)
+    .map((h) => ({
+      id: `hn-${h.objectID || Math.random().toString(36).slice(2, 8)}`,
+      title: stripHtmlSummary(h.title || ''),
+      summary: `${h.points ?? 0} kura · ${h.num_comments ?? 0} maoni kwenye Hacker News`,
+      link: h.url || `https://news.ycombinator.com/item?id=${h.objectID || ''}`,
+      source: 'Tech · HN',
+      category: 'tech',
+      publishedAt: normalizeNewsDate(h.created_at),
+    }));
+}
+
+async function fetchDailyBriefClientSide(): Promise<DailyBriefResponse> {
+  const [tcSettled, bbcSwSettled, bbcWorldSettled, hnSettled] = await Promise.allSettled([
+    fetchRssViaJson('https://techcrunch.com/feed/', 'TechCrunch', 'tech', 6),
+    fetchRssViaJson('https://feeds.bbci.co.uk/swahili/rss.xml', 'BBC Swahili', 'world', 4),
+    fetchRssViaJson('https://feeds.bbci.co.uk/news/world/rss.xml', 'BBC World', 'world', 4),
+    fetchHackerNewsTech(6),
+  ]);
+
+  const tech =
+    tcSettled.status === 'fulfilled' && tcSettled.value.length > 0
+      ? tcSettled.value
+      : hnSettled.status === 'fulfilled'
+        ? hnSettled.value
+        : [];
+
+  const swWorld = bbcSwSettled.status === 'fulfilled' ? bbcSwSettled.value : [];
+  const enWorld = bbcWorldSettled.status === 'fulfilled' ? bbcWorldSettled.value : [];
+  const world = [...swWorld, ...enWorld].slice(0, 6);
+
+  return {
+    updatedAt: new Date().toISOString(),
+    tech,
+    world,
+    error:
+      tech.length === 0 && world.length === 0
+        ? 'Imeshindikana kupata habari za leo. Angalia mtandao kisha bonyeza sasisha.'
+        : undefined,
+  };
 }
 
 export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse> {
@@ -159,39 +334,62 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
     }
   }
 
-  try {
-    const resp = await fetch(`/api/malosha-ai/daily-brief${force ? '?refresh=1' : ''}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    });
-    if (!resp.ok) {
-      return {
-        updatedAt: new Date().toISOString(),
-        tech: [],
-        world: [],
-        error: 'Imeshindikana kupata habari za leo kwa sasa.',
-      };
-    }
-    const data = (await resp.json()) as DailyBriefResponse;
-    if (typeof window !== 'undefined' && ((data.tech?.length || 0) > 0 || (data.world?.length || 0) > 0)) {
-      try {
-        window.localStorage.setItem(
-          DAILY_BRIEF_CACHE_KEY,
-          JSON.stringify({ ...data, dayKey: todayKey })
-        );
-      } catch {
-        // Ignore quota error
+  let data: DailyBriefResponse | null = null;
+
+  // Try backend proxy ONLY when not running on static Firebase Hosting (Spark plan)
+  if (!isFirebaseHostingDomain()) {
+    try {
+      const resp = await fetchWithTimeout(
+        `/api/malosha-ai/daily-brief${force ? '?refresh=1' : ''}`,
+        {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        },
+        8000
+      );
+      const ct = resp.headers.get('content-type') || '';
+      if (resp.ok && !ct.toLowerCase().includes('text/html')) {
+        const text = await resp.text();
+        if (!isHtmlSpaPayload(text, ct)) {
+          const parsed = JSON.parse(text) as DailyBriefResponse;
+          if ((parsed.tech?.length || 0) > 0 || (parsed.world?.length || 0) > 0) {
+            data = {
+              updatedAt: normalizeNewsDate(parsed.updatedAt),
+              tech: (parsed.tech || []).map((i) => ({ ...i, publishedAt: normalizeNewsDate(i.publishedAt) })),
+              world: (parsed.world || []).map((i) => ({ ...i, publishedAt: normalizeNewsDate(i.publishedAt) })),
+            };
+          }
+        }
       }
+    } catch {
+      // Fall through cleanly to direct browser feeds
     }
-    return data;
-  } catch {
-    return {
-      updatedAt: new Date().toISOString(),
-      tech: [],
-      world: [],
-      error: 'Imeshindikana kupata habari za leo. Angalia mtandao kisha jaribu tena.',
-    };
   }
+
+  // Spark-plan direct browser feeds (works on Firebase Hosting with zero backend!)
+  if (!data) {
+    data = await fetchDailyBriefClientSide();
+  }
+
+  if (typeof window !== 'undefined' && ((data.tech?.length || 0) > 0 || (data.world?.length || 0) > 0)) {
+    try {
+      window.localStorage.setItem(
+        DAILY_BRIEF_CACHE_KEY,
+        JSON.stringify({ ...data, dayKey: todayKey })
+      );
+    } catch {
+      // Ignore quota error
+    }
+  }
+  return data;
+}
+
+export function sortConversations(list: MaloshaAiConversation[]): MaloshaAiConversation[] {
+  return [...list].sort((a, b) => {
+    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    return b.updatedAt - a.updatedAt;
+  });
 }
 
 export function loadAiConversations(uid: string | null): MaloshaAiConversation[] {
@@ -210,6 +408,12 @@ export function loadAiConversations(uid: string | null): MaloshaAiConversation[]
             typeof c.title === 'string' &&
             Array.isArray(c.messages)
         )
+        .map((c) => ({
+          ...c,
+          messages: c.messages.filter(
+            (m) => !(m.role === 'assistant' && isCorruptedIndexHtmlMessage(m.content || ''))
+          ),
+        }))
         .slice(0, MAX_STORED_CONVERSATIONS)
     );
   } catch {
@@ -438,7 +642,9 @@ function buildHelpfulImageFallbackText(attachments: MaloshaAiAttachmentMeta[]): 
 
 function extractReplyResult(payload: unknown): MaloshaAiReplyResult {
   if (typeof payload === 'string') {
-    return { text: payload.trim() };
+    const trimmed = payload.trim();
+    if (isHtmlSpaPayload(trimmed)) return { text: '' };
+    return { text: trimmed };
   }
   if (!payload || typeof payload !== 'object') {
     return { text: '' };
@@ -512,11 +718,12 @@ async function fetchWithFallback(
   path: '/api/malosha-ai' | 'direct',
   init: RequestInit
 ): Promise<Response> {
-  if (path === 'direct') {
+  if (path === 'direct' || isFirebaseHostingDomain()) {
     return fetch(`${MALOSHA_AI_WORKER_URL}/`, init);
   }
   const proxyResp = await fetch('/api/malosha-ai', init);
-  if (proxyResp.status === 404) {
+  const ct = proxyResp.headers.get('content-type') || '';
+  if (proxyResp.status === 404 || ct.toLowerCase().includes('text/html')) {
     return fetch(`${MALOSHA_AI_WORKER_URL}/`, init);
   }
   return proxyResp;
@@ -530,7 +737,14 @@ export async function checkMaloshaAiHealth(signal?: AbortSignal): Promise<Malosh
       headers: { Accept: 'application/json' },
       signal,
     });
+    const ct = resp.headers.get('content-type') || '';
     const text = await resp.text();
+    if (isHtmlSpaPayload(text, ct)) {
+      return {
+        online: false,
+        error: 'Seva ya M-Ai haikupatikana kwenye anwani hii.',
+      };
+    }
     let data: Record<string, unknown> | null = null;
     try {
       data = JSON.parse(text) as Record<string, unknown>;
@@ -571,14 +785,18 @@ async function postWorkerPayload(
   headers: Record<string, string>,
   payload: Record<string, unknown>,
   signal?: AbortSignal
-): Promise<{ ok: boolean; status: number; parsed: unknown }> {
+): Promise<{ ok: boolean; status: number; parsed: unknown; isHtmlError?: boolean }> {
   const resp = await fetchWithFallback(mode, {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
     signal,
   });
+  const ct = resp.headers.get('content-type') || '';
   const rawText = await resp.text();
+  if (isHtmlSpaPayload(rawText, ct)) {
+    return { ok: false, status: 502, parsed: null, isHtmlError: true };
+  }
   let parsed: unknown = null;
   try {
     parsed = JSON.parse(rawText);
@@ -635,9 +853,10 @@ async function postWithTransportFallback(
   parentSignal?: AbortSignal,
   timeoutMs = 60000
 ): Promise<{ ok: boolean; status: number; parsed: unknown; usedMode: '/api/malosha-ai' | 'direct' }> {
-  // On non-production preview/dev hosts, direct Worker fetches fail CORS — don't waste seconds trying them
-  const modes: Array<'/api/malosha-ai' | 'direct'> =
-    primaryMode === 'direct' ? ['direct', '/api/malosha-ai'] : ['/api/malosha-ai'];
+  // NEVER fall back to '/api/malosha-ai' on static Firebase Hosting (it returns index.html!)
+  const modes: Array<'/api/malosha-ai' | 'direct'> = isFirebaseHostingDomain()
+    ? ['direct', 'direct']
+    : ['/api/malosha-ai'];
 
   let lastErr: unknown = null;
   for (let i = 0; i < modes.length; i += 1) {
@@ -811,6 +1030,12 @@ export async function sendMaloshaAiMessage({
   if (!result) {
     if (hasImageAttachments && hasLocalOcr) {
       return { text: buildHelpfulImageFallbackText(attachments) };
+    }
+    const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+    if (host === 'maloshaforums.firebaseapp.com') {
+      throw new Error(
+        'Tafadhali fungua M-Ai kupitia https://maloshaforums.web.app/ai ili iwasiliane moja kwa moja na Malosha AI Worker.'
+      );
     }
     throw new Error(
       'Muunganisho na M-Ai umeyumba kwa muda mfupi. Bonyeza "Jaribu tena" ili kumalizia swali hili.'

@@ -161,13 +161,10 @@ import { AppLaunchLoader } from './components/AppLaunchLoader';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { FloatingScrollButton } from './components/FloatingScrollButton';
-import { ForumChatView, type MchartSubTab } from './components/ForumChatView';
+import type { MchartSubTab } from './components/ForumChatView';
 import { MemberProfileModal } from './components/MemberProfileModal';
 import { NotificationPopStack } from './components/NotificationPopStack';
 import { AuthView } from './components/AuthView';
-import { SafetyGuidelinesView } from './components/SafetyGuidelinesView';
-import { TopicDetail } from './components/TopicDetail';
-import { VotingPollsView } from './components/VotingPollsView';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   readCachedChatMessages,
@@ -220,7 +217,6 @@ function lazyWithRetry<T extends ComponentType<any>>(
         if (!Number.isFinite(lastReload) || Date.now() - lastReload > 15000) {
           window.sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(Date.now()));
           window.location.reload();
-          return new Promise<{ default: T }>(() => {});
         }
       } catch {
         // Ignore sessionStorage restrictions
@@ -238,6 +234,18 @@ const MaloshaAiView = lazyWithRetry(() =>
 );
 const StandaloneSharedNoteView = lazyWithRetry(() =>
   import('./components/StandaloneSharedNoteView').then((m) => ({ default: m.StandaloneSharedNoteView }))
+);
+const ForumChatView = lazyWithRetry(() =>
+  import('./components/ForumChatView').then((m) => ({ default: m.ForumChatView }))
+);
+const VotingPollsView = lazyWithRetry(() =>
+  import('./components/VotingPollsView').then((m) => ({ default: m.VotingPollsView }))
+);
+const SafetyGuidelinesView = lazyWithRetry(() =>
+  import('./components/SafetyGuidelinesView').then((m) => ({ default: m.SafetyGuidelinesView }))
+);
+const TopicDetail = lazyWithRetry(() =>
+  import('./components/TopicDetail').then((m) => ({ default: m.TopicDetail }))
 );
 import { sanitizeNoteQuizConfig, sanitizeNoteTitleAlign } from './utils/noteQuizEngine';
 import {
@@ -1476,7 +1484,12 @@ function ForumShell() {
   }, [toast]);
 
   useEffect(() => {
+    // Safety fallback so slow networks or blocked IndexedDB never lock the app on loading forever
+    const authSafetyTimer = window.setTimeout(() => {
+      setAuthReady(true);
+    }, 2500);
     const unsub = onAuthStateChanged(auth, (currentUser) => {
+      window.clearTimeout(authSafetyTimer);
       setUser(currentUser);
       setAuthReady(true);
       if (currentUser) {
@@ -1544,7 +1557,10 @@ function ForumShell() {
         setIsAdminDoc(false);
       }
     });
-    return () => unsub();
+    return () => {
+      window.clearTimeout(authSafetyTimer);
+      unsub();
+    };
   }, []);
 
   // Persist user's exact active screen & scroll offset so reopening the app returns right where they left off
@@ -1920,6 +1936,10 @@ function ForumShell() {
     if (!hasLoadedInitialTopicsRef.current) {
       setLoadingTopics(true);
     }
+    const topicsSafetyTimer = window.setTimeout(() => {
+      setLoadingTopics(false);
+      setLoadingMoreCloudTopics(false);
+    }, 5000);
     const path = 'topics';
 
     let publicTopics: Topic[] = [];
@@ -1998,18 +2018,14 @@ function ForumShell() {
             (fallbackErr) => {
               setLoadingTopics(false);
               setLoadingMoreCloudTopics(false);
-              if ((fallbackErr as { code?: string })?.code === 'permission-denied') {
-                handleFirestoreError(fallbackErr, OperationType.LIST, path);
-              }
+              console.warn('Topics fallback listener error:', fallbackErr);
             }
           );
           return;
         }
         setLoadingTopics(false);
         setLoadingMoreCloudTopics(false);
-        if ((error as { code?: string })?.code === 'permission-denied') {
-          handleFirestoreError(error, OperationType.LIST, path);
-        }
+        console.warn('Topics listener error:', error);
       }
     );
 
@@ -2122,6 +2138,7 @@ function ForumShell() {
     }
 
     return () => {
+      window.clearTimeout(topicsSafetyTimer);
       unsubPublic();
       if (unsubPublicFallback) unsubPublicFallback();
       unsubMakala();

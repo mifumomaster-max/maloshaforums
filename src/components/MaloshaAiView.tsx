@@ -778,6 +778,19 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     [tr]
   );
 
+  const todayDateLabel = useMemo(() => {
+    try {
+      return new Intl.DateTimeFormat(lang === 'sw' ? 'sw-TZ' : 'en-US', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      }).format(dailyBrief?.updatedAt ? new Date(dailyBrief.updatedAt) : new Date());
+    } catch {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }, [lang, dailyBrief?.updatedAt]);
+
   // STRICT ACCOUNT GATE: Completely block M-Ai until user signs in/registers
   if (!user) {
     return (
@@ -1284,14 +1297,36 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
 
   const briefItems = briefTab === 'tech' ? dailyBrief?.tech || [] : dailyBrief?.world || [];
 
+  const formatNewsDate = (iso?: string) => {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      return new Intl.DateTimeFormat(lang === 'sw' ? 'sw-TZ' : 'en-US', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(d);
+    } catch {
+      return '';
+    }
+  };
+
   const dailyBriefCard = (
     <section className="w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3.5 py-2.5 sm:px-5">
-        <div className="flex items-center gap-2">
-          <Newspaper className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
-          <h3 className="text-[13.5px] font-semibold text-[#0E2640]">
-            {tr('Habari za Leo · Teknolojia & Dunia', 'Daily Briefing · Tech & World')}
-          </h3>
+        <div className="flex min-w-0 items-center gap-2">
+          <Newspaper className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+          <div className="min-w-0 leading-tight">
+            <h3 className="truncate text-[13.5px] font-semibold text-[#0E2640]">
+              {tr('Habari za Leo · Teknolojia & Dunia', 'Daily Briefing · Tech & World')}
+            </h3>
+            <p className="text-[11px] font-medium text-slate-500 tabular-nums">
+              {todayDateLabel}
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-1.5">
           <div className="flex items-center rounded-lg bg-slate-200/70 p-0.5 text-[11.5px] font-semibold">
@@ -1355,13 +1390,18 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                 className="flex flex-col justify-between gap-2 rounded-xl border border-slate-200/90 bg-slate-50/60 p-3 text-left transition-colors hover:border-[#075E54]/40 hover:bg-white"
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                     {item.category === 'tech' ? (
-                      <Code2 className="h-3 w-3 text-[#075E54]" aria-hidden="true" />
+                      <Code2 className="h-3 w-3 shrink-0 text-[#075E54]" aria-hidden="true" />
                     ) : (
-                      <Globe className="h-3 w-3 text-[#0E2640]" aria-hidden="true" />
+                      <Globe className="h-3 w-3 shrink-0 text-[#0E2640]" aria-hidden="true" />
                     )}
-                    <span className="font-medium text-slate-600">{item.source}</span>
+                    <span className="font-medium text-slate-700">{item.source}</span>
+                    {formatNewsDate(item.publishedAt) && (
+                      <span className="tabular-nums text-slate-500">
+                        · {formatNewsDate(item.publishedAt)}
+                      </span>
+                    )}
                   </div>
                   <h4 className="mt-1 line-clamp-2 text-[13px] font-semibold leading-snug text-[#0E2640]">
                     {item.title}

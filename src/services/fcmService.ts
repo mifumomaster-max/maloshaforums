@@ -144,6 +144,20 @@ function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
 let cachedServerVapid: { checkedAt: number; available: boolean; publicKey: string | null } | null =
   null;
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = typeof window !== 'undefined' ? window.setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    if (timer !== null && typeof window !== 'undefined') window.clearTimeout(timer);
+  }
+}
+
 async function fetchServerVapidPublicKey(): Promise<{ available: boolean; publicKey: string | null }> {
   if (typeof window === 'undefined') return { available: false, publicKey: null };
   const now = Date.now();
@@ -155,12 +169,15 @@ async function fetchServerVapidPublicKey(): Promise<{ available: boolean; public
   }
 
   try {
-    const res = await fetch('/api/push/vapid-public-key', {
-      method: 'GET',
-      cache: 'no-store',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(3500),
-    });
+    const res = await fetchWithTimeout(
+      '/api/push/vapid-public-key',
+      {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      },
+      3500
+    );
     const ct = res.headers.get('content-type') || '';
     if (!res.ok || !ct.includes('application/json')) {
       cachedServerVapid = { checkedAt: now, available: false, publicKey: null };
@@ -261,20 +278,23 @@ async function subscribeViaServerWebPush(
     const currentUser = auth.currentUser;
     if (currentUser) {
       const idToken = await currentUser.getIdToken();
-      await fetch('/api/push/subscribe', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
+      await fetchWithTimeout(
+        '/api/push/subscribe',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            subscription: sub.toJSON(),
+            platform: detectFcmPlatform(),
+            isStandalone: isStandalonePWA(),
+            enabled,
+          }),
         },
-        body: JSON.stringify({
-          subscription: sub.toJSON(),
-          platform: detectFcmPlatform(),
-          isStandalone: isStandalonePWA(),
-          enabled,
-        }),
-        signal: AbortSignal.timeout(5000),
-      }).catch(() => {});
+        5000
+      ).catch(() => {});
     }
 
     return sub.endpoint;
@@ -441,15 +461,18 @@ export async function unregisterFcmDeviceToken(uid?: string | null): Promise<voi
     const currentUser = auth.currentUser;
     if (currentUser) {
       const idToken = await currentUser.getIdToken();
-      await fetch('/api/push/unsubscribe', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
+      await fetchWithTimeout(
+        '/api/push/unsubscribe',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ endpoint: token || '' }),
         },
-        body: JSON.stringify({ endpoint: token || '' }),
-        signal: AbortSignal.timeout(3500),
-      }).catch(() => {});
+        3500
+      ).catch(() => {});
     }
   } catch {
     // Ignore unsubscribe network failure

@@ -286,7 +286,7 @@ let resolveFirestoreConnected: (() => void) | null = null;
 export const whenFirestoreConnected: Promise<void> = new Promise((resolve) => {
   resolveFirestoreConnected = resolve;
   if (typeof window !== 'undefined') {
-    window.setTimeout(resolve, 3500);
+    window.setTimeout(resolve, 2000);
   } else {
     resolve();
   }
@@ -312,17 +312,24 @@ async function verifyFirestoreEndpointReachable(): Promise<boolean> {
     )}/databases/${encodeURIComponent(
       firebaseConfig.firestoreDatabaseId
     )}/documents/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (res.ok) return true;
-    if (res.status === 404) {
-      const text = await res.text().catch(() => '');
-      return text.includes('/documents/test/connection') || text.includes('NOT_FOUND');
+    const ctrl = new AbortController();
+    const timer =
+      typeof window !== 'undefined' ? window.setTimeout(() => ctrl.abort(), 5000) : null;
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: ctrl.signal,
+      });
+      if (res.ok) return true;
+      if (res.status === 404) {
+        const text = await res.text().catch(() => '');
+        return text.includes('/documents/test/connection') || text.includes('NOT_FOUND');
+      }
+      return false;
+    } finally {
+      if (timer !== null && typeof window !== 'undefined') window.clearTimeout(timer);
     }
-    return false;
   } catch {
     return false;
   }
