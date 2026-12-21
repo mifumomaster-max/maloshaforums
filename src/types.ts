@@ -1427,6 +1427,7 @@ export type NavTab =
   | 'makala'
   | 'chat'
   | 'votes'
+  | 'ai'
   | 'safety'
   | 'auth';
 export type SortMode = 'newest' | 'votes' | 'oldest' | 'mixed';

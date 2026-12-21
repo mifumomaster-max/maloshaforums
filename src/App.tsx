@@ -6,6 +6,7 @@ import {
   signOut,
   updateProfile,
 } from 'firebase/auth';
+import { subscribeAiCompletion } from './services/maloshaAiService';
 import {
   Timestamp,
   collection,
@@ -231,6 +232,9 @@ function lazyWithRetry<T extends ComponentType<any>>(
 
 const VideosFeedView = lazyWithRetry(() =>
   import('./components/VideosFeedView').then((m) => ({ default: m.VideosFeedView }))
+);
+const MaloshaAiView = lazyWithRetry(() =>
+  import('./components/MaloshaAiView').then((m) => ({ default: m.MaloshaAiView }))
 );
 const StandaloneSharedNoteView = lazyWithRetry(() =>
   import('./components/StandaloneSharedNoteView').then((m) => ({ default: m.StandaloneSharedNoteView }))
@@ -670,6 +674,7 @@ function readResumeAppState(uid: string | null): ResumeAppState | null {
       parsed.activeTab === 'makala' ||
       parsed.activeTab === 'chat' ||
       parsed.activeTab === 'votes' ||
+      parsed.activeTab === 'ai' ||
       parsed.activeTab === 'safety' ||
       parsed.activeTab === 'all'
         ? parsed.activeTab
@@ -1102,6 +1107,16 @@ function ForumShell() {
     if (tabParam === 'video' || tabParam === 'videos' || params.has('v')) return 'video';
     if (tabParam === 'fursa') return 'fursa';
     if (tabParam === 'makala' || isShortMakalaPath || params.has('m')) return 'makala';
+    const isAiPath = /^\/(ai|m-ai|malosha-ai)\/?$/i.test(window.location.pathname);
+    if (
+      isAiPath ||
+      tabParam === 'ai' ||
+      tabParam === 'm-ai' ||
+      tabParam === 'malosha-ai' ||
+      tabParam === 'maloshaai'
+    ) {
+      return 'ai';
+    }
     if (tabParam === 'profile' || tabParam === 'safety') return 'safety';
     if (
       tabParam === 'mpoll' ||
@@ -1301,6 +1316,22 @@ function ForumShell() {
   const showToast = useCallback((text: string, kind: 'success' | 'error' = 'success') => {
     setToast({ id: Date.now() + Math.random(), text, kind });
   }, []);
+
+  const activeTabForAiToastRef = useRef<NavTab>(activeTab);
+  useEffect(() => {
+    activeTabForAiToastRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    return subscribeAiCompletion((event) => {
+      if (activeTabForAiToastRef.current === 'ai') return;
+      if (event.ok) {
+        showToast('M-Ai imemaliza kujibu swali lako!');
+      } else {
+        showToast('M-Ai imekwama kidogo. Fungua M-Ai ujaribu tena.', 'error');
+      }
+    });
+  }, [showToast]);
 
   const todayStartMsRef = useRef<number>(todayStartMs);
   todayStartMsRef.current = todayStartMs;
@@ -5370,6 +5401,9 @@ function ForumShell() {
         url.searchParams.delete('u');
         if (/^\/u\/[^/]+\/?$/.test(url.pathname)) url.pathname = '/';
       }
+      if (/^\/(ai|m-ai|malosha-ai)\/?$/i.test(url.pathname) && snap.activeTab !== 'ai') {
+        url.pathname = '/';
+      }
 
       if (snap.selectedTopicId) {
         url.searchParams.set('mada', snap.selectedTopicId);
@@ -5412,7 +5446,7 @@ function ForumShell() {
         url.searchParams.delete('view');
         url.searchParams.delete('chat');
         url.searchParams.delete('v');
-      } else if (snap.activeTab === 'fursa' || snap.activeTab === 'makala' || snap.activeTab === 'safety') {
+      } else if (snap.activeTab === 'fursa' || snap.activeTab === 'makala' || snap.activeTab === 'ai' || snap.activeTab === 'safety') {
         url.searchParams.set('tab', snap.activeTab === 'safety' ? 'profile' : snap.activeTab);
         url.searchParams.delete('view');
         url.searchParams.delete('chat');
@@ -7340,9 +7374,10 @@ function ForumShell() {
   const isMchartView = activeTab === 'chat' && !selectedTopic && !selectedTopicId;
   const isVideoView = activeTab === 'video' && !selectedTopic && !selectedTopicId;
   const isMpollView = activeTab === 'votes' && !selectedTopic && !selectedTopicId;
+  const isAiView = activeTab === 'ai' && !selectedTopic && !selectedTopicId;
   const isMpollDarkBlue = isMpollView && mpollBgTheme === 'darkblue';
   const isAuthView = activeTab === 'auth' && !user && !cachedSession;
-  const isFullStageView = isMchartView || isVideoView;
+  const isFullStageView = isMchartView || isVideoView || isAiView;
   const isKijiweniView =
     !isFullStageView &&
     !isAuthView &&
@@ -7655,7 +7690,7 @@ function ForumShell() {
       {!isAuthView && (
         <div
           className={
-            isMchartView || isKijiweniFullScreen
+            isMchartView || isAiView || isKijiweniFullScreen
               ? 'hidden'
               : isVideoView
                 ? 'hidden md:block'
@@ -7730,13 +7765,15 @@ function ForumShell() {
         className={`flex-1 ${
           isAuthView
             ? 'min-h-[100dvh]'
-            : isMchartView || isKijiweniFullScreen
-              ? `pt-0 ${moveMobileNavUnderHeader || isMchartView ? '' : 'pb-16 md:pb-0'}`
-              : isVideoView
-                ? 'pt-0 md:pt-[var(--malosha-header-h,118px)]'
-                : `pt-[var(--malosha-header-h,118px)] ${
-                    isFullStageView || moveMobileNavUnderHeader ? '' : 'pb-16 md:pb-0'
-                  }`
+            : isAiView
+              ? 'pt-0'
+              : isMchartView || isKijiweniFullScreen
+                ? `pt-0 ${moveMobileNavUnderHeader || isMchartView ? '' : 'pb-16 md:pb-0'}`
+                : isVideoView
+                  ? 'pt-0 md:pt-[var(--malosha-header-h,118px)]'
+                  : `pt-[var(--malosha-header-h,118px)] ${
+                      isFullStageView || moveMobileNavUnderHeader ? '' : 'pb-16 md:pb-0'
+                    }`
         }`}
       >
         {platformLock.isLocked && isAdmin && !isFullStageView && !isAuthView && (
@@ -8125,6 +8162,14 @@ function ForumShell() {
             onToast={showToast}
             onRequestConfirm={(opts) => setConfirmState(opts)}
           />
+        ) : activeTab === 'ai' && !isSuspended ? (
+          <MaloshaAiView
+            user={user}
+            userDisplayName={userProfile?.displayName || user?.displayName || 'Mwanachama'}
+            onBack={() => handleSelectTab('kijiweni')}
+            onSignIn={() => handleSignIn()}
+            onToast={showToast}
+          />
         ) : (
           <TopicList
             topics={topics}
@@ -8278,6 +8323,13 @@ function ForumShell() {
                   >
                     Mpoll
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTab('ai')}
+                    className={isMpollDarkBlue ? 'hover:text-white hover:underline' : 'hover:text-slate-900 hover:underline'}
+                  >
+                    M-Ai
+                  </button>
                 </>
               )}
               <button
@@ -8300,6 +8352,7 @@ function ForumShell() {
           hidden={
             mobileKeyboardOpen ||
             (moveMobileNavUnderHeader && !isVideoView) ||
+            isAiView ||
             (isMchartView && (mchartSubTab === 'notes' || mchartSubTab === 'diary'))
           }
           darkTheme={isVideoView}

@@ -1,0 +1,1067 @@
+import type { User } from 'firebase/auth';
+
+export const DEFAULT_MALOSHA_AI_WORKER_URL =
+  'https://malosha-forums-ai.mifumomaster.workers.dev';
+
+export const MALOSHA_AI_WORKER_URL = (
+  (import.meta.env.VITE_MALOSHA_AI_URL as string | undefined)?.trim() ||
+  DEFAULT_MALOSHA_AI_WORKER_URL
+).replace(/\/+$/, '');
+
+export interface MaloshaAiAttachmentMeta {
+  kind: 'image' | 'document';
+  name: string;
+  mimeType: string;
+  size: number;
+  previewUrl?: string;
+  base64?: string;
+  extractedText?: string;
+  ocrText?: string;
+  localSummary?: string;
+}
+
+export function getShareableMAiUrl(): string {
+  if (typeof window === 'undefined') {
+    return 'https://maloshaforums.web.app/ai';
+  }
+  const host = window.location.hostname.toLowerCase();
+  if (host === 'maloshaforums.web.app' || host === 'maloshaforums.firebaseapp.com') {
+    return 'https://maloshaforums.web.app/ai';
+  }
+  return `${window.location.origin}/ai`;
+}
+
+export interface MaloshaAiMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: number;
+  error?: boolean;
+  attachments?: MaloshaAiAttachmentMeta[];
+  imageUrl?: string;
+}
+
+export interface MaloshaAiConversation {
+  id: string;
+  title: string;
+  messages: MaloshaAiMessage[];
+  createdAt: number;
+  updatedAt: number;
+  pinned?: boolean;
+}
+
+export interface DailyNewsItem {
+  id: string;
+  title: string;
+  summary: string;
+  link: string;
+  source: string;
+  category: 'tech' | 'world';
+  publishedAt: string;
+}
+
+export interface DailyBriefResponse {
+  updatedAt: string;
+  tech: DailyNewsItem[];
+  world: DailyNewsItem[];
+  error?: string;
+}
+
+export interface MaloshaAiHealth {
+  online: boolean;
+  name?: string;
+  message?: string;
+  error?: string;
+}
+
+export interface MaloshaAiReplyResult {
+  text: string;
+  imageUrl?: string;
+}
+
+const STORAGE_KEY_PREFIX = 'malosha_ai_conversations_v1';
+const MAX_STORED_CONVERSATIONS = 100;
+const MAX_STORED_MESSAGES_PER_CONV = 500;
+const MAX_CONTEXT_MESSAGES = 8;
+const MAX_EMBEDDED_TRANSCRIPT_CHARS = 3200;
+
+function getStorageKey(uid: string | null): string {
+  return `${STORAGE_KEY_PREFIX}:${uid || 'signed_out'}`;
+}
+
+function shouldCallWorkerDirectly(): boolean {
+  if (typeof window === 'undefined') return true;
+  const host = window.location.hostname.toLowerCase();
+  return host === 'maloshaforums.web.app' || host === 'maloshaforums.firebaseapp.com';
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function createAiConversation(title = 'Mazungumzo mapya'): MaloshaAiConversation {
+  const now = Date.now();
+  return {
+    id: makeId('conv'),
+    title,
+    messages: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function createAiMessage(
+  role: 'user' | 'assistant',
+  content: string,
+  extra?: Partial<MaloshaAiMessage>
+): MaloshaAiMessage {
+  return {
+    id: makeId(role === 'user' ? 'usr' : 'ai'),
+    role,
+    content,
+    createdAt: Date.now(),
+    ...extra,
+  };
+}
+
+export function deriveConversationTitle(firstUserMessage: string): string {
+  const clean = firstUserMessage.replace(/\s+/g, ' ').trim();
+  if (!clean) return 'Mazungumzo mapya';
+  return clean.length > 48 ? `${clean.slice(0, 48).trim()}…` : clean;
+}
+
+const DAILY_BRIEF_CACHE_KEY = 'malosha_mai_daily_brief_v1';
+
+export function sortConversations(list: MaloshaAiConversation[]): MaloshaAiConversation[] {
+  return [...list].sort((a, b) => {
+    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    return b.updatedAt - a.updatedAt;
+  });
+}
+
+export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse> {
+  const todayKey = new Date().toISOString().slice(0, 10);
+  if (!force && typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(DAILY_BRIEF_CACHE_KEY);
+      if (raw) {
+        const cached = JSON.parse(raw) as DailyBriefResponse & { dayKey?: string };
+        if (
+          cached.dayKey === todayKey &&
+          ((cached.tech?.length || 0) > 0 || (cached.world?.length || 0) > 0)
+        ) {
+          return cached;
+        }
+      }
+    } catch {
+      // Ignore cache error
+    }
+  }
+
+  try {
+    const resp = await fetch(`/api/malosha-ai/daily-brief${force ? '?refresh=1' : ''}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) {
+      return {
+        updatedAt: new Date().toISOString(),
+        tech: [],
+        world: [],
+        error: 'Imeshindikana kupata habari za leo kwa sasa.',
+      };
+    }
+    const data = (await resp.json()) as DailyBriefResponse;
+    if (typeof window !== 'undefined' && ((data.tech?.length || 0) > 0 || (data.world?.length || 0) > 0)) {
+      try {
+        window.localStorage.setItem(
+          DAILY_BRIEF_CACHE_KEY,
+          JSON.stringify({ ...data, dayKey: todayKey })
+        );
+      } catch {
+        // Ignore quota error
+      }
+    }
+    return data;
+  } catch {
+    return {
+      updatedAt: new Date().toISOString(),
+      tech: [],
+      world: [],
+      error: 'Imeshindikana kupata habari za leo. Angalia mtandao kisha jaribu tena.',
+    };
+  }
+}
+
+export function loadAiConversations(uid: string | null): MaloshaAiConversation[] {
+  if (typeof window === 'undefined' || !uid) return [];
+  try {
+    const raw = window.localStorage.getItem(getStorageKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return sortConversations(
+      parsed
+        .filter(
+          (c): c is MaloshaAiConversation =>
+            Boolean(c) &&
+            typeof c.id === 'string' &&
+            typeof c.title === 'string' &&
+            Array.isArray(c.messages)
+        )
+        .slice(0, MAX_STORED_CONVERSATIONS)
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveAiConversations(
+  uid: string | null,
+  conversations: MaloshaAiConversation[]
+): void {
+  if (typeof window === 'undefined' || !uid) return;
+  // Strip large base64/dataUrl image payloads before persisting to localStorage
+  const sanitizeForStorage = (list: MaloshaAiConversation[], limit: number) =>
+    list.slice(0, limit).map((conv) => ({
+      ...conv,
+      messages: conv.messages.slice(-MAX_STORED_MESSAGES_PER_CONV).map((m) => ({
+        ...m,
+        attachments: m.attachments?.map((a) => ({
+          kind: a.kind,
+          name: a.name,
+          mimeType: a.mimeType,
+          size: a.size,
+        })),
+      })),
+    }));
+
+  try {
+    window.localStorage.setItem(
+      getStorageKey(uid),
+      JSON.stringify(sanitizeForStorage(conversations, MAX_STORED_CONVERSATIONS))
+    );
+  } catch {
+    // Gracefully shrink oldest threads only when browser storage quota is full
+    try {
+      window.localStorage.setItem(
+        getStorageKey(uid),
+        JSON.stringify(sanitizeForStorage(conversations, 25))
+      );
+    } catch {
+      // Ignore quota exhaustion
+    }
+  }
+}
+
+function buildSystemInstruction(userName: string, alreadyIntroduced: boolean, alreadyNamedUser: boolean): string {
+  const safeName = userName.trim() && userName.trim().toLowerCase() !== 'mwanachama'
+    ? userName.trim().split(/\s+/)[0]
+    : '';
+
+  const nameRule = safeName
+    ? alreadyNamedUser
+      ? `Usirudie kutaja jina "${safeName}" katika jibu hili kwa sababu tayari umeshalitaja kwenye mazungumzo haya.`
+      : `Unaweza kutaja jina "${safeName}" mara moja tu mwanzoni ikiwa inafaa; usilitaje tena kwenye majibu yafuatayo.`
+    : 'Usitaje jina la mtumiaji ikiwa halijatolewa.';
+
+  const introRule = alreadyIntroduced
+    ? 'Tayari umeshajitambulisha awali; USIJITAMBULISHE tena wala kusema jina lako labda mtumiaji aulize tena.'
+    : 'Jitambulishe tu ikiwa mtumiaji anauliza wewe ni nani, nani alikutengeneza, au uwezo wako.';
+
+  return [
+    'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, uliyetengenezwa na David Malosha.',
+    introRule,
+    nameRule,
+    'Ukiulizwa kama wewe ni Gemini AI au modeli ya nje, kataa moja kwa moja kwa ufupi ("Hapana, mimi si Gemini AI. Mimi ni M-Ai wa Malosha Forums."). USISEME "Sahihi kabisa" na USIRUDIE mada za zamani.',
+    'Malosha Forums: Kijiweni, Video, Fursa, Makala, Mchat (Slide/Courses, My Diary), Mpoll, M-Ai. Chuo MDAI: Levels 1-5, CA 40, Carry-Over 40, Mwisho 60, Jumla 100%.',
+    'Siasa: Kuwa huru na mwenye usawa bila kupendelea chama chochote.',
+    'Kumbuka mazungumzo yaliyotangulia na jibu kwa haraka, wazi na kwa mpangilio safi (Markdown: vichwa, bullet, majedwali).',
+    'Code za HTML/CSS/JS ziunganishe ndani ya faili MOJA la ```html lenye <style> na <script>.',
+    'Kwa poster/bango/flyer, ongeza JSON block: ```poster {"title":"...","subtitle":"...","highlights":["..."],"dateOrMeta":"...","cta":"...","brand":"MALOSHA FORUMS","theme":"emerald","aspect":"portrait"} ```',
+  ].join('\n');
+}
+
+function isDirectGeminiIdentityQuestion(text: string): boolean {
+  const clean = text.trim().toLowerCase();
+  if (!clean || clean.length > 90) return false;
+  if (!/\bgemini\b/.test(clean)) return false;
+  // Let genuine questions ABOUT Gemini (comparisons, tutorials, etc.) go to the Worker
+  if (/\b(tofauti|difference|compare|vs|kuhusu|about|nini maana|jinsi|how to|api|bei|price|review)\b/.test(clean)) {
+    return false;
+  }
+  return (
+    /\b(wewe|ww|m-?ai|malosha\s*ai|you|hii ai|this ai|ni gemini|we ni gemini|je ni gemini|unatumia gemini)\b/.test(clean) ||
+    /^gemini(\s*ai)?\??$/.test(clean)
+  );
+}
+
+function sanitizeHistoryResponseText(text: string): string {
+  // Strip any accidental defensive "Sahihi kabisa, mimi si Gemini..." phrasing if Worker emits it
+  if (/sahihi kabisa,\s*mimi si gemini/i.test(text)) {
+    return 'Hapana, mimi si Gemini AI. Mimi ni M-Ai (Malosha AI), msaidizi wa Malosha Forums niliyetengenezwa na David Malosha.';
+  }
+  return text;
+}
+
+function sanitizeHistory(history: MaloshaAiMessage[]): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const cleaned: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+
+  for (const msg of history) {
+    if (!msg || msg.error) continue;
+    let content = (msg.content || '').trim();
+    if (!content && msg.attachments && msg.attachments.length > 0) {
+      content = `[Faili: ${msg.attachments.map((a) => a.name).join(', ')}]`;
+    }
+    if (!content) continue;
+
+    // Strip huge poster json blocks from history to save token budget while retaining meaning
+    content = content.replace(/```poster\s*[\s\S]*?```/gi, '[Poster imetengenezwa]');
+
+    const role: 'user' | 'assistant' = msg.role === 'assistant' ? 'assistant' : 'user';
+    if (cleaned.length === 0 && role === 'assistant') continue;
+
+    if (cleaned.length > 0 && cleaned[cleaned.length - 1].role === role) {
+      cleaned[cleaned.length - 1].content += `\n${content}`;
+    } else {
+      cleaned.push({ role, content });
+    }
+  }
+
+  return cleaned.slice(-MAX_CONTEXT_MESSAGES);
+}
+
+function buildEmbeddedTranscriptPrompt(
+  systemInstruction: string,
+  cleanHistory: Array<{ role: 'user' | 'assistant'; content: string }>,
+  currentUserMessage: string,
+  maxChars = MAX_EMBEDDED_TRANSCRIPT_CHARS
+): string {
+  const recent = [...cleanHistory];
+  const lines: string[] = [];
+  let charCount = 0;
+
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const item = recent[i];
+    const label = item.role === 'assistant' ? 'Malosha AI' : 'Mtumiaji';
+    const trimmedContent =
+      item.content.length > 1400 ? `${item.content.slice(0, 1400)}…` : item.content;
+    const entry = `${label}: ${trimmedContent}`;
+    if (charCount + entry.length > maxChars && lines.length > 0) break;
+    lines.unshift(entry);
+    charCount += entry.length;
+  }
+
+  const sections = [`[Mwongozo]\n${systemInstruction}`];
+  if (lines.length > 0) {
+    sections.push(`[Muendelezo wa mazungumzo yaliyotangulia]\n${lines.join('\n\n')}`);
+  }
+  sections.push(`[Swali la sasa la Mtumiaji]\n${currentUserMessage}`);
+  sections.push('[Jibu la Malosha AI]');
+
+  return sections.join('\n\n');
+}
+
+function buildCurrentMessageWithDocs(
+  message: string,
+  attachments: MaloshaAiAttachmentMeta[]
+): string {
+  const docParts = attachments
+    .filter((a) => a.kind === 'document' && a.extractedText?.trim())
+    .map((a) => `[Maudhui ya faili "${a.name}"]\n${a.extractedText!.slice(0, 14000)}`);
+
+  const imgNotes = attachments
+    .filter((a) => a.kind === 'image')
+    .map((a) => {
+      const details: string[] = [`[Mtumiaji amepakia picha: "${a.name}" (${a.mimeType})]`];
+      if (a.localSummary) details.push(a.localSummary);
+      if (a.ocrText) {
+        details.push(
+          `[Maandishi yaliyosomwa moja kwa moja kwenye picha (OCR)]:\n${a.ocrText.slice(0, 6000)}`
+        );
+      }
+      return details.join('\n');
+    });
+
+  const parts = [...imgNotes, ...docParts];
+  if (parts.length === 0) return message;
+
+  return `${parts.join('\n\n')}\n\n${message || 'Tafadhali chambua faili hili kwa mpangilio safi.'}`;
+}
+
+function isWorkerImageBlindReply(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (
+    lower.includes('picha haionekani') ||
+    lower.includes('sioni picha') ||
+    lower.includes('siwezi kuona picha') ||
+    lower.includes('hujaweka maelezo ya kutosha') ||
+    lower.includes('haionekani vizuri upande wangu') ||
+    lower.includes('cannot see the image') ||
+    lower.includes('unable to view the image') ||
+    lower.includes('no image attached') ||
+    lower.includes("can't view images")
+  );
+}
+
+function buildHelpfulImageFallbackText(attachments: MaloshaAiAttachmentMeta[]): string {
+  const imgs = attachments.filter((a) => a.kind === 'image');
+  const lines: string[] = [];
+  const ocrParts = imgs.filter((a) => a.ocrText?.trim());
+
+  if (ocrParts.length > 0) {
+    lines.push('### Maandishi Yaliyosomwa Kwenye Picha');
+    ocrParts.forEach((img) => {
+      lines.push(`**${img.name}**`);
+      lines.push(img.ocrText!.trim());
+    });
+    lines.push('');
+  }
+
+  lines.push('### Taarifa Kuhusu Uchambuzi wa Picha');
+  lines.push(
+    'Huduma ya nje ya **Malosha AI Worker** (`malosha-forums-ai.mifumomaster.workers.dev`) kwa sasa haikupokea picha hiyo katika hali ya Vision (inapokea maandishi pekee).'
+  );
+  if (ocrParts.length === 0) {
+    lines.push(
+      'Ili nikusaidie haraka sasa hivi, andika maelezo mafupi ya kilichopo kwenye picha (au tumia **M-Ai Studio** kuihariri), na kwa mmiliki wa mfumo: washa Gemini Vision (`inlineData` kutoka `body.images`) kwenye Cloudflare Worker ili picha zote zisomwe moja kwa moja.'
+    );
+  } else {
+    lines.push(
+      'Nimesoma maandishi yaliyoko juu moja kwa moja kutoka kwenye picha yako. Niambie unataka niyafafanue, niyatafsiri, au niyabadilishe kuwa PDF/Excel!'
+    );
+  }
+
+  return lines.join('\n');
+}
+
+function extractReplyResult(payload: unknown): MaloshaAiReplyResult {
+  if (typeof payload === 'string') {
+    return { text: payload.trim() };
+  }
+  if (!payload || typeof payload !== 'object') {
+    return { text: '' };
+  }
+  const obj = payload as Record<string, unknown>;
+
+  let imageUrl: string | undefined;
+  for (const imgKey of ['imageUrl', 'image_url', 'image']) {
+    const val = obj[imgKey];
+    if (typeof val === 'string' && (val.startsWith('http') || val.startsWith('data:image/'))) {
+      imageUrl = val;
+      break;
+    }
+  }
+
+  for (const key of ['reply', 'response', 'answer', 'text', 'output', 'content', 'message']) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) {
+      return { text: val.trim(), imageUrl };
+    }
+  }
+
+  if (obj.data && typeof obj.data === 'object') {
+    const nested = extractReplyResult(obj.data);
+    if (nested.text || nested.imageUrl) {
+      return { text: nested.text, imageUrl: nested.imageUrl || imageUrl };
+    }
+  }
+
+  const candidates = obj.candidates;
+  if (Array.isArray(candidates) && candidates.length > 0) {
+    const first = candidates[0] as {
+      content?: { parts?: Array<{ text?: string; inlineData?: { mimeType?: string; data?: string } }> };
+    };
+    const parts = first?.content?.parts;
+    if (Array.isArray(parts)) {
+      const joined = parts
+        .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+        .join('')
+        .trim();
+      const inlineImg = parts.find((p) => p?.inlineData?.data);
+      const dataImg = inlineImg?.inlineData
+        ? `data:${inlineImg.inlineData.mimeType || 'image/png'};base64,${inlineImg.inlineData.data}`
+        : undefined;
+      if (joined || dataImg) {
+        return { text: joined, imageUrl: dataImg || imageUrl };
+      }
+    }
+  }
+
+  return { text: '', imageUrl };
+}
+
+function extractErrorText(payload: unknown, fallback: string): string {
+  if (!payload) return fallback;
+  if (typeof payload === 'string') {
+    const trimmed = payload.trim();
+    return trimmed && trimmed.length < 240 ? trimmed : fallback;
+  }
+  if (typeof payload === 'object') {
+    const obj = payload as Record<string, unknown>;
+    for (const key of ['error', 'message', 'detail']) {
+      const val = obj[key];
+      if (typeof val === 'string' && val.trim()) return val.trim();
+    }
+  }
+  return fallback;
+}
+
+async function fetchWithFallback(
+  path: '/api/malosha-ai' | 'direct',
+  init: RequestInit
+): Promise<Response> {
+  if (path === 'direct') {
+    return fetch(`${MALOSHA_AI_WORKER_URL}/`, init);
+  }
+  const proxyResp = await fetch('/api/malosha-ai', init);
+  if (proxyResp.status === 404) {
+    return fetch(`${MALOSHA_AI_WORKER_URL}/`, init);
+  }
+  return proxyResp;
+}
+
+export async function checkMaloshaAiHealth(signal?: AbortSignal): Promise<MaloshaAiHealth> {
+  const mode = shouldCallWorkerDirectly() ? 'direct' : '/api/malosha-ai';
+  try {
+    const resp = await fetchWithFallback(mode, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal,
+    });
+    const text = await resp.text();
+    let data: Record<string, unknown> | null = null;
+    try {
+      data = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      data = null;
+    }
+    if (!resp.ok) {
+      return {
+        online: false,
+        error: extractErrorText(data, `HTTP ${resp.status}`),
+      };
+    }
+    const statusStr = typeof data?.status === 'string' ? data.status.toLowerCase() : 'online';
+    return {
+      online: statusStr === 'online' || statusStr === 'ok',
+      name: typeof data?.name === 'string' ? data.name : 'Malosha AI',
+      message: typeof data?.message === 'string' ? data.message : undefined,
+    };
+  } catch {
+    return {
+      online: false,
+      error: 'Imeshindikana kufikia huduma ya Malosha AI.',
+    };
+  }
+}
+
+export interface SendMaloshaAiParams {
+  message: string;
+  history: MaloshaAiMessage[];
+  attachments?: MaloshaAiAttachmentMeta[];
+  user: User | null;
+  userDisplayName?: string;
+  signal?: AbortSignal;
+}
+
+async function postWorkerPayload(
+  mode: '/api/malosha-ai' | 'direct',
+  headers: Record<string, string>,
+  payload: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<{ ok: boolean; status: number; parsed: unknown }> {
+  const resp = await fetchWithFallback(mode, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    signal,
+  });
+  const rawText = await resp.text();
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    parsed = rawText;
+  }
+  return { ok: resp.ok, status: resp.status, parsed };
+}
+
+function waitMs(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(resolve, ms);
+    if (signal) {
+      signal.addEventListener(
+        'abort',
+        () => {
+          window.clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        },
+        { once: true }
+      );
+    }
+  });
+}
+
+function combineSignals(parent: AbortSignal | undefined, timeoutMs: number): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(new Error('timeout')), timeoutMs);
+  const onParentAbort = () => ctrl.abort(parent?.reason);
+  if (parent) {
+    if (parent.aborted) {
+      ctrl.abort(parent.reason);
+    } else {
+      parent.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+  return {
+    signal: ctrl.signal,
+    cleanup: () => {
+      window.clearTimeout(timer);
+      if (parent) parent.removeEventListener('abort', onParentAbort);
+    },
+  };
+}
+
+async function postWithTransportFallback(
+  primaryMode: '/api/malosha-ai' | 'direct',
+  headers: Record<string, string>,
+  payload: Record<string, unknown>,
+  parentSignal?: AbortSignal,
+  timeoutMs = 60000
+): Promise<{ ok: boolean; status: number; parsed: unknown; usedMode: '/api/malosha-ai' | 'direct' }> {
+  // On non-production preview/dev hosts, direct Worker fetches fail CORS — don't waste seconds trying them
+  const modes: Array<'/api/malosha-ai' | 'direct'> =
+    primaryMode === 'direct' ? ['direct', '/api/malosha-ai'] : ['/api/malosha-ai'];
+
+  let lastErr: unknown = null;
+  for (let i = 0; i < modes.length; i += 1) {
+    const mode = modes[i];
+    if (parentSignal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const { signal, cleanup } = combineSignals(parentSignal, timeoutMs);
+    try {
+      const result = await postWorkerPayload(mode, headers, payload, signal);
+      cleanup();
+      if ((result.status === 502 || result.status === 503 || result.status === 504) && i === 0 && modes.length > 1) {
+        await waitMs(180, parentSignal);
+        continue;
+      }
+      return { ...result, usedMode: mode };
+    } catch (err) {
+      cleanup();
+      if (parentSignal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      lastErr = err;
+      if (i === 0 && modes.length > 1) {
+        await waitMs(180, parentSignal);
+      }
+    }
+  }
+  throw lastErr || new Error('Network error');
+}
+
+export async function sendMaloshaAiMessage({
+  message,
+  history,
+  attachments = [],
+  user,
+  userDisplayName = '',
+  signal,
+}: SendMaloshaAiParams): Promise<MaloshaAiReplyResult> {
+  if (!user) {
+    throw new Error('Tafadhali ingia au jisajili kwanza ili kutumia M-Ai.');
+  }
+
+  const trimmed = message.trim();
+  if (!trimmed && attachments.length === 0) {
+    throw new Error('Andika swali lako au ambatanisha faili kwanza.');
+  }
+
+  // Instant direct denial when asked whether M-Ai is Gemini AI
+  if (attachments.length === 0 && isDirectGeminiIdentityQuestion(trimmed)) {
+    return {
+      text: 'Hapana, mimi si Gemini AI. Mimi ni M-Ai (Malosha AI), msaidizi wa Malosha Forums niliyetengenezwa na David Malosha.',
+    };
+  }
+
+  let idToken = '';
+  try {
+    idToken = await user.getIdToken();
+  } catch {
+    try {
+      idToken = await user.getIdToken(true);
+    } catch {
+      throw new Error('Kipindi chako kimeisha. Tafadhali ingia kwenye akaunti yako tena.');
+    }
+  }
+
+  const cleanHistory = sanitizeHistory(history);
+  const assistantReplies = history.filter((m) => m.role === 'assistant' && !m.error);
+  const alreadyIntroduced = assistantReplies.some((m) =>
+    /\b(david malosha|mimi ni malosha ai)\b/i.test(m.content)
+  );
+  const firstName = userDisplayName.trim().split(/\s+/)[0] || '';
+  const alreadyNamedUser = Boolean(
+    firstName &&
+      firstName.length >= 2 &&
+      assistantReplies.some((m) =>
+        m.content.toLowerCase().includes(firstName.toLowerCase())
+      )
+  );
+
+  const systemInstruction = buildSystemInstruction(
+    userDisplayName,
+    alreadyIntroduced,
+    alreadyNamedUser
+  );
+
+  const userTurnText = buildCurrentMessageWithDocs(
+    trimmed || 'Tafadhali soma na uchambue faili nililoambatanisha.',
+    attachments
+  );
+
+  const imagePayload = attachments
+    .filter((a) => a.kind === 'image' && a.base64)
+    .map((a) => ({
+      name: a.name,
+      mimeType: a.mimeType,
+      data: a.base64,
+    }));
+  const hasImageAttachments = imagePayload.length > 0;
+  const hasLocalOcr = attachments.some((a) => a.kind === 'image' && Boolean(a.ocrText?.trim()));
+
+  const buildHeaders = (token: string): Record<string, string> => ({
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/plain, */*',
+    Authorization: `Bearer ${token}`,
+  });
+
+  const primaryMode = shouldCallWorkerDirectly() ? 'direct' : '/api/malosha-ai';
+
+  // Fast, single-copy embedded prompt (removes 3x duplicate history tokens so the LLM responds much faster!)
+  const embeddedPrompt = buildEmbeddedTranscriptPrompt(
+    systemInstruction,
+    cleanHistory,
+    userTurnText
+  );
+
+  const fastPayload: Record<string, unknown> = {
+    message: embeddedPrompt,
+  };
+  if (hasImageAttachments) {
+    fastPayload.images = imagePayload;
+    fastPayload.image = imagePayload[0];
+  }
+
+  let headers = buildHeaders(idToken);
+  let result: { ok: boolean; status: number; parsed: unknown } | null = null;
+  const backoffDelays = [0, 250];
+
+  for (let retry = 0; retry < backoffDelays.length; retry += 1) {
+    if (retry > 0) {
+      await waitMs(backoffDelays[retry], signal);
+    }
+    try {
+      const attempt = await postWithTransportFallback(
+        primaryMode,
+        headers,
+        retry === 0
+          ? fastPayload
+          : {
+              message: buildEmbeddedTranscriptPrompt(
+                systemInstruction,
+                cleanHistory.slice(-4),
+                userTurnText.slice(0, 3200),
+                2000
+              ),
+            },
+        signal,
+        28000
+      );
+
+      // Refresh expired Firebase token once on 401 and retry immediately
+      if (attempt.status === 401 && retry === 0) {
+        try {
+          idToken = await user.getIdToken(true);
+          headers = buildHeaders(idToken);
+          continue;
+        } catch {
+          result = attempt;
+          break;
+        }
+      }
+
+      result = attempt;
+      if (attempt.ok || attempt.status === 401 || attempt.status === 403 || attempt.status === 429) {
+        break;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    }
+  }
+
+  if (!result) {
+    if (hasImageAttachments && hasLocalOcr) {
+      return { text: buildHelpfulImageFallbackText(attachments) };
+    }
+    throw new Error(
+      'Muunganisho na M-Ai umeyumba kwa muda mfupi. Bonyeza "Jaribu tena" ili kumalizia swali hili.'
+    );
+  }
+
+  if (!result.ok) {
+    if (result.status === 401) {
+      throw new Error(
+        extractErrorText(
+          result.parsed,
+          'Kipindi chako kimeisha. Tafadhali ingia kwenye akaunti yako tena.'
+        )
+      );
+    }
+    if (result.status === 429) {
+      throw new Error(
+        extractErrorText(
+          result.parsed,
+          'Umefikia kikomo cha maombi kwa sekunde chache. Subiri kidogo kisha bonyeza "Jaribu tena".'
+        )
+      );
+    }
+    throw new Error(
+      extractErrorText(
+        result.parsed,
+        'M-Ai inachukua muda mrefu kujibu sasa hivi. Tafadhali bonyeza "Jaribu tena".'
+      )
+    );
+  }
+
+  const reply = extractReplyResult(result.parsed);
+  if (!reply.text && !reply.imageUrl) {
+    if (hasImageAttachments) {
+      return { text: buildHelpfulImageFallbackText(attachments) };
+    }
+    throw new Error('M-Ai imerudisha jibu tupu. Tafadhali bonyeza "Jaribu tena".');
+  }
+
+  // Replace confusing Worker text-only image refusal with honest OCR/guidance response
+  if (hasImageAttachments && !reply.imageUrl && isWorkerImageBlindReply(reply.text)) {
+    return {
+      text: buildHelpfulImageFallbackText(attachments),
+    };
+  }
+
+  return {
+    ...reply,
+    text: sanitizeHistoryResponseText(reply.text),
+  };
+}
+
+// =========================================================================
+// Background Persistent Request Runner (never aborts on tab switch / unmount)
+// =========================================================================
+
+export interface BackgroundAiJob {
+  convId: string;
+  uid: string;
+  startedAt: number;
+  controller: AbortController;
+}
+
+export interface AiCompletionEvent {
+  uid: string;
+  convId: string;
+  msgId: string;
+  title: string;
+  ok: boolean;
+  shouldOpenPosterStudio?: boolean;
+}
+
+const activeJobsByConv = new Map<string, BackgroundAiJob>();
+const stateSubscribers = new Set<(uid: string) => void>();
+const completionSubscribers = new Set<(event: AiCompletionEvent) => void>();
+
+function notifyStateSubscribers(uid: string): void {
+  stateSubscribers.forEach((cb) => {
+    try {
+      cb(uid);
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+function notifyCompletionSubscribers(event: AiCompletionEvent): void {
+  completionSubscribers.forEach((cb) => {
+    try {
+      cb(event);
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+export function subscribeAiUpdates(cb: (uid: string) => void): () => void {
+  stateSubscribers.add(cb);
+  return () => {
+    stateSubscribers.delete(cb);
+  };
+}
+
+export function subscribeAiCompletion(cb: (event: AiCompletionEvent) => void): () => void {
+  completionSubscribers.add(cb);
+  return () => {
+    completionSubscribers.delete(cb);
+  };
+}
+
+export function getActiveAiJobConvIds(uid: string | null): string[] {
+  if (!uid) return [];
+  const ids: string[] = [];
+  activeJobsByConv.forEach((job, convId) => {
+    if (job.uid === uid) ids.push(convId);
+  });
+  return ids;
+}
+
+export function isAiConvPending(convId: string | null): boolean {
+  if (!convId) return false;
+  return activeJobsByConv.has(convId);
+}
+
+export function stopBackgroundAiRequest(convId: string): void {
+  const job = activeJobsByConv.get(convId);
+  if (!job) return;
+  activeJobsByConv.delete(convId);
+  job.controller.abort();
+  notifyStateSubscribers(job.uid);
+}
+
+export interface StartBackgroundAiParams {
+  uid: string;
+  convId: string;
+  convTitle: string;
+  message: string;
+  history: MaloshaAiMessage[];
+  attachments: MaloshaAiAttachmentMeta[];
+  user: User;
+  userDisplayName: string;
+  isPosterIntent?: boolean;
+}
+
+function appendMessageToStoredConversation(
+  uid: string,
+  convId: string,
+  newMsg: MaloshaAiMessage
+): void {
+  const current = loadAiConversations(uid);
+  const exists = current.some((c) => c.id === convId);
+  const updated = exists
+    ? sortConversations(
+        current.map((c) =>
+          c.id === convId
+            ? { ...c, messages: [...c.messages, newMsg], updatedAt: newMsg.createdAt }
+            : c
+        )
+      )
+    : sortConversations([
+        {
+          id: convId,
+          title: deriveConversationTitle(newMsg.content),
+          messages: [newMsg],
+          createdAt: newMsg.createdAt,
+          updatedAt: newMsg.createdAt,
+        },
+        ...current,
+      ]);
+  saveAiConversations(uid, updated);
+}
+
+export function startBackgroundAiRequest({
+  uid,
+  convId,
+  convTitle,
+  message,
+  history,
+  attachments,
+  user,
+  userDisplayName,
+  isPosterIntent = false,
+}: StartBackgroundAiParams): void {
+  // Prevent duplicate concurrent requests for the same conversation
+  if (activeJobsByConv.has(convId)) return;
+
+  const controller = new AbortController();
+  activeJobsByConv.set(convId, {
+    convId,
+    uid,
+    startedAt: Date.now(),
+    controller,
+  });
+  notifyStateSubscribers(uid);
+
+  void (async () => {
+    try {
+      const reply = await sendMaloshaAiMessage({
+        message,
+        history,
+        attachments,
+        user,
+        userDisplayName,
+        signal: controller.signal,
+      });
+
+      // Ignore if explicitly stopped by user
+      if (controller.signal.aborted) return;
+
+      const hasPosterBlock = /```poster\s*[\s\S]*?```/i.test(reply.text);
+      const aiMsg = createAiMessage('assistant', reply.text, {
+        imageUrl: reply.imageUrl,
+      });
+      appendMessageToStoredConversation(uid, convId, aiMsg);
+      activeJobsByConv.delete(convId);
+      notifyStateSubscribers(uid);
+      notifyCompletionSubscribers({
+        uid,
+        convId,
+        msgId: aiMsg.id,
+        title: convTitle,
+        ok: true,
+        shouldOpenPosterStudio: isPosterIntent && !hasPosterBlock && !reply.imageUrl,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        activeJobsByConv.delete(convId);
+        notifyStateSubscribers(uid);
+        return;
+      }
+      if (controller.signal.aborted) {
+        activeJobsByConv.delete(convId);
+        notifyStateSubscribers(uid);
+        return;
+      }
+      const messageText =
+        err instanceof Error
+          ? err.message
+          : 'Imeshindikana kupata jibu kwa sasa. Bonyeza "Jaribu tena".';
+      const errMsg = createAiMessage('assistant', messageText, { error: true });
+      appendMessageToStoredConversation(uid, convId, errMsg);
+      activeJobsByConv.delete(convId);
+      notifyStateSubscribers(uid);
+      notifyCompletionSubscribers({
+        uid,
+        convId,
+        msgId: errMsg.id,
+        title: convTitle,
+        ok: false,
+      });
+    }
+  })();
+}
+

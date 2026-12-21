@@ -703,6 +703,13 @@ export const Header: React.FC<HeaderProps> = ({
       unread: counts.votes || 0,
       badgeTone: 'crimson',
     },
+    {
+      id: 'ai',
+      iconSection: 'ai',
+      label: 'M-Ai',
+      unread: 0,
+      badgeTone: 'green',
+    },
   ];
 
   const navItems = allNavItems.filter((item) => {
@@ -2273,7 +2280,9 @@ export const Header: React.FC<HeaderProps> = ({
                       ? 'grid-cols-4'
                       : navItems.length === 5
                         ? 'grid-cols-5'
-                        : 'grid-cols-6'
+                        : navItems.length === 6
+                          ? 'grid-cols-6'
+                          : 'grid-cols-7'
             }`}
           >
             {navItems.map((item) => {

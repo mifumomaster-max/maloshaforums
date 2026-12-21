@@ -91,6 +91,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       unread: counts.votes || 0,
       badgeTone: 'crimson',
     },
+    {
+      id: 'ai',
+      iconSection: 'ai',
+      label: 'M-Ai',
+      unread: 0,
+      badgeTone: 'green',
+    },
   ];
 
   const items = allItems.filter((item) => {
@@ -111,7 +118,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             ? 'grid-cols-4'
             : items.length === 5
               ? 'grid-cols-5'
-              : 'grid-cols-6';
+              : items.length === 6
+                ? 'grid-cols-6'
+                : 'grid-cols-7';
 
   return (
     <nav
@@ -169,7 +178,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 )}
               </span>
               <span
-                className={`mt-1 text-[10px] leading-none tracking-tight ${
+                className={`mt-1 max-w-full truncate text-[9.5px] leading-none tracking-tight ${
                   darkTheme
                     ? active
                       ? 'font-bold text-white'

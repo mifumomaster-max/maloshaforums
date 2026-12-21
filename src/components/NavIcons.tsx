@@ -1,6 +1,14 @@
 import React, { useId } from 'react';
 
-export type NavIconSection = 'all' | 'kijiweni' | 'video' | 'fursa' | 'makala' | 'chat' | 'votes';
+export type NavIconSection =
+  | 'all'
+  | 'kijiweni'
+  | 'video'
+  | 'fursa'
+  | 'makala'
+  | 'chat'
+  | 'votes'
+  | 'ai';
 
 interface NavSectionIconProps {
   section: NavIconSection;
@@ -340,6 +348,57 @@ export const NavSectionIcon: React.FC<NavSectionIconProps> = ({
           strokeLinecap="round"
           strokeLinejoin="round"
         />
+      </svg>
+    );
+  }
+
+  if (section === 'ai') {
+    return (
+      <svg viewBox="0 0 28 28" fill="none" className={className} aria-hidden="true">
+        <defs>
+          <linearGradient id={`maiBg-${uid}`} x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#091E34" />
+            <stop offset="52%" stopColor="#0B4F4A" />
+            <stop offset="100%" stopColor="#0F766E" />
+          </linearGradient>
+          <linearGradient id={`maiStroke-${uid}`} x1="6" y1="8" x2="22" y2="21" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#5EEAD4" />
+            <stop offset="55%" stopColor="#FFFFFF" />
+            <stop offset="100%" stopColor="#FBBF24" />
+          </linearGradient>
+        </defs>
+        <rect
+          x="2.5"
+          y="2.5"
+          width="23"
+          height="23"
+          rx="7"
+          fill={`url(#maiBg-${uid})`}
+          stroke="#FFFFFF"
+          strokeOpacity="0.88"
+          strokeWidth="0.9"
+        />
+        {/* Clean inner architectural ring */}
+        <rect
+          x="4.5"
+          y="4.5"
+          width="19"
+          height="19"
+          rx="5.2"
+          stroke="#5EEAD4"
+          strokeOpacity="0.22"
+          strokeWidth="0.8"
+        />
+        {/* Original stylized geometric "M" monogram */}
+        <path
+          d="M7.6 19.6V9.2C7.6 8.5 8.45 8.15 8.95 8.65L14 14.2L19.05 8.65C19.55 8.15 20.4 8.5 20.4 9.2V19.6"
+          stroke={`url(#maiStroke-${uid})`}
+          strokeWidth="2.55"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        {/* Subtle amber neural pulse dot centered below the M apex */}
+        <circle cx="14" cy="18.9" r="1.75" fill="#FBBF24" />
       </svg>
     );
   }

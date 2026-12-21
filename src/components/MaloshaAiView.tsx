@@ -1,0 +1,1977 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  ArrowLeft,
+  BookOpen,
+  Check,
+  Code2,
+  Copy,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
+  FileText,
+  Globe,
+  History,
+  ImagePlus,
+  Loader2,
+  Lock,
+  LogIn,
+  MessageSquarePlus,
+  MoreVertical,
+  Newspaper,
+  Palette,
+  Paperclip,
+  Pin,
+  PinOff,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Share2,
+  SlidersHorizontal,
+  Square,
+  Table2,
+  Trash2,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
+import {
+  DailyBriefResponse,
+  DailyNewsItem,
+  MaloshaAiAttachmentMeta,
+  MaloshaAiConversation,
+  MaloshaAiHealth,
+  MaloshaAiMessage,
+  checkMaloshaAiHealth,
+  createAiConversation,
+  createAiMessage,
+  deriveConversationTitle,
+  fetchDailyBrief,
+  getActiveAiJobConvIds,
+  getShareableMAiUrl,
+  isAiConvPending,
+  loadAiConversations,
+  saveAiConversations,
+  sortConversations,
+  startBackgroundAiRequest,
+  stopBackgroundAiRequest,
+  subscribeAiCompletion,
+  subscribeAiUpdates,
+} from '../services/maloshaAiService';
+import {
+  PosterSpec,
+  buildPosterSpecFromMarkdown,
+  detectPosterIntent,
+  exportAiResponseToCsv,
+  exportAiResponseToExcel,
+  exportAiResponseToPdf,
+  extractTextFromPdfFile,
+  isMarkdownTableSeparator,
+  parseMarkdownTables,
+  parsePosterSpecFromJson,
+  readImageAttachment,
+  splitMarkdownTableRow,
+} from '../utils/maloshaAiExports';
+import { MAiCodePreviewCard } from './MAiCodePreviewCard';
+import { MAiVisualStudioModal, VisualStudioTab } from './MAiVisualStudioModal';
+import { MaloshaAiPosterCard } from './MaloshaAiPosterCard';
+import { NavSectionIcon } from './NavIcons';
+
+interface MaloshaAiViewProps {
+  user: User | null;
+  userDisplayName: string;
+  onBack: () => void;
+  onSignIn: () => void;
+  onToast?: (message: string, kind?: 'success' | 'error') => void;
+}
+
+interface InlineSegment {
+  type: 'text' | 'bold' | 'italic' | 'code' | 'link';
+  value: string;
+  href?: string;
+}
+
+function parseInlineMarkdown(input: string): InlineSegment[] {
+  const segments: InlineSegment[] = [];
+  const pattern =
+    /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = pattern.exec(input)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ type: 'text', value: input.slice(lastIndex, match.index) });
+    }
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      segments.push({ type: 'code', value: token.slice(1, -1) });
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      segments.push({ type: 'bold', value: token.slice(2, -2) });
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      segments.push({ type: 'italic', value: token.slice(1, -1) });
+    } else if (match[2] && match[3]) {
+      segments.push({ type: 'link', value: match[2], href: match[3] });
+    } else {
+      segments.push({ type: 'text', value: token });
+    }
+    lastIndex = match.index + token.length;
+  }
+
+  if (lastIndex < input.length) {
+    segments.push({ type: 'text', value: input.slice(lastIndex) });
+  }
+  return segments;
+}
+
+const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
+  const segments = useMemo(() => parseInlineMarkdown(text), [text]);
+  return (
+    <>
+      {segments.map((seg, idx) => {
+        if (seg.type === 'code') {
+          return (
+            <code
+              key={idx}
+              className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[0.86em] text-[#0E2640]"
+            >
+              {seg.value}
+            </code>
+          );
+        }
+        if (seg.type === 'bold') {
+          return (
+            <strong key={idx} className="font-semibold text-slate-900">
+              {seg.value}
+            </strong>
+          );
+        }
+        if (seg.type === 'italic') {
+          return (
+            <em key={idx} className="italic">
+              {seg.value}
+            </em>
+          );
+        }
+        if (seg.type === 'link' && seg.href) {
+          return (
+            <a
+              key={idx}
+              href={seg.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-[#075E54] underline decoration-[#075E54]/40 underline-offset-2 hover:decoration-[#075E54]"
+            >
+              {seg.value}
+            </a>
+          );
+        }
+        return <React.Fragment key={idx}>{seg.value}</React.Fragment>;
+      })}
+    </>
+  );
+};
+
+interface CodeBlockCardProps {
+  language: string;
+  code: string;
+  onCopied: () => void;
+}
+
+const CodeBlockCard: React.FC<CodeBlockCardProps> = ({ language, code, onCopied }) => {
+  const { tr } = useLanguage();
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      onCopied();
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  return (
+    <div className="my-2.5 overflow-hidden rounded-xl border border-slate-800/80 bg-[#0B1726] text-slate-100">
+      <div className="flex items-center justify-between border-b border-white/10 bg-[#0F2035] px-3 py-1.5">
+        <span className="font-mono text-[11px] font-medium text-teal-200">
+          {language || 'code'}
+        </span>
+        <button
+          type="button"
+          onClick={() => void handleCopy()}
+          className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+        >
+          {copied ? (
+            <>
+              <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+              <span>{tr('Imenakiliwa', 'Copied')}</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tr('Nakili', 'Copy')}</span>
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-[12.5px] leading-relaxed text-slate-100">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+};
+
+interface MessageContentProps {
+  content: string;
+  onCopied: () => void;
+  onToast?: (message: string, kind?: 'success' | 'error') => void;
+}
+
+const WEB_HTML_LANGS = new Set(['html', 'htm', 'xml', 'xhtml', 'svg']);
+const WEB_CSS_LANGS = new Set(['css', 'scss']);
+const WEB_JS_LANGS = new Set(['js', 'javascript', 'mjs', 'cjs']);
+
+/**
+ * Safe Markdown renderer that automatically bundles HTML + CSS + JavaScript
+ * code blocks inside a message into ONE combined runnable code card with live preview!
+ */
+const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onToast }) => {
+  const { blocks, bundledWeb } = useMemo(() => {
+    const out: Array<
+      | { kind: 'code'; lang: string; value: string }
+      | { kind: 'bundled_web' }
+      | { kind: 'poster'; spec: PosterSpec }
+      | { kind: 'text'; value: string }
+    > = [];
+    const fenceRegex = /```([a-zA-Z0-9_+#.-]*)\r?\n?([\s\S]*?)```/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+
+    const rawParts: Array<
+      | { kind: 'code'; lang: string; value: string }
+      | { kind: 'poster'; spec: PosterSpec }
+      | { kind: 'text'; value: string }
+    > = [];
+
+    while ((match = fenceRegex.exec(content)) !== null) {
+      if (match.index > lastIndex) {
+        rawParts.push({ kind: 'text', value: content.slice(lastIndex, match.index) });
+      }
+      const lang = (match[1] || '').trim().toLowerCase();
+      const rawVal = (match[2] || '').replace(/\n$/, '');
+      if (lang === 'poster') {
+        const spec = parsePosterSpecFromJson(rawVal);
+        if (spec) {
+          rawParts.push({ kind: 'poster', spec });
+        } else {
+          rawParts.push({ kind: 'code', lang: 'poster', value: rawVal });
+        }
+      } else {
+        rawParts.push({ kind: 'code', lang, value: rawVal });
+      }
+      lastIndex = match.index + match[0].length;
+    }
+
+    if (lastIndex < content.length) {
+      rawParts.push({ kind: 'text', value: content.slice(lastIndex) });
+    }
+
+    // Collect HTML / CSS / JS blocks across this message so they merge into ONE card
+    const htmlSnippets: string[] = [];
+    const cssSnippets: string[] = [];
+    const jsSnippets: string[] = [];
+    let hasWebCode = false;
+
+    rawParts.forEach((p) => {
+      if (p.kind !== 'code') return;
+      const isHtmlContent =
+        WEB_HTML_LANGS.has(p.lang) ||
+        (!p.lang && /<!doctype\s+html|<html\b|<body\b|<div\b|<form\b/i.test(p.value));
+      if (isHtmlContent) {
+        htmlSnippets.push(p.value);
+        hasWebCode = true;
+      } else if (WEB_CSS_LANGS.has(p.lang)) {
+        cssSnippets.push(p.value);
+      } else if (WEB_JS_LANGS.has(p.lang)) {
+        jsSnippets.push(p.value);
+      }
+    });
+
+    const shouldBundleWeb =
+      hasWebCode ||
+      (cssSnippets.length > 0 && jsSnippets.length > 0);
+
+    let insertedBundle = false;
+    for (const p of rawParts) {
+      if (p.kind === 'code' && shouldBundleWeb) {
+        const isWebLang =
+          WEB_HTML_LANGS.has(p.lang) ||
+          WEB_CSS_LANGS.has(p.lang) ||
+          WEB_JS_LANGS.has(p.lang) ||
+          (!p.lang && /<!doctype\s+html|<html\b|<body\b|<div\b|<form\b/i.test(p.value));
+        if (isWebLang) {
+          if (!insertedBundle) {
+            out.push({ kind: 'bundled_web' });
+            insertedBundle = true;
+          }
+          continue;
+        }
+      }
+      out.push(p);
+    }
+
+    return {
+      blocks: out,
+      bundledWeb: shouldBundleWeb
+        ? {
+            html: htmlSnippets.join('\n\n'),
+            css: cssSnippets.join('\n\n'),
+            js: jsSnippets.join('\n\n'),
+          }
+        : null,
+    };
+  }, [content]);
+
+  return (
+    <div className="space-y-2.5 text-[14.5px] leading-[1.68] text-slate-800 break-words">
+      {blocks.map((block, bIdx) => {
+        if (block.kind === 'bundled_web') {
+          if (!bundledWeb) return null;
+          return (
+            <MAiCodePreviewCard
+              key={`web-${bIdx}`}
+              html={bundledWeb.html}
+              css={bundledWeb.css}
+              js={bundledWeb.js}
+              onCopied={onCopied}
+            />
+          );
+        }
+
+        if (block.kind === 'poster') {
+          return (
+            <MaloshaAiPosterCard
+              key={`poster-${bIdx}`}
+              initialSpec={block.spec}
+              onToast={onToast}
+            />
+          );
+        }
+
+        if (block.kind === 'code') {
+          return (
+            <CodeBlockCard
+              key={`code-${bIdx}`}
+              language={block.lang}
+              code={block.value}
+              onCopied={onCopied}
+            />
+          );
+        }
+
+        const lines = block.value.split(/\r?\n/);
+        const nodes: React.ReactNode[] = [];
+        let listItems: string[] = [];
+        let listOrdered = false;
+        let i = 0;
+
+        const flushList = (keyPrefix: string) => {
+          if (listItems.length === 0) return;
+          if (listOrdered) {
+            nodes.push(
+              <ol
+                key={`${keyPrefix}-ol`}
+                className="my-1.5 list-decimal space-y-1.5 pl-5 text-slate-800"
+              >
+                {listItems.map((item, idx) => (
+                  <li key={idx}>
+                    <InlineMarkdown text={item} />
+                  </li>
+                ))}
+              </ol>
+            );
+          } else {
+            nodes.push(
+              <ul
+                key={`${keyPrefix}-ul`}
+                className="my-1.5 list-disc space-y-1.5 pl-5 text-slate-800"
+              >
+                {listItems.map((item, idx) => (
+                  <li key={idx}>
+                    <InlineMarkdown text={item} />
+                  </li>
+                ))}
+              </ul>
+            );
+          }
+          listItems = [];
+        };
+
+        while (i < lines.length) {
+          const line = lines[i].trim();
+          const nextLine = lines[i + 1]?.trim() || '';
+
+          if (!line) {
+            flushList(`${bIdx}-${i}`);
+            i += 1;
+            continue;
+          }
+
+          if (line.includes('|') && isMarkdownTableSeparator(nextLine)) {
+            flushList(`${bIdx}-${i}-tbl`);
+            const headers = splitMarkdownTableRow(line);
+            const rows: string[][] = [];
+            let j = i + 2;
+            while (j < lines.length) {
+              const rLine = lines[j]?.trim() || '';
+              if (!rLine || !rLine.includes('|')) break;
+              const cells = splitMarkdownTableRow(rLine);
+              while (cells.length < headers.length) cells.push('');
+              rows.push(cells.slice(0, headers.length));
+              j += 1;
+            }
+
+            nodes.push(
+              <div
+                key={`${bIdx}-table-${i}`}
+                className="my-2.5 overflow-x-auto rounded-xl border border-slate-200 bg-white"
+              >
+                <table className="min-w-full border-collapse text-left text-[13px] tabular-nums">
+                  <thead>
+                    <tr className="bg-[#0E2640] text-white">
+                      {headers.map((h, cIdx) => (
+                        <th
+                          key={cIdx}
+                          className="border-r border-white/10 px-3 py-2 font-semibold last:border-r-0 whitespace-nowrap"
+                        >
+                          <InlineMarkdown text={h} />
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((row, rIdx) => (
+                      <tr
+                        key={rIdx}
+                        className={rIdx % 2 === 1 ? 'bg-slate-50/90' : 'bg-white'}
+                      >
+                        {row.map((cell, cIdx) => (
+                          <td
+                            key={cIdx}
+                            className="border-t border-r border-slate-200/80 px-3 py-2 align-top text-slate-800 last:border-r-0"
+                          >
+                            <InlineMarkdown text={cell} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+            i = j;
+            continue;
+          }
+
+          if (/^-{3,}$/.test(line)) {
+            flushList(`${bIdx}-${i}-hr`);
+            nodes.push(<hr key={`${bIdx}-hr-${i}`} className="my-3 border-slate-200" />);
+            i += 1;
+            continue;
+          }
+
+          const quoteMatch = line.match(/^>\s+(.+)$/);
+          if (quoteMatch) {
+            flushList(`${bIdx}-${i}-q`);
+            nodes.push(
+              <blockquote
+                key={`${bIdx}-q-${i}`}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-[14px] italic text-slate-700"
+              >
+                <InlineMarkdown text={quoteMatch[1]} />
+              </blockquote>
+            );
+            i += 1;
+            continue;
+          }
+
+          const ulMatch = line.match(/^[-*•]\s+(.+)$/);
+          const olMatch = line.match(/^\d+[.)]\s+(.+)$/);
+
+          if (ulMatch) {
+            if (listItems.length > 0 && listOrdered) {
+              flushList(`${bIdx}-${i}-sw1`);
+            }
+            listOrdered = false;
+            listItems.push(ulMatch[1]);
+            i += 1;
+            continue;
+          }
+
+          if (olMatch) {
+            if (listItems.length > 0 && !listOrdered) {
+              flushList(`${bIdx}-${i}-sw2`);
+            }
+            listOrdered = true;
+            listItems.push(olMatch[1]);
+            i += 1;
+            continue;
+          }
+
+          flushList(`${bIdx}-${i}`);
+
+          const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
+          if (hMatch) {
+            const level = hMatch[1].length;
+            nodes.push(
+              <p
+                key={`${bIdx}-h-${i}`}
+                className={
+                  level === 1
+                    ? 'border-b border-slate-100 pt-1.5 pb-1 font-display text-[18px] font-bold text-[#0E2640]'
+                    : level === 2
+                      ? 'pt-2 text-[15.5px] font-bold text-[#075E54]'
+                      : 'pt-1 text-[14.5px] font-semibold text-slate-900'
+                }
+              >
+                <InlineMarkdown text={hMatch[2]} />
+              </p>
+            );
+            i += 1;
+            continue;
+          }
+
+          nodes.push(
+            <p key={`${bIdx}-p-${i}`}>
+              <InlineMarkdown text={line} />
+            </p>
+          );
+          i += 1;
+        }
+
+        flushList(`${bIdx}-end`);
+        return <React.Fragment key={`txt-${bIdx}`}>{nodes}</React.Fragment>;
+      })}
+    </div>
+  );
+};
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
+  user,
+  userDisplayName,
+  onBack,
+  onSignIn,
+  onToast,
+}) => {
+  const { tr, lang } = useLanguage();
+  const uid = user?.uid || null;
+
+  const [conversations, setConversations] = useState<MaloshaAiConversation[]>(() =>
+    loadAiConversations(uid)
+  );
+  const [activeConvId, setActiveConvId] = useState<string | null>(() => {
+    const loaded = loadAiConversations(uid);
+    return loaded[0]?.id || null;
+  });
+
+  const [draft, setDraft] = useState('');
+  const [pendingAttachments, setPendingAttachments] = useState<MaloshaAiAttachmentMeta[]>([]);
+  const [processingFile, setProcessingFile] = useState(false);
+  const [pendingConvIds, setPendingConvIds] = useState<string[]>(() =>
+    getActiveAiJobConvIds(uid)
+  );
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [posterStudioMsgId, setPosterStudioMsgId] = useState<string | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioInitialTab, setStudioInitialTab] = useState<VisualStudioTab>('editor');
+  const [studioImageUrl, setStudioImageUrl] = useState<string | null>(null);
+  const [health, setHealth] = useState<MaloshaAiHealth | null>(null);
+  const [checkingHealth, setCheckingHealth] = useState(false);
+
+  // Daily Tech & World News Briefing
+  const [showBriefPanel, setShowBriefPanel] = useState(false);
+  const [briefTab, setBriefTab] = useState<'tech' | 'world'>('tech');
+  const [dailyBrief, setDailyBrief] = useState<DailyBriefResponse | null>(null);
+  const [loadingBrief, setLoadingBrief] = useState(false);
+
+  const menuRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const scrollEndRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const loaded = loadAiConversations(uid);
+    setConversations(loaded);
+    const activeIds = getActiveAiJobConvIds(uid);
+    setPendingConvIds(activeIds);
+    setActiveConvId(activeIds[0] || loaded[0]?.id || null);
+  }, [uid]);
+
+  // Subscribe to background job updates — NEVER abort running requests on unmount!
+  useEffect(() => {
+    if (!uid) return;
+    const syncFromStore = () => {
+      setConversations(loadAiConversations(uid));
+      setPendingConvIds(getActiveAiJobConvIds(uid));
+    };
+    const unsubState = subscribeAiUpdates((updatedUid) => {
+      if (updatedUid === uid) syncFromStore();
+    });
+    const unsubDone = subscribeAiCompletion((event) => {
+      if (event.uid !== uid) return;
+      syncFromStore();
+      if (event.ok) {
+        setHealth((prev) => (prev?.online ? prev : { online: true, name: 'M-Ai' }));
+        if (event.shouldOpenPosterStudio) {
+          setPosterStudioMsgId(event.msgId);
+        }
+      }
+    });
+    return () => {
+      unsubState();
+      unsubDone();
+    };
+  }, [uid]);
+
+  const refreshHealth = useCallback(async () => {
+    setCheckingHealth(true);
+    const result = await checkMaloshaAiHealth();
+    setHealth(result);
+    setCheckingHealth(false);
+  }, []);
+
+  const loadBrief = useCallback(async (force = false) => {
+    setLoadingBrief(true);
+    const data = await fetchDailyBrief(force);
+    setDailyBrief(data);
+    setLoadingBrief(false);
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      void refreshHealth();
+      void loadBrief(false);
+    }
+  }, [user, refreshHealth, loadBrief]);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
+
+  const isSending = isAiConvPending(activeConvId);
+
+  const sortedConversations = useMemo(
+    () => sortConversations(conversations),
+    [conversations]
+  );
+  const pinnedConversations = useMemo(
+    () => sortedConversations.filter((c) => c.pinned),
+    [sortedConversations]
+  );
+  const regularConversations = useMemo(
+    () => sortedConversations.filter((c) => !c.pinned),
+    [sortedConversations]
+  );
+
+  const activeConversation = useMemo(
+    () => conversations.find((c) => c.id === activeConvId) || null,
+    [conversations, activeConvId]
+  );
+
+  const messages = activeConversation?.messages || [];
+
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, isSending]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 136)}px`;
+  }, [draft]);
+
+  const formatMsgTime = (ts: number) => {
+    try {
+      return new Intl.DateTimeFormat(lang === 'sw' ? 'sw-TZ' : 'en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date(ts));
+    } catch {
+      return '';
+    }
+  };
+
+  const formatConvDate = (ts: number) => {
+    const now = new Date();
+    const d = new Date(ts);
+    const sameDay =
+      now.getFullYear() === d.getFullYear() &&
+      now.getMonth() === d.getMonth() &&
+      now.getDate() === d.getDate();
+    if (sameDay) return formatMsgTime(ts);
+    return new Intl.DateTimeFormat(lang === 'sw' ? 'sw-TZ' : 'en-US', {
+      day: 'numeric',
+      month: 'short',
+    }).format(d);
+  };
+
+  const openStudio = (tab: VisualStudioTab, imgUrl: string | null = null) => {
+    setStudioInitialTab(tab);
+    setStudioImageUrl(imgUrl);
+    setStudioOpen(true);
+    setMenuOpen(false);
+  };
+
+  const quickPrompts = useMemo(
+    () => [
+      {
+        icon: BookOpen,
+        title: tr('Mwongozo & Notes', 'Study Guide & Notes'),
+        prompt: tr(
+          'Niandalie notes safi za utangulizi wa Cyber Security zenye vichwa, bullet na jedwali fupi.',
+          'Create clean introductory Cyber Security notes with headings, bullets, and a short table.'
+        ),
+      },
+      {
+        icon: Code2,
+        title: tr('Code Moja + Preview', 'Single-File Web Code'),
+        prompt: tr(
+          'Nitengenezee ukurasa safi wa login wenye HTML, CSS na JavaScript ndani ya faili moja tu.',
+          'Build a clean login page combining HTML, CSS, and JavaScript in one single file.'
+        ),
+      },
+      {
+        icon: Table2,
+        title: tr('Jedwali / Excel / PDF', 'Tables / Excel / PDF'),
+        prompt: tr(
+          'Nipe jedwali la bajeti ya biashara ndogo ya kidijitali kwa mwezi mmoja tayari kwa Excel.',
+          'Give me a monthly small digital business budget table ready for Excel.'
+        ),
+      },
+      {
+        icon: ImagePlus,
+        title: tr('Poster / Picha / Katuni', 'Poster / Edit / Cartoon'),
+        prompt: tr(
+          'Nitengenezee poster ya tangazo la mafunzo ya teknolojia katika Malosha Forums.',
+          'Design a poster for a technology workshop hosted on Malosha Forums.'
+        ),
+      },
+    ],
+    [tr]
+  );
+
+  // STRICT ACCOUNT GATE: Completely block M-Ai until user signs in/registers
+  if (!user) {
+    return (
+      <div className="flex min-h-[100dvh] w-full flex-col bg-[#F4F6F9]">
+        <header className="flex h-[56px] shrink-0 items-center gap-2 border-b border-white/10 bg-[#075E54] px-3 text-white shadow-sm">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label={tr('Rudi Kijiweni', 'Back to Forum')}
+            className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
+          >
+            <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+          </button>
+          <NavSectionIcon section="ai" className="h-8 w-8 shrink-0" />
+          <h1 className="truncate font-display text-[16px] font-semibold text-white">M-Ai</h1>
+        </header>
+
+        <div className="flex flex-1 items-center justify-center px-4 py-10">
+          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-sm">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#075E54]/10 text-[#075E54]">
+              <Lock className="h-8 w-8" aria-hidden="true" />
+            </div>
+            <h2
+              className="mt-5 font-display text-[22px] font-semibold text-[#0E2640]"
+              style={{ textWrap: 'balance' }}
+            >
+              {tr('Ingia au Jisajili Kutumia M-Ai', 'Sign In or Register to Use M-Ai')}
+            </h2>
+            <p className="mt-2.5 text-[14px] leading-relaxed text-slate-600">
+              {tr(
+                'M-Ai inapatikana kwa wanachama waliosajiliwa pekee. Fungua akaunti au ingia ili kuuliza maswali, kuhariri picha, ku-preview code, na kupata habari za leo.',
+                'M-Ai is available only to registered members. Sign in or create an account to chat, edit photos, preview code, and read daily news.'
+              )}
+            </p>
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#075E54] px-5 text-[14px] font-semibold text-white transition-colors hover:bg-[#064d45]"
+              >
+                <LogIn className="h-4 w-4" aria-hidden="true" />
+                <span>{tr('Ingia / Jisajili Sasa', 'Sign In / Register')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onBack}
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-5 text-[13.5px] font-medium text-slate-700 transition-colors hover:bg-slate-50"
+              >
+                {tr('Rudi Kijiweni', 'Back to Forum')}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const handleShareMAiLink = async () => {
+    const shareUrl = getShareableMAiUrl();
+    const shareTitle = 'M-Ai · Malosha Forums';
+    const shareText = tr(
+      'Jaribu M-Ai kwenye Malosha Forums! Jisajili au ingia kuanza kuuliza maswali, ku-preview code, kusoma PDF na kupata habari za leo:',
+      'Try M-Ai on Malosha Forums! Sign in or register to ask questions, preview code, analyze PDFs, and get daily news:'
+    );
+    setMenuOpen(false);
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      onToast?.(tr(`Link ya M-Ai imenakiliwa: ${shareUrl}`, `M-Ai link copied: ${shareUrl}`));
+    } catch {
+      onToast?.(shareUrl);
+    }
+  };
+
+  const handleStartNewChat = () => {
+    // Do NOT abort ongoing background chats — simply switch to a fresh draft
+    setActiveConvId(null);
+    setDraft('');
+    setPendingAttachments([]);
+    setShowBriefPanel(false);
+    setDrawerOpen(false);
+    setMenuOpen(false);
+    textareaRef.current?.focus();
+  };
+
+  const handleTogglePin = (convId: string) => {
+    setConversations((prev) => {
+      const next = sortConversations(
+        prev.map((c) => (c.id === convId ? { ...c, pinned: !c.pinned } : c))
+      );
+      if (uid) saveAiConversations(uid, next);
+      return next;
+    });
+    const target = conversations.find((c) => c.id === convId);
+    onToast?.(
+      target?.pinned
+        ? tr('Mazungumzo yamebanduliwa.', 'Conversation unpinned.')
+        : tr('Mazungumzo yamebandikwa juu!', 'Conversation pinned to top!')
+    );
+    setMenuOpen(false);
+  };
+
+  const handleDeleteConversation = (convId: string) => {
+    stopBackgroundAiRequest(convId);
+    setConversations((prev) => {
+      const next = prev.filter((c) => c.id !== convId);
+      if (uid) saveAiConversations(uid, next);
+      if (activeConvId === convId) {
+        setActiveConvId(next[0]?.id || null);
+      }
+      return next;
+    });
+    setMenuOpen(false);
+    onToast?.(tr('Mazungumzo yamefutwa.', 'Conversation deleted.'));
+  };
+
+  const handleClearAllConversations = () => {
+    pendingConvIds.forEach((id) => stopBackgroundAiRequest(id));
+    setConversations([]);
+    if (uid) saveAiConversations(uid, []);
+    setActiveConvId(null);
+    setMenuOpen(false);
+    setDrawerOpen(false);
+    onToast?.(tr('Historia yote ya M-Ai imefutwa.', 'All M-Ai history cleared.'));
+  };
+
+  const handleStop = () => {
+    if (activeConvId) {
+      stopBackgroundAiRequest(activeConvId);
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setProcessingFile(true);
+    const added: MaloshaAiAttachmentMeta[] = [];
+
+    for (const file of files.slice(0, 4)) {
+      try {
+        if (file.type.startsWith('image/')) {
+          const compressed = await readImageAttachment(file, 1024, 0.72);
+          added.push({
+            kind: 'image',
+            name: compressed.name,
+            mimeType: compressed.mimeType,
+            size: compressed.size,
+            previewUrl: compressed.dataUrl,
+            base64: compressed.base64,
+            ocrText: compressed.ocrText,
+            localSummary: compressed.localSummary,
+          });
+        } else if (
+          file.type === 'application/pdf' ||
+          file.name.toLowerCase().endsWith('.pdf')
+        ) {
+          const extracted = await extractTextFromPdfFile(file);
+          added.push({
+            kind: 'document',
+            name: file.name,
+            mimeType: 'application/pdf',
+            size: file.size,
+            extractedText: extracted,
+          });
+        } else {
+          const text = await file.text();
+          added.push({
+            kind: 'document',
+            name: file.name,
+            mimeType: file.type || 'text/plain',
+            size: file.size,
+            extractedText: text.slice(0, 18000),
+          });
+        }
+      } catch (err) {
+        onToast?.(
+          err instanceof Error
+            ? err.message
+            : tr(`Imeshindikana kusoma "${file.name}".`, `Failed to read "${file.name}".`),
+          'error'
+        );
+      }
+    }
+
+    if (added.length > 0) {
+      setPendingAttachments((prev) => [...prev, ...added].slice(0, 4));
+      onToast?.(
+        tr(`${added.length} faili limeambatanishwa.`, `${added.length} file(s) attached.`)
+      );
+    }
+    setProcessingFile(false);
+  };
+
+  const dispatchMessage = async (
+    text: string,
+    targetConvId: string | null,
+    historyBase: MaloshaAiMessage[],
+    attachmentsToSend: MaloshaAiAttachmentMeta[] = [],
+    appendUserMessage = true
+  ) => {
+    const clean = text.trim();
+    if (!uid || !user || (!clean && attachmentsToSend.length === 0)) return;
+    if (targetConvId && isAiConvPending(targetConvId)) return;
+
+    setShowBriefPanel(false);
+    let convId = targetConvId;
+    let convTitle = '';
+    let nextHistory = historyBase;
+
+    const displayText =
+      clean ||
+      tr(
+        `Soma na uchambue picha/faili: ${attachmentsToSend.map((a) => a.name).join(', ')}`,
+        `Read and analyze: ${attachmentsToSend.map((a) => a.name).join(', ')}`
+      );
+
+    if (!convId) {
+      const fresh = createAiConversation(deriveConversationTitle(displayText));
+      convId = fresh.id;
+      convTitle = fresh.title;
+      const userMsg = createAiMessage('user', displayText, {
+        attachments: attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
+      });
+      fresh.messages = [userMsg];
+      fresh.updatedAt = userMsg.createdAt;
+      nextHistory = [];
+      const nextList = sortConversations([fresh, ...loadAiConversations(uid)]);
+      saveAiConversations(uid, nextList);
+      setConversations(nextList);
+      setActiveConvId(convId);
+    } else if (appendUserMessage) {
+      const userMsg = createAiMessage('user', displayText, {
+        attachments: attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
+      });
+      const currentList = loadAiConversations(uid);
+      const nextList = sortConversations(
+        currentList.map((c) => {
+          if (c.id !== convId) return c;
+          const isFirst = c.messages.length === 0;
+          const nextTitle = isFirst ? deriveConversationTitle(displayText) : c.title;
+          convTitle = nextTitle;
+          return {
+            ...c,
+            title: nextTitle,
+            messages: [...c.messages, userMsg],
+            updatedAt: userMsg.createdAt,
+          };
+        })
+      );
+      saveAiConversations(uid, nextList);
+      setConversations(nextList);
+    } else {
+      convTitle =
+        loadAiConversations(uid).find((c) => c.id === convId)?.title ||
+        deriveConversationTitle(displayText);
+    }
+
+    setDraft('');
+    setPendingAttachments([]);
+
+    startBackgroundAiRequest({
+      uid,
+      convId,
+      convTitle,
+      message: clean,
+      history: nextHistory,
+      attachments: attachmentsToSend,
+      user,
+      userDisplayName,
+      isPosterIntent: detectPosterIntent(clean),
+    });
+  };
+
+  const handleExplainNewsItem = (item: DailyNewsItem) => {
+    const prompt = tr(
+      `Nifafanulie kwa Kiswahili habari hii fupi na umuhimu wake: "${item.title}" (${item.source}). ${item.summary}`,
+      `Explain this news story clearly and why it matters: "${item.title}" (${item.source}). ${item.summary}`
+    );
+    void dispatchMessage(prompt, activeConvId, messages, [], true);
+  };
+
+  const handleRegenerateLast = () => {
+    if (!activeConversation || isSending) return;
+    const msgs = activeConversation.messages;
+    let lastUserIdx = -1;
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      if (msgs[i].role === 'user') {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    if (lastUserIdx < 0) return;
+    const lastUser = msgs[lastUserIdx];
+    const priorHistory = msgs.slice(0, lastUserIdx);
+
+    setConversations((prev) => {
+      const next = prev.map((c) =>
+        c.id === activeConversation.id
+          ? { ...c, messages: msgs.slice(0, lastUserIdx + 1) }
+          : c
+      );
+      if (uid) saveAiConversations(uid, next);
+      return next;
+    });
+    void dispatchMessage(
+      lastUser.content,
+      activeConversation.id,
+      priorHistory,
+      lastUser.attachments || [],
+      false
+    );
+  };
+
+  const handleCopyMessage = async (msg: MaloshaAiMessage) => {
+    try {
+      await navigator.clipboard.writeText(msg.content);
+      setCopiedId(msg.id);
+      onToast?.(tr('Jibu limenakiliwa.', 'Response copied.'));
+      window.setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      onToast?.(tr('Imeshindikana kunakili.', 'Copy failed.'), 'error');
+    }
+  };
+
+  const handleExportPdf = (msg: MaloshaAiMessage) => {
+    try {
+      exportAiResponseToPdf(msg.content, activeConversation?.title || 'M-Ai Notes');
+      onToast?.(tr('PDF imepakuliwa!', 'PDF downloaded!'));
+    } catch {
+      onToast?.(tr('Imeshindikana kutengeneza PDF.', 'Failed to export PDF.'), 'error');
+    }
+  };
+
+  const handleExportExcel = (msg: MaloshaAiMessage) => {
+    try {
+      exportAiResponseToExcel(msg.content, activeConversation?.title || 'M-Ai Notes');
+      onToast?.(tr('Faili la Excel limepakuliwa!', 'Excel file downloaded!'));
+    } catch {
+      onToast?.(tr('Imeshindikana kutengeneza Excel.', 'Failed to export Excel.'), 'error');
+    }
+  };
+
+  const handleExportCsv = (msg: MaloshaAiMessage) => {
+    try {
+      exportAiResponseToCsv(msg.content, activeConversation?.title || 'M-Ai Notes');
+      onToast?.(tr('Faili la CSV limepakuliwa!', 'CSV file downloaded!'));
+    } catch {
+      onToast?.(tr('Imeshindikana kutengeneza CSV.', 'Failed to export CSV.'), 'error');
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void dispatchMessage(draft, activeConvId, messages, pendingAttachments, true);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      const isNarrow = typeof window !== 'undefined' && window.innerWidth < 768;
+      if (!isNarrow) {
+        e.preventDefault();
+        void dispatchMessage(draft, activeConvId, messages, pendingAttachments, true);
+      }
+    }
+  };
+
+  const renderConversationRow = (conv: MaloshaAiConversation) => {
+    const selected = conv.id === activeConvId;
+    return (
+      <li key={conv.id} className="group relative flex items-center">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveConvId(conv.id);
+            setShowBriefPanel(false);
+            setDrawerOpen(false);
+          }}
+          className={`flex min-h-[44px] w-full flex-col items-start rounded-xl px-3 py-2 pr-16 text-left transition-colors ${
+            selected
+              ? 'bg-[#075E54]/10 text-[#0E2640]'
+              : 'text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <span className="flex w-full items-center gap-1.5">
+            {conv.pinned && (
+              <Pin className="h-3 w-3 shrink-0 fill-[#075E54] text-[#075E54]" aria-hidden="true" />
+            )}
+            {pendingConvIds.includes(conv.id) && (
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#075E54]" aria-hidden="true" />
+            )}
+            <span className="truncate text-[13px] font-medium">{conv.title}</span>
+          </span>
+          <span className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+            {pendingConvIds.includes(conv.id)
+              ? tr('Inajibu chinichini…', 'Thinking in background…')
+              : `${formatConvDate(conv.updatedAt)} · ${conv.messages.length} ${tr('ujumbe', 'msgs')}`}
+          </span>
+        </button>
+
+        <div className="absolute right-1 flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => handleTogglePin(conv.id)}
+            aria-label={conv.pinned ? tr('Bandua mazungumzo', 'Unpin chat') : tr('Bandika juu', 'Pin chat')}
+            title={conv.pinned ? tr('Bandua', 'Unpin') : tr('Bandika juu', 'Pin')}
+            className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+              conv.pinned
+                ? 'text-[#075E54] hover:bg-emerald-50'
+                : 'text-slate-400 opacity-100 hover:bg-slate-200 hover:text-[#075E54] lg:opacity-0 lg:group-hover:opacity-100'
+            }`}
+          >
+            {conv.pinned ? (
+              <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleDeleteConversation(conv.id)}
+            aria-label={tr('Futa mazungumzo', 'Delete conversation')}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 opacity-100 transition-colors hover:bg-red-50 hover:text-red-600 lg:opacity-0 lg:group-hover:opacity-100"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      </li>
+    );
+  };
+
+  const historySidebarContent = (
+    <div className="flex h-full flex-col bg-white">
+      <div className="flex h-[56px] shrink-0 items-center justify-between border-b border-slate-200 px-4">
+        <span className="text-sm font-semibold text-[#0E2640]">
+          {tr('Historia ya Mazungumzo', 'Conversations')}
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={handleStartNewChat}
+            aria-label={tr('Mazungumzo mapya', 'New chat')}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-[#075E54] transition-colors hover:bg-emerald-50"
+          >
+            <MessageSquarePlus className="h-[18px] w-[18px]" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(false)}
+            aria-label={tr('Funga', 'Close')}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 lg:hidden"
+          >
+            <X className="h-[18px] w-[18px]" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-2 py-2">
+        {sortedConversations.length === 0 ? (
+          <div className="px-3 py-8 text-center">
+            <p className="text-xs leading-relaxed text-slate-500">
+              {tr('Bado hakuna mazungumzo.', 'No conversations yet.')}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {pinnedConversations.length > 0 && (
+              <div>
+                <p className="px-3 pb-1 text-[11px] font-semibold text-[#075E54]">
+                  {tr('Zilizobandikwa', 'Pinned')}
+                </p>
+                <ul className="space-y-1">{pinnedConversations.map(renderConversationRow)}</ul>
+              </div>
+            )}
+            {regularConversations.length > 0 && (
+              <div>
+                {pinnedConversations.length > 0 && (
+                  <p className="px-3 pb-1 text-[11px] font-semibold text-slate-500">
+                    {tr('Za Hivi Karibuni', 'Recent')}
+                  </p>
+                )}
+                <ul className="space-y-1">{regularConversations.map(renderConversationRow)}</ul>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const briefItems = briefTab === 'tech' ? dailyBrief?.tech || [] : dailyBrief?.world || [];
+
+  const dailyBriefCard = (
+    <section className="w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3.5 py-2.5 sm:px-5">
+        <div className="flex items-center gap-2">
+          <Newspaper className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+          <h3 className="text-[13.5px] font-semibold text-[#0E2640]">
+            {tr('Habari za Leo · Teknolojia & Dunia', 'Daily Briefing · Tech & World')}
+          </h3>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <div className="flex items-center rounded-lg bg-slate-200/70 p-0.5 text-[11.5px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setBriefTab('tech')}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                briefTab === 'tech' ? 'bg-white text-[#075E54] shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              {tr('Teknolojia', 'Tech')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setBriefTab('world')}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                briefTab === 'world' ? 'bg-white text-[#075E54] shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              {tr('Dunia', 'World')}
+            </button>
+          </div>
+          <button
+            type="button"
+            disabled={loadingBrief}
+            onClick={() => void loadBrief(true)}
+            aria-label={tr('Sasisha habari', 'Refresh news')}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200/70 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingBrief ? 'animate-spin' : ''}`} aria-hidden="true" />
+          </button>
+          {showBriefPanel && (
+            <button
+              type="button"
+              onClick={() => setShowBriefPanel(false)}
+              aria-label={tr('Funga habari', 'Close briefing')}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200/70"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="p-3 sm:p-4">
+        {loadingBrief && briefItems.length === 0 ? (
+          <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-500">
+            <Loader2 className="h-4 w-4 animate-spin text-[#075E54]" aria-hidden="true" />
+            <span>{tr('Inaleta habari mpya za leo…', 'Fetching today’s updates…')}</span>
+          </div>
+        ) : briefItems.length === 0 ? (
+          <p className="py-5 text-center text-xs text-slate-500">
+            {dailyBrief?.error ||
+              tr('Hakuna habari zilizoletwa kwa sasa. Bonyeza sasisha.', 'No updates available yet. Tap refresh.')}
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            {briefItems.slice(0, 6).map((item) => (
+              <article
+                key={item.id}
+                className="flex flex-col justify-between gap-2 rounded-xl border border-slate-200/90 bg-slate-50/60 p-3 text-left transition-colors hover:border-[#075E54]/40 hover:bg-white"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                    {item.category === 'tech' ? (
+                      <Code2 className="h-3 w-3 text-[#075E54]" aria-hidden="true" />
+                    ) : (
+                      <Globe className="h-3 w-3 text-[#0E2640]" aria-hidden="true" />
+                    )}
+                    <span className="font-medium text-slate-600">{item.source}</span>
+                  </div>
+                  <h4 className="mt-1 line-clamp-2 text-[13px] font-semibold leading-snug text-[#0E2640]">
+                    {item.title}
+                  </h4>
+                  {item.summary && (
+                    <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-slate-600">
+                      {item.summary}
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1 text-[11.5px]">
+                  <button
+                    type="button"
+                    onClick={() => handleExplainNewsItem(item)}
+                    className="font-semibold text-[#075E54] hover:underline"
+                  >
+                    {tr('Fafanua na M-Ai', 'Explain with M-Ai')}
+                  </button>
+                  <a
+                    href={item.link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800"
+                  >
+                    <span>{tr('Chanzo', 'Source')}</span>
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+
+  const statusText = checkingHealth
+    ? tr('Inakagua mtandao…', 'Checking…')
+    : health?.online
+      ? tr('Mtandaoni · Malosha AI', 'Online · Malosha AI')
+      : health?.online === false
+        ? tr('Nje ya mtandao', 'Offline')
+        : tr('Malosha AI', 'Malosha AI');
+
+  return (
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#F4F6F9]">
+      {/* Desktop sidebar */}
+      <aside className="hidden w-[276px] shrink-0 border-r border-slate-200 lg:block">
+        {historySidebarContent}
+      </aside>
+
+      {/* Mobile slide-over drawer */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true">
+          <button
+            type="button"
+            aria-label={tr('Funga historia', 'Close history')}
+            onClick={() => setDrawerOpen(false)}
+            className="flex-1 bg-slate-900/45 backdrop-blur-[1px]"
+          />
+          <div className="absolute inset-y-0 left-0 w-[84vw] max-w-[300px] shadow-2xl">
+            {historySidebarContent}
+          </div>
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Compact sticky top bar */}
+        <header className="flex h-[56px] shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#075E54] px-2 text-white shadow-sm sm:px-4">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label={tr('Rudi Kijiweni', 'Back to Forum')}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
+            >
+              <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+            </button>
+
+            <div className="flex min-w-0 items-center gap-2.5">
+              <NavSectionIcon section="ai" className="h-9 w-9 shrink-0" />
+              <div className="min-w-0 leading-tight">
+                <h1 className="truncate font-display text-[16px] font-semibold tracking-tight text-white">
+                  M-Ai
+                </h1>
+                <p className="truncate text-[11px] text-emerald-100/90">{statusText}</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+            <button
+              type="button"
+              onClick={() => void handleShareMAiLink()}
+              aria-label={tr('Shiriki link ya M-Ai', 'Share M-Ai link')}
+              title={tr('Shiriki link ya M-Ai', 'Share M-Ai link')}
+              className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
+            >
+              <Share2 className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowBriefPanel((v) => !v)}
+              aria-label={tr('Habari za Leo', 'Daily News')}
+              title={tr('Habari za Leo · Tech & Dunia', 'Daily Tech & World News')}
+              className={`flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors ${
+                showBriefPanel ? 'bg-white/20' : 'hover:bg-white/15'
+              }`}
+            >
+              <Newspaper className="h-[19px] w-[19px]" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleStartNewChat}
+              aria-label={tr('Mazungumzo mapya', 'New chat')}
+              title={tr('Mazungumzo mapya', 'New chat')}
+              className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
+            >
+              <MessageSquarePlus className="h-[19px] w-[19px]" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label={tr('Historia ya mazungumzo', 'Conversation history')}
+              title={tr('Historia', 'History')}
+              className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 lg:hidden"
+            >
+              <History className="h-[19px] w-[19px]" aria-hidden="true" />
+            </button>
+
+            <div className="relative" ref={menuRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                aria-label={tr('Chaguo zaidi', 'More options')}
+                aria-expanded={menuOpen}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
+              >
+                <MoreVertical className="h-[19px] w-[19px]" aria-hidden="true" />
+              </button>
+
+              {menuOpen && (
+                <div className="absolute right-0 top-full z-40 mt-1.5 w-60 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-slate-800 shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => void handleShareMAiLink()}
+                    className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium hover:bg-slate-50"
+                  >
+                    <Share2 className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                    <span>{tr('Shiriki / Nakili Link ya M-Ai', 'Share / Copy M-Ai Link')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openStudio('editor')}
+                    className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium hover:bg-slate-50"
+                  >
+                    <SlidersHorizontal className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                    <span>{tr('M-Ai Studio (Picha/Katuni)', 'M-Ai Visual Studio')}</span>
+                  </button>
+
+                  {activeConversation && (
+                    <button
+                      type="button"
+                      onClick={() => handleTogglePin(activeConversation.id)}
+                      className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium hover:bg-slate-50"
+                    >
+                      {activeConversation.pinned ? (
+                        <PinOff className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                      ) : (
+                        <Pin className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                      )}
+                      <span>
+                        {activeConversation.pinned
+                          ? tr('Bandua mazungumzo haya', 'Unpin this chat')
+                          : tr('Bandika juu mazungumzo', 'Pin this chat')}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void refreshHealth();
+                    }}
+                    className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium hover:bg-slate-50"
+                  >
+                    {health?.online === false ? (
+                      <WifiOff className="h-4 w-4 text-rose-600" aria-hidden="true" />
+                    ) : (
+                      <Wifi className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                    )}
+                    <span>{tr('Kagua hali ya mtandao', 'Check connection')}</span>
+                  </button>
+
+                  {activeConversation && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteConversation(activeConversation.id)}
+                      className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Trash2 className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                      <span>{tr('Futa mazungumzo haya', 'Delete this chat')}</span>
+                    </button>
+                  )}
+
+                  {conversations.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearAllConversations}
+                      className="flex min-h-[42px] w-full items-center gap-2.5 border-t border-slate-100 px-3.5 text-left text-[13px] font-medium text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      <span>{tr('Futa historia yote', 'Clear all history')}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* FULL-PAGE Scrollable Chat Stage (mobile & desktop) */}
+        <div className="flex-1 overflow-y-auto overscroll-contain">
+          <div className="flex min-h-full w-full flex-col px-1.5 py-3 sm:px-4 lg:px-6">
+            {showBriefPanel && <div className="mb-3">{dailyBriefCard}</div>}
+
+            {messages.length === 0 ? (
+              <div className="flex w-full flex-1 flex-col justify-between gap-5 py-2">
+                <div className="flex flex-col items-center text-center">
+                  <NavSectionIcon section="ai" className="h-14 w-14 shadow-sm" />
+                  <h2
+                    className="mt-3 font-display text-[24px] font-semibold leading-tight text-[#0E2640] sm:text-[28px]"
+                    style={{ textWrap: 'balance' }}
+                  >
+                    {tr('Nikusaidie nini leo?', 'How can I help today?')}
+                  </h2>
+                  <p className="mt-1.5 max-w-2xl text-[14px] leading-relaxed text-slate-600">
+                    {tr(
+                      'Uliza chochote, pakia picha au PDF/document, andika code ya HTML/CSS/JS pamoja na live preview, hariri picha/katuni, au hamisha PDF na Excel.',
+                      'Ask anything, upload images or documents/PDFs, write combined HTML/CSS/JS with live preview, edit photos/cartoons, or export PDF and Excel.'
+                    )}
+                  </p>
+
+                  <div className="mt-5 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                    {quickPrompts.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.title}
+                          type="button"
+                          onClick={() =>
+                            void dispatchMessage(item.prompt, activeConvId, messages, [], true)
+                          }
+                          className="flex min-h-[72px] items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-[#075E54]/40 hover:bg-emerald-50/40 active:scale-[0.99]"
+                        >
+                          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#075E54]/10 text-[#075E54]">
+                            <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block text-[13.5px] font-semibold text-[#0E2640]">
+                              {item.title}
+                            </span>
+                            <span className="mt-0.5 line-clamp-2 block text-[12px] leading-snug text-slate-600">
+                              {item.prompt}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {!showBriefPanel && dailyBriefCard}
+              </div>
+            ) : (
+              <div className="w-full space-y-4">
+                {messages.map((msg, idx) => {
+                  const isUser = msg.role === 'user';
+                  const isLastAssistant = !isUser && idx === messages.length - 1;
+                  const hasTables = !isUser && parseMarkdownTables(msg.content).length > 0;
+
+                  if (isUser) {
+                    return (
+                      <div key={msg.id} className="flex w-full flex-col items-end">
+                        <div className="max-w-[82%] rounded-2xl rounded-tr-md bg-[#075E54] px-4 py-2.5 text-[14.5px] leading-relaxed text-white shadow-sm sm:max-w-[66%]">
+                          {msg.attachments && msg.attachments.length > 0 && (
+                            <div className="mb-2 flex flex-wrap gap-1.5">
+                              {msg.attachments.map((att, aIdx) =>
+                                att.kind === 'image' && att.previewUrl ? (
+                                  <div key={aIdx} className="relative overflow-hidden rounded-xl border border-white/20">
+                                    <img
+                                      src={att.previewUrl}
+                                      alt={att.name}
+                                      className="max-h-44 object-cover"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => openStudio('editor', att.previewUrl || null)}
+                                      className="absolute right-1.5 bottom-1.5 rounded-md bg-black/65 px-2 py-0.5 text-[10.5px] font-semibold text-white hover:bg-black/80"
+                                    >
+                                      {tr('Hariri', 'Edit')}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span
+                                    key={aIdx}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-2.5 py-1 text-[11.5px] text-white"
+                                  >
+                                    <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span className="max-w-[180px] truncate">{att.name}</span>
+                                  </span>
+                                )
+                              )}
+                            </div>
+                          )}
+                          <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                        </div>
+                        <span className="mt-1 px-1 text-[11px] text-slate-500 tabular-nums">
+                          {formatMsgTime(msg.createdAt)}
+                        </span>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div key={msg.id} className="w-full">
+                      <div
+                        className={`w-full overflow-hidden rounded-2xl border px-3.5 py-3.5 shadow-xs sm:px-6 ${
+                          msg.error
+                            ? 'border-rose-200 bg-rose-50 text-rose-800'
+                            : 'border-slate-200/90 bg-white'
+                        }`}
+                      >
+                        <div className="w-full">
+                          {msg.imageUrl && (
+                            <div className="mb-3 max-w-xl overflow-hidden rounded-xl border border-slate-200">
+                              <img
+                                src={msg.imageUrl}
+                                alt={tr('Picha kutoka M-Ai', 'Image from M-Ai')}
+                                className="h-auto w-full object-contain"
+                                referrerPolicy="no-referrer"
+                              />
+                              <div className="flex items-center justify-end gap-3 bg-slate-50 px-3 py-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openStudio('editor', msg.imageUrl || null)}
+                                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#0E2640] hover:underline"
+                                >
+                                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>{tr('Hariri', 'Edit')}</span>
+                                </button>
+                                <a
+                                  href={msg.imageUrl}
+                                  download="m-ai-image.png"
+                                  className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#075E54] hover:underline"
+                                >
+                                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>{tr('Pakua', 'Download')}</span>
+                                </a>
+                              </div>
+                            </div>
+                          )}
+
+                          {msg.error ? (
+                            <p className="text-[14px] leading-relaxed">{msg.content}</p>
+                          ) : (
+                            <SafeAiMarkdown
+                              content={msg.content}
+                              onCopied={() =>
+                                onToast?.(tr('Code imenakiliwa.', 'Code copied.'))
+                              }
+                              onToast={onToast}
+                            />
+                          )}
+                        </div>
+                      </div>
+
+                        {posterStudioMsgId === msg.id && (
+                          <MaloshaAiPosterCard
+                            initialSpec={buildPosterSpecFromMarkdown(
+                              msg.content,
+                              activeConversation?.title
+                            )}
+                            onClose={() => setPosterStudioMsgId(null)}
+                            onToast={onToast}
+                          />
+                        )}
+
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-slate-500">
+                          <span className="tabular-nums">{formatMsgTime(msg.createdAt)}</span>
+                          {!msg.error && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyMessage(msg)}
+                                className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#075E54]"
+                              >
+                                {copiedId === msg.id ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                                    <span>{tr('Imenakiliwa', 'Copied')}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>{tr('Nakili', 'Copy')}</span>
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleExportPdf(msg)}
+                                className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#075E54]"
+                              >
+                                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>PDF</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleExportExcel(msg)}
+                                className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#075E54]"
+                              >
+                                <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Excel</span>
+                              </button>
+                              {hasTables && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleExportCsv(msg)}
+                                  className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#075E54]"
+                                >
+                                  <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>CSV</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPosterStudioMsgId((cur) => (cur === msg.id ? null : msg.id))
+                                }
+                                className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#075E54]"
+                              >
+                                <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Poster</span>
+                              </button>
+                            </>
+                          )}
+                          {isLastAssistant && !isSending && (
+                            <button
+                              type="button"
+                              onClick={handleRegenerateLast}
+                              className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#075E54]"
+                            >
+                              {msg.error ? (
+                                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                              ) : (
+                                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                              <span>{tr('Jaribu tena', 'Retry')}</span>
+                            </button>
+                          )}
+                        </div>
+                    </div>
+                  );
+                })}
+
+                {isSending && (
+                  <div className="relative w-full overflow-hidden rounded-2xl border border-slate-200 bg-white px-4 py-3.5 text-[13.5px] text-slate-600 shadow-xs sm:px-6">
+                    <div className="relative z-10 inline-flex items-center gap-2.5">
+                      <span className="flex items-center gap-1" aria-hidden="true">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#075E54] animate-bounce [animation-delay:-0.2s]" />
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#075E54] animate-bounce [animation-delay:-0.1s]" />
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#075E54] animate-bounce" />
+                      </span>
+                      <span>
+                        {tr(
+                          'M-Ai inafikiri… (unaweza kuhama sehemu nyingine, itaendelea)',
+                          'M-Ai is thinking… (continues even if you switch tabs)'
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            <div ref={scrollEndRef} className="h-2 shrink-0" />
+          </div>
+        </div>
+
+        {/* FULL-PAGE Sticky mobile-safe composer */}
+        <div className="shrink-0 border-t border-slate-200 bg-white/95 px-2.5 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:px-5 lg:px-7">
+          {pendingAttachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-2">
+              {pendingAttachments.map((att, idx) => (
+                <div
+                  key={`${att.name}-${idx}`}
+                  className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[12px] text-slate-800"
+                >
+                  {att.kind === 'image' && att.previewUrl ? (
+                    <img
+                      src={att.previewUrl}
+                      alt={att.name}
+                      className="h-7 w-7 rounded object-cover"
+                    />
+                  ) : (
+                    <FileText className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                  )}
+                  <div className="min-w-0 leading-tight">
+                    <p className="max-w-[160px] truncate font-medium">{att.name}</p>
+                    <p className="text-[10.5px] text-slate-500">{formatFileSize(att.size)}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    aria-label={tr('Ondoa faili', 'Remove file')}
+                    className="rounded-full p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-800"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="flex w-full items-end gap-1.5 sm:gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/*,.pdf,.txt,.md,.csv,.json,.html,.css,.js,.ts,.tsx,.py"
+              onChange={(e) => void handleFileChange(e)}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              disabled={processingFile || isSending}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label={tr('Ambatanisha picha au faili', 'Attach image or document')}
+              title={tr('Pakia picha au PDF/faili', 'Upload image or PDF/document')}
+              className="flex h-[46px] w-[42px] shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 hover:text-[#075E54] disabled:opacity-50"
+            >
+              {processingFile ? (
+                <Loader2 className="h-5 w-5 animate-spin text-[#075E54]" aria-hidden="true" />
+              ) : (
+                <Paperclip className="h-5 w-5" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openStudio('editor')}
+              aria-label={tr('M-Ai Studio', 'M-Ai Studio')}
+              title={tr('Hariri Picha, Katuni & Poster', 'Edit Photos, Cartoons & Posters')}
+              className="flex h-[46px] w-[42px] shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 hover:text-[#075E54]"
+            >
+              <Palette className="h-5 w-5" aria-hidden="true" />
+            </button>
+
+            <div className="flex min-h-[46px] flex-1 items-end rounded-2xl border border-slate-300 bg-[#F8FAFC] px-3.5 py-2 transition-colors focus-within:border-[#075E54] focus-within:bg-white">
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder={tr('Andika swali lako hapa…', 'Ask M-Ai anything…')}
+                disabled={isSending}
+                className="max-h-[136px] min-h-[26px] w-full resize-none bg-transparent text-[15px] leading-snug text-slate-900 placeholder:text-slate-500 focus:outline-none disabled:opacity-60"
+              />
+            </div>
+
+            {isSending ? (
+              <button
+                type="button"
+                onClick={handleStop}
+                aria-label={tr('Simamisha', 'Stop')}
+                className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-rose-600 text-white shadow-sm transition-colors hover:bg-rose-700 active:scale-[0.97]"
+              >
+                <Square className="h-4 w-4 fill-current" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!draft.trim() && pendingAttachments.length === 0}
+                aria-label={tr('Tuma swali', 'Send message')}
+                className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white shadow-sm transition-colors hover:bg-[#064d45] active:scale-[0.97] disabled:bg-slate-300 disabled:text-slate-500"
+              >
+                <Send className="h-[19px] w-[19px]" aria-hidden="true" />
+              </button>
+            )}
+          </form>
+        </div>
+      </div>
+
+      {/* M-Ai Visual Studio Modal (Photo Editor, Cartoon Generator, Poster Maker) */}
+      <MAiVisualStudioModal
+        isOpen={studioOpen}
+        initialTab={studioInitialTab}
+        initialImageUrl={studioImageUrl}
+        onClose={() => setStudioOpen(false)}
+        onToast={onToast}
+      />
+    </div>
+  );
+};

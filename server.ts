@@ -518,6 +518,47 @@ async function startServer() {
   }
 
   // Dedicated dynamic OpenGraph routes for Makala & Topic links (before Vite/static fallback)
+  app.get(['/ai', '/ai/', '/m-ai', '/m-ai/', '/malosha-ai', '/malosha-ai/'], async (req, res) => {
+    try {
+      const origin = getRequestOrigin(req);
+      const useDist = (IS_PRODUCTION || !vite) && fs.existsSync(distIndexHtmlPath);
+      const htmlFilePath = useDist
+        ? distIndexHtmlPath
+        : path.join(__dirname, 'index.html');
+
+      if (!fs.existsSync(htmlFilePath)) {
+        res.status(503).send('Application build not found');
+        return;
+      }
+
+      let rawHtml = fs.readFileSync(htmlFilePath, 'utf8');
+      if (!useDist && vite) {
+        rawHtml = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+      }
+
+      const finalHtml = applySocialMetaToHtml(rawHtml, {
+        origin,
+        canonicalUrl: `${origin}/ai`,
+        title: 'M-Ai · Msaidizi wa Malosha Forums',
+        description:
+          'Uliza maswali, soma PDF, andika na ku-preview code, tengeneza poster na pata habari za teknolojia na dunia kupitia M-Ai. Jisajili au ingia kuanza.',
+        imageUrl: `${origin}/pwa-512x512.png`,
+        imageAlt: 'M-Ai — Malosha Forums',
+        ogType: 'website',
+      });
+
+      res
+        .status(200)
+        .set({ 'Content-Type': 'text/html; charset=utf-8' })
+        .end(finalHtml);
+    } catch (err) {
+      if (!IS_PRODUCTION && vite && err instanceof Error) {
+        vite.ssrFixStacktrace(err);
+      }
+      res.status(500).send('Server error');
+    }
+  });
+
   app.get(['/m/:topicId', '/m/:topicId/'], async (req, res) => {
     const topicId = String(req.params.topicId || '').trim();
     await renderHtmlWithSocialMeta(req, res, topicId || null);
@@ -531,6 +572,212 @@ async function startServer() {
           ? req.query.mada.trim()
           : null;
     await renderHtmlWithSocialMeta(req, res, queryTopicId);
+  });
+
+  const MALOSHA_AI_WORKER_URL = (
+    process.env.MALOSHA_AI_WORKER_URL || 'https://malosha-forums-ai.mifumomaster.workers.dev'
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
+  app.get('/api/malosha-ai', async (_req, res) => {
+    try {
+      const upstream = await fetch(`${MALOSHA_AI_WORKER_URL}/`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json, text/plain, */*',
+          'User-Agent': 'MaloshaForums/1.0',
+        },
+        signal: AbortSignal.timeout(12000),
+      });
+      const text = await upstream.text();
+      const ct = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
+      res.status(upstream.status).set('Content-Type', ct).send(text);
+    } catch {
+      res.status(502).json({
+        status: 'offline',
+        error: 'Imeshindikana kuwasiliana na huduma ya Malosha AI kwa sasa.',
+      });
+    }
+  });
+
+  app.post('/api/malosha-ai', express.json({ limit: '6mb' }), async (req, res) => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/plain, */*',
+      'User-Agent': 'MaloshaForums/1.0',
+    };
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.trim()) {
+      headers.Authorization = authHeader.trim();
+    }
+    const serializedBody = JSON.stringify(req.body ?? {});
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const upstream = await fetch(`${MALOSHA_AI_WORKER_URL}/`, {
+          method: 'POST',
+          headers,
+          body: serializedBody,
+          signal: AbortSignal.timeout(26000),
+        });
+        const text = await upstream.text();
+        const ct = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
+        if ((upstream.status === 502 || upstream.status === 503 || upstream.status === 504) && attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          continue;
+        }
+        res.status(upstream.status).set('Content-Type', ct).send(text);
+        return;
+      } catch (err) {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          continue;
+        }
+        const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+        res.status(isTimeout ? 504 : 502).json({
+          error: isTimeout
+            ? 'M-Ai imechukua muda mrefu kujibu. Tafadhali bonyeza jaribu tena.'
+            : 'Muunganisho na seva ya M-Ai umeyumba kwa muda. Tafadhali bonyeza jaribu tena.',
+        });
+        return;
+      }
+    }
+  });
+
+  // --- M-Ai Daily Tech & World News Briefing (cached 30 min) ---
+  interface DailyNewsItem {
+    id: string;
+    title: string;
+    summary: string;
+    link: string;
+    source: string;
+    category: 'tech' | 'world';
+    publishedAt: string;
+  }
+
+  let dailyBriefCache: {
+    expiresAt: number;
+    updatedAt: string;
+    tech: DailyNewsItem[];
+    world: DailyNewsItem[];
+  } | null = null;
+
+  const decodeXmlEntities = (str: string): string =>
+    str
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const extractTag = (block: string, tag: string): string => {
+    const match = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i'));
+    return match ? decodeXmlEntities(match[1]) : '';
+  };
+
+  const extractLink = (block: string): string => {
+    const rssLink = extractTag(block, 'link');
+    if (rssLink && /^https?:\/\//i.test(rssLink)) return rssLink;
+    const atomHref = block.match(/<link[^>]+href=["'](https?:\/\/[^"']+)["'][^>]*>/i);
+    return atomHref ? atomHref[1] : '';
+  };
+
+  const fetchRssFeed = async (
+    url: string,
+    source: string,
+    category: 'tech' | 'world',
+    limit = 6
+  ): Promise<DailyNewsItem[]> => {
+    try {
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml',
+          'User-Agent': 'MaloshaForums-MAi/1.0',
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!resp.ok) return [];
+      const xml = await resp.text();
+      const blocks = [
+        ...(xml.match(/<item\b[\s\S]*?<\/item>/gi) || []),
+        ...(xml.match(/<entry\b[\s\S]*?<\/entry>/gi) || []),
+      ].slice(0, limit);
+
+      return blocks
+        .map((blk, idx) => {
+          const title = extractTag(blk, 'title');
+          const summaryRaw =
+            extractTag(blk, 'description') ||
+            extractTag(blk, 'summary') ||
+            extractTag(blk, 'content');
+          const summary = summaryRaw.length > 180 ? `${summaryRaw.slice(0, 177).trim()}…` : summaryRaw;
+          const link = extractLink(blk);
+          const pubRaw =
+            extractTag(blk, 'pubDate') ||
+            extractTag(blk, 'updated') ||
+            extractTag(blk, 'published');
+          return {
+            id: `${category}-${source.toLowerCase().replace(/\s+/g, '-')}-${idx}`,
+            title,
+            summary,
+            link,
+            source,
+            category,
+            publishedAt: pubRaw,
+          };
+        })
+        .filter((it) => Boolean(it.title && it.link));
+    } catch {
+      return [];
+    }
+  };
+
+  app.get('/api/malosha-ai/daily-brief', async (req, res) => {
+    const force = req.query.refresh === '1';
+    if (!force && dailyBriefCache && Date.now() < dailyBriefCache.expiresAt) {
+      res.status(200).json({
+        updatedAt: dailyBriefCache.updatedAt,
+        tech: dailyBriefCache.tech,
+        world: dailyBriefCache.world,
+      });
+      return;
+    }
+
+    try {
+      const [tc, verge, bbcSw, bbcWorld] = await Promise.all([
+        fetchRssFeed('https://techcrunch.com/feed/', 'TechCrunch', 'tech', 5),
+        fetchRssFeed('https://www.theverge.com/rss/index.xml', 'The Verge', 'tech', 5),
+        fetchRssFeed('https://feeds.bbci.co.uk/swahili/rss.xml', 'BBC Swahili', 'world', 6),
+        fetchRssFeed('https://feeds.bbci.co.uk/news/world/rss.xml', 'BBC World', 'world', 4),
+      ]);
+
+      const tech = [...tc, ...verge].slice(0, 10);
+      const world = [...bbcSw, ...bbcWorld].slice(0, 10);
+      const updatedAt = new Date().toISOString();
+
+      dailyBriefCache = {
+        expiresAt: Date.now() + 30 * 60 * 1000,
+        updatedAt,
+        tech,
+        world,
+      };
+
+      res.status(200).json({ updatedAt, tech, world });
+    } catch {
+      res.status(502).json({
+        updatedAt: new Date().toISOString(),
+        tech: [],
+        world: [],
+        error: 'Imeshindikana kupata habari za leo kwa sasa.',
+      });
+    }
   });
 
   app.use(express.json({ limit: '64kb' }));
