@@ -43,10 +43,12 @@ import {
 } from '../services/forumService';
 import {
   AccountStatus,
+  AiAutopilotSettings,
   AuthorMetricsSummary,
   COMMUNITY_SAFETY_RULES,
   ContentRetentionPeriod,
   ContentRetentionSettings,
+  DEFAULT_AI_AUTOPILOT_SETTINGS,
   MONETIZATION_PAYOUT_RATES,
   MONETIZATION_REQUIREMENTS,
   Report,
@@ -99,6 +101,10 @@ interface ModerationViewProps {
     videoPeriod?: ContentRetentionPeriod;
   }) => Promise<void>;
   onRunRetentionNow?: (target: 'kijiweni' | 'video' | 'both') => void;
+  aiAutopilotSettings?: AiAutopilotSettings;
+  aiAutopilotRunningBoard?: 'Kijiweni' | 'Makala' | null;
+  onUpdateAiAutopilotSettings?: (next: AiAutopilotSettings) => Promise<void>;
+  onRunAiAutopublishNow?: (board: 'Kijiweni' | 'Makala') => Promise<void>;
   signupLastSeenMs?: number;
   openPayoutsSignal?: number;
 }
@@ -140,6 +146,10 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
   retentionProgress,
   onUpdateRetentionSettings,
   onRunRetentionNow,
+  aiAutopilotSettings = DEFAULT_AI_AUTOPILOT_SETTINGS,
+  aiAutopilotRunningBoard = null,
+  onUpdateAiAutopilotSettings,
+  onRunAiAutopublishNow,
   signupLastSeenMs = 0,
   openPayoutsSignal = 0,
 }) => {
@@ -1434,6 +1444,344 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
         </div>
       )}
 
+      {/* Owner M-Ai Automatic Kijiweni News & Makala Publisher Control Panel */}
+      {onUpdateAiAutopilotSettings && (
+        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="flex flex-col justify-between gap-3 border-b border-slate-100 pb-3.5 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-2.5">
+              <span
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                  aiAutopilotSettings.enabled
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <FileText className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div>
+                <h3 className="text-xs font-bold text-slate-900 sm:text-sm">
+                  {tr(
+                    'M-Ai Mchapishaji wa Habari & Makala Kiotomatiki (Tanzania, Afrika & Duniani)',
+                    'M-Ai Auto-News & Makala Publisher (Tanzania, Africa & World)'
+                  )}
+                </h3>
+                <p className="mt-0.5 text-[11px] leading-snug text-slate-600">
+                  {tr(
+                    'Hutafuta habari halisi zenye picha za tukio na kuchapisha kama mwanachama bila kurudia rudia. Watumiaji wote bado wapo huru kuchapisha wakati wowote.',
+                    'Automatically shares non-duplicate real news with event photos & Makala articles naturally without ever restricting manual user posts.'
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={aiAutopilotSettings.enabled}
+                aria-label={tr('Washa au zima M-Ai Auto-Post', 'Toggle M-Ai Auto-Post')}
+                onClick={() =>
+                  void onUpdateAiAutopilotSettings({
+                    ...aiAutopilotSettings,
+                    enabled: !aiAutopilotSettings.enabled,
+                  })
+                }
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4E89] ${
+                  aiAutopilotSettings.enabled ? 'bg-emerald-600' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition-transform ${
+                    aiAutopilotSettings.enabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+              <span
+                className={`text-xs font-bold ${
+                  aiAutopilotSettings.enabled ? 'text-emerald-800' : 'text-slate-500'
+                }`}
+              >
+                {aiAutopilotSettings.enabled
+                  ? tr('Imewashwa', 'Active')
+                  : tr('Imezimwa', 'Paused')}
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-2">
+            {/* Kijiweni Auto-News Config */}
+            <div
+              className={`rounded-xl border p-3.5 ${
+                aiAutopilotSettings.enabled && aiAutopilotSettings.kijiweniEnabled
+                  ? 'border-emerald-200 bg-emerald-50/35'
+                  : 'border-slate-200 bg-slate-50/70'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-slate-900 sm:text-sm">
+                    {tr('Habari za Kijiweni (Automatic)', 'Kijiweni Auto-News')}
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    {tr(
+                      'Siasa, Biashara, Teknolojia, Michezo & Matukio + Picha halisi',
+                      'Politics, Business, Tech, Sports + verified event photos'
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={aiAutopilotSettings.kijiweniEnabled}
+                  onClick={() =>
+                    void onUpdateAiAutopilotSettings({
+                      ...aiAutopilotSettings,
+                      kijiweniEnabled: !aiAutopilotSettings.kijiweniEnabled,
+                    })
+                  }
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                    aiAutopilotSettings.kijiweniEnabled ? 'bg-[#1D4E89]' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                      aiAutopilotSettings.kijiweniEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    {tr('Muda wa Kuchapisha:', 'Publish Every:')}
+                  </label>
+                  <select
+                    value={aiAutopilotSettings.intervalMinutes}
+                    onChange={(e) =>
+                      void onUpdateAiAutopilotSettings({
+                        ...aiAutopilotSettings,
+                        intervalMinutes: Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#1D4E89] focus:outline-none"
+                  >
+                    <option value={30}>{tr('Kila Dakika 30', 'Every 30 min')}</option>
+                    <option value={60}>{tr('Kila Saa 1', 'Every 1 hour')}</option>
+                    <option value={90}>{tr('Kila Dakika 90', 'Every 90 min')}</option>
+                    <option value={120}>{tr('Kila Saa 2', 'Every 2 hours')}</option>
+                    <option value={240}>{tr('Kila Saa 4', 'Every 4 hours')}</option>
+                    <option value={360}>{tr('Kila Saa 6', 'Every 6 hours')}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    {tr('Kikomo Kwa Siku:', 'Daily Target:')}
+                  </label>
+                  <select
+                    value={aiAutopilotSettings.maxKijiweniPerDay}
+                    onChange={(e) =>
+                      void onUpdateAiAutopilotSettings({
+                        ...aiAutopilotSettings,
+                        maxKijiweniPerDay: Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 tabular-nums focus:border-[#1D4E89] focus:outline-none"
+                  >
+                    <option value={3}>{tr('Post 3 / Siku', '3 / day')}</option>
+                    <option value={5}>{tr('Post 5 / Siku', '5 / day')}</option>
+                    <option value={8}>{tr('Post 8 / Siku', '8 / day')}</option>
+                    <option value={12}>{tr('Post 12 / Siku', '12 / day')}</option>
+                    <option value={20}>{tr('Post 20 / Siku', '20 / day')}</option>
+                  </select>
+                </div>
+              </div>
+
+              {onRunAiAutopublishNow && (
+                <button
+                  type="button"
+                  disabled={aiAutopilotRunningBoard !== null}
+                  onClick={() => void onRunAiAutopublishNow('Kijiweni')}
+                  className="mt-3 inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0E2640] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#163A5F] disabled:opacity-60"
+                >
+                  {aiAutopilotRunningBoard === 'Kijiweni' ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>{tr('Inatafuta & Kuchapisha...', 'Fetching & Publishing...')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tr('Chapisha Habari 1 Kijiweni Sasa', 'Publish 1 Kijiweni News Now')}</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            {/* Makala Auto-Articles Config */}
+            <div
+              className={`rounded-xl border p-3.5 ${
+                aiAutopilotSettings.enabled && aiAutopilotSettings.makalaEnabled
+                  ? 'border-sky-200 bg-sky-50/40'
+                  : 'border-slate-200 bg-slate-50/70'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-slate-900 sm:text-sm">
+                    {tr('Makala za Uchambuzi (Automatic)', 'Makala Auto-Articles')}
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    {tr(
+                      'Makala kamili zenye vichwa, nukuu, na chanzo halisi cha habari',
+                      'Long-form editorial articles with structured headings & real sources'
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={aiAutopilotSettings.makalaEnabled}
+                  onClick={() =>
+                    void onUpdateAiAutopilotSettings({
+                      ...aiAutopilotSettings,
+                      makalaEnabled: !aiAutopilotSettings.makalaEnabled,
+                    })
+                  }
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                    aiAutopilotSettings.makalaEnabled ? 'bg-[#1D4E89]' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                      aiAutopilotSettings.makalaEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    {tr('Muda wa Makala:', 'Article Cadence:')}
+                  </label>
+                  <select
+                    value={aiAutopilotSettings.makalaIntervalMinutes}
+                    onChange={(e) =>
+                      void onUpdateAiAutopilotSettings({
+                        ...aiAutopilotSettings,
+                        makalaIntervalMinutes: Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#1D4E89] focus:outline-none"
+                  >
+                    <option value={120}>{tr('Kila Saa 2', 'Every 2 hours')}</option>
+                    <option value={240}>{tr('Kila Saa 4', 'Every 4 hours')}</option>
+                    <option value={360}>{tr('Kila Saa 6', 'Every 6 hours')}</option>
+                    <option value={720}>{tr('Kila Saa 12', 'Every 12 hours')}</option>
+                    <option value={1440}>{tr('Mara 1 Kwa Siku', 'Once daily')}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    {tr('Makala Kwa Siku:', 'Max Articles/Day:')}
+                  </label>
+                  <select
+                    value={aiAutopilotSettings.maxMakalaPerDay}
+                    onChange={(e) =>
+                      void onUpdateAiAutopilotSettings({
+                        ...aiAutopilotSettings,
+                        maxMakalaPerDay: Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 tabular-nums focus:border-[#1D4E89] focus:outline-none"
+                  >
+                    <option value={1}>{tr('Makala 1 / Siku', '1 / day')}</option>
+                    <option value={2}>{tr('Makala 2 / Siku', '2 / day')}</option>
+                    <option value={3}>{tr('Makala 3 / Siku', '3 / day')}</option>
+                    <option value={5}>{tr('Makala 5 / Siku', '5 / day')}</option>
+                    <option value={8}>{tr('Makala 8 / Siku', '8 / day')}</option>
+                  </select>
+                </div>
+              </div>
+
+              {onRunAiAutopublishNow && (
+                <button
+                  type="button"
+                  disabled={aiAutopilotRunningBoard !== null}
+                  onClick={() => void onRunAiAutopublishNow('Makala')}
+                  className="mt-3 inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#1D4E89] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#163A5F] disabled:opacity-60"
+                >
+                  {aiAutopilotRunningBoard === 'Makala' ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>{tr('Inaandika Makala...', 'Writing Makala...')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tr('Andika & Chapisha Makala 1 Sasa', 'Publish 1 Makala Now')}</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Blocked Accounts from AI Auto-Post */}
+          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold text-slate-700 tabular-nums">
+                {tr(
+                  `Akaunti Zilizozuiwa Kwenye AI Auto-Post: ${aiAutopilotSettings.blockedUids.length}`,
+                  `Accounts Excluded from AI Auto-Post: ${aiAutopilotSettings.blockedUids.length}`
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={() => setSection('members')}
+                className="text-[11px] font-bold text-[#1D4E89] underline underline-offset-2 hover:text-[#0E2640]"
+              >
+                {tr('Chagua Akaunti Kwenye Orodha ya Wanachama', 'Manage in Members List')}
+              </button>
+            </div>
+            {aiAutopilotSettings.blockedUids.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {aiAutopilotSettings.blockedUids.map((blockedUid) => {
+                  const foundMember = members.find((m) => m.uid === blockedUid);
+                  return (
+                    <span
+                      key={blockedUid}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-rose-200 bg-white px-2 py-1 text-[11px] font-semibold text-rose-900"
+                    >
+                      <span>{foundMember?.displayName || formatMemberCode(blockedUid)}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onUpdateAiAutopilotSettings({
+                            ...aiAutopilotSettings,
+                            blockedUids: aiAutopilotSettings.blockedUids.filter(
+                              (u) => u !== blockedUid
+                            ),
+                          })
+                        }
+                        className="rounded px-1 text-rose-700 hover:bg-rose-50"
+                        title={tr('Ondoa kizuizi', 'Allow auto-post')}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {section === 'verify_id' ? (
         <div className="mt-6">
           <MemberIdVerifier />
@@ -2159,6 +2507,44 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                               <span>{tr('Funga Akaunti', 'Close Account')}</span>
                             </button>
                           ))}
+
+                        {onUpdateAiAutopilotSettings && (() => {
+                          const isAiBlocked = aiAutopilotSettings.blockedUids.includes(member.uid);
+                          return (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                const nextBlocked = isAiBlocked
+                                  ? aiAutopilotSettings.blockedUids.filter((u) => u !== member.uid)
+                                  : Array.from(
+                                      new Set([...aiAutopilotSettings.blockedUids, member.uid])
+                                    ).slice(0, 200);
+                                void onUpdateAiAutopilotSettings({
+                                  ...aiAutopilotSettings,
+                                  blockedUids: nextBlocked,
+                                });
+                              }}
+                              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                                isAiBlocked
+                                  ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              {isAiBlocked ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>{tr('Ruhusu AI Auto-Post', 'Allow AI Auto-Post')}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>{tr('Zuia AI Auto-Post', 'Block AI Auto-Post')}</span>
+                                </>
+                              )}
+                            </button>
+                          );
+                        })()}
 
                         {!isSelf && !isBanned && (
                           <button

@@ -2443,3 +2443,30 @@ export interface KijiweniAppearanceSettings {
   updatedAt?: Timestamp | null;
 }
 
+export interface AiAutopilotSettings {
+  enabled: boolean;
+  kijiweniEnabled: boolean;
+  makalaEnabled: boolean;
+  intervalMinutes: number;
+  makalaIntervalMinutes: number;
+  maxKijiweniPerDay: number;
+  maxMakalaPerDay: number;
+  blockedUids: string[];
+  updatedBy: string;
+  updatedAt: Timestamp | null;
+}
+
+export const DEFAULT_AI_AUTOPILOT_SETTINGS: AiAutopilotSettings = {
+  enabled: true,
+  kijiweniEnabled: true,
+  makalaEnabled: true,
+  intervalMinutes: 90,
+  makalaIntervalMinutes: 360,
+  maxKijiweniPerDay: 8,
+  maxMakalaPerDay: 3,
+  blockedUids: [],
+  updatedBy: '',
+  updatedAt: null,
+};
+
+

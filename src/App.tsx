@@ -31,12 +31,14 @@ import {
   whenFirestoreConnected,
 } from './firebase';
 import {
+  AiAutopilotSettings,
   AuthPromptReason,
   BusinessAd,
   BusinessShowcaseSettings,
   ChatMessage,
   ContentRetentionPeriod,
   ContentRetentionSettings,
+  DEFAULT_AI_AUTOPILOT_SETTINGS,
   DirectChatThread,
   HeaderThemeSettings,
   KijiweniAppearanceSettings,
@@ -107,6 +109,7 @@ import {
   saveKijiweniAppearanceSettings,
   seedStarterTopics,
   submitReport,
+  subscribeAiAutopilotSettings,
   subscribeBusinessAds,
   subscribeBusinessShowcaseSettings,
   subscribeContentRetentionSettings,
@@ -122,6 +125,7 @@ import {
   toggleTopicPin,
   toggleTopicVote,
   unlockEntirePlatform,
+  updateAiAutopilotSettings,
   updateBusinessAd,
   updateBusinessShowcaseSettings,
   updateContentRetentionSettings,
@@ -954,6 +958,12 @@ function ForumShell() {
     videoTotal: 0,
     currentLabel: '',
   });
+  const [aiAutopilotSettings, setAiAutopilotSettings] = useState<AiAutopilotSettings>(() => ({
+    ...DEFAULT_AI_AUTOPILOT_SETTINGS,
+  }));
+  const [aiAutopilotLoaded, setAiAutopilotLoaded] = useState(false);
+  const [aiAutopilotRunningBoard, setAiAutopilotRunningBoard] = useState<'Kijiweni' | 'Makala' | null>(null);
+  const aiAutopilotInFlightRef = useRef(false);
   const [adminRecentSignups, setAdminRecentSignups] = useState<UserProfile[]>([]);
   const [adminSignupLastSeenMs, setAdminSignupLastSeenMs] = useState<number>(() => {
     const fallback = getStartOfTodayLocalMs();
@@ -4165,6 +4175,16 @@ function ForumShell() {
     return () => unsub();
   }, [authReady]);
 
+  // Real-time owner-controlled AI Autopilot config (Kijiweni & Makala auto-news + blocked accounts)
+  useEffect(() => {
+    if (!authReady) return;
+    const unsub = subscribeAiAutopilotSettings((settings) => {
+      setAiAutopilotSettings(settings);
+      setAiAutopilotLoaded(true);
+    });
+    return () => unsub();
+  }, [authReady]);
+
   // Real-time global platform lock listener
   useEffect(() => {
     if (!authReady) return;
@@ -4674,6 +4694,158 @@ function ForumShell() {
     },
     [user, isAdmin, showToast, tr]
   );
+
+  const topicsRef = useRef<Topic[]>(topics);
+  useEffect(() => {
+    topicsRef.current = topics;
+  }, [topics]);
+
+  const aiAutopilotSettingsRef = useRef<AiAutopilotSettings>(aiAutopilotSettings);
+  useEffect(() => {
+    aiAutopilotSettingsRef.current = aiAutopilotSettings;
+  }, [aiAutopilotSettings]);
+
+  const handleUpdateAiAutopilotSettings = useCallback(
+    async (next: AiAutopilotSettings) => {
+      if (!user || !isAdmin) return;
+      const optimistic: AiAutopilotSettings = {
+        ...next,
+        updatedBy: user.uid,
+        updatedAt: aiAutopilotSettingsRef.current.updatedAt,
+      };
+      aiAutopilotSettingsRef.current = optimistic;
+      setAiAutopilotSettings(optimistic);
+      try {
+        await updateAiAutopilotSettings(user.uid, next);
+        showToast(
+          tr(
+            'Mipangilio ya M-Ai Auto-Publisher imehifadhiwa.',
+            'M-Ai Auto-Publisher settings saved.'
+          )
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : tr('Imeshindwa kuhifadhi mipangilio ya AI.', 'Failed to save AI Autopilot settings.'),
+          'error'
+        );
+      }
+    },
+    [user, isAdmin, showToast, tr]
+  );
+
+  const handleRunAiAutopublishNow = useCallback(
+    async (board: 'Kijiweni' | 'Makala') => {
+      if (!user || !isAdmin || aiAutopilotInFlightRef.current) return;
+      aiAutopilotInFlightRef.current = true;
+      setAiAutopilotRunningBoard(board);
+      try {
+        const { runAutopublishCycle } = await import('./services/aiAutoPublishService');
+        const res = await runAutopublishCycle({
+          user,
+          authorDisplayName: userProfile?.displayName || user.displayName || 'Mwanachama',
+          settings: aiAutopilotSettingsRef.current,
+          existingTopics: topicsRef.current,
+          isSuspended: false,
+          isBanned: false,
+          manualBoard: board,
+        });
+        if (res.status === 'published') {
+          showToast(
+            tr(
+              `${board} imechapishwa: "${res.title || ''}"${res.hasImage ? ' (na picha halisi)' : ''}.`,
+              `${board} published: "${res.title || ''}"${res.hasImage ? ' (with event photo)' : ''}.`
+            )
+          );
+        } else {
+          showToast(
+            res.reason ||
+              tr('Hakuna habari mpya isiyorudiwa kwa sasa.', 'No fresh non-duplicate news available right now.'),
+            res.status === 'error' ? 'error' : 'success'
+          );
+        }
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : tr('Imeshindwa kuchapisha habari sasa.', 'Failed to auto-publish now.'),
+          'error'
+        );
+      } finally {
+        aiAutopilotInFlightRef.current = false;
+        setAiAutopilotRunningBoard(null);
+      }
+    },
+    [user, isAdmin, userProfile?.displayName, showToast, tr]
+  );
+
+  // Background M-Ai Kijiweni & Makala Auto-Publisher (Spark-plan safe, non-blocking, blocked-UID aware)
+  useEffect(() => {
+    if (
+      !authReady ||
+      !aiAutopilotLoaded ||
+      !user ||
+      loadingTopics ||
+      isSuspended ||
+      isBanned ||
+      !aiAutopilotSettings.enabled ||
+      (!aiAutopilotSettings.kijiweniEnabled && !aiAutopilotSettings.makalaEnabled) ||
+      aiAutopilotSettings.blockedUids.includes(user.uid) ||
+      platformLock.isLocked
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const executeCycle = async () => {
+      if (cancelled || aiAutopilotInFlightRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      aiAutopilotInFlightRef.current = true;
+      try {
+        const { runAutopublishCycle } = await import('./services/aiAutoPublishService');
+        await runAutopublishCycle({
+          user,
+          authorDisplayName: userProfile?.displayName || user.displayName || 'Mwanachama',
+          settings: aiAutopilotSettingsRef.current,
+          existingTopics: topicsRef.current,
+          isSuspended,
+          isBanned,
+        });
+      } catch {
+        // Non-fatal background helper; retries cleanly on next window
+      } finally {
+        aiAutopilotInFlightRef.current = false;
+      }
+    };
+
+    const jitterMs = 8000 + Math.floor(Math.random() * 10000);
+    const startupTimer = window.setTimeout(() => {
+      void executeCycle();
+    }, jitterMs);
+    const pollInterval = window.setInterval(() => {
+      void executeCycle();
+    }, 10 * 60 * 1000);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(startupTimer);
+      window.clearInterval(pollInterval);
+    };
+  }, [
+    authReady,
+    aiAutopilotLoaded,
+    user,
+    userProfile?.displayName,
+    loadingTopics,
+    isSuspended,
+    isBanned,
+    aiAutopilotSettings.enabled,
+    aiAutopilotSettings.kijiweniEnabled,
+    aiAutopilotSettings.makalaEnabled,
+    aiAutopilotSettings.blockedUids,
+    platformLock.isLocked,
+  ]);
 
   const hideVideoTabForCurrentUser = hideVideoTabForUsers && !isAdmin;
   const hideCreateMpollForCurrentUser = hideMpollTabForUsers && !isAdmin;
@@ -8057,6 +8229,10 @@ function ForumShell() {
                 ? (target) => void runContentRetentionSweep(target, undefined, true)
                 : undefined
             }
+            aiAutopilotSettings={aiAutopilotSettings}
+            aiAutopilotRunningBoard={aiAutopilotRunningBoard}
+            onUpdateAiAutopilotSettings={isAdmin ? handleUpdateAiAutopilotSettings : undefined}
+            onRunAiAutopublishNow={isAdmin ? handleRunAiAutopublishNow : undefined}
             openAdminMembersSignal={openAdminMembersSignal}
             signupLastSeenMs={adminSignupLastSeenMs}
             platformLock={platformLock}

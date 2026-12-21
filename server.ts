@@ -780,6 +780,241 @@ async function startServer() {
     }
   });
 
+  // --- M-Ai Multi-Region Live News + Real Event Image Feed (for Kijiweni & Makala Auto-Publisher) ---
+  interface AutopublishNewsItem {
+    id: string;
+    title: string;
+    summary: string;
+    link: string;
+    source: string;
+    region: 'tanzania' | 'africa' | 'world';
+    beat: 'Habari' | 'Siasa' | 'Biashara' | 'Teknolojia' | 'Michezo' | 'Jamii';
+    imageUrl: string;
+    publishedAt: string;
+  }
+
+  let autoNewsCache: {
+    expiresAt: number;
+    updatedAt: string;
+    items: AutopublishNewsItem[];
+  } | null = null;
+
+  const isProbableLogoOrTracker = (url: string): boolean => {
+    const lower = url.toLowerCase();
+    return (
+      !lower.startsWith('https://') ||
+      /\.(svg|ico)(\?|$)/i.test(lower) ||
+      /(1x1|pixel|spacer|blank|favicon|sprite|apple-touch-icon|default[-_]?thumb|placeholder|bbci\.co\.uk\/news\/special\/|tw_fallback|brand[-_]?logo)/i.test(
+        lower
+      )
+    );
+  };
+
+  const normalizeNewsImageUrl = (rawUrl: string): string => {
+    let clean = rawUrl
+      .trim()
+      .replace(/&amp;/g, '&')
+      .replace(/^http:\/\/(ichef\.bbci\.co\.uk|www\.bbc\.co\.uk|media\.cnn\.com|cdn\.)/i, 'https://$1');
+    if (clean.startsWith('//')) clean = `https:${clean}`;
+    if (clean.includes('ichef.bbci.co.uk/') && /\/news\/(?:144|240|320|480)\//i.test(clean)) {
+      clean = clean.replace(/\/news\/(?:144|240|320|480)\//i, '/news/976/');
+    }
+    if (!clean.startsWith('https://') || clean.length > 1500) return '';
+    return isProbableLogoOrTracker(clean) ? '' : clean;
+  };
+
+  const extractXmlImage = (block: string): string => {
+    const patterns = [
+      /<media:(?:content|thumbnail)[^>]+url=["'](https?:\/\/[^"']+|\/\/[^"']+)["'][^>]*>/gi,
+      /<enclosure[^>]+url=["'](https?:\/\/[^"']+|\/\/[^"']+)["'][^>]*type=["']image\/[^"']+["'][^>]*>/gi,
+      /<enclosure[^>]+type=["']image\/[^"']+["'][^>]*url=["'](https?:\/\/[^"']+|\/\/[^"']+)["'][^>]*>/gi,
+      /<itunes:image[^>]+href=["'](https?:\/\/[^"']+|\/\/[^"']+)["'][^>]*>/gi,
+      /<img[^>]+src=["'](https?:\/\/[^"']+|\/\/[^"']+)["'][^>]*>/gi,
+    ];
+    for (const pat of patterns) {
+      pat.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = pat.exec(block)) !== null) {
+        const normalized = normalizeNewsImageUrl(match[1]);
+        if (normalized) return normalized;
+      }
+    }
+    return '';
+  };
+
+  const extractOgImageFromArticle = async (articleUrl: string): Promise<string> => {
+    try {
+      const resp = await fetch(articleUrl, {
+        method: 'GET',
+        headers: {
+          Accept: 'text/html,application/xhtml+xml',
+          'User-Agent':
+            'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
+        },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!resp.ok) return '';
+      const html = (await resp.text()).slice(0, 120000);
+      const metaPatterns = [
+        /<meta[^>]+(?:property|name)=["']og:image:secure_url["'][^>]+content=["']([^"']+)["']/i,
+        /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:image:secure_url["']/i,
+        /<meta[^>]+(?:property|name)=["']og:image["'][^>]+content=["']([^"']+)["']/i,
+        /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:image["']/i,
+        /<meta[^>]+(?:property|name)=["']twitter:image(?::src)?["'][^>]+content=["']([^"']+)["']/i,
+        /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']twitter:image(?::src)?["']/i,
+      ];
+      for (const re of metaPatterns) {
+        const m = html.match(re);
+        if (m?.[1]) {
+          const normalized = normalizeNewsImageUrl(m[1]);
+          if (normalized) return normalized;
+        }
+      }
+      return '';
+    } catch {
+      return '';
+    }
+  };
+
+  const fetchRichRssFeed = async (
+    url: string,
+    source: string,
+    region: AutopublishNewsItem['region'],
+    beat: AutopublishNewsItem['beat'],
+    limit = 6
+  ): Promise<AutopublishNewsItem[]> => {
+    try {
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml',
+          'User-Agent': 'MaloshaForums-MAi/1.0',
+        },
+        signal: AbortSignal.timeout(7500),
+      });
+      if (!resp.ok) return [];
+      const xml = await resp.text();
+      const blocks = [
+        ...(xml.match(/<item\b[\s\S]*?<\/item>/gi) || []),
+        ...(xml.match(/<entry\b[\s\S]*?<\/entry>/gi) || []),
+      ].slice(0, limit);
+
+      return blocks
+        .map((blk, idx) => {
+          const title = extractTag(blk, 'title');
+          const summaryRaw =
+            extractTag(blk, 'content:encoded') ||
+            extractTag(blk, 'description') ||
+            extractTag(blk, 'summary') ||
+            extractTag(blk, 'content');
+          const summary = summaryRaw.length > 420 ? `${summaryRaw.slice(0, 417).trim()}…` : summaryRaw;
+          const link = extractLink(blk);
+          const pubRaw =
+            extractTag(blk, 'pubDate') ||
+            extractTag(blk, 'dc:date') ||
+            extractTag(blk, 'updated') ||
+            extractTag(blk, 'published');
+          const imageUrl = extractXmlImage(blk);
+          return {
+            id: `${region}-${beat.toLowerCase()}-${source.toLowerCase().replace(/\s+/g, '-')}-${idx}`,
+            title,
+            summary,
+            link,
+            source,
+            region,
+            beat,
+            imageUrl,
+            publishedAt: pubRaw,
+          };
+        })
+        .filter((it) => Boolean(it.title && it.link && it.title.length >= 12));
+    } catch {
+      return [];
+    }
+  };
+
+  app.get('/api/malosha-ai/news-feed', async (req, res) => {
+    const force = req.query.refresh === '1';
+    if (!force && autoNewsCache && Date.now() < autoNewsCache.expiresAt) {
+      res.status(200).json({
+        updatedAt: autoNewsCache.updatedAt,
+        items: autoNewsCache.items,
+      });
+      return;
+    }
+
+    try {
+      const feedSpecs: Array<{
+        url: string;
+        source: string;
+        region: AutopublishNewsItem['region'];
+        beat: AutopublishNewsItem['beat'];
+        limit: number;
+      }> = [
+        { url: 'https://feeds.bbci.co.uk/swahili/rss.xml', source: 'BBC Swahili', region: 'tanzania', beat: 'Habari', limit: 8 },
+        { url: 'https://www.trtafrika.com/swahili/rss', source: 'TRT Afrika Swahili', region: 'tanzania', beat: 'Habari', limit: 5 },
+        { url: 'https://rss.dw.com/xml/rss-swa-all', source: 'DW Kiswahili', region: 'tanzania', beat: 'Siasa', limit: 5 },
+        { url: 'https://feeds.bbci.co.uk/news/world/africa/rss.xml', source: 'BBC Africa', region: 'africa', beat: 'Siasa', limit: 6 },
+        { url: 'https://www.africanews.com/feed/', source: 'Africanews', region: 'africa', beat: 'Jamii', limit: 6 },
+        { url: 'https://feeds.bbci.co.uk/news/business/rss.xml', source: 'BBC Business', region: 'world', beat: 'Biashara', limit: 5 },
+        { url: 'https://techcrunch.com/feed/', source: 'TechCrunch', region: 'world', beat: 'Teknolojia', limit: 5 },
+        { url: 'https://www.theverge.com/rss/index.xml', source: 'The Verge', region: 'world', beat: 'Teknolojia', limit: 4 },
+        { url: 'https://feeds.bbci.co.uk/sport/rss.xml', source: 'BBC Sport', region: 'world', beat: 'Michezo', limit: 5 },
+        { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', source: 'BBC World', region: 'world', beat: 'Siasa', limit: 5 },
+        { url: 'https://www.aljazeera.com/xml/rss/all.xml', source: 'Al Jazeera', region: 'world', beat: 'Habari', limit: 5 },
+      ];
+
+      const batches = await Promise.all(
+        feedSpecs.map((spec) => fetchRichRssFeed(spec.url, spec.source, spec.region, spec.beat, spec.limit))
+      );
+
+      // Interleave feeds so beats & regions stay nicely balanced
+      const mixed: AutopublishNewsItem[] = [];
+      const seenLinks = new Set<string>();
+      const maxLen = Math.max(...batches.map((b) => b.length), 0);
+      for (let i = 0; i < maxLen; i += 1) {
+        for (const batch of batches) {
+          const item = batch[i];
+          if (!item) continue;
+          const canon = item.link.split('#')[0].replace(/\/+$/, '').toLowerCase();
+          if (seenLinks.has(canon)) continue;
+          seenLinks.add(canon);
+          mixed.push(item);
+        }
+      }
+
+      // Enrich up to 8 missing-image items with real article og:image photos
+      const missingIndices: number[] = [];
+      mixed.forEach((it, idx) => {
+        if (!it.imageUrl && missingIndices.length < 8) {
+          missingIndices.push(idx);
+        }
+      });
+      await Promise.all(
+        missingIndices.map(async (idx) => {
+          const og = await extractOgImageFromArticle(mixed[idx].link);
+          if (og) mixed[idx].imageUrl = og;
+        })
+      );
+
+      const items = mixed.slice(0, 48);
+      const updatedAt = new Date().toISOString();
+      autoNewsCache = {
+        expiresAt: Date.now() + 20 * 60 * 1000,
+        updatedAt,
+        items,
+      };
+
+      res.status(200).json({ updatedAt, items });
+    } catch {
+      res.status(502).json({
+        updatedAt: new Date().toISOString(),
+        items: [],
+        error: 'Imeshindikana kukusanya habari mpya kwa sasa.',
+      });
+    }
+  });
+
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/healthz', (_req, res) => {

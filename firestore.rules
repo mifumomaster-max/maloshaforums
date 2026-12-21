@@ -946,7 +946,7 @@ service cloud.firestore {
       }
     }
 
-    // 13. Site Settings (Navigation, Community Stats, Mchart Group Settings, Retention, Header Theme, Business Showcase, Kijiweni Appearance, Notes Settings)
+    // 13. Site Settings (Navigation, Community Stats, Mchart Group Settings, Retention, Header Theme, Business Showcase, Kijiweni Appearance, Notes Settings, AI Autopilot)
     match /site_settings/{settingId} {
       allow get: if isValidId(settingId) && (
         settingId == 'navigation' ||
@@ -958,6 +958,7 @@ service cloud.firestore {
         settingId == 'business_showcase' ||
         settingId == 'kijiweni_appearance' ||
         settingId == 'notes_settings' ||
+        settingId == 'ai_autopilot' ||
         isAdmin()
       );
       allow list: if isAdmin();
@@ -973,7 +974,23 @@ service cloud.firestore {
           (!('allowedCreatorEmails' in incoming()) || (incoming().allowedCreatorEmails is list && incoming().allowedCreatorEmails.size() <= 200)) &&
           (!('instituteName' in incoming()) || (incoming().instituteName is string && incoming().instituteName.size() >= 2 && incoming().instituteName.size() <= 140))
         ) ||
-        (settingId != 'notes_settings' && isAdmin()) ||
+        (
+          settingId == 'ai_autopilot' &&
+          isAdmin() &&
+          incoming().keys().hasAll(['enabled', 'kijiweniEnabled', 'makalaEnabled', 'intervalMinutes', 'makalaIntervalMinutes', 'maxKijiweniPerDay', 'maxMakalaPerDay', 'blockedUids', 'updatedBy', 'updatedAt']) &&
+          incoming().keys().hasOnly(['enabled', 'kijiweniEnabled', 'makalaEnabled', 'intervalMinutes', 'makalaIntervalMinutes', 'maxKijiweniPerDay', 'maxMakalaPerDay', 'blockedUids', 'updatedBy', 'updatedAt']) &&
+          incoming().enabled is bool &&
+          incoming().kijiweniEnabled is bool &&
+          incoming().makalaEnabled is bool &&
+          incoming().intervalMinutes is int && incoming().intervalMinutes >= 15 && incoming().intervalMinutes <= 1440 &&
+          incoming().makalaIntervalMinutes is int && incoming().makalaIntervalMinutes >= 60 && incoming().makalaIntervalMinutes <= 2880 &&
+          incoming().maxKijiweniPerDay is int && incoming().maxKijiweniPerDay >= 0 && incoming().maxKijiweniPerDay <= 30 &&
+          incoming().maxMakalaPerDay is int && incoming().maxMakalaPerDay >= 0 && incoming().maxMakalaPerDay <= 12 &&
+          incoming().blockedUids is list && incoming().blockedUids.size() <= 200 &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time
+        ) ||
+        (settingId != 'notes_settings' && settingId != 'ai_autopilot' && isAdmin()) ||
         (settingId == 'community_stats' && isSignedIn())
       );
 
@@ -1556,6 +1573,33 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidHashKey(phoneHash)
         && (isAdmin() || (resource != null && resource.data.uid == request.auth.uid));
+    }
+
+    function isValidAiAutopublishLedger(data) {
+      return data.keys().hasAll(['kind', 'board', 'publisherUid', 'dayKey', 'createdAt'])
+        && data.keys().hasOnly(['kind', 'board', 'publisherUid', 'dayKey', 'sourceUrl', 'title', 'topicId', 'createdAt'])
+        && data.kind in ['slot', 'article']
+        && data.board in ['Kijiweni', 'Makala']
+        && data.publisherUid is string
+        && data.publisherUid == request.auth.uid
+        && data.dayKey is string
+        && data.dayKey.size() == 10
+        && data.createdAt == request.time
+        && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 600))
+        && (!('title' in data) || (data.title is string && data.title.size() <= 240))
+        && (!('topicId' in data) || (data.topicId is string && data.topicId.size() <= 128));
+    }
+
+    // 23. AI Auto-Publish Atomic Deduplication Ledger (Zero duplicate news across sessions)
+    match /ai_autopublish_ledger/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isNotSuspended()
+        && isValidId(entryId)
+        && isValidAiAutopublishLedger(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(entryId);
     }
   }
 }

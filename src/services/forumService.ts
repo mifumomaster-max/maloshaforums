@@ -34,6 +34,7 @@ import {
 import { isFirestoreChatFileUrl } from './chatFileStorage';
 import {
   AccountStatus,
+  AiAutopilotSettings,
   BusinessAd,
   BusinessShowcaseSettings,
   CertificateCourseResult,
@@ -42,6 +43,7 @@ import {
   ContentRetentionSettings,
   CourseFolderColor,
   CourseLevelLockConfig,
+  DEFAULT_AI_AUTOPILOT_SETTINGS,
   DirectChatThread,
   HeaderThemeSettings,
   KijiweniAppearanceSettings,
@@ -6254,6 +6256,225 @@ export async function updateNotificationSoundSettings(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined): AiAutopilotSettings {
+  if (!data) return { ...DEFAULT_AI_AUTOPILOT_SETTINGS };
+  const clampInt = (val: unknown, fallback: number, min: number, max: number) => {
+    const n = Math.round(Number(val));
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+  };
+  const blockedUids = Array.isArray(data.blockedUids)
+    ? Array.from(
+        new Set(
+          data.blockedUids
+            .map((v) => String(v || '').trim())
+            .filter((v) => /^[a-zA-Z0-9_-]{1,128}$/.test(v))
+        )
+      ).slice(0, 200)
+    : [];
+
+  return {
+    enabled: data.enabled !== undefined ? Boolean(data.enabled) : DEFAULT_AI_AUTOPILOT_SETTINGS.enabled,
+    kijiweniEnabled:
+      data.kijiweniEnabled !== undefined
+        ? Boolean(data.kijiweniEnabled)
+        : DEFAULT_AI_AUTOPILOT_SETTINGS.kijiweniEnabled,
+    makalaEnabled:
+      data.makalaEnabled !== undefined
+        ? Boolean(data.makalaEnabled)
+        : DEFAULT_AI_AUTOPILOT_SETTINGS.makalaEnabled,
+    intervalMinutes: clampInt(data.intervalMinutes, DEFAULT_AI_AUTOPILOT_SETTINGS.intervalMinutes, 15, 1440),
+    makalaIntervalMinutes: clampInt(
+      data.makalaIntervalMinutes,
+      DEFAULT_AI_AUTOPILOT_SETTINGS.makalaIntervalMinutes,
+      60,
+      2880
+    ),
+    maxKijiweniPerDay: clampInt(
+      data.maxKijiweniPerDay,
+      DEFAULT_AI_AUTOPILOT_SETTINGS.maxKijiweniPerDay,
+      0,
+      30
+    ),
+    maxMakalaPerDay: clampInt(
+      data.maxMakalaPerDay,
+      DEFAULT_AI_AUTOPILOT_SETTINGS.maxMakalaPerDay,
+      0,
+      12
+    ),
+    blockedUids,
+    updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : '',
+    updatedAt: (data.updatedAt as Timestamp | null) || null,
+  };
+}
+
+export function subscribeAiAutopilotSettings(
+  onUpdate: (settings: AiAutopilotSettings) => void
+): () => void {
+  const ref = doc(db, 'site_settings', 'ai_autopilot');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate({ ...DEFAULT_AI_AUTOPILOT_SETTINGS });
+        return;
+      }
+      onUpdate(sanitizeAiAutopilotSettings(snap.data()));
+    },
+    () => {
+      onUpdate({ ...DEFAULT_AI_AUTOPILOT_SETTINGS });
+    }
+  );
+}
+
+export async function updateAiAutopilotSettings(
+  ownerUid: string,
+  next: AiAutopilotSettings
+): Promise<AiAutopilotSettings> {
+  const path = 'site_settings/ai_autopilot';
+  const clean = sanitizeAiAutopilotSettings(next as unknown as Record<string, unknown>);
+  try {
+    await setDoc(doc(db, 'site_settings', 'ai_autopilot'), {
+      enabled: clean.enabled,
+      kijiweniEnabled: clean.kijiweniEnabled,
+      makalaEnabled: clean.makalaEnabled,
+      intervalMinutes: clean.intervalMinutes,
+      makalaIntervalMinutes: clean.makalaIntervalMinutes,
+      maxKijiweniPerDay: clean.maxKijiweniPerDay,
+      maxMakalaPerDay: clean.maxMakalaPerDay,
+      blockedUids: clean.blockedUids,
+      updatedBy: ownerUid,
+      updatedAt: serverTimestamp(),
+    });
+    return { ...clean, updatedBy: ownerUid };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function hasAiAutopublishLedgerEntry(entryId: string): Promise<boolean> {
+  const cleanId = sanitizeTextInput(entryId, 128).replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleanId) return false;
+  try {
+    const snap = await getDoc(doc(db, 'ai_autopublish_ledger', cleanId));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export async function publishAutopilotTopicAtomic(params: {
+  user: User;
+  displayName: string;
+  input: CreateTopicInput;
+  articleLedgerId: string;
+  slotLedgerId?: string;
+  dayKey: string;
+  sourceUrl: string;
+}): Promise<string> {
+  const { user, displayName, input, articleLedgerId, slotLedgerId, dayKey, sourceUrl } = params;
+  const title = sanitizeTextInput(input.title, 140);
+  const body = sanitizeTextInput(input.body, input.category === 'Makala' ? 900000 : 8000);
+  const cleanImages = Array.isArray(input.images)
+    ? input.images
+        .map((url) => sanitizeTextInput(url, 1800))
+        .filter((url) => url.length >= 10 && url.startsWith('https://'))
+        .slice(0, 12)
+    : [];
+  const rawCover = input.coverImage ? sanitizeTextInput(input.coverImage, 1800) : '';
+  const coverImage = rawCover || cleanImages[0] || '';
+  const tags = input.tags.map((t) => sanitizeTextInput(t, 30)).filter(Boolean).slice(0, 5);
+  const board: 'Kijiweni' | 'Makala' = input.category === 'Makala' ? 'Makala' : 'Kijiweni';
+
+  if (board === 'Makala' && (title.length < 5 || body.length < 10)) {
+    throw new Error('Makala inahitaji kichwa na maelezo kamili.');
+  }
+  if (board === 'Kijiweni' && !title && !body) {
+    throw new Error('Habari ya Kijiweni inahitaji maelezo.');
+  }
+
+  const topicRef = doc(collection(db, 'topics'));
+  const userRef = doc(db, 'users', user.uid);
+  const articleRef = doc(db, 'ai_autopublish_ledger', articleLedgerId);
+  const senderLabel = sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama';
+  const cleanDayKey = sanitizeTextInput(dayKey, 10);
+  const cleanSourceUrl = sanitizeTextInput(sourceUrl, 580);
+
+  const topicPayload: Record<string, unknown> = {
+    title,
+    body,
+    category: board,
+    tags,
+    authorId: user.uid,
+    authorName: senderLabel,
+    authorPhoto: sanitizeTextInput(user.photoURL || '', 500),
+    status: 'open',
+    isPinned: false,
+    repliesCount: 0,
+    upvotesCount: 0,
+    sharesCount: 0,
+    viewsCount: 0,
+    acceptedReplyId: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    lastActivityAt: serverTimestamp(),
+  };
+  if (coverImage) topicPayload.coverImage = coverImage;
+  if (cleanImages.length > 0) topicPayload.images = cleanImages;
+
+  const batch = writeBatch(db);
+  batch.set(topicRef, topicPayload);
+  batch.update(userRef, {
+    topicsCount: increment(1),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(articleRef, {
+    kind: 'article',
+    board,
+    publisherUid: user.uid,
+    dayKey: cleanDayKey,
+    sourceUrl: cleanSourceUrl,
+    title: sanitizeTextInput(title || body.slice(0, 120), 220),
+    topicId: topicRef.id,
+    createdAt: serverTimestamp(),
+  });
+  if (slotLedgerId) {
+    const slotRef = doc(db, 'ai_autopublish_ledger', slotLedgerId);
+    batch.set(slotRef, {
+      kind: 'slot',
+      board,
+      publisherUid: user.uid,
+      dayKey: cleanDayKey,
+      sourceUrl: cleanSourceUrl,
+      title: sanitizeTextInput(title || body.slice(0, 120), 220),
+      topicId: topicRef.id,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `topics/${topicRef.id}`);
+  }
+
+  const tab = board === 'Makala' ? 'makala' : 'kijiweni';
+  void dispatchBackgroundPush({
+    eventId: `topic:${topicRef.id}`,
+    scope: 'broadcast',
+    title: `${senderLabel} · ${board}`,
+    body: (title || body || 'Habari mpya Kijiweni').slice(0, 180),
+    url: `/?mada=${encodeURIComponent(topicRef.id)}`,
+    tag: `malosha-topic-${topicRef.id}`,
+    topicId: topicRef.id,
+    tab,
+    ...(coverImage ? { image: coverImage } : {}),
+  });
+
+  return topicRef.id;
 }
 
 export function subscribeHeaderThemeSettings(

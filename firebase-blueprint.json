@@ -1406,6 +1406,40 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "readNoteIds", "updatedAt"]
+    },
+    "AiAutopilotSettings": {
+      "title": "AiAutopilotSettings",
+      "description": "Owner-controlled automatic M-Ai Kijiweni news and Makala editorial publishing settings and per-account blocklist stored in site_settings/ai_autopilot.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "kijiweniEnabled": { "type": "boolean" },
+        "makalaEnabled": { "type": "boolean" },
+        "intervalMinutes": { "type": "integer" },
+        "makalaIntervalMinutes": { "type": "integer" },
+        "maxKijiweniPerDay": { "type": "integer" },
+        "maxMakalaPerDay": { "type": "integer" },
+        "blockedUids": { "type": "array", "description": "Up to 200 member UIDs excluded from automatic AI post attribution/triggering." },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "kijiweniEnabled", "makalaEnabled", "intervalMinutes", "makalaIntervalMinutes", "maxKijiweniPerDay", "maxMakalaPerDay", "updatedBy", "updatedAt"]
+    },
+    "AiAutopublishLedger": {
+      "title": "AiAutopublishLedger",
+      "description": "Immutable atomic deduplication ledger preventing duplicate AI news/article posts across time intervals and source URLs.",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["slot", "article"] },
+        "board": { "type": "string", "enum": ["Kijiweni", "Makala"] },
+        "publisherUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dayKey": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "sourceUrl": { "type": "string", "maxLength": 600 },
+        "title": { "type": "string", "maxLength": 240 },
+        "topicId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kind", "board", "publisherUid", "dayKey", "createdAt"]
     }
   },
   "firestore": {
@@ -1567,7 +1601,7 @@
     },
     "/site_settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteNavSettings" },
-      "description": "Platform navigation visibility (navigation), Mchart group config (mchart_group), stats (community_stats), retention schedules (retention), global owner platform lock (platform_lock), custom notification audio (notification_sound), Owner Header Studio theme (header_theme), Kijiweni business showcase visibility (business_showcase), global Kijiweni Appearance Studio config (kijiweni_appearance), and global Mchat Notes background color & creator permissions (notes_settings)."
+      "description": "Platform navigation visibility (navigation), Mchart group config (mchart_group), stats (community_stats), retention schedules (retention), global owner platform lock (platform_lock), custom notification audio (notification_sound), Owner Header Studio theme (header_theme), Kijiweni business showcase visibility (business_showcase), global Kijiweni Appearance Studio config (kijiweni_appearance), global Mchat Notes background color & creator permissions (notes_settings), and M-Ai automatic news/article publishing config & blocked accounts (ai_autopilot)."
     },
     "/owner_id_cards/{cardId}": {
       "schema": { "$ref": "#/entities/OwnerCustomIdCard" },
@@ -1628,6 +1662,10 @@
     "/unique_phones/{phoneHash}": {
       "schema": { "$ref": "#/entities/UniquePhoneReservation" },
       "description": "Hashed phone-number uniqueness reservation preventing duplicate registrations without exposing PII."
+    },
+    "/ai_autopublish_ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/AiAutopublishLedger" },
+      "description": "Immutable atomic deduplication ledger preventing duplicate AI news/article posts across sessions."
     }
   }
 }

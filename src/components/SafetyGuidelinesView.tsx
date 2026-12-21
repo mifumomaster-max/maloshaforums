@@ -83,6 +83,7 @@ import {
   syncFcmTokenEnabledState,
 } from '../services/fcmService';
 import {
+  AiAutopilotSettings,
   BusinessAd,
   COMMUNITY_SAFETY_RULES,
   ContentRetentionPeriod,
@@ -208,6 +209,10 @@ interface SafetyGuidelinesViewProps {
     videoPeriod?: ContentRetentionPeriod;
   }) => Promise<void>;
   onRunRetentionNow?: (target: 'kijiweni' | 'video' | 'both') => void;
+  aiAutopilotSettings?: AiAutopilotSettings;
+  aiAutopilotRunningBoard?: 'Kijiweni' | 'Makala' | null;
+  onUpdateAiAutopilotSettings?: (next: AiAutopilotSettings) => Promise<void>;
+  onRunAiAutopublishNow?: (board: 'Kijiweni' | 'Makala') => Promise<void>;
   openAdminMembersSignal?: number;
   signupLastSeenMs?: number;
   platformLock?: PlatformLockSettings;
@@ -288,6 +293,10 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   retentionProgress,
   onUpdateRetentionSettings,
   onRunRetentionNow,
+  aiAutopilotSettings,
+  aiAutopilotRunningBoard = null,
+  onUpdateAiAutopilotSettings,
+  onRunAiAutopublishNow,
   openAdminMembersSignal = 0,
   signupLastSeenMs = 0,
   platformLock,
@@ -3981,6 +3990,10 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                       retentionProgress={retentionProgress}
                       onUpdateRetentionSettings={onUpdateRetentionSettings}
                       onRunRetentionNow={onRunRetentionNow}
+                      aiAutopilotSettings={aiAutopilotSettings}
+                      aiAutopilotRunningBoard={aiAutopilotRunningBoard}
+                      onUpdateAiAutopilotSettings={onUpdateAiAutopilotSettings}
+                      onRunAiAutopublishNow={onRunAiAutopublishNow}
                       signupLastSeenMs={signupLastSeenMs}
                       openPayoutsSignal={openPayoutsSignal}
                     />
