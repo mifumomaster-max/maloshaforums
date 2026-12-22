@@ -442,6 +442,17 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
     data = await fetchDailyBriefClientSide();
   }
 
+  // Always guarantee strict newest-first ordering
+  const toMs = (iso?: string): number => {
+    const ms = Date.parse(iso || '');
+    return Number.isFinite(ms) ? ms : 0;
+  };
+  data = {
+    ...data,
+    tech: [...(data.tech || [])].sort((a, b) => toMs(b.publishedAt) - toMs(a.publishedAt)),
+    world: [...(data.world || [])].sort((a, b) => toMs(b.publishedAt) - toMs(a.publishedAt)),
+  };
+
   if (typeof window !== 'undefined' && ((data.tech?.length || 0) > 0 || (data.world?.length || 0) > 0)) {
     try {
       window.localStorage.setItem(
@@ -453,6 +464,121 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
     }
   }
   return data;
+}
+
+export function isLikelyEnglishNewsItem(item: DailyNewsItem): boolean {
+  const src = (item.source || '').toLowerCase();
+  // Known Swahili-only outlets do not need EN -> SW button
+  if (
+    src.includes('bbc swahili') ||
+    src.includes('tbc') ||
+    src.includes('itv') ||
+    src.includes('mwananchi') ||
+    src.includes('millard') ||
+    src.includes('startv') ||
+    src.includes('eatv') ||
+    src.includes('azam') ||
+    src.includes('nipashe') ||
+    src.includes('habari leo') ||
+    src.includes('mtanzania') ||
+    src.includes('jamiiforums')
+  ) {
+    return false;
+  }
+
+  const text = `${item.title || ''} ${item.summary || ''}`.toLowerCase();
+  const swHits = (
+    text.match(
+      /\b(na|ya|wa|za|kwa|katika|kuwa|kwamba|hiyo|hii|yake|lake|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|habari|rais|serikali|watu|mpya)\b/g
+    ) || []
+  ).length;
+  const enHits = (
+    text.match(
+      /\b(the|and|for|with|that|this|from|have|has|are|was|were|will|about|into|over|after|new|says|said|how|why|what|your|their|more|than|its|not|but|can|now|year|world)\b/g
+    ) || []
+  ).length;
+
+  // English tech/world outlets default to translatable unless clearly written in Swahili
+  if (
+    src.includes('techcrunch') ||
+    src.includes('the verge') ||
+    src.includes('wired') ||
+    src.includes('bbc world') ||
+    src.includes('al jazeera') ||
+    src.includes('hn') ||
+    src.includes('reuters')
+  ) {
+    return swHits <= enHits + 1;
+  }
+
+  return enHits >= 2 && enHits > swHits;
+}
+
+export interface TranslatedNewsContent {
+  title: string;
+  summary: string;
+}
+
+async function translateSegmentViaMyMemory(text: string): Promise<string> {
+  const clean = text.trim();
+  if (!clean) return '';
+  const resp = await fetchWithTimeout(
+    `https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean.slice(0, 480))}&langpair=en|sw`,
+    { method: 'GET' },
+    9000
+  );
+  if (!resp.ok) return clean;
+  const data = (await resp.json()) as { responseData?: { translatedText?: string } };
+  return data?.responseData?.translatedText?.trim() || clean;
+}
+
+export async function translateNewsItemToSwahili(
+  item: Pick<DailyNewsItem, 'title' | 'summary'>
+): Promise<TranslatedNewsContent> {
+  const rawTitle = (item.title || '').trim();
+  const rawSummary = (item.summary || '').trim();
+
+  // 1. Try Express backend proxy (fast Google Translate + MyMemory fallback)
+  if (!isFirebaseHostingDomain()) {
+    try {
+      const resp = await fetchWithTimeout(
+        '/api/malosha-ai/translate',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ title: rawTitle, summary: rawSummary }),
+        },
+        9000
+      );
+      const ct = resp.headers.get('content-type') || '';
+      if (resp.ok && !ct.toLowerCase().includes('text/html')) {
+        const parsed = (await resp.json()) as Partial<TranslatedNewsContent>;
+        if (parsed.title || parsed.summary) {
+          return {
+            title: parsed.title?.trim() || rawTitle,
+            summary: parsed.summary?.trim() || rawSummary,
+          };
+        }
+      }
+    } catch {
+      // Fall through to direct browser fallback
+    }
+  }
+
+  // 2. Direct browser fallback (works on static Firebase Hosting)
+  try {
+    const [titleSw, summarySw] = await Promise.all([
+      translateSegmentViaMyMemory(rawTitle),
+      translateSegmentViaMyMemory(rawSummary),
+    ]);
+    if (titleSw !== rawTitle || summarySw !== rawSummary) {
+      return { title: titleSw, summary: summarySw };
+    }
+  } catch {
+    // Fall through
+  }
+
+  throw new Error('Imeshindikana kutafsiri habari hii kwa sasa. Tafadhali jaribu tena.');
 }
 
 export function sortConversations(list: MaloshaAiConversation[]): MaloshaAiConversation[] {

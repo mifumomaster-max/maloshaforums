@@ -798,12 +798,117 @@ export function exportAiResponseToCsv(content: string, title = 'Malosha AI Notes
   triggerBlobDownload(blob, `${safeFileSlug(title)}.csv`);
 }
 
+function isConversationalLeadIn(line: string): boolean {
+  const cleaned = cleanInlineForExport(line).trim();
+  if (!cleaned) return true;
+  if (cleaned.length <= 45 && /:$/.test(cleaned)) return true;
+  return /^(sawa|hakika|bila shaka|habari|karibu|haya|hapa chini|haya hapa|asante|pole|sure|certainly|of course|here is|here are|hello|hi|great)\b[^.!?]{0,55}[:!.,]?$/i.test(
+    cleaned
+  );
+}
+
+/**
+ * Extracts a clean, uppercase, non-truncated academic document title
+ * directly from the AI explanation body (never from the user's first question).
+ */
+export function derivePdfTitleFromContent(
+  content: string,
+  fallbackTitle = 'Maelezo ya Malosha AI'
+): { title: string; bodyContent: string } {
+  const lines = content.split(/\r?\n/);
+
+  // 1. Prefer the first Markdown heading (#..####) near the top of the response
+  for (let i = 0; i < Math.min(lines.length, 6); i += 1) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    if (/^```/.test(trimmed)) break;
+    const hMatch = trimmed.match(/^(#{1,4})(?:\s+|(?=[A-Za-z0-9]))(.+)$/);
+    if (hMatch) {
+      const candidate = cleanInlineForExport(hMatch[2])
+        .replace(/[:;\s]+$/, '')
+        .trim();
+      if (candidate) {
+        const remaining = [...lines.slice(0, i), ...lines.slice(i + 1)].join('\n');
+        return { title: candidate.toUpperCase(), bodyContent: remaining };
+      }
+    }
+    // Check standalone bold heading like **Mada Kuu**
+    const boldMatch = trimmed.match(/^\*{2,3}([^*]+)\*{2,3}:?$/);
+    if (boldMatch) {
+      const candidate = cleanInlineForExport(boldMatch[1])
+        .replace(/[:;\s]+$/, '')
+        .trim();
+      if (candidate && !isConversationalLeadIn(candidate)) {
+        const remaining = [...lines.slice(0, i), ...lines.slice(i + 1)].join('\n');
+        return { title: candidate.toUpperCase(), bodyContent: remaining };
+      }
+    }
+    // Stop scanning for a leading heading once we hit real body prose after a non-greeting line
+    if (!isConversationalLeadIn(trimmed)) break;
+  }
+
+  // 2. Otherwise scan further down for any Markdown heading
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (/^```/.test(trimmed)) break;
+    const hMatch = trimmed.match(/^(#{1,4})(?:\s+|(?=[A-Za-z0-9]))(.+)$/);
+    if (hMatch) {
+      const candidate = cleanInlineForExport(hMatch[2])
+        .replace(/[:;\s]+$/, '')
+        .trim();
+      if (candidate) {
+        return { title: candidate.toUpperCase(), bodyContent: content };
+      }
+    }
+  }
+
+  // 3. Otherwise derive from the first meaningful prose line/sentence in the explanation
+  let insideCode = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (/^```/.test(trimmed)) {
+      insideCode = !insideCode;
+      continue;
+    }
+    if (insideCode || !trimmed) continue;
+    if (/^[-|:=_]{3,}$/.test(trimmed) || trimmed.startsWith('|')) continue;
+    if (/^\$\$/.test(trimmed) || /^\\\[/.test(trimmed)) continue;
+    if (isConversationalLeadIn(trimmed)) continue;
+
+    const stripped = trimmed
+      .replace(/^[-*•]\s+/, '')
+      .replace(/^\d+[.)]\s+/, '')
+      .replace(/^>\s+/, '');
+    const cleaned = cleanInlineForExport(stripped)
+      .replace(/[:;\s]+$/, '')
+      .trim();
+    if (!cleaned) continue;
+
+    // Extract the complete first sentence without cutting mid-word
+    const sentenceMatch = cleaned.match(/^(.+?[.!?])(?:\s+|$)/);
+    const chosen = (sentenceMatch && sentenceMatch[1].length >= 12 ? sentenceMatch[1] : cleaned)
+      .replace(/[.]+$/, '')
+      .trim();
+    if (chosen) {
+      return { title: chosen.toUpperCase(), bodyContent: content };
+    }
+  }
+
+  const cleanFallback = cleanInlineForExport(fallbackTitle).trim() || 'MAELEZO YA MALOSHA AI';
+  return { title: cleanFallback.toUpperCase(), bodyContent: content };
+}
+
 /**
  * Generates a formatted A4 PDF with a scholarly centered header ONLY on Page 1
- * (no repeated header on pages 2+), clean formulas, tables, headings, and page numbers.
+ * (no repeated header on pages 2+), uppercase untruncated title derived from
+ * the AI content, clean formulas, tables, headings, and page numbers.
  */
-export function exportAiResponseToPdf(content: string, title = 'Malosha AI Notes'): void {
-  const cleanContent = stripPosterJsonBlock(content);
+export function exportAiResponseToPdf(content: string, fallbackTitle?: string): void {
+  const rawCleanContent = stripPosterJsonBlock(content);
+  const { title: derivedTitle, bodyContent: cleanContent } = derivePdfTitleFromContent(
+    rawCleanContent,
+    fallbackTitle || 'Maelezo ya Malosha AI'
+  );
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -820,16 +925,27 @@ export function exportAiResponseToPdf(content: string, title = 'Malosha AI Notes
     doc.setFontSize(8.5);
     doc.setTextColor(7, 94, 84);
     doc.text('MALOSHA FORUMS  ·  TAALUMA NA UTAFITI', centerX, hy, { align: 'center' });
-    hy += 18;
+    hy += 20;
 
-    const cleanTitle = cleanInlineForExport(title) || 'Malosha AI Notes';
+    const upperTitle = derivedTitle.toUpperCase();
+    const titleFontSize = upperTitle.length > 140 ? 12.5 : upperTitle.length > 85 ? 14 : 16;
+    const titleLineHeight = Math.round(titleFontSize * 1.32);
+
     doc.setFont('times', 'bold');
-    doc.setFontSize(17);
+    doc.setFontSize(titleFontSize);
     doc.setTextColor(14, 38, 64);
-    const wrappedTitle = doc.splitTextToSize(cleanTitle, maxWidth - 36).slice(0, 3) as string[];
+    // Wrap the FULL title without slicing so it is never truncated
+    const wrappedTitle = doc.splitTextToSize(upperTitle, maxWidth - 20) as string[];
     wrappedTitle.forEach((tLine) => {
+      if (hy > pageHeight - 96) {
+        doc.addPage();
+        hy = margin + 8;
+        doc.setFont('times', 'bold');
+        doc.setFontSize(titleFontSize);
+        doc.setTextColor(14, 38, 64);
+      }
       doc.text(tLine, centerX, hy, { align: 'center' });
-      hy += 21;
+      hy += titleLineHeight;
     });
 
     const dateLabel = new Date().toLocaleDateString('sw-TZ', {
@@ -1097,7 +1213,7 @@ export function exportAiResponseToPdf(content: string, title = 'Malosha AI Notes
     });
   }
 
-  doc.save(`${safeFileSlug(title)}.pdf`);
+  doc.save(`${safeFileSlug(derivedTitle)}.pdf`);
 }
 
 export function detectPosterIntent(text: string): boolean {

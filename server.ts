@@ -809,8 +809,15 @@ async function startServer() {
         fetchRssFeed('https://www.aljazeera.com/xml/rss/all.xml', 'Al Jazeera', 'world', 4),
       ]);
 
-      const tech = [...verge, ...tc, ...wired].slice(0, 10);
-      const world = [...bbcSw, ...bbcWorld, ...alJazeera].slice(0, 10);
+      const parseBriefTime = (raw: string): number => {
+        const ms = Date.parse(raw || '');
+        return Number.isFinite(ms) ? ms : 0;
+      };
+      const sortNewestFirst = (items: DailyNewsItem[]): DailyNewsItem[] =>
+        [...items].sort((a, b) => parseBriefTime(b.publishedAt) - parseBriefTime(a.publishedAt));
+
+      const tech = sortNewestFirst([...verge, ...tc, ...wired]).slice(0, 14);
+      const world = sortNewestFirst([...bbcSw, ...bbcWorld, ...alJazeera]).slice(0, 14);
       const updatedAt = new Date().toISOString();
 
       dailyBriefCache = {
@@ -828,6 +835,93 @@ async function startServer() {
         world: [],
         error: 'Imeshindikana kupata habari za leo kwa sasa.',
       });
+    }
+  });
+
+  // --- M-Ai Fast News Translation (English -> Swahili, cached in memory) ---
+  const newsTranslateCache = new Map<string, { title: string; summary: string; at: number }>();
+
+  const translateTextEnToSw = async (text: string): Promise<string> => {
+    const clean = text.trim();
+    if (!clean) return '';
+
+    // 1. Primary: Google Translate lightweight public endpoint
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=sw&dt=t&q=${encodeURIComponent(clean)}`;
+      const upstream = await fetch(url, {
+        method: 'GET',
+        headers: { 'User-Agent': 'Mozilla/5.0 MaloshaForums/1.0' },
+        signal: AbortSignal.timeout(7000),
+      });
+      if (upstream.ok) {
+        const data = (await upstream.json()) as unknown;
+        if (Array.isArray(data) && Array.isArray(data[0])) {
+          const joined = data[0]
+            .map((part) => (Array.isArray(part) && typeof part[0] === 'string' ? part[0] : ''))
+            .join('')
+            .trim();
+          if (joined) return joined;
+        }
+      }
+    } catch {
+      // Fall through to MyMemory fallback
+    }
+
+    // 2. Fallback: MyMemory public translation API
+    try {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean.slice(0, 480))}&langpair=en|sw`;
+      const upstream = await fetch(url, {
+        method: 'GET',
+        signal: AbortSignal.timeout(7000),
+      });
+      if (upstream.ok) {
+        const data = (await upstream.json()) as {
+          responseData?: { translatedText?: string };
+        };
+        const translated = data?.responseData?.translatedText?.trim();
+        if (translated) return translated;
+      }
+    } catch {
+      // Ignore and fall back
+    }
+
+    return clean;
+  };
+
+  app.post('/api/malosha-ai/translate', express.json({ limit: '100kb' }), async (req, res) => {
+    const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 400) : '';
+    const rawSummary =
+      typeof req.body?.summary === 'string' ? req.body.summary.trim().slice(0, 1200) : '';
+
+    if (!rawTitle && !rawSummary) {
+      res.status(400).json({ error: 'Hakuna maandishi ya kutafsiri.' });
+      return;
+    }
+
+    const cacheKey = `${rawTitle}|||${rawSummary}`;
+    const cached = newsTranslateCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < 24 * 60 * 60 * 1000) {
+      res.status(200).json({ title: cached.title, summary: cached.summary });
+      return;
+    }
+
+    try {
+      const [title, summary] = await Promise.all([
+        translateTextEnToSw(rawTitle),
+        translateTextEnToSw(rawSummary),
+      ]);
+      if (title === rawTitle && summary === rawSummary) {
+        res.status(502).json({ error: 'Imeshindikana kutafsiri kwa sasa.' });
+        return;
+      }
+      if (newsTranslateCache.size > 300) {
+        const firstKey = newsTranslateCache.keys().next().value;
+        if (firstKey) newsTranslateCache.delete(firstKey);
+      }
+      newsTranslateCache.set(cacheKey, { title, summary, at: Date.now() });
+      res.status(200).json({ title, summary });
+    } catch {
+      res.status(502).json({ error: 'Imeshindikana kutafsiri kwa sasa.' });
     }
   });
 

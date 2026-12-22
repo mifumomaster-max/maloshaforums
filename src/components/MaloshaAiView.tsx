@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Bell,
   BookOpen,
   Check,
@@ -14,6 +16,7 @@ import {
   Globe,
   History,
   ImagePlus,
+  Languages,
   Loader2,
   Lock,
   LogIn,
@@ -53,6 +56,7 @@ import {
   getLiveAiStreamText,
   getShareableMAiUrl,
   isAiConvPending,
+  isLikelyEnglishNewsItem,
   loadAiConversations,
   saveAiConversations,
   sortConversations,
@@ -60,6 +64,7 @@ import {
   stopBackgroundAiRequest,
   subscribeAiCompletion,
   subscribeAiUpdates,
+  translateNewsItemToSwahili,
 } from '../services/maloshaAiService';
 import {
   PosterSpec,
@@ -663,10 +668,30 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   });
   const [briefBannerDismissed, setBriefBannerDismissed] = useState(false);
   const [failedNewsImgs, setFailedNewsImgs] = useState<Record<string, boolean>>({});
+  const [focusedNewsKey, setFocusedNewsKey] = useState<string | null>(null);
+  const [sessionNewKeys, setSessionNewKeys] = useState<string[]>([]);
+  const [translatingNewsKeys, setTranslatingNewsKeys] = useState<Record<string, boolean>>({});
+  const [newsTranslations, setNewsTranslations] = useState<
+    Record<string, { title: string; summary: string; showingSw: boolean; translatedAt: number }>
+  >(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem(
+        `malosha_mai_news_translations_v1:${uid || 'guest'}`
+      );
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const [briefScrollTop, setBriefScrollTop] = useState(0);
+  const [savedBriefScrollTop, setSavedBriefScrollTop] = useState(0);
 
   const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
+  const stageScrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const activeConvIdRef = useRef<string | null>(activeConvId);
 
@@ -750,10 +775,40 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     setCheckingHealth(false);
   }, []);
 
+  const getNewsKey = (item: DailyNewsItem) => item.link || item.id;
+
+  const getNewsTimestampMs = (iso?: string): number => {
+    const ms = Date.parse(iso || '');
+    return Number.isFinite(ms) ? ms : 0;
+  };
+
   const allBriefItems = useMemo(() => {
     const combined = [...(dailyBrief?.tech || []), ...(dailyBrief?.world || [])];
-    return combined.sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+    const seen = new Set<string>();
+    const deduped = combined.filter((item) => {
+      const key = item.link || item.id;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return deduped.sort((a, b) => getNewsTimestampMs(b.publishedAt) - getNewsTimestampMs(a.publishedAt));
   }, [dailyBrief]);
+
+  const techBriefItems = useMemo(
+    () =>
+      [...(dailyBrief?.tech || [])].sort(
+        (a, b) => getNewsTimestampMs(b.publishedAt) - getNewsTimestampMs(a.publishedAt)
+      ),
+    [dailyBrief]
+  );
+
+  const worldBriefItems = useMemo(
+    () =>
+      [...(dailyBrief?.world || [])].sort(
+        (a, b) => getNewsTimestampMs(b.publishedAt) - getNewsTimestampMs(a.publishedAt)
+      ),
+    [dailyBrief]
+  );
 
   const unreadBriefItems = useMemo(() => {
     if (allBriefItems.length === 0) return [];
@@ -769,7 +824,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
       setSeenBriefIds((prev) => {
         const merged = Array.from(
           new Set([...prev, ...items.map((it) => it.link || it.id)])
-        ).slice(-120);
+        ).slice(-160);
         if (typeof window !== 'undefined') {
           try {
             window.localStorage.setItem(
@@ -797,7 +852,93 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     } catch {
       setSeenBriefIds([]);
     }
+    try {
+      const rawTr = window.localStorage.getItem(
+        `malosha_mai_news_translations_v1:${uid || 'guest'}`
+      );
+      const parsedTr = rawTr ? JSON.parse(rawTr) : {};
+      setNewsTranslations(parsedTr && typeof parsedTr === 'object' ? parsedTr : {});
+    } catch {
+      setNewsTranslations({});
+    }
   }, [uid]);
+
+  const persistTranslations = useCallback(
+    (
+      next: Record<
+        string,
+        { title: string; summary: string; showingSw: boolean; translatedAt: number }
+      >
+    ) => {
+      if (typeof window === 'undefined') return;
+      try {
+        const entries = Object.entries(next)
+          .sort((a, b) => (b[1].translatedAt || 0) - (a[1].translatedAt || 0))
+          .slice(0, 120);
+        window.localStorage.setItem(
+          `malosha_mai_news_translations_v1:${uid || 'guest'}`,
+          JSON.stringify(Object.fromEntries(entries))
+        );
+      } catch {
+        // Ignore storage quota error
+      }
+    },
+    [uid]
+  );
+
+  const handleToggleTranslateNews = useCallback(
+    async (item: DailyNewsItem) => {
+      const key = getNewsKey(item);
+      const existing = newsTranslations[key];
+
+      // Already translated -> toggle between persistent Swahili and original English
+      if (existing) {
+        setNewsTranslations((prev) => {
+          const updated = {
+            ...prev,
+            [key]: { ...existing, showingSw: !existing.showingSw },
+          };
+          persistTranslations(updated);
+          return updated;
+        });
+        return;
+      }
+
+      if (translatingNewsKeys[key]) return;
+      setTranslatingNewsKeys((prev) => ({ ...prev, [key]: true }));
+      try {
+        const translated = await translateNewsItemToSwahili(item);
+        setNewsTranslations((prev) => {
+          const updated = {
+            ...prev,
+            [key]: {
+              title: translated.title,
+              summary: translated.summary,
+              showingSw: true,
+              translatedAt: Date.now(),
+            },
+          };
+          persistTranslations(updated);
+          return updated;
+        });
+        onToast?.(tr('Habari imetafsiriwa kwenda Kiswahili!', 'Translated to Swahili!'));
+      } catch (err) {
+        onToast?.(
+          err instanceof Error
+            ? err.message
+            : tr('Imeshindikana kutafsiri kwa sasa.', 'Translation failed.'),
+          'error'
+        );
+      } finally {
+        setTranslatingNewsKeys((prev) => {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      }
+    },
+    [newsTranslations, translatingNewsKeys, persistTranslations, onToast, tr]
+  );
 
   const loadBrief = useCallback(async (force = false) => {
     setLoadingBrief(true);
@@ -809,22 +950,84 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     }
   }, []);
 
-  const openBriefReader = useCallback(() => {
-    setShowBriefPanel(true);
-    setBriefBannerDismissed(true);
-    setPosterStudioMsgId(null);
-    setDrawerOpen(false);
-    setMenuOpen(false);
-    if (allBriefItems.length > 0) {
-      markBriefAsSeen(allBriefItems);
-    }
-  }, [allBriefItems, markBriefAsSeen]);
+  const openBriefReader = useCallback(
+    (targetStoryKey?: string) => {
+      const unreadKeysNow = unreadBriefItems.map((it) => it.link || it.id);
+      if (unreadKeysNow.length > 0) {
+        setSessionNewKeys((prev) => Array.from(new Set([...unreadKeysNow, ...prev])).slice(0, 60));
+      }
+      const chosenKey = targetStoryKey || unreadKeysNow[0] || null;
+      if (targetStoryKey) {
+        setBriefTab('all');
+      }
+      setShowBriefPanel(true);
+      setBriefBannerDismissed(true);
+      setPosterStudioMsgId(null);
+      setDrawerOpen(false);
+      setMenuOpen(false);
+      if (chosenKey) {
+        setFocusedNewsKey(chosenKey);
+      }
+      if (allBriefItems.length > 0) {
+        markBriefAsSeen(allBriefItems);
+      }
+    },
+    [allBriefItems, unreadBriefItems, markBriefAsSeen]
+  );
 
   useEffect(() => {
     if (showBriefPanel && allBriefItems.length > 0) {
       markBriefAsSeen(allBriefItems);
     }
   }, [showBriefPanel, allBriefItems, markBriefAsSeen]);
+
+  // Smoothly scroll straight to the targeted new story when clicking "Soma"
+  useEffect(() => {
+    if (!showBriefPanel || !focusedNewsKey) return;
+    const scrollTimer = window.setTimeout(() => {
+      const container = stageScrollRef.current;
+      if (!container) return;
+      const cards = container.querySelectorAll<HTMLElement>('[data-news-key]');
+      const match = Array.from(cards).find((el) => el.dataset.newsKey === focusedNewsKey);
+      if (match) {
+        match.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else {
+        container.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }, 80);
+    const clearTimer = window.setTimeout(() => {
+      setFocusedNewsKey(null);
+    }, 4000);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [showBriefPanel, focusedNewsKey, briefTab]);
+
+  // Reset scroll tracker when leaving news reader
+  useEffect(() => {
+    if (!showBriefPanel) {
+      setBriefScrollTop(0);
+      setSavedBriefScrollTop(0);
+    }
+  }, [showBriefPanel]);
+
+  const handleStageScroll = useCallback(() => {
+    if (!showBriefPanel || !stageScrollRef.current) return;
+    const top = stageScrollRef.current.scrollTop;
+    setBriefScrollTop(top);
+  }, [showBriefPanel]);
+
+  const handleBriefFloatNavClick = useCallback(() => {
+    const el = stageScrollRef.current;
+    if (!el) return;
+    if (briefScrollTop > 180) {
+      setSavedBriefScrollTop(briefScrollTop);
+      el.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (savedBriefScrollTop > 180) {
+      el.scrollTo({ top: savedBriefScrollTop, behavior: 'smooth' });
+    }
+  }, [briefScrollTop, savedBriefScrollTop]);
 
   useEffect(() => {
     if (user) {
@@ -1306,10 +1509,14 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   };
 
   const handleExplainNewsItem = (item: DailyNewsItem) => {
+    const key = getNewsKey(item);
+    const trSaved = newsTranslations[key];
+    const displayTitle = trSaved?.showingSw ? trSaved.title : item.title;
+    const displaySummary = trSaved?.showingSw ? trSaved.summary : item.summary;
     setShowBriefPanel(false);
     const prompt = tr(
-      `Nifafanulie kwa Kiswahili habari hii fupi na umuhimu wake: "${item.title}" (${item.source}). ${item.summary}`,
-      `Explain this news story clearly and why it matters: "${item.title}" (${item.source}). ${item.summary}`
+      `Nifafanulie kwa Kiswahili habari hii fupi na umuhimu wake: "${displayTitle}" (${item.source}). ${displaySummary}`,
+      `Explain this news story clearly and why it matters: "${displayTitle}" (${item.source}). ${displaySummary}`
     );
     void dispatchMessage(prompt, activeConvId, messages, [], true);
   };
@@ -1359,7 +1566,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
 
   const handleExportPdf = (msg: MaloshaAiMessage) => {
     try {
-      exportAiResponseToPdf(msg.content, activeConversation?.title || 'M-Ai Notes');
+      exportAiResponseToPdf(msg.content);
       onToast?.(tr('PDF imepakuliwa!', 'PDF downloaded!'));
     } catch {
       onToast?.(tr('Imeshindikana kutengeneza PDF.', 'Failed to export PDF.'), 'error');
@@ -1588,8 +1795,8 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     briefTab === 'all'
       ? allBriefItems
       : briefTab === 'tech'
-        ? dailyBrief?.tech || []
-        : dailyBrief?.world || [];
+        ? techBriefItems
+        : worldBriefItems;
 
   const formatNewsDate = (iso?: string) => {
     if (!iso) return '';
@@ -1609,23 +1816,34 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   };
 
   const renderNewsCard = (item: DailyNewsItem, compact = false) => {
+    const key = getNewsKey(item);
     const hasValidImage = Boolean(item.imageUrl && !failedNewsImgs[item.id]);
-    const isUnread = !seenBriefIds.includes(item.link || item.id);
+    const isUnread = !seenBriefIds.includes(key) || sessionNewKeys.includes(key);
+    const isFocused = focusedNewsKey === key;
+    const savedTr = newsTranslations[key];
+    const showingSw = Boolean(savedTr?.showingSw);
+    const isTranslating = Boolean(translatingNewsKeys[key]);
+    const canTranslate = Boolean(savedTr) || isLikelyEnglishNewsItem(item);
+    const displayTitle = showingSw && savedTr?.title ? savedTr.title : item.title;
+    const displaySummary = showingSw && savedTr?.summary ? savedTr.summary : item.summary;
 
     return (
       <article
-        key={item.id}
-        className={`flex flex-col overflow-hidden rounded-2xl border transition-colors ${
-          activeMAiTheme.isDark
-            ? 'border-white/10 bg-white/[0.04] hover:border-emerald-400/40'
-            : 'border-slate-200/90 bg-white hover:border-[#075E54]/40'
-        }`}
+        key={key}
+        data-news-key={key}
+        className={`flex flex-col overflow-hidden rounded-2xl border transition-all duration-300 ${
+          isFocused
+            ? 'border-[#075E54] ring-2 ring-[#075E54]/45 shadow-md'
+            : activeMAiTheme.isDark
+              ? 'border-white/10 bg-white/[0.04] hover:border-emerald-400/40'
+              : 'border-slate-200/90 bg-white hover:border-[#075E54]/40'
+        } ${activeMAiTheme.isDark ? 'bg-white/[0.04]' : 'bg-white'}`}
       >
         {hasValidImage && (
           <div className="relative aspect-[16/9] w-full overflow-hidden bg-slate-200/60">
             <img
               src={item.imageUrl}
-              alt={item.title}
+              alt={displayTitle}
               loading="lazy"
               referrerPolicy="no-referrer"
               onError={() =>
@@ -1677,6 +1895,15 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                   · {tr('Mpya', 'New')}
                 </span>
               )}
+              {showingSw && (
+                <span
+                  className={`font-semibold ${
+                    activeMAiTheme.isDark ? 'text-emerald-300' : 'text-[#075E54]'
+                  }`}
+                >
+                  · {tr('Kiswahili', 'Swahili')}
+                </span>
+              )}
             </div>
 
             <h4
@@ -1684,34 +1911,67 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                 compact ? 'line-clamp-2' : ''
               } ${activeMAiTheme.isDark ? 'text-white' : 'text-[#0E2640]'}`}
             >
-              {item.title}
+              {displayTitle}
             </h4>
 
-            {item.summary && (
+            {displaySummary && (
               <p
                 className={`mt-1.5 text-[12.5px] leading-relaxed ${
                   compact ? 'line-clamp-2' : 'line-clamp-3'
                 } ${activeMAiTheme.isDark ? 'text-slate-300' : 'text-slate-600'}`}
               >
-                {item.summary}
+                {displaySummary}
               </p>
             )}
           </div>
 
           <div
-            className={`flex items-center justify-between gap-2 border-t pt-2.5 text-[12px] ${
+            className={`flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-[12px] ${
               activeMAiTheme.isDark ? 'border-white/10' : 'border-slate-100'
             }`}
           >
-            <button
-              type="button"
-              onClick={() => handleExplainNewsItem(item)}
-              className={`font-semibold hover:underline ${
-                activeMAiTheme.isDark ? 'text-emerald-300' : 'text-[#075E54]'
-              }`}
-            >
-              {tr('Fafanua na M-Ai', 'Explain with M-Ai')}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => handleExplainNewsItem(item)}
+                className={`font-semibold hover:underline ${
+                  activeMAiTheme.isDark ? 'text-emerald-300' : 'text-[#075E54]'
+                }`}
+              >
+                {tr('Fafanua na M-Ai', 'Explain with M-Ai')}
+              </button>
+
+              {canTranslate && (
+                <button
+                  type="button"
+                  disabled={isTranslating}
+                  onClick={() => void handleToggleTranslateNews(item)}
+                  className={`inline-flex items-center gap-1 font-semibold hover:underline disabled:opacity-60 ${
+                    showingSw
+                      ? activeMAiTheme.isDark
+                        ? 'text-amber-300'
+                        : 'text-[#B45309]'
+                      : activeMAiTheme.isDark
+                        ? 'text-sky-300'
+                        : 'text-[#1D4E89]'
+                  }`}
+                >
+                  {isTranslating ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Languages className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {isTranslating
+                      ? tr('Inatafsiri…', 'Translating…')
+                      : showingSw
+                        ? tr('Asili (EN)', 'Original (EN)')
+                        : tr('Tafsiri (SW)', 'Translate (SW)')}
+                  </span>
+                </button>
+              )}
+            </div>
+
             <a
               href={item.link}
               target="_blank"
@@ -1829,7 +2089,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
           {!showBriefPanel && (
             <button
               type="button"
-              onClick={openBriefReader}
+              onClick={() => openBriefReader()}
               className="rounded-lg bg-[#075E54] px-2.5 py-1.5 text-[11.5px] font-semibold text-white transition-colors hover:bg-[#064E46]"
             >
               {tr('Soma Zote', 'Open Reader')}
@@ -1965,7 +2225,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                 if (showBriefPanel) {
                   setShowBriefPanel(false);
                 } else {
-                  openBriefReader();
+                  openBriefReader(unreadBriefItems[0] ? getNewsKey(unreadBriefItems[0]) : undefined);
                 }
               }}
               aria-label={tr('Habari za Leo', 'Daily News')}
@@ -2191,7 +2451,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
           >
             <button
               type="button"
-              onClick={openBriefReader}
+              onClick={() => openBriefReader(getNewsKey(unreadBriefItems[0]))}
               className="flex min-w-0 flex-1 items-center gap-2 text-left"
             >
               <Bell
@@ -2207,13 +2467,15 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                     `${unreadBriefCount} new stories:`
                   )}
                 </strong>{' '}
-                {unreadBriefItems[0].title}
+                {newsTranslations[getNewsKey(unreadBriefItems[0])]?.showingSw
+                  ? newsTranslations[getNewsKey(unreadBriefItems[0])].title
+                  : unreadBriefItems[0].title}
               </span>
             </button>
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                onClick={openBriefReader}
+                onClick={() => openBriefReader(getNewsKey(unreadBriefItems[0]))}
                 className="rounded-lg bg-[#075E54] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#064E46]"
               >
                 {tr('Soma', 'Read')}
@@ -2231,10 +2493,15 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
         )}
 
         {/* FULL-PAGE Scrollable Stage: Dedicated News Reader OR Chat Stage */}
-        <div className="flex-1 overflow-y-auto overscroll-contain">
+        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={stageScrollRef}
+          onScroll={handleStageScroll}
+          className="flex-1 overflow-y-auto overscroll-contain"
+        >
           <div className="flex min-h-full w-full flex-col px-1.5 py-3 sm:px-4 lg:px-6">
             {showBriefPanel ? (
-              <div className="w-full flex-1">{dailyBriefCard}</div>
+              <div className="w-full flex-1 pb-14">{dailyBriefCard}</div>
             ) : messages.length === 0 ? (
               <div className="my-auto flex w-full flex-col items-center justify-center py-6">
                 <div className="flex w-full max-w-4xl flex-col items-center text-center">
@@ -2639,6 +2906,35 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
             )}
             <div ref={scrollEndRef} className="h-2 shrink-0" />
           </div>
+        </div>
+
+        {showBriefPanel && (briefScrollTop > 180 || savedBriefScrollTop > 180) && (
+          <button
+            type="button"
+            onClick={handleBriefFloatNavClick}
+            aria-label={
+              briefScrollTop > 180
+                ? tr('Rudi juu', 'Scroll to top')
+                : tr('Rudi nilipokuwa nasoma', 'Return to reading position')
+            }
+            title={
+              briefScrollTop > 180
+                ? tr('Rudi juu', 'Scroll to top')
+                : tr('Rudi nilipokuwa nasoma', 'Return to reading position')
+            }
+            className={`absolute right-3.5 bottom-4 z-20 flex h-10 w-10 items-center justify-center rounded-full border shadow-md transition-all active:scale-95 sm:right-5 ${
+              activeMAiTheme.isDark
+                ? 'border-white/20 bg-slate-800/95 text-emerald-300 hover:bg-slate-700'
+                : 'border-slate-200 bg-white/95 text-[#075E54] hover:bg-emerald-50'
+            }`}
+          >
+            {briefScrollTop > 180 ? (
+              <ArrowUp className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <ArrowDown className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        )}
         </div>
 
         {/* FULL-PAGE Sticky mobile-safe composer */}
