@@ -79,6 +79,11 @@ import { MAiVisualStudioModal, VisualStudioTab } from './MAiVisualStudioModal';
 import { MaloshaAiPosterCard } from './MaloshaAiPosterCard';
 import { NavSectionIcon } from './NavIcons';
 import {
+  MathFormula,
+  RichInlineWithMath,
+  extractDisplayMathBlocks,
+} from './FormulaRenderer';
+import {
   MAI_THEMES,
   MchatThemePreset,
   getMAiThemeById,
@@ -94,103 +99,10 @@ interface MaloshaAiViewProps {
   onToast?: (message: string, kind?: 'success' | 'error') => void;
 }
 
-interface InlineSegment {
-  type: 'text' | 'bold' | 'italic' | 'code' | 'link';
-  value: string;
-  href?: string;
-}
-
-function parseInlineMarkdown(input: string): InlineSegment[] {
-  const segments: InlineSegment[] = [];
-  const pattern =
-    /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = pattern.exec(input)) !== null) {
-    if (match.index > lastIndex) {
-      segments.push({ type: 'text', value: input.slice(lastIndex, match.index) });
-    }
-    const token = match[0];
-    if (token.startsWith('`') && token.endsWith('`')) {
-      segments.push({ type: 'code', value: token.slice(1, -1) });
-    } else if (token.startsWith('**') && token.endsWith('**')) {
-      segments.push({ type: 'bold', value: token.slice(2, -2) });
-    } else if (token.startsWith('*') && token.endsWith('*')) {
-      segments.push({ type: 'italic', value: token.slice(1, -1) });
-    } else if (match[2] && match[3]) {
-      segments.push({ type: 'link', value: match[2], href: match[3] });
-    } else {
-      segments.push({ type: 'text', value: token });
-    }
-    lastIndex = match.index + token.length;
-  }
-
-  if (lastIndex < input.length) {
-    segments.push({ type: 'text', value: input.slice(lastIndex) });
-  }
-  return segments;
-}
-
 const InlineMarkdown: React.FC<{ text: string; darkMode?: boolean }> = ({
   text,
   darkMode = false,
-}) => {
-  const segments = useMemo(() => parseInlineMarkdown(text), [text]);
-  return (
-    <>
-      {segments.map((seg, idx) => {
-        if (seg.type === 'code') {
-          return (
-            <code
-              key={idx}
-              className={`rounded px-1.5 py-0.5 font-mono text-[0.86em] ${
-                darkMode ? 'bg-white/15 text-emerald-200' : 'bg-slate-100 text-[#0E2640]'
-              }`}
-            >
-              {seg.value}
-            </code>
-          );
-        }
-        if (seg.type === 'bold') {
-          return (
-            <strong
-              key={idx}
-              className={`font-semibold ${darkMode ? 'text-white' : 'text-slate-900'}`}
-            >
-              {seg.value}
-            </strong>
-          );
-        }
-        if (seg.type === 'italic') {
-          return (
-            <em key={idx} className="italic">
-              {seg.value}
-            </em>
-          );
-        }
-        if (seg.type === 'link' && seg.href) {
-          return (
-            <a
-              key={idx}
-              href={seg.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`font-medium underline underline-offset-2 ${
-                darkMode
-                  ? 'text-emerald-300 decoration-emerald-300/50 hover:decoration-emerald-300'
-                  : 'text-[#075E54] decoration-[#075E54]/40 hover:decoration-[#075E54]'
-              }`}
-            >
-              {seg.value}
-            </a>
-          );
-        }
-        return <React.Fragment key={idx}>{seg.value}</React.Fragment>;
-      })}
-    </>
-  );
-};
+}) => <RichInlineWithMath text={text} darkMode={darkMode} />;
 
 interface CodeBlockCardProps {
   language: string;
@@ -416,221 +328,239 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({
           );
         }
 
-        const lines = block.value.split(/\r?\n/);
-        const nodes: React.ReactNode[] = [];
-        let listItems: string[] = [];
-        let listOrdered = false;
-        let i = 0;
+        const displayParts = extractDisplayMathBlocks(block.value);
+        return (
+          <React.Fragment key={`txt-${bIdx}`}>
+            {displayParts.map((part, pIdx) => {
+              if (part.kind === 'math') {
+                return (
+                  <MathFormula
+                    key={`math-${bIdx}-${pIdx}`}
+                    expr={part.expr}
+                    displayMode
+                    darkMode={darkMode}
+                  />
+                );
+              }
 
-        const flushList = (keyPrefix: string) => {
-          if (listItems.length === 0) return;
-          if (listOrdered) {
-            nodes.push(
-              <ol
-                key={`${keyPrefix}-ol`}
-                className={`my-1.5 list-decimal space-y-1.5 pl-5 ${
-                  darkMode ? 'text-slate-100' : 'text-slate-800'
-                }`}
-              >
-                {listItems.map((item, idx) => (
-                  <li key={idx}>
-                    <InlineMarkdown text={item} darkMode={darkMode} />
-                  </li>
-                ))}
-              </ol>
-            );
-          } else {
-            nodes.push(
-              <ul
-                key={`${keyPrefix}-ul`}
-                className={`my-1.5 list-disc space-y-1.5 pl-5 ${
-                  darkMode ? 'text-slate-100' : 'text-slate-800'
-                }`}
-              >
-                {listItems.map((item, idx) => (
-                  <li key={idx}>
-                    <InlineMarkdown text={item} darkMode={darkMode} />
-                  </li>
-                ))}
-              </ul>
-            );
-          }
-          listItems = [];
-        };
+              const lines = part.value.split(/\r?\n/);
+              const nodes: React.ReactNode[] = [];
+              let listItems: string[] = [];
+              let listOrdered = false;
+              let i = 0;
 
-        while (i < lines.length) {
-          const line = lines[i].trim();
-          const nextLine = lines[i + 1]?.trim() || '';
-
-          if (!line) {
-            flushList(`${bIdx}-${i}`);
-            i += 1;
-            continue;
-          }
-
-          if (line.includes('|') && isMarkdownTableSeparator(nextLine)) {
-            flushList(`${bIdx}-${i}-tbl`);
-            const headers = splitMarkdownTableRow(line);
-            const rows: string[][] = [];
-            let j = i + 2;
-            while (j < lines.length) {
-              const rLine = lines[j]?.trim() || '';
-              if (!rLine || !rLine.includes('|')) break;
-              const cells = splitMarkdownTableRow(rLine);
-              while (cells.length < headers.length) cells.push('');
-              rows.push(cells.slice(0, headers.length));
-              j += 1;
-            }
-
-            nodes.push(
-              <div
-                key={`${bIdx}-table-${i}`}
-                className={`my-2.5 overflow-x-auto rounded-xl border ${
-                  darkMode ? 'border-white/15 bg-slate-900' : 'border-slate-200 bg-white'
-                }`}
-              >
-                <table className="min-w-full border-collapse text-left text-[13px] tabular-nums">
-                  <thead>
-                    <tr className="bg-[#0E2640] text-white">
-                      {headers.map((h, cIdx) => (
-                        <th
-                          key={cIdx}
-                          className="border-r border-white/10 px-3 py-2 font-semibold last:border-r-0 whitespace-nowrap"
-                        >
-                          <InlineMarkdown text={h} darkMode />
-                        </th>
+              const flushList = (keyPrefix: string) => {
+                if (listItems.length === 0) return;
+                if (listOrdered) {
+                  nodes.push(
+                    <ol
+                      key={`${keyPrefix}-ol`}
+                      className={`my-1.5 list-decimal space-y-1.5 pl-5 ${
+                        darkMode ? 'text-slate-100' : 'text-slate-800'
+                      }`}
+                    >
+                      {listItems.map((item, idx) => (
+                        <li key={idx}>
+                          <InlineMarkdown text={item} darkMode={darkMode} />
+                        </li>
                       ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((row, rIdx) => (
-                      <tr
-                        key={rIdx}
-                        className={
-                          darkMode
-                            ? rIdx % 2 === 1
-                              ? 'bg-white/5'
-                              : 'bg-transparent'
-                            : rIdx % 2 === 1
-                              ? 'bg-slate-50/90'
-                              : 'bg-white'
-                        }
-                      >
-                        {row.map((cell, cIdx) => (
-                          <td
-                            key={cIdx}
-                            className={`border-t border-r px-3 py-2 align-top last:border-r-0 ${
-                              darkMode
-                                ? 'border-white/10 text-slate-100'
-                                : 'border-slate-200/80 text-slate-800'
-                            }`}
-                          >
-                            <InlineMarkdown text={cell} darkMode={darkMode} />
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            );
-            i = j;
-            continue;
-          }
-
-          if (/^-{3,}$/.test(line)) {
-            flushList(`${bIdx}-${i}-hr`);
-            nodes.push(
-              <hr
-                key={`${bIdx}-hr-${i}`}
-                className={`my-3 ${darkMode ? 'border-white/15' : 'border-slate-200'}`}
-              />
-            );
-            i += 1;
-            continue;
-          }
-
-          const quoteMatch = line.match(/^>\s+(.+)$/);
-          if (quoteMatch) {
-            flushList(`${bIdx}-${i}-q`);
-            nodes.push(
-              <blockquote
-                key={`${bIdx}-q-${i}`}
-                className={`rounded-lg border px-3.5 py-2 text-[14px] italic ${
-                  darkMode
-                    ? 'border-white/15 bg-white/5 text-slate-200'
-                    : 'border-slate-200 bg-slate-50 text-slate-700'
-                }`}
-              >
-                <InlineMarkdown text={quoteMatch[1]} darkMode={darkMode} />
-              </blockquote>
-            );
-            i += 1;
-            continue;
-          }
-
-          const ulMatch = line.match(/^[-*•]\s+(.+)$/);
-          const olMatch = line.match(/^\d+[.)]\s+(.+)$/);
-
-          if (ulMatch) {
-            if (listItems.length > 0 && listOrdered) {
-              flushList(`${bIdx}-${i}-sw1`);
-            }
-            listOrdered = false;
-            listItems.push(ulMatch[1]);
-            i += 1;
-            continue;
-          }
-
-          if (olMatch) {
-            if (listItems.length > 0 && !listOrdered) {
-              flushList(`${bIdx}-${i}-sw2`);
-            }
-            listOrdered = true;
-            listItems.push(olMatch[1]);
-            i += 1;
-            continue;
-          }
-
-          flushList(`${bIdx}-${i}`);
-
-          const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
-          if (hMatch) {
-            const level = hMatch[1].length;
-            nodes.push(
-              <p
-                key={`${bIdx}-h-${i}`}
-                className={
-                  level === 1
-                    ? `border-b pt-1.5 pb-1 font-display text-[18px] font-bold ${
-                        darkMode ? 'border-white/15 text-white' : 'border-slate-100 text-[#0E2640]'
-                      }`
-                    : level === 2
-                      ? `pt-2 text-[15.5px] font-bold ${
-                          darkMode ? 'text-emerald-300' : 'text-[#075E54]'
-                        }`
-                      : `pt-1 text-[14.5px] font-semibold ${
-                          darkMode ? 'text-slate-100' : 'text-slate-900'
-                        }`
+                    </ol>
+                  );
+                } else {
+                  nodes.push(
+                    <ul
+                      key={`${keyPrefix}-ul`}
+                      className={`my-1.5 list-disc space-y-1.5 pl-5 ${
+                        darkMode ? 'text-slate-100' : 'text-slate-800'
+                      }`}
+                    >
+                      {listItems.map((item, idx) => (
+                        <li key={idx}>
+                          <InlineMarkdown text={item} darkMode={darkMode} />
+                        </li>
+                      ))}
+                    </ul>
+                  );
                 }
-              >
-                <InlineMarkdown text={hMatch[2]} darkMode={darkMode} />
-              </p>
-            );
-            i += 1;
-            continue;
-          }
+                listItems = [];
+              };
 
-          nodes.push(
-            <p key={`${bIdx}-p-${i}`}>
-              <InlineMarkdown text={line} darkMode={darkMode} />
-            </p>
-          );
-          i += 1;
-        }
+              while (i < lines.length) {
+                const line = lines[i].trim();
+                const nextLine = lines[i + 1]?.trim() || '';
 
-        flushList(`${bIdx}-end`);
-        return <React.Fragment key={`txt-${bIdx}`}>{nodes}</React.Fragment>;
+                if (!line) {
+                  flushList(`${bIdx}-${pIdx}-${i}`);
+                  i += 1;
+                  continue;
+                }
+
+                if (line.includes('|') && isMarkdownTableSeparator(nextLine)) {
+                  flushList(`${bIdx}-${pIdx}-${i}-tbl`);
+                  const headers = splitMarkdownTableRow(line);
+                  const rows: string[][] = [];
+                  let j = i + 2;
+                  while (j < lines.length) {
+                    const rLine = lines[j]?.trim() || '';
+                    if (!rLine || !rLine.includes('|')) break;
+                    const cells = splitMarkdownTableRow(rLine);
+                    while (cells.length < headers.length) cells.push('');
+                    rows.push(cells.slice(0, headers.length));
+                    j += 1;
+                  }
+
+                  nodes.push(
+                    <div
+                      key={`${bIdx}-${pIdx}-table-${i}`}
+                      className={`my-2.5 overflow-x-auto rounded-xl border ${
+                        darkMode ? 'border-white/15 bg-slate-900' : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <table className="min-w-full border-collapse text-left text-[13px] tabular-nums">
+                        <thead>
+                          <tr className="bg-[#0E2640] text-white">
+                            {headers.map((h, cIdx) => (
+                              <th
+                                key={cIdx}
+                                className="border-r border-white/10 px-3 py-2 font-semibold last:border-r-0 whitespace-nowrap"
+                              >
+                                <InlineMarkdown text={h} darkMode />
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((row, rIdx) => (
+                            <tr
+                              key={rIdx}
+                              className={
+                                darkMode
+                                  ? rIdx % 2 === 1
+                                    ? 'bg-white/5'
+                                    : 'bg-transparent'
+                                  : rIdx % 2 === 1
+                                    ? 'bg-slate-50/90'
+                                    : 'bg-white'
+                              }
+                            >
+                              {row.map((cell, cIdx) => (
+                                <td
+                                  key={cIdx}
+                                  className={`border-t border-r px-3 py-2 align-top last:border-r-0 ${
+                                    darkMode
+                                      ? 'border-white/10 text-slate-100'
+                                      : 'border-slate-200/80 text-slate-800'
+                                  }`}
+                                >
+                                  <InlineMarkdown text={cell} darkMode={darkMode} />
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                  i = j;
+                  continue;
+                }
+
+                if (/^-{3,}$/.test(line)) {
+                  flushList(`${bIdx}-${pIdx}-${i}-hr`);
+                  nodes.push(
+                    <hr
+                      key={`${bIdx}-${pIdx}-hr-${i}`}
+                      className={`my-3 ${darkMode ? 'border-white/15' : 'border-slate-200'}`}
+                    />
+                  );
+                  i += 1;
+                  continue;
+                }
+
+                const quoteMatch = line.match(/^>\s+(.+)$/);
+                if (quoteMatch) {
+                  flushList(`${bIdx}-${pIdx}-${i}-q`);
+                  nodes.push(
+                    <blockquote
+                      key={`${bIdx}-${pIdx}-q-${i}`}
+                      className={`rounded-lg border px-3.5 py-2 text-[14px] italic ${
+                        darkMode
+                          ? 'border-white/15 bg-white/5 text-slate-200'
+                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <InlineMarkdown text={quoteMatch[1]} darkMode={darkMode} />
+                    </blockquote>
+                  );
+                  i += 1;
+                  continue;
+                }
+
+                const ulMatch = line.match(/^[-*•]\s+(.+)$/);
+                const olMatch = line.match(/^\d+[.)]\s+(.+)$/);
+
+                if (ulMatch) {
+                  if (listItems.length > 0 && listOrdered) {
+                    flushList(`${bIdx}-${pIdx}-${i}-sw1`);
+                  }
+                  listOrdered = false;
+                  listItems.push(ulMatch[1]);
+                  i += 1;
+                  continue;
+                }
+
+                if (olMatch) {
+                  if (listItems.length > 0 && !listOrdered) {
+                    flushList(`${bIdx}-${pIdx}-${i}-sw2`);
+                  }
+                  listOrdered = true;
+                  listItems.push(olMatch[1]);
+                  i += 1;
+                  continue;
+                }
+
+                flushList(`${bIdx}-${pIdx}-${i}`);
+
+                const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
+                if (hMatch) {
+                  const level = hMatch[1].length;
+                  nodes.push(
+                    <p
+                      key={`${bIdx}-${pIdx}-h-${i}`}
+                      className={
+                        level === 1
+                          ? `border-b pt-1.5 pb-1 font-display text-[18px] font-bold ${
+                              darkMode ? 'border-white/15 text-white' : 'border-slate-100 text-[#0E2640]'
+                            }`
+                          : level === 2
+                            ? `pt-2 text-[15.5px] font-bold ${
+                                darkMode ? 'text-emerald-300' : 'text-[#075E54]'
+                              }`
+                            : `pt-1 text-[14.5px] font-semibold ${
+                                darkMode ? 'text-slate-100' : 'text-slate-900'
+                              }`
+                      }
+                    >
+                      <InlineMarkdown text={hMatch[2]} darkMode={darkMode} />
+                    </p>
+                  );
+                  i += 1;
+                  continue;
+                }
+
+                nodes.push(
+                  <p key={`${bIdx}-${pIdx}-p-${i}`}>
+                    <InlineMarkdown text={line} darkMode={darkMode} />
+                  </p>
+                );
+                i += 1;
+              }
+
+              flushList(`${bIdx}-${pIdx}-end`);
+              return <React.Fragment key={`txt-${bIdx}-${pIdx}`}>{nodes}</React.Fragment>;
+            })}
+          </React.Fragment>
+        );
       })}
       {isStreaming && (
         <span
@@ -2018,8 +1948,8 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                     }`}
                   >
                     {tr(
-                      'Uliza chochote, pakia picha au PDF/document, andika code ya HTML/CSS/JS pamoja na live preview, hariri picha/katuni, au hamisha PDF na Excel.',
-                      'Ask anything, upload images or documents/PDFs, write combined HTML/CSS/JS with live preview, edit photos/cartoons, or export PDF and Excel.'
+                      'Uliza chochote, tatua maswali na fomula za Hisabati, Kemia, Fizikia na Biolojia, pakia picha/PDF, andika code zenye live preview, au hamisha PDF na Excel.',
+                      'Ask anything, solve Math, Chemistry, Physics, and Biology formulas step by step, upload images/PDFs, write code with live preview, or export PDF and Excel.'
                     )}
                   </p>
 

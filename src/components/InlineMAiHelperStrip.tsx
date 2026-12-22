@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { sendMaloshaAiMessage } from '../services/maloshaAiService';
+import { CompactScienceMarkdown } from './FormulaRenderer';
 
 export type InlineMAiMode = 'mchat' | 'slide' | 'diary';
 
@@ -519,8 +520,8 @@ export const InlineMAiHelperStrip: React.FC<InlineMAiHelperStripProps> = ({
             {/* AI Output + Direct Insert Actions */}
             {resultText && (
               <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-2.5">
-                <div className="max-h-48 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-slate-800">
-                  {resultText}
+                <div className="max-h-56 overflow-y-auto text-xs leading-relaxed text-slate-800">
+                  <CompactScienceMarkdown content={resultText} />
                 </div>
                 {!isGenerating && (
                   <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-2">

@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { isFirestoreInternalAssertionError, recoverFromFirestoreAssertion } from './firebase';
+import 'katex/dist/katex.min.css';
 import './index.css';
 
 const ASSERTION_RELOAD_KEY = 'malosha_fs_c050_reload_at';

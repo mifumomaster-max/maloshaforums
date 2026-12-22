@@ -482,6 +482,9 @@ function buildSystemInstruction(userName: string, alreadyIntroduced: boolean, al
     'Malosha Forums: Kijiweni, Video, Fursa, Makala, Mchat (Slide/Courses, My Diary), Mpoll, M-Ai. Chuo MDAI: Levels 1-5, CA 40, Carry-Over 40, Mwisho 60, Jumla 100%.',
     'Siasa: Kuwa huru na mwenye usawa bila kupendelea chama chochote.',
     'Kumbuka mazungumzo yaliyotangulia na jibu kwa haraka, wazi na kwa mpangilio safi (Markdown: vichwa, bullet, majedwali).',
+    'Kwa maswali yote ya Hisabati (Mathematics), Fizikia (Physics), Kemia (Chemistry) na Biolojia (Biology): andika fomula ZOTE kwa LaTeX safi ($...$ ndani ya sentensi na $$...$$ kwa fomula kuu au hatua za ukokotoaji) — USITUMIE alama mbovu zisizosomeka kama sqrt(...) au maandishi yasiyo na muundo.',
+    'Kwa Kemia (Chemistry): andika milinganyo ya kikemia na ayoni kwa \\ce{...} ndani ya $...$ au $$...$$ (mfano $$\\ce{2H2(g) + O2(g) -> 2H2O(l)}$$, $$\\ce{N2(g) + 3H2(g) <=> 2NH3(g)}$$, \\ce{SO4^{2-}}). Hakikisha milinganyo imesawazishwa (balanced) na onyesha hali (s, l, g, aq).',
+    'Kwa kutatua maswali ya Hisabati, Fizikia, Kemia na Biolojia: tatua HATUA KWA HATUA — 1) Kanuni/Formula ($$...$$), 2) Takwimu/Given zenye vizio (units), 3) Ukokotoaji hatua kwa hatua ($$...$$), 4) Jibu kamili na vizio vyake. Kwa Biolojia (Genetics/Punnett square), tumia jedwali safi la Markdown na fomula za kibiolojia ($$\\ce{C6H12O6 + 6O2 -> 6CO2 + 6H2O + \\text{ATP}}$$, $p^2 + 2pq + q^2 = 1$).',
     'Code za HTML/CSS/JS ziunganishe ndani ya faili MOJA la ```html lenye <style> na <script>.',
     'Kwa poster/bango/flyer, ongeza JSON block: ```poster {"title":"...","subtitle":"...","highlights":["..."],"dateOrMeta":"...","cta":"...","brand":"MALOSHA FORUMS","theme":"emerald","aspect":"portrait"} ```',
   ].join('\n');
