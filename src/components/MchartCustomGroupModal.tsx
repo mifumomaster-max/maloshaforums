@@ -408,7 +408,7 @@ export const MchartCreateGroupModal: React.FC<MchartCreateGroupModalProps> = ({
                 <span>{tr('Idhinisha wanachama wapya', 'Approve new members')}</span>
                 <input
                   type="checkbox"
-                  checked={permissions.approveNewMembers}
+                  checked={Boolean(permissions.approveNewMembers)}
                   onChange={(e) =>
                     setPermissions((p) => ({ ...p, approveNewMembers: e.target.checked }))
                   }
@@ -1058,7 +1058,7 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
                 </div>
                 <select
                   disabled={!isGroupAdmin || isGroupBurned || saving}
-                  value={group.permissions.editInfo}
+                  value={group.permissions?.editInfo || 'admins'}
                   onChange={(e) =>
                     void handlePermissionChange({
                       editInfo: e.target.value === 'all' ? 'all' : 'admins',
@@ -1083,7 +1083,7 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
                 </div>
                 <select
                   disabled={!isGroupAdmin || isGroupBurned || saving}
-                  value={group.permissions.sendMessages}
+                  value={group.permissions?.sendMessages || 'all'}
                   onChange={(e) =>
                     void handlePermissionChange({
                       sendMessages: e.target.value === 'admins' ? 'admins' : 'all',
@@ -1108,7 +1108,7 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
                 </div>
                 <select
                   disabled={!isGroupAdmin || isGroupBurned || saving}
-                  value={group.permissions.addMembers}
+                  value={group.permissions?.addMembers || 'admins'}
                   onChange={(e) =>
                     void handlePermissionChange({
                       addMembers: e.target.value === 'all' ? 'all' : 'admins',
@@ -1137,7 +1137,7 @@ export const MchartCustomGroupInfoModal: React.FC<MchartCustomGroupInfoModalProp
                 <input
                   type="checkbox"
                   disabled={!isGroupAdmin || isGroupBurned || saving}
-                  checked={group.permissions.approveNewMembers}
+                  checked={Boolean(group.permissions?.approveNewMembers)}
                   onChange={(e) =>
                     void handlePermissionChange({ approveNewMembers: e.target.checked })
                   }

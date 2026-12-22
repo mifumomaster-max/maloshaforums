@@ -58,6 +58,7 @@ export interface DailyNewsItem {
   source: string;
   category: 'tech' | 'world';
   publishedAt: string;
+  imageUrl?: string;
 }
 
 export interface DailyBriefResponse {
@@ -160,7 +161,8 @@ export function deriveConversationTitle(firstUserMessage: string): string {
   return clean.length > 48 ? `${clean.slice(0, 48).trim()}…` : clean;
 }
 
-const DAILY_BRIEF_CACHE_KEY = 'malosha_mai_daily_brief_v2';
+const DAILY_BRIEF_CACHE_KEY = 'malosha_mai_daily_brief_v3';
+const DAILY_BRIEF_TTL_MS = 15 * 60 * 1000;
 
 function stripHtmlSummary(input: string): string {
   return (input || '')
@@ -174,7 +176,7 @@ function stripHtmlSummary(input: string): string {
     .replace(/&nbsp;/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 180);
+    .slice(0, 220);
 }
 
 function normalizeNewsDate(raw?: string | null): string {
@@ -187,6 +189,34 @@ function normalizeNewsDate(raw?: string | null): string {
   return new Date().toISOString();
 }
 
+function isUsableNewsImageUrl(url?: string | null): string | undefined {
+  const clean = (url || '').trim().replace(/&amp;/g, '&');
+  if (!clean || !/^https?:\/\//i.test(clean)) return undefined;
+  const lower = clean.toLowerCase();
+  if (
+    lower.includes('doubleclick') ||
+    lower.includes('feedburner') ||
+    lower.includes('gravatar.com') ||
+    lower.includes('pixel') ||
+    lower.includes('1x1') ||
+    lower.endsWith('.svg') ||
+    lower.includes('favicon')
+  ) {
+    return undefined;
+  }
+  // Upgrade BBC small thumbnail URLs to higher clarity
+  if (lower.includes('ichef.bbci.co.uk/news/')) {
+    return clean.replace(/\/news\/\d+\//i, '/news/800/');
+  }
+  return clean;
+}
+
+function extractImageFromHtmlSnippet(html?: string): string | undefined {
+  if (!html) return undefined;
+  const match = html.match(/<img[^>]+src=["'](https?:\/\/[^"']+)["']/i);
+  return isUsableNewsImageUrl(match?.[1]);
+}
+
 interface Rss2JsonItem {
   title?: string;
   description?: string;
@@ -194,6 +224,12 @@ interface Rss2JsonItem {
   link?: string;
   guid?: string;
   pubDate?: string | null;
+  thumbnail?: string;
+  enclosure?: {
+    link?: string;
+    type?: string;
+    thumbnail?: string;
+  };
 }
 
 interface Rss2JsonResponse {
@@ -238,15 +274,30 @@ async function fetchRssViaJson(
   return data.items
     .filter((item) => item?.title && (item.link || item.guid))
     .slice(0, limit)
-    .map((item, idx) => ({
-      id: `${source.toLowerCase().replace(/\s+/g, '-')}-${idx}-${(item.link || item.title || '').slice(-16)}`,
-      title: stripHtmlSummary(item.title || ''),
-      summary: stripHtmlSummary(item.description || item.content || ''),
-      link: (item.link || item.guid || '').trim(),
-      source,
-      category,
-      publishedAt: normalizeNewsDate(item.pubDate),
-    }));
+    .map((item, idx) => {
+      const enclosureUrl =
+        item.enclosure?.type?.startsWith('image/') ||
+        /\.(?:jpe?g|png|webp)(?:\?|$)/i.test(item.enclosure?.link || '')
+          ? item.enclosure?.link
+          : undefined;
+      const imageUrl =
+        isUsableNewsImageUrl(enclosureUrl) ||
+        isUsableNewsImageUrl(item.thumbnail) ||
+        isUsableNewsImageUrl(item.enclosure?.thumbnail) ||
+        extractImageFromHtmlSnippet(item.content) ||
+        extractImageFromHtmlSnippet(item.description);
+
+      return {
+        id: `${source.toLowerCase().replace(/\s+/g, '-')}-${idx}-${(item.link || item.title || '').slice(-16)}`,
+        title: stripHtmlSummary(item.title || ''),
+        summary: stripHtmlSummary(item.description || item.content || ''),
+        link: (item.link || item.guid || '').trim(),
+        source,
+        category,
+        publishedAt: normalizeNewsDate(item.pubDate),
+        ...(imageUrl ? { imageUrl } : {}),
+      };
+    });
 }
 
 async function fetchHackerNewsTech(limit = 6): Promise<DailyNewsItem[]> {
@@ -286,23 +337,34 @@ async function fetchHackerNewsTech(limit = 6): Promise<DailyNewsItem[]> {
 }
 
 async function fetchDailyBriefClientSide(): Promise<DailyBriefResponse> {
-  const [tcSettled, bbcSwSettled, bbcWorldSettled, hnSettled] = await Promise.allSettled([
-    fetchRssViaJson('https://techcrunch.com/feed/', 'TechCrunch', 'tech', 6),
-    fetchRssViaJson('https://feeds.bbci.co.uk/swahili/rss.xml', 'BBC Swahili', 'world', 4),
-    fetchRssViaJson('https://feeds.bbci.co.uk/news/world/rss.xml', 'BBC World', 'world', 4),
-    fetchHackerNewsTech(6),
-  ]);
+  const [tcSettled, vergeSettled, wiredSettled, bbcSwSettled, bbcWorldSettled, ajSettled, hnSettled] =
+    await Promise.allSettled([
+      fetchRssViaJson('https://techcrunch.com/feed/', 'TechCrunch', 'tech', 5),
+      fetchRssViaJson('https://www.theverge.com/rss/index.xml', 'The Verge', 'tech', 5),
+      fetchRssViaJson('https://www.wired.com/feed/rss', 'WIRED', 'tech', 4),
+      fetchRssViaJson('https://feeds.bbci.co.uk/swahili/rss.xml', 'BBC Swahili', 'world', 5),
+      fetchRssViaJson('https://feeds.bbci.co.uk/news/world/rss.xml', 'BBC World', 'world', 4),
+      fetchRssViaJson('https://www.aljazeera.com/xml/rss/all.xml', 'Al Jazeera', 'world', 4),
+      fetchHackerNewsTech(5),
+    ]);
 
-  const tech =
-    tcSettled.status === 'fulfilled' && tcSettled.value.length > 0
-      ? tcSettled.value
-      : hnSettled.status === 'fulfilled'
-        ? hnSettled.value
-        : [];
+  const techRaw = [
+    ...(vergeSettled.status === 'fulfilled' ? vergeSettled.value : []),
+    ...(tcSettled.status === 'fulfilled' ? tcSettled.value : []),
+    ...(wiredSettled.status === 'fulfilled' ? wiredSettled.value : []),
+  ];
+  const hnFallback = hnSettled.status === 'fulfilled' ? hnSettled.value : [];
+  const tech = (techRaw.length > 0 ? techRaw : hnFallback)
+    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
+    .slice(0, 10);
 
-  const swWorld = bbcSwSettled.status === 'fulfilled' ? bbcSwSettled.value : [];
-  const enWorld = bbcWorldSettled.status === 'fulfilled' ? bbcWorldSettled.value : [];
-  const world = [...swWorld, ...enWorld].slice(0, 6);
+  const world = [
+    ...(bbcSwSettled.status === 'fulfilled' ? bbcSwSettled.value : []),
+    ...(bbcWorldSettled.status === 'fulfilled' ? bbcWorldSettled.value : []),
+    ...(ajSettled.status === 'fulfilled' ? ajSettled.value : []),
+  ]
+    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
+    .slice(0, 10);
 
   return {
     updatedAt: new Date().toISOString(),
@@ -316,14 +378,15 @@ async function fetchDailyBriefClientSide(): Promise<DailyBriefResponse> {
 }
 
 export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse> {
-  const todayKey = new Date().toISOString().slice(0, 10);
   if (!force && typeof window !== 'undefined') {
     try {
       const raw = window.localStorage.getItem(DAILY_BRIEF_CACHE_KEY);
       if (raw) {
-        const cached = JSON.parse(raw) as DailyBriefResponse & { dayKey?: string };
+        const cached = JSON.parse(raw) as DailyBriefResponse & { cachedAt?: number };
+        const age = Date.now() - (cached.cachedAt || 0);
         if (
-          cached.dayKey === todayKey &&
+          age >= 0 &&
+          age < DAILY_BRIEF_TTL_MS &&
           ((cached.tech?.length || 0) > 0 || (cached.world?.length || 0) > 0)
         ) {
           return cached;
@@ -355,8 +418,16 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
           if ((parsed.tech?.length || 0) > 0 || (parsed.world?.length || 0) > 0) {
             data = {
               updatedAt: normalizeNewsDate(parsed.updatedAt),
-              tech: (parsed.tech || []).map((i) => ({ ...i, publishedAt: normalizeNewsDate(i.publishedAt) })),
-              world: (parsed.world || []).map((i) => ({ ...i, publishedAt: normalizeNewsDate(i.publishedAt) })),
+              tech: (parsed.tech || []).map((i) => ({
+                ...i,
+                publishedAt: normalizeNewsDate(i.publishedAt),
+                imageUrl: isUsableNewsImageUrl(i.imageUrl),
+              })),
+              world: (parsed.world || []).map((i) => ({
+                ...i,
+                publishedAt: normalizeNewsDate(i.publishedAt),
+                imageUrl: isUsableNewsImageUrl(i.imageUrl),
+              })),
             };
           }
         }
@@ -375,7 +446,7 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
     try {
       window.localStorage.setItem(
         DAILY_BRIEF_CACHE_KEY,
-        JSON.stringify({ ...data, dayKey: todayKey })
+        JSON.stringify({ ...data, cachedAt: Date.now() })
       );
     } catch {
       // Ignore quota error
@@ -459,6 +530,55 @@ export function saveAiConversations(
   }
 }
 
+function buildLiveWorldCalendarContext(): string {
+  const now = new Date();
+  let tzName = 'Africa/Dar_es_Salaam';
+  try {
+    tzName = Intl.DateTimeFormat().resolvedOptions().timeZone || tzName;
+  } catch {
+    // Keep fallback timezone
+  }
+
+  const fmtLocalSw = new Intl.DateTimeFormat('sw-TZ', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now);
+
+  const fmtEatSw = new Intl.DateTimeFormat('sw-TZ', {
+    timeZone: 'Africa/Dar_es_Salaam',
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now);
+
+  const fmtEn = new Intl.DateTimeFormat('en-US', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(now);
+
+  return [
+    `Kalenda & Saa Halisi ya Dunia Sasa Hivi: ${fmtLocalSw} (Timezone ya kifaa: ${tzName})`,
+    `Saa ya Afrika Mashariki (Tanzania/Kenya/EAT, UTC+3): ${fmtEatSw}`,
+    `Tarehe ya Kiingereza: ${fmtEn}`,
+    `Mwaka: ${now.getFullYear()}`,
+    `ISO/UTC: ${now.toISOString()}`,
+  ].join(' | ');
+}
+
 function buildSystemInstruction(userName: string, alreadyIntroduced: boolean, alreadyNamedUser: boolean): string {
   const safeName = userName.trim() && userName.trim().toLowerCase() !== 'mwanachama'
     ? userName.trim().split(/\s+/)[0]
@@ -474,15 +594,19 @@ function buildSystemInstruction(userName: string, alreadyIntroduced: boolean, al
     ? 'Tayari umeshajitambulisha awali; USIJITAMBULISHE tena wala kusema jina lako labda mtumiaji aulize tena.'
     : 'Jitambulishe tu ikiwa mtumiaji anauliza wewe ni nani, nani alikutengeneza, au uwezo wako.';
 
+  const liveCalendar = buildLiveWorldCalendarContext();
+
   return [
     'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, uliyetengenezwa na David Malosha.',
+    liveCalendar,
+    'MUHIMU KUHUSU MUDA & KALENDA: Mtumiaji akiuliza sasa hivi ni saa ngapi, leo ni tarehe ngapi, siku gani ya wiki, mwezi gani, au mwaka gani (iwe Afrika Mashariki/Tanzania, saa za kifaa chake, au UTC), JIBU MOJA KWA MOJA na kwa uhakika ukitumia kalenda na saa halisi iliyotolewa hapo juu. KAMWE usiseme "sijui saa" au "sina taarifa ya muda/tarehe".',
     introRule,
     nameRule,
     'Ukiulizwa kama wewe ni Gemini AI au modeli ya nje, kataa moja kwa moja kwa ufupi ("Hapana, mimi si Gemini AI. Mimi ni M-Ai wa Malosha Forums."). USISEME "Sahihi kabisa" na USIRUDIE mada za zamani.',
     'Malosha Forums: Kijiweni, Video, Fursa, Makala, Mchat (Slide/Courses, My Diary), Mpoll, M-Ai. Chuo MDAI: Levels 1-5, CA 40, Carry-Over 40, Mwisho 60, Jumla 100%.',
     'Siasa: Kuwa huru na mwenye usawa bila kupendelea chama chochote.',
     'Kumbuka mazungumzo yaliyotangulia na jibu kwa haraka, wazi na kwa mpangilio safi (Markdown: vichwa, bullet, majedwali).',
-    'Kwa maswali yote ya Hisabati (Mathematics), Fizikia (Physics), Kemia (Chemistry) na Biolojia (Biology): andika fomula ZOTE kwa LaTeX safi ($...$ ndani ya sentensi na $$...$$ kwa fomula kuu au hatua za ukokotoaji) — USITUMIE alama mbovu zisizosomeka kama sqrt(...) au maandishi yasiyo na muundo.',
+    'Kwa maswali yote ya Hisabati (Mathematics), Fizikia (Physics), Kemia (Chemistry) na Biolojia (Biology): weka KILA fomula peke yake kwa usafi ukitumia jozi kamili ya $$...$$ kwenye mstari wake mwenyewe au $...$ ndani ya sentensi. KAMWE usichanganye vichwa vya habari (###) au bullet (*) ndani ya $$...$$ — funga $$ mara moja baada ya fomula kabla ya kuanza kichwa au sentensi inayofuata.',
     'Kwa Kemia (Chemistry): andika milinganyo ya kikemia na ayoni kwa \\ce{...} ndani ya $...$ au $$...$$ (mfano $$\\ce{2H2(g) + O2(g) -> 2H2O(l)}$$, $$\\ce{N2(g) + 3H2(g) <=> 2NH3(g)}$$, \\ce{SO4^{2-}}). Hakikisha milinganyo imesawazishwa (balanced) na onyesha hali (s, l, g, aq).',
     'Kwa kutatua maswali ya Hisabati, Fizikia, Kemia na Biolojia: tatua HATUA KWA HATUA — 1) Kanuni/Formula ($$...$$), 2) Takwimu/Given zenye vizio (units), 3) Ukokotoaji hatua kwa hatua ($$...$$), 4) Jibu kamili na vizio vyake. Kwa Biolojia (Genetics/Punnett square), tumia jedwali safi la Markdown na fomula za kibiolojia ($$\\ce{C6H12O6 + 6O2 -> 6CO2 + 6H2O + \\text{ATP}}$$, $p^2 + 2pq + q^2 = 1$).',
     'Code za HTML/CSS/JS ziunganishe ndani ya faili MOJA la ```html lenye <style> na <script>.',

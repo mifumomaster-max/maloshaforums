@@ -2576,7 +2576,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
     setSelectedAudioFile(null);
     setReusedAudioUrl(track.audioUrl);
     setAudioPreviewUrl(track.audioUrl);
-    setSoundInput(track.soundName);
+    setSoundInput(track.soundName || '');
     setAudioPreviewPlaying(false);
   };
 
@@ -2630,7 +2630,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
       setReusedAudioUrl('');
       setAudioPreviewUrl('');
     }
-    setSoundInput(post.soundName);
+    setSoundInput(post.soundName || '');
     setUploadMediaType('photo');
     setUploadOpen(true);
   };
@@ -5056,7 +5056,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                       </span>
                       <input
                         type="checkbox"
-                        checked={studioSettings.allowComments}
+                        checked={Boolean(studioSettings.allowComments)}
                         onChange={(e) =>
                           setStudioSettings((s) => ({ ...s, allowComments: e.target.checked }))
                         }
@@ -5069,7 +5069,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                       </span>
                       <input
                         type="checkbox"
-                        checked={studioSettings.allowLikes}
+                        checked={Boolean(studioSettings.allowLikes)}
                         onChange={(e) =>
                           setStudioSettings((s) => ({ ...s, allowLikes: e.target.checked }))
                         }
@@ -5082,7 +5082,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                       </span>
                       <input
                         type="checkbox"
-                        checked={studioSettings.allowDownload}
+                        checked={Boolean(studioSettings.allowDownload)}
                         onChange={(e) =>
                           setStudioSettings((s) => ({ ...s, allowDownload: e.target.checked }))
                         }
@@ -5095,7 +5095,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                       </span>
                       <input
                         type="checkbox"
-                        checked={studioSettings.autoReplyEnabled}
+                        checked={Boolean(studioSettings.autoReplyEnabled)}
                         onChange={(e) =>
                           setStudioSettings((s) => ({ ...s, autoReplyEnabled: e.target.checked }))
                         }
@@ -5608,7 +5608,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                       </span>
                       <input
                         type="checkbox"
-                        checked={studioSettings.allowComments}
+                        checked={Boolean(studioSettings.allowComments)}
                         onChange={(e) =>
                           setStudioSettings((s) => ({ ...s, allowComments: e.target.checked }))
                         }
@@ -5622,7 +5622,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                       </span>
                       <input
                         type="checkbox"
-                        checked={studioSettings.allowLikes}
+                        checked={Boolean(studioSettings.allowLikes)}
                         onChange={(e) =>
                           setStudioSettings((s) => ({ ...s, allowLikes: e.target.checked }))
                         }
@@ -5636,7 +5636,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                       </span>
                       <input
                         type="checkbox"
-                        checked={studioSettings.showLikeCount}
+                        checked={Boolean(studioSettings.showLikeCount)}
                         onChange={(e) =>
                           setStudioSettings((s) => ({ ...s, showLikeCount: e.target.checked }))
                         }
@@ -5650,7 +5650,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                       </span>
                       <input
                         type="checkbox"
-                        checked={studioSettings.allowDownload}
+                        checked={Boolean(studioSettings.allowDownload)}
                         onChange={(e) =>
                           setStudioSettings((s) => ({ ...s, allowDownload: e.target.checked }))
                         }
@@ -5666,7 +5666,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                         </span>
                         <input
                           type="checkbox"
-                          checked={studioSettings.autoReplyEnabled}
+                          checked={Boolean(studioSettings.autoReplyEnabled)}
                           onChange={(e) =>
                             setStudioSettings((s) => ({
                               ...s,
@@ -5712,7 +5712,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                             <input
                               type="text"
                               maxLength={60}
-                              value={studioSettings.autoReplyKeyword}
+                              value={studioSettings.autoReplyKeyword ?? ''}
                               onChange={(e) =>
                                 setStudioSettings((s) => ({
                                   ...s,
@@ -5727,7 +5727,7 @@ export const VideosFeedView: React.FC<VideosFeedViewProps> = ({
                           <textarea
                             rows={2}
                             maxLength={300}
-                            value={studioSettings.autoReplyMessage}
+                            value={studioSettings.autoReplyMessage ?? ''}
                             onChange={(e) =>
                               setStudioSettings((s) => ({
                                 ...s,

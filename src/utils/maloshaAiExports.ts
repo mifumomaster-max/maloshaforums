@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { extractDisplayMathBlocks } from '../components/FormulaRenderer';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
@@ -9,10 +10,19 @@ export interface ParsedTable {
   rows: string[][];
 }
 
-export type PosterThemeId = 'emerald' | 'navy' | 'gold' | 'editorial' | 'crimson';
+export type PosterLayoutMode = 'social_quote' | 'classic';
+export type PosterThemeId =
+  | 'social_dark'
+  | 'social_light'
+  | 'emerald'
+  | 'navy'
+  | 'gold'
+  | 'editorial'
+  | 'crimson';
 export type PosterAspect = 'portrait' | 'square';
 
 export interface PosterSpec {
+  layoutMode?: PosterLayoutMode;
   title: string;
   subtitle: string;
   highlights: string[];
@@ -22,6 +32,15 @@ export interface PosterSpec {
   theme: PosterThemeId;
   aspect: PosterAspect;
   backgroundImageUrl?: string;
+  authorName?: string;
+  authorHandle?: string;
+  verified?: boolean;
+  avatarImageUrl?: string;
+  quoteText?: string;
+  photoImageUrl?: string;
+  originalPhotoUrl?: string;
+  timestampLabel?: string;
+  viewsLabel?: string;
 }
 
 export const POSTER_THEMES: Record<
@@ -38,6 +57,28 @@ export const POSTER_THEMES: Record<
     swatch: string;
   }
 > = {
+  social_dark: {
+    label: 'Nyeusi (X-Card)',
+    bgFrom: '#000000',
+    bgTo: '#000000',
+    accent: '#1D9BF0',
+    accentText: '#FFFFFF',
+    text: '#FFFFFF',
+    muted: '#71767B',
+    cardBg: 'rgba(255,255,255,0.06)',
+    swatch: '#000000',
+  },
+  social_light: {
+    label: 'Nyeupe (X-Card)',
+    bgFrom: '#FFFFFF',
+    bgTo: '#FFFFFF',
+    accent: '#1D9BF0',
+    accentText: '#FFFFFF',
+    text: '#0F1419',
+    muted: '#536471',
+    cardBg: 'rgba(15,20,25,0.04)',
+    swatch: '#F8FAFC',
+  },
   emerald: {
     label: 'Emerald',
     bgFrom: '#064E46',
@@ -351,13 +392,212 @@ export function parseMarkdownTables(markdown: string): ParsedTable[] {
   return tables;
 }
 
-function cleanInlineForExport(text: string): string {
+function extractBracedArg(str: string, startIdx: number): { content: string; nextIdx: number } | null {
+  if (str[startIdx] !== '{') return null;
+  let i = startIdx + 1;
+  let depth = 1;
+  while (i < str.length && depth > 0) {
+    if (str[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    if (str[i] === '{') depth += 1;
+    else if (str[i] === '}') depth -= 1;
+    i += 1;
+  }
+  if (depth !== 0) return null;
+  return { content: str.slice(startIdx + 1, i - 1), nextIdx: i };
+}
+
+function replaceLatexTwoArgFrac(input: string): string {
+  let out = input;
+  let safety = 0;
+  while (out.includes('\\frac') && safety < 24) {
+    safety += 1;
+    const idx = out.indexOf('\\frac');
+    let cursor = idx + 5;
+    while (cursor < out.length && out[cursor] === ' ') cursor += 1;
+    const num = extractBracedArg(out, cursor);
+    if (!num) break;
+    let denStart = num.nextIdx;
+    while (denStart < out.length && out[denStart] === ' ') denStart += 1;
+    const den = extractBracedArg(out, denStart);
+    if (!den) break;
+    const cleanNum = num.content.trim();
+    const cleanDen = den.content.trim();
+    const numWrap = /[+\-\s]/.test(cleanNum) ? `(${cleanNum})` : cleanNum;
+    const denWrap = /[+\-\s]/.test(cleanDen) ? `(${cleanDen})` : cleanDen;
+    out = `${out.slice(0, idx)}${numWrap} / ${denWrap}${out.slice(den.nextIdx)}`;
+  }
+  return out;
+}
+
+function replaceSingleArgLatexCmd(input: string, cmd: string, fmt: (inner: string) => string): string {
+  let out = input;
+  let safety = 0;
+  while (out.includes(cmd) && safety < 32) {
+    safety += 1;
+    const idx = out.indexOf(cmd);
+    let cursor = idx + cmd.length;
+    while (cursor < out.length && out[cursor] === ' ') cursor += 1;
+    const arg = extractBracedArg(out, cursor);
+    if (!arg) break;
+    out = `${out.slice(0, idx)}${fmt(arg.content)}${out.slice(arg.nextIdx)}`;
+  }
+  return out;
+}
+
+function normalizeUnicodeForJsPdfWinAnsi(text: string): string {
   return text
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/\*([^*]+)\*/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\u2212/g, '-')
+    .replace(/[→⟶⟹]/g, ' -> ')
+    .replace(/[⇌⇄]/g, ' <=> ')
+    .replace(/↔/g, ' <-> ')
+    .replace(/⇒/g, ' => ')
+    .replace(/⇔/g, ' <=> ')
+    .replace(/≤/g, '<=')
+    .replace(/≥/g, '>=')
+    .replace(/≠/g, '!=')
+    .replace(/≈/g, '~')
+    .replace(/∞/g, 'infinity')
+    .replace(/∝/g, 'proportional to')
+    .replace(/√/g, 'sqrt')
+    .replace(/∑/g, 'Sum')
+    .replace(/∫/g, 'Integral')
+    .replace(/Δ/g, 'Delta')
+    .replace(/δ/g, 'delta')
+    .replace(/θ|Θ/g, 'theta')
+    .replace(/π|Π/g, 'pi')
+    .replace(/λ/g, 'lambda')
+    .replace(/ρ/g, 'rho')
+    .replace(/σ|Σ/g, 'sigma')
+    .replace(/ω/g, 'omega')
+    .replace(/Ω/g, 'Ohm')
+    .replace(/α/g, 'alpha')
+    .replace(/β/g, 'beta')
+    .replace(/γ/g, 'gamma')
+    .replace(/₀/g, '0')
+    .replace(/₁/g, '1')
+    .replace(/₂/g, '2')
+    .replace(/₃/g, '3')
+    .replace(/₄/g, '4')
+    .replace(/₅/g, '5')
+    .replace(/₆/g, '6')
+    .replace(/₇/g, '7')
+    .replace(/₈/g, '8')
+    .replace(/₉/g, '9')
+    .replace(/⁰/g, '^0')
+    .replace(/⁴/g, '^4')
+    .replace(/⁵/g, '^5')
+    .replace(/⁶/g, '^6')
+    .replace(/⁷/g, '^7')
+    .replace(/⁸/g, '^8')
+    .replace(/⁹/g, '^9')
+    .replace(/⁺/g, '+')
+    .replace(/⁻/g, '-')
+    .replace(/[ ]{2,}/g, ' ')
     .trim();
+}
+
+export function formatFormulaForPdf(rawFormula: string): string {
+  let s = rawFormula.trim();
+  s = replaceSingleArgLatexCmd(s, '\\ce', (inner) =>
+    inner
+      .replace(/->/g, ' -> ')
+      .replace(/<=>/g, ' <=> ')
+      .replace(/<->/g, ' <-> ')
+      .replace(/\^\{([^}]+)\}/g, '^($1)')
+      .replace(/[{}]/g, '')
+  );
+  s = replaceSingleArgLatexCmd(s, '\\pu', (inner) => inner.replace(/[{}]/g, ''));
+  s = replaceLatexTwoArgFrac(s);
+  s = replaceSingleArgLatexCmd(s, '\\sqrt', (inner) => `sqrt(${inner})`);
+  s = replaceSingleArgLatexCmd(s, '\\text', (inner) => inner);
+  s = replaceSingleArgLatexCmd(s, '\\mathrm', (inner) => inner);
+  s = replaceSingleArgLatexCmd(s, '\\mathbf', (inner) => inner);
+  s = replaceSingleArgLatexCmd(s, '\\mathit', (inner) => inner);
+
+  s = s
+    .replace(/\\begin\{(?:equation\*?|align\*?|aligned|gather\*?|gathered|cases)\}/g, '')
+    .replace(/\\end\{(?:equation\*?|align\*?|aligned|gather\*?|gathered|cases)\}/g, '')
+    .replace(/\\\\/g, '; ')
+    .replace(/\\(?:left|right|big|Big)\b/g, '')
+    .replace(/\\times\b/g, ' × ')
+    .replace(/\\cdot\b/g, ' · ')
+    .replace(/\\div\b/g, ' ÷ ')
+    .replace(/\\pm\b/g, ' ± ')
+    .replace(/\^\\circ|\\degree\b/g, '°')
+    .replace(/\\mu\b/g, 'µ')
+    .replace(/\\Delta\b/g, 'Delta ')
+    .replace(/\\delta\b/g, 'delta ')
+    .replace(/\\theta\b/g, 'theta')
+    .replace(/\\Theta\b/g, 'Theta')
+    .replace(/\\pi\b/g, 'pi')
+    .replace(/\\alpha\b/g, 'alpha')
+    .replace(/\\beta\b/g, 'beta')
+    .replace(/\\gamma\b/g, 'gamma')
+    .replace(/\\lambda\b/g, 'lambda')
+    .replace(/\\rho\b/g, 'rho')
+    .replace(/\\sigma\b/g, 'sigma')
+    .replace(/\\Sigma\b/g, 'Sigma')
+    .replace(/\\omega\b/g, 'omega')
+    .replace(/\\Omega\b/g, 'Ohm')
+    .replace(/\\phi\b/g, 'phi')
+    .replace(/\\epsilon\b/g, 'epsilon')
+    .replace(/\\(?:sin|cos|tan|cot|sec|csc|log|ln)\b/g, (m) => m.slice(1))
+    .replace(/\\le\b/g, '<=')
+    .replace(/\\ge\b/g, '>=')
+    .replace(/\\ne\b/g, '!=')
+    .replace(/\\approx\b/g, '~')
+    .replace(/\\infty\b/g, 'infinity')
+    .replace(/\\(?:rightarrow|to)\b/g, ' -> ')
+    .replace(/\\Rightarrow\b/g, ' => ')
+    .replace(/\\rightleftharpoons\b/g, ' <=> ')
+    .replace(/\\int\b/g, 'Integral ')
+    .replace(/\\sum\b/g, 'Sum ')
+    .replace(/\^\{1\}|\^1\b/g, '¹')
+    .replace(/\^\{2\}|\^2\b/g, '²')
+    .replace(/\^\{3\}|\^3\b/g, '³')
+    .replace(/\^\{([^}]+)\}/g, '^($1)')
+    .replace(/_\{([^}]+)\}/g, '$1')
+    .replace(/_([A-Za-z0-9]+)/g, '$1')
+    .replace(/\\([A-Za-z]+)/g, '$1')
+    .replace(/[$\\{}]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return normalizeUnicodeForJsPdfWinAnsi(s);
+}
+
+function cleanInlineForExport(text: string): string {
+  // First resolve inline LaTeX blocks (`$$...$$`, `$...$`, `\[...\]`, `\(...\)`, `\ce{...}`)
+  let cleaned = text
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr) => formatFormulaForPdf(String(expr)))
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_m, expr) => formatFormulaForPdf(String(expr)))
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_m, expr) => formatFormulaForPdf(String(expr)))
+    .replace(/(?<!\\)\$(?!\s)((?:\\.|[^$\n])+?)(?<!\s)\$/g, (_m, expr) =>
+      formatFormulaForPdf(String(expr))
+    );
+
+  // Also format any leftover bare \ce{...} or inline LaTeX commands
+  if (/\\(?:ce|pu|frac|sqrt|Delta|theta|sin|cos|tan|times|cdot|pi)\b/.test(cleaned)) {
+    cleaned = formatFormulaForPdf(cleaned);
+  }
+
+  // Strip Markdown tokens cleanly without leaving orphan `*`, `#`, `$`, or `` ` ``
+  cleaned = cleaned
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)')
+    .replace(/\*\*\*([^*]+)\*\*\*/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^#{1,6}\s*/, '')
+    .replace(/(^|\s)\*{1,3}(?=\S)/g, '$1')
+    .replace(/(?<=\S)\*{1,3}(\s|$)/g, '$1')
+    .replace(/\$\$/g, '')
+    .trim();
+
+  return normalizeUnicodeForJsPdfWinAnsi(cleaned);
 }
 
 function safeFileSlug(title: string): string {
@@ -559,212 +799,291 @@ export function exportAiResponseToCsv(content: string, title = 'Malosha AI Notes
 }
 
 /**
- * Generates a formatted A4 PDF with Malosha Forums header, wrapped text, headings,
- * bullet lists, code blocks, drawn tables, and page numbers via jsPDF.
+ * Generates a formatted A4 PDF with a scholarly centered header ONLY on Page 1
+ * (no repeated header on pages 2+), clean formulas, tables, headings, and page numbers.
  */
 export function exportAiResponseToPdf(content: string, title = 'Malosha AI Notes'): void {
   const cleanContent = stripPosterJsonBlock(content);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 44;
+  const margin = 48;
   const maxWidth = pageWidth - margin * 2;
   let y = 0;
 
-  const drawHeader = () => {
-    doc.setFillColor(7, 94, 84);
-    doc.rect(0, 0, pageWidth, 64, 'F');
-    doc.setFillColor(245, 158, 11);
-    doc.rect(0, 64, pageWidth, 3, 'F');
+  // Scholarly centered header drawn ONLY once on Page 1
+  const drawFirstPageAcademicHeader = () => {
+    const centerX = pageWidth / 2;
+    let hy = 46;
 
-    doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(15);
-    doc.text(title.slice(0, 58), margin, 30);
+    doc.setFontSize(8.5);
+    doc.setTextColor(7, 94, 84);
+    doc.text('MALOSHA FORUMS  ·  TAALUMA NA UTAFITI', centerX, hy, { align: 'center' });
+    hy += 18;
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
+    const cleanTitle = cleanInlineForExport(title) || 'Malosha AI Notes';
+    doc.setFont('times', 'bold');
+    doc.setFontSize(17);
+    doc.setTextColor(14, 38, 64);
+    const wrappedTitle = doc.splitTextToSize(cleanTitle, maxWidth - 36).slice(0, 3) as string[];
+    wrappedTitle.forEach((tLine) => {
+      doc.text(tLine, centerX, hy, { align: 'center' });
+      hy += 21;
+    });
+
     const dateLabel = new Date().toLocaleDateString('sw-TZ', {
       year: 'numeric',
-      month: 'short',
+      month: 'long',
       day: 'numeric',
     });
-    doc.text(`Malosha Forums · Malosha AI · ${dateLabel}`, margin, 48);
-    y = 90;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(`Imeandaliwa na Malosha AI  ·  ${dateLabel}`, centerX, hy + 2, { align: 'center' });
+    hy += 16;
+
+    // Classic scholarly double hairline rule
+    doc.setDrawColor(14, 38, 64);
+    doc.setLineWidth(1.2);
+    doc.line(margin, hy, pageWidth - margin, hy);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.5);
+    doc.line(margin, hy + 3.5, pageWidth - margin, hy + 3.5);
+
+    y = hy + 24;
   };
 
   const ensureSpace = (needed: number) => {
     if (y + needed > pageHeight - 48) {
       doc.addPage();
-      drawHeader();
+      y = margin + 4;
     }
   };
 
-  drawHeader();
+  drawFirstPageAcademicHeader();
 
-  const lines = cleanContent.split(/\r?\n/);
-  let i = 0;
-  let inCode = false;
+  // Preserve code blocks vs prose, then extract display equations inside prose
+  const segments = cleanContent.split(/(```[\s\S]*?```)/g);
 
-  while (i < lines.length) {
-    const rawLine = lines[i];
-    const line = rawLine.trim();
+  for (const seg of segments) {
+    if (!seg) continue;
 
-    if (/^```/.test(line)) {
-      inCode = !inCode;
-      y += 4;
-      i += 1;
-      continue;
-    }
-
-    if (inCode) {
+    if (seg.startsWith('```') && seg.endsWith('```')) {
+      const codeBody = seg
+        .replace(/^```[^\n]*\r?\n?/, '')
+        .replace(/\r?\n?```$/, '');
+      const codeLines = codeBody.split(/\r?\n/);
       doc.setFont('courier', 'normal');
       doc.setFontSize(9.5);
-      const wrapped = doc.splitTextToSize(rawLine || ' ', maxWidth - 16) as string[];
-      const boxH = wrapped.length * 13 + 10;
-      ensureSpace(boxH + 4);
-      doc.setFillColor(241, 245, 249);
-      doc.roundedRect(margin, y - 9, maxWidth, boxH, 3, 3, 'F');
-      doc.setTextColor(14, 38, 64);
-      wrapped.forEach((wl) => {
-        doc.text(wl, margin + 8, y + 3);
-        y += 13;
-      });
-      y += 8;
-      i += 1;
+      for (const codeLine of codeLines) {
+        const wrapped = doc.splitTextToSize(codeLine || ' ', maxWidth - 16) as string[];
+        const boxH = wrapped.length * 13 + 8;
+        ensureSpace(boxH + 4);
+        doc.setFillColor(241, 245, 249);
+        doc.roundedRect(margin, y - 9, maxWidth, boxH, 3, 3, 'F');
+        doc.setTextColor(14, 38, 64);
+        wrapped.forEach((wl) => {
+          doc.text(wl, margin + 8, y + 3);
+          y += 13;
+        });
+        y += 4;
+      }
+      y += 6;
       continue;
     }
 
-    // Markdown Table block
-    const nextLine = lines[i + 1]?.trim() || '';
-    if (line.includes('|') && isMarkdownTableSeparator(nextLine)) {
-      const headers = splitMarkdownTableRow(line).map(cleanInlineForExport);
-      const rows: string[][] = [];
-      let j = i + 2;
-      while (j < lines.length) {
-        const rLine = lines[j]?.trim() || '';
-        if (!rLine || !rLine.includes('|')) break;
-        const cells = splitMarkdownTableRow(rLine).map(cleanInlineForExport);
-        while (cells.length < headers.length) cells.push('');
-        rows.push(cells.slice(0, headers.length));
-        j += 1;
+    const displayParts = extractDisplayMathBlocks(seg);
+
+    for (const part of displayParts) {
+      if (part.kind === 'math') {
+        const formulaText = formatFormulaForPdf(part.expr);
+        if (!formulaText) continue;
+        doc.setFont('times', 'bolditalic');
+        doc.setFontSize(11.5);
+        const wrappedFormula = doc.splitTextToSize(formulaText, maxWidth - 28) as string[];
+        const boxH = wrappedFormula.length * 16 + 14;
+        ensureSpace(boxH + 10);
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.6);
+        doc.roundedRect(margin, y - 4, maxWidth, boxH, 4, 4, 'FD');
+        doc.setTextColor(14, 38, 64);
+        let fy = y + 12;
+        wrappedFormula.forEach((fl) => {
+          doc.text(fl, pageWidth / 2, fy, { align: 'center' });
+          fy += 16;
+        });
+        y += boxH + 8;
+        continue;
       }
 
-      const colW = maxWidth / Math.max(1, headers.length);
-      const drawTableHeader = () => {
-        ensureSpace(28);
-        doc.setFillColor(14, 38, 64);
-        doc.rect(margin, y, maxWidth, 22, 'F');
-        doc.setTextColor(255, 255, 255);
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9);
-        headers.forEach((h, cIdx) => {
-          const hTxt = doc.splitTextToSize(h, colW - 8)[0] || '';
-          doc.text(hTxt, margin + cIdx * colW + 4, y + 14);
-        });
-        y += 22;
-      };
+      const lines = part.value.split(/\r?\n/);
+      let i = 0;
 
-      y += 4;
-      drawTableHeader();
+      while (i < lines.length) {
+        const rawLine = lines[i];
+        const line = rawLine.trim();
+        const nextLine = lines[i + 1]?.trim() || '';
 
-      rows.forEach((row, rIdx) => {
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9);
-        const cellWrapped = row.map((c) => doc.splitTextToSize(c || ' ', colW - 8) as string[]);
-        const maxLines = Math.max(1, ...cellWrapped.map((cw) => cw.length));
-        const rowH = maxLines * 12 + 10;
+        if (!line) {
+          y += 6;
+          i += 1;
+          continue;
+        }
 
-        if (y + rowH > pageHeight - 48) {
-          doc.addPage();
-          drawHeader();
+        // Markdown Table block
+        if (line.includes('|') && isMarkdownTableSeparator(nextLine)) {
+          const headers = splitMarkdownTableRow(line).map(cleanInlineForExport);
+          const rows: string[][] = [];
+          let j = i + 2;
+          while (j < lines.length) {
+            const rLine = lines[j]?.trim() || '';
+            if (!rLine || !rLine.includes('|')) break;
+            const cells = splitMarkdownTableRow(rLine).map(cleanInlineForExport);
+            while (cells.length < headers.length) cells.push('');
+            rows.push(cells.slice(0, headers.length));
+            j += 1;
+          }
+
+          const colW = maxWidth / Math.max(1, headers.length);
+          const drawTableHeader = () => {
+            ensureSpace(28);
+            doc.setFillColor(14, 38, 64);
+            doc.rect(margin, y, maxWidth, 22, 'F');
+            doc.setTextColor(255, 255, 255);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(9);
+            headers.forEach((h, cIdx) => {
+              const hTxt = doc.splitTextToSize(h, colW - 8)[0] || '';
+              doc.text(hTxt, margin + cIdx * colW + 4, y + 14);
+            });
+            y += 22;
+          };
+
+          y += 4;
           drawTableHeader();
-        }
 
-        if (rIdx % 2 === 1) {
-          doc.setFillColor(248, 250, 252);
-          doc.rect(margin, y, maxWidth, rowH, 'F');
-        }
-        doc.setDrawColor(203, 213, 225);
-        doc.rect(margin, y, maxWidth, rowH, 'S');
-        doc.setTextColor(30, 41, 59);
-        cellWrapped.forEach((cw, cIdx) => {
-          cw.forEach((part, lIdx) => {
-            doc.text(part, margin + cIdx * colW + 4, y + 13 + lIdx * 12);
+          rows.forEach((row, rIdx) => {
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(9);
+            const cellWrapped = row.map((c) => doc.splitTextToSize(c || ' ', colW - 8) as string[]);
+            const maxLines = Math.max(1, ...cellWrapped.map((cw) => cw.length));
+            const rowH = maxLines * 12 + 10;
+
+            if (y + rowH > pageHeight - 48) {
+              doc.addPage();
+              y = margin + 4;
+              drawTableHeader();
+            }
+
+            if (rIdx % 2 === 1) {
+              doc.setFillColor(248, 250, 252);
+              doc.rect(margin, y, maxWidth, rowH, 'F');
+            }
+            doc.setDrawColor(203, 213, 225);
+            doc.setLineWidth(0.5);
+            doc.rect(margin, y, maxWidth, rowH, 'S');
+            doc.setTextColor(30, 41, 59);
+            cellWrapped.forEach((cw, cIdx) => {
+              cw.forEach((partLine, lIdx) => {
+                doc.text(partLine, margin + cIdx * colW + 4, y + 13 + lIdx * 12);
+              });
+            });
+            y += rowH;
           });
-        });
-        y += rowH;
-      });
-      y += 12;
-      i = j;
-      continue;
-    }
+          y += 12;
+          i = j;
+          continue;
+        }
 
-    if (!line) {
-      y += 7;
-      i += 1;
-      continue;
-    }
+        if (/^-{3,}$/.test(line)) {
+          ensureSpace(12);
+          doc.setDrawColor(203, 213, 225);
+          doc.setLineWidth(0.6);
+          doc.line(margin, y, pageWidth - margin, y);
+          y += 12;
+          i += 1;
+          continue;
+        }
 
-    if (/^-{3,}$/.test(line)) {
-      ensureSpace(12);
-      doc.setDrawColor(203, 213, 225);
-      doc.line(margin, y, pageWidth - margin, y);
-      y += 12;
-      i += 1;
-      continue;
-    }
+        const hMatch = line.match(/^(#{1,4})(?:\s+|(?=[A-Za-z0-9]))(.+)$/);
+        if (hMatch) {
+          const level = Math.min(3, hMatch[1].length);
+          const text = cleanInlineForExport(hMatch[2]);
+          if (text) {
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(level === 1 ? 14 : level === 2 ? 12.5 : 11);
+            doc.setTextColor(14, 38, 64);
+            const wrapped = doc.splitTextToSize(text, maxWidth) as string[];
+            ensureSpace(wrapped.length * (level === 1 ? 19 : 16) + 10);
+            y += 6;
+            wrapped.forEach((wl) => {
+              doc.text(wl, margin, y);
+              y += level === 1 ? 19 : 16;
+            });
+            y += 3;
+          }
+          i += 1;
+          continue;
+        }
 
-    const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
-    if (hMatch) {
-      const level = hMatch[1].length;
-      const text = cleanInlineForExport(hMatch[2]);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(level === 1 ? 15 : level === 2 ? 13 : 11.5);
-      doc.setTextColor(14, 38, 64);
-      const wrapped = doc.splitTextToSize(text, maxWidth) as string[];
-      ensureSpace(wrapped.length * (level === 1 ? 20 : 17) + 10);
-      y += 6;
-      wrapped.forEach((wl) => {
-        doc.text(wl, margin, y);
-        y += level === 1 ? 20 : 17;
-      });
-      y += 3;
-      i += 1;
-      continue;
-    }
+        const quoteMatch = line.match(/^>\s+(.+)$/);
+        if (quoteMatch) {
+          const text = cleanInlineForExport(quoteMatch[1]);
+          if (text) {
+            doc.setFont('times', 'italic');
+            doc.setFontSize(10.5);
+            doc.setTextColor(51, 65, 85);
+            const wrapped = doc.splitTextToSize(text, maxWidth - 20) as string[];
+            ensureSpace(wrapped.length * 14.5 + 8);
+            wrapped.forEach((wl) => {
+              doc.text(wl, margin + 12, y);
+              y += 14.5;
+            });
+            y += 4;
+          }
+          i += 1;
+          continue;
+        }
 
-    const listMatch = line.match(/^([-*•]|\d+[.)])\s+(.+)$/);
-    if (listMatch) {
-      const bullet = /^[-*•]$/.test(listMatch[1]) ? '•' : listMatch[1];
-      const text = cleanInlineForExport(listMatch[2]);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(10.5);
-      doc.setTextColor(30, 41, 59);
-      const wrapped = doc.splitTextToSize(text, maxWidth - 18) as string[];
-      ensureSpace(wrapped.length * 14 + 4);
-      doc.text(bullet, margin + 4, y);
-      wrapped.forEach((wl) => {
-        doc.text(wl, margin + 18, y);
-        y += 14.5;
-      });
-      y += 2;
-      i += 1;
-      continue;
-    }
+        const listMatch = line.match(/^([-*•]|\d+[.)])\s+(.+)$/);
+        if (listMatch) {
+          const bullet = /^[-*•]$/.test(listMatch[1]) ? '-' : listMatch[1];
+          const text = cleanInlineForExport(listMatch[2]);
+          if (text) {
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(10.5);
+            doc.setTextColor(30, 41, 59);
+            const wrapped = doc.splitTextToSize(text, maxWidth - 18) as string[];
+            ensureSpace(wrapped.length * 14.5 + 4);
+            doc.text(bullet, margin + 4, y);
+            wrapped.forEach((wl) => {
+              doc.text(wl, margin + 18, y);
+              y += 14.5;
+            });
+            y += 2;
+          }
+          i += 1;
+          continue;
+        }
 
-    const text = cleanInlineForExport(line);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(10.5);
-    doc.setTextColor(30, 41, 59);
-    const wrapped = doc.splitTextToSize(text, maxWidth) as string[];
-    ensureSpace(wrapped.length * 14.5 + 4);
-    wrapped.forEach((wl) => {
-      doc.text(wl, margin, y);
-      y += 14.5;
-    });
-    y += 4;
-    i += 1;
+        const text = cleanInlineForExport(line);
+        if (text) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(10.5);
+          doc.setTextColor(30, 41, 59);
+          const wrapped = doc.splitTextToSize(text, maxWidth) as string[];
+          ensureSpace(wrapped.length * 14.5 + 4);
+          wrapped.forEach((wl) => {
+            doc.text(wl, margin, y);
+            y += 14.5;
+          });
+          y += 4;
+        }
+        i += 1;
+      }
+    }
   }
 
   const totalPages = doc.getNumberOfPages();
@@ -773,10 +1092,9 @@ export function exportAiResponseToPdf(content: string, title = 'Malosha AI Notes
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(`Ukurasa ${p} / ${totalPages}`, pageWidth - margin, pageHeight - 24, {
-      align: 'right',
+    doc.text(`Ukurasa ${p} / ${totalPages}`, pageWidth / 2, pageHeight - 24, {
+      align: 'center',
     });
-    doc.text('Imetengenezwa na Malosha AI · Malosha Forums', margin, pageHeight - 24);
   }
 
   doc.save(`${safeFileSlug(title)}.pdf`);
@@ -788,34 +1106,122 @@ export function detectPosterIntent(text: string): boolean {
   );
 }
 
+export function formatSocialPosterTimestamp(timestamp?: number): string {
+  const date = timestamp ? new Date(timestamp) : new Date();
+  const timePart = date.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+  const datePart = date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  return `${timePart} · ${datePart}`.toUpperCase();
+}
+
+export function cleanMarkdownForPosterQuote(markdown: string): string {
+  const base = stripPosterJsonBlock(markdown)
+    .replace(/```[\s\S]*?```/g, (block) =>
+      block
+        .replace(/^```[^\n]*\r?\n?/, '')
+        .replace(/\r?\n?```$/, '')
+    )
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => formatFormulaForPdf(String(expr)))
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, expr) => formatFormulaForPdf(String(expr)))
+    .replace(/\|/g, ' ');
+
+  const cleanedLines = base.split(/\r?\n/).map((raw) => {
+    const trimmed = raw.trim();
+    if (!trimmed || /^[-:| ]{3,}$/.test(trimmed)) return '';
+    const withoutHeading = trimmed.replace(/^#{1,6}\s*/, '');
+    const withoutQuote = withoutHeading.replace(/^>\s*/, '');
+    const bulletNormalized = withoutQuote.replace(/^[-*•]\s+/, '• ');
+    return cleanInlineForExport(bulletNormalized);
+  });
+
+  return cleanedLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function derivePosterHandle(name?: string): string {
+  const slug = (name || 'malosha_ai')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 20);
+  return `@${slug || 'malosha_ai'}`;
+}
+
 export function parsePosterSpecFromJson(rawJson: string): PosterSpec | null {
   try {
     const parsed = JSON.parse(rawJson.trim()) as Partial<PosterSpec>;
     if (!parsed || typeof parsed !== 'object' || !parsed.title) return null;
     const themeCandidate = parsed.theme as PosterThemeId;
-    const theme: PosterThemeId = themeCandidate && themeCandidate in POSTER_THEMES ? themeCandidate : 'emerald';
+    const theme: PosterThemeId =
+      themeCandidate && themeCandidate in POSTER_THEMES ? themeCandidate : 'social_dark';
+    const highlights = Array.isArray(parsed.highlights)
+      ? parsed.highlights.map((h) => String(h).trim()).filter(Boolean).slice(0, 5)
+      : [];
+    const subtitle = typeof parsed.subtitle === 'string' ? parsed.subtitle.slice(0, 240) : '';
+    const quoteBody = [String(parsed.title), subtitle, ...highlights.map((h) => `• ${h}`)]
+      .filter(Boolean)
+      .join('\n');
+
     return {
+      layoutMode: parsed.layoutMode === 'social_quote' ? 'social_quote' : 'classic',
       title: String(parsed.title).slice(0, 90),
-      subtitle: typeof parsed.subtitle === 'string' ? parsed.subtitle.slice(0, 160) : '',
-      highlights: Array.isArray(parsed.highlights)
-        ? parsed.highlights.map((h) => String(h).trim()).filter(Boolean).slice(0, 5)
-        : [],
+      subtitle,
+      highlights,
       dateOrMeta: typeof parsed.dateOrMeta === 'string' ? parsed.dateOrMeta.slice(0, 90) : '',
       cta: typeof parsed.cta === 'string' ? parsed.cta.slice(0, 60) : '',
-      brand: typeof parsed.brand === 'string' && parsed.brand.trim() ? parsed.brand.slice(0, 60) : 'MALOSHA FORUMS',
+      brand:
+        typeof parsed.brand === 'string' && parsed.brand.trim()
+          ? parsed.brand.slice(0, 60)
+          : 'MALOSHA FORUMS',
       theme,
       aspect: parsed.aspect === 'square' ? 'square' : 'portrait',
+      authorName: typeof parsed.authorName === 'string' ? parsed.authorName : 'Malosha AI',
+      authorHandle:
+        typeof parsed.authorHandle === 'string' ? parsed.authorHandle : '@malosha_ai',
+      verified: parsed.verified !== false,
+      quoteText: quoteBody,
+      timestampLabel: formatSocialPosterTimestamp(),
+      viewsLabel: '1.2M VIEWS',
     };
   } catch {
     return null;
   }
 }
 
-export function buildPosterSpecFromMarkdown(markdown: string, fallbackTitle?: string): PosterSpec {
+export function buildPosterSpecFromMarkdown(
+  markdown: string,
+  fallbackTitle?: string,
+  options?: {
+    authorName?: string;
+    authorHandle?: string;
+    createdAt?: number;
+    imageUrl?: string;
+  }
+): PosterSpec {
   const posterMatch = markdown.match(/```poster\s*([\s\S]*?)```/i);
   if (posterMatch) {
     const fromJson = parsePosterSpecFromJson(posterMatch[1]);
-    if (fromJson) return fromJson;
+    if (fromJson) {
+      return {
+        ...fromJson,
+        authorName: options?.authorName?.trim() || fromJson.authorName || 'Malosha AI',
+        authorHandle:
+          options?.authorHandle?.trim() ||
+          derivePosterHandle(options?.authorName || fromJson.authorName),
+        photoImageUrl: options?.imageUrl || fromJson.photoImageUrl,
+        originalPhotoUrl: options?.imageUrl || fromJson.originalPhotoUrl,
+        timestampLabel: formatSocialPosterTimestamp(options?.createdAt),
+      };
+    }
   }
 
   const lines = stripPosterJsonBlock(markdown)
@@ -834,7 +1240,9 @@ export function buildPosterSpecFromMarkdown(markdown: string, fallbackTitle?: st
     }
     if (/^([-*•]|\d+[.)])\s+/.test(line)) {
       if (highlights.length < 4) {
-        highlights.push(cleanInlineForExport(line.replace(/^([-*•]|\d+[.)])\s+/, '')).slice(0, 95));
+        highlights.push(
+          cleanInlineForExport(line.replace(/^([-*•]|\d+[.)])\s+/, '')).slice(0, 95)
+        );
       }
       continue;
     }
@@ -843,19 +1251,31 @@ export function buildPosterSpecFromMarkdown(markdown: string, fallbackTitle?: st
     }
   }
 
+  const cleanedQuote = cleanMarkdownForPosterQuote(markdown);
+  const resolvedAuthor = options?.authorName?.trim() || 'Malosha AI';
+
   return {
+    layoutMode: 'social_quote',
     title: title || fallbackTitle?.slice(0, 80) || 'Malosha Forums',
     subtitle: subtitle || 'Taarifa muhimu na mwongozo uliotayarishwa na Malosha AI.',
     highlights,
-    dateOrMeta: new Date().toLocaleDateString('sw-TZ', {
+    dateOrMeta: new Date(options?.createdAt || Date.now()).toLocaleDateString('sw-TZ', {
       day: 'numeric',
       month: 'long',
       year: 'numeric',
     }),
     cta: 'Karibu Malosha Forums',
     brand: 'MALOSHA FORUMS',
-    theme: 'emerald',
+    theme: 'social_dark',
     aspect: 'portrait',
+    authorName: resolvedAuthor,
+    authorHandle: options?.authorHandle?.trim() || derivePosterHandle(resolvedAuthor),
+    verified: true,
+    quoteText: cleanedQuote || fallbackTitle || 'Karibu Malosha Forums.',
+    photoImageUrl: options?.imageUrl || undefined,
+    originalPhotoUrl: options?.imageUrl || undefined,
+    timestampLabel: formatSocialPosterTimestamp(options?.createdAt),
+    viewsLabel: '1.2M VIEWS',
   };
 }
 
@@ -864,28 +1284,317 @@ function wrapCanvasText(
   text: string,
   maxWidth: number
 ): string[] {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
+  const paragraphs = text.split(/\r?\n/);
   const lines: string[] = [];
-  let current = words[0];
 
-  for (let i = 1; i < words.length; i += 1) {
-    const next = `${current} ${words[i]}`;
-    if (ctx.measureText(next).width <= maxWidth) {
-      current = next;
-    } else {
-      lines.push(current);
-      current = words[i];
+  for (let p = 0; p < paragraphs.length; p += 1) {
+    const para = paragraphs[p].trim();
+    if (!para) {
+      if (lines.length > 0 && lines[lines.length - 1] !== '') {
+        lines.push('');
+      }
+      continue;
+    }
+    const words = para.split(/\s+/).filter(Boolean);
+    let current = words[0];
+    for (let i = 1; i < words.length; i += 1) {
+      const next = `${current} ${words[i]}`;
+      if (ctx.measureText(next).width <= maxWidth) {
+        current = next;
+      } else {
+        lines.push(current);
+        current = words[i];
+      }
+    }
+    lines.push(current);
+  }
+
+  return lines;
+}
+
+function loadCanvasImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    if (!src.startsWith('data:') && !src.startsWith('blob:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+function drawVerifiedBadge(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number
+): void {
+  ctx.save();
+  // 8-point scalloped seal matching Twitter/X blue verified checkmark
+  const points = 16;
+  ctx.beginPath();
+  for (let i = 0; i < points; i += 1) {
+    const angle = (i * Math.PI * 2) / points;
+    const r = i % 2 === 0 ? radius : radius * 0.84;
+    const x = cx + Math.cos(angle) * r;
+    const y = cy + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#1D9BF0';
+  ctx.fill();
+
+  // Crisp white checkmark
+  ctx.beginPath();
+  ctx.moveTo(cx - radius * 0.36, cy + radius * 0.04);
+  ctx.lineTo(cx - radius * 0.1, cy + radius * 0.3);
+  ctx.lineTo(cx + radius * 0.38, cy - radius * 0.26);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(2.6, radius * 0.22);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
+}
+
+async function renderSocialQuotePosterToCanvas(
+  canvas: HTMLCanvasElement,
+  spec: PosterSpec
+): Promise<void> {
+  const width = 1080;
+  const padX = 64;
+  const topPad = 62;
+  const contentWidth = width - padX * 2;
+  const theme = POSTER_THEMES[spec.theme] || POSTER_THEMES.social_dark;
+  const isLight = spec.theme === 'social_light' || spec.theme === 'editorial';
+
+  // Load optional avatar & photo first so we know exact image dimensions before sizing canvas
+  let avatarImg: HTMLImageElement | null = null;
+  if (spec.avatarImageUrl) {
+    try {
+      avatarImg = await loadCanvasImage(spec.avatarImageUrl);
+    } catch {
+      avatarImg = null;
     }
   }
-  lines.push(current);
-  return lines;
+
+  let photoImg: HTMLImageElement | null = null;
+  if (spec.photoImageUrl) {
+    try {
+      photoImg = await loadCanvasImage(spec.photoImageUrl);
+    } catch {
+      photoImg = null;
+    }
+  }
+
+  // Temporary context measure pass on canvas width 1080
+  canvas.width = width;
+  canvas.height = 400;
+  const measureCtx = canvas.getContext('2d');
+  if (!measureCtx) return;
+
+  const quoteFont = '600 35px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+  const lineHeight = 51;
+  measureCtx.font = quoteFont;
+  const rawQuote = (spec.quoteText ?? spec.subtitle ?? '').trim();
+  const quoteLines = rawQuote ? wrapCanvasText(measureCtx, rawQuote, contentWidth) : [];
+
+  const headerHeight = 112;
+  const quoteGapTop = 44;
+  let quoteHeight = 0;
+  quoteLines.forEach((line) => {
+    quoteHeight += line === '' ? Math.round(lineHeight * 0.52) : lineHeight;
+  });
+
+  let photoW = contentWidth;
+  let photoH = 0;
+  const photoGapTop = quoteLines.length > 0 ? 34 : 26;
+  if (photoImg && photoImg.width > 0 && photoImg.height > 0) {
+    const ratio = photoImg.height / photoImg.width;
+    photoH = Math.max(260, Math.min(960, Math.round(photoW * ratio)));
+  }
+
+  const footerDividerGap = 42;
+  const footerTextGap = 48;
+  const bottomPad = 58;
+
+  const totalHeight = Math.max(
+    640,
+    topPad +
+      headerHeight +
+      (quoteLines.length > 0 ? quoteGapTop + quoteHeight : 0) +
+      (photoH > 0 ? photoGapTop + photoH : 0) +
+      footerDividerGap +
+      footerTextGap +
+      bottomPad
+  );
+
+  canvas.width = width;
+  canvas.height = totalHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  // 1. Background
+  if (theme.bgFrom === theme.bgTo) {
+    ctx.fillStyle = theme.bgFrom;
+    ctx.fillRect(0, 0, width, totalHeight);
+  } else {
+    const grad = ctx.createLinearGradient(0, 0, width, totalHeight);
+    grad.addColorStop(0, theme.bgFrom);
+    grad.addColorStop(1, theme.bgTo);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, totalHeight);
+  }
+
+  // 2. Top Header (Circular Avatar + Bold Name + Blue Verified Checkmark + @handle)
+  const avatarSize = 104;
+  const avatarCx = padX + avatarSize / 2;
+  const avatarCy = topPad + avatarSize / 2;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(avatarCx, avatarCy, avatarSize / 2, 0, Math.PI * 2);
+  ctx.clip();
+
+  if (avatarImg && avatarImg.width > 0 && avatarImg.height > 0) {
+    const scale = Math.max(avatarSize / avatarImg.width, avatarSize / avatarImg.height);
+    const dw = avatarImg.width * scale;
+    const dh = avatarImg.height * scale;
+    ctx.drawImage(avatarImg, avatarCx - dw / 2, avatarCy - dh / 2, dw, dh);
+  } else {
+    // Crisp neutral cream/slate badge emblem fallback matching reference aesthetic
+    ctx.fillStyle = isLight ? '#0E2640' : '#EFEAD8';
+    ctx.fillRect(padX, topPad, avatarSize, avatarSize);
+    const initials = (spec.authorName || 'M')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('') || 'M';
+    ctx.fillStyle = isLight ? '#FFFFFF' : '#0E2640';
+    ctx.font = '800 38px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(initials, avatarCx, avatarCy + 2);
+  }
+  ctx.restore();
+
+  // Crisp subtle ring around avatar
+  ctx.beginPath();
+  ctx.arc(avatarCx, avatarCy, avatarSize / 2, 0, Math.PI * 2);
+  ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  const textStartX = padX + avatarSize + 24;
+  const authorName = (spec.authorName || 'Malosha AI').trim();
+  const handleText = (spec.authorHandle || '@malosha_ai').trim();
+
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = theme.text;
+  ctx.font = '700 37px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+  const maxAuthorW = width - textStartX - padX - (spec.verified !== false ? 52 : 8);
+  let clippedAuthor = authorName;
+  while (
+    clippedAuthor.length > 3 &&
+    ctx.measureText(clippedAuthor).width > maxAuthorW
+  ) {
+    clippedAuthor = `${clippedAuthor.slice(0, -2)}…`;
+  }
+  const authorY = topPad + 46;
+  ctx.fillText(clippedAuthor, textStartX, authorY);
+
+  if (spec.verified !== false) {
+    const authorWidth = ctx.measureText(clippedAuthor).width;
+    drawVerifiedBadge(ctx, textStartX + authorWidth + 22, authorY - 12, 16);
+  }
+
+  ctx.fillStyle = theme.muted;
+  ctx.font = '400 29px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+  ctx.fillText(handleText, textStartX, topPad + 89);
+
+  // 3. Quote Body Text
+  let cursorY = topPad + headerHeight;
+  if (quoteLines.length > 0) {
+    cursorY += quoteGapTop;
+    ctx.fillStyle = theme.text;
+    ctx.font = quoteFont;
+    quoteLines.forEach((line) => {
+      if (line === '') {
+        cursorY += Math.round(lineHeight * 0.52);
+      } else {
+        ctx.fillText(line, padX, cursorY);
+        cursorY += lineHeight;
+      }
+    });
+  }
+
+  // 4. Rounded Photo Container with Crisp White Outline Border
+  if (photoImg && photoH > 0) {
+    cursorY += photoGapTop - (quoteLines.length > 0 ? Math.round(lineHeight * 0.25) : 0);
+    const radius = 28;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(padX, cursorY, photoW, photoH, radius);
+    ctx.clip();
+
+    const scale = Math.max(photoW / photoImg.width, photoH / photoImg.height);
+    const dw = photoImg.width * scale;
+    const dh = photoImg.height * scale;
+    ctx.drawImage(
+      photoImg,
+      padX + (photoW - dw) / 2,
+      cursorY + (photoH - dh) / 2,
+      dw,
+      dh
+    );
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.roundRect(padX, cursorY, photoW, photoH, radius);
+    ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.16)' : '#FFFFFF';
+    ctx.lineWidth = isLight ? 3 : 4.5;
+    ctx.stroke();
+
+    cursorY += photoH;
+  }
+
+  // 5. Hairline Divider + Bottom-Left Timestamp & Bottom-Right Views/Label
+  const ruleY = totalHeight - bottomPad - footerTextGap;
+  ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(padX, ruleY);
+  ctx.lineTo(width - padX, ruleY);
+  ctx.stroke();
+
+  const footerTextY = totalHeight - bottomPad;
+  ctx.fillStyle = theme.muted;
+  ctx.font = '500 25px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+  if (spec.timestampLabel?.trim()) {
+    ctx.textAlign = 'left';
+    ctx.fillText(spec.timestampLabel.trim().toUpperCase(), padX, footerTextY);
+  }
+  if (spec.viewsLabel?.trim()) {
+    ctx.textAlign = 'right';
+    ctx.fillText(spec.viewsLabel.trim().toUpperCase(), width - padX, footerTextY);
+    ctx.textAlign = 'left';
+  }
 }
 
 export async function renderPosterToCanvas(
   canvas: HTMLCanvasElement,
   spec: PosterSpec
 ): Promise<void> {
+  if (spec.layoutMode !== 'classic') {
+    await renderSocialQuotePosterToCanvas(canvas, spec);
+    return;
+  }
+
   const width = 1080;
   const height = spec.aspect === 'square' ? 1080 : 1350;
   canvas.width = width;
@@ -906,13 +1615,7 @@ export async function renderPosterToCanvas(
   // Optional background photo overlay
   if (spec.backgroundImageUrl) {
     try {
-      const bgImg = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => resolve(img);
-        img.onerror = reject;
-        img.src = spec.backgroundImageUrl!;
-      });
+      const bgImg = await loadCanvasImage(spec.backgroundImageUrl);
       const scale = Math.max(width / bgImg.width, height / bgImg.height);
       const dw = bgImg.width * scale;
       const dh = bgImg.height * scale;
@@ -932,7 +1635,7 @@ export async function renderPosterToCanvas(
 
   // Subtle decorative geometry
   ctx.save();
-  ctx.globalAlpha = spec.theme === 'editorial' ? 0.08 : 0.14;
+  ctx.globalAlpha = spec.theme === 'editorial' || spec.theme === 'social_light' ? 0.08 : 0.14;
   ctx.fillStyle = theme.accent;
   ctx.beginPath();
   ctx.arc(width - 90, 120, 260, 0, Math.PI * 2);
@@ -943,7 +1646,10 @@ export async function renderPosterToCanvas(
   ctx.restore();
 
   // Outer editorial border
-  ctx.strokeStyle = spec.theme === 'editorial' ? 'rgba(14,38,64,0.12)' : 'rgba(255,255,255,0.16)';
+  ctx.strokeStyle =
+    spec.theme === 'editorial' || spec.theme === 'social_light'
+      ? 'rgba(14,38,64,0.12)'
+      : 'rgba(255,255,255,0.16)';
   ctx.lineWidth = 3;
   ctx.strokeRect(36, 36, width - 72, height - 72);
 

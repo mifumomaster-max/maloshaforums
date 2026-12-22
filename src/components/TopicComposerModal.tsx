@@ -118,15 +118,15 @@ export const TopicComposerModal: React.FC<TopicComposerModalProps> = ({
   useEffect(() => {
     if (editingTopic) {
       const norm = normalizeBoardCategory(editingTopic.category);
-      setTitle(editingTopic.title);
+      setTitle(editingTopic.title || '');
       setCategory(norm);
       setMakalaSection(
         norm === 'Makala'
           ? getMakalaSection(editingTopic.tags, editingTopic.title)
           : MAKALA_SECTIONS[0]
       );
-      setBody(editingTopic.body);
-      setTagsRaw(editingTopic.tags.join(', '));
+      setBody(editingTopic.body || '');
+      setTagsRaw(Array.isArray(editingTopic.tags) ? editingTopic.tags.join(', ') : '');
       setCompany(editingTopic.company || '');
       setLocation(editingTopic.location || '');
       setJobType(editingTopic.jobType || JOB_TYPES[0]);

@@ -937,7 +937,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                       <input
                         type="text"
                         maxLength={36}
-                        value={draft.wordmarkCustomText}
+                        value={draft.wordmarkCustomText ?? ''}
                         onChange={(e) => updateDraft({ wordmarkCustomText: e.target.value })}
                         placeholder="Malosha Forums"
                         className="min-h-[44px] w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold text-slate-900 focus:border-[#1D4E89] focus:outline-none"
@@ -1224,7 +1224,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                     <input
                       type="text"
                       maxLength={80}
-                      value={draft.doodleStoryTitle}
+                      value={draft.doodleStoryTitle ?? ''}
                       onChange={(e) => updateDraft({ doodleStoryTitle: e.target.value })}
                       placeholder={tr('Kichwa cha Doodle Story...', 'Doodle Story Title...')}
                       className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#1D4E89] focus:outline-none"
@@ -1232,7 +1232,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                     <input
                       type="text"
                       maxLength={260}
-                      value={draft.doodleStoryBody}
+                      value={draft.doodleStoryBody ?? ''}
                       onChange={(e) => updateDraft({ doodleStoryBody: e.target.value })}
                       placeholder={tr('Ujumbe wa sherehe utakaosoma mtu akigusa...', 'Celebration message shown when clicked...')}
                       className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#1D4E89] focus:outline-none"
@@ -1663,7 +1663,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                       </div>
                       <input
                         type="color"
-                        value={draft[item.key]}
+                        value={draft[item.key] ?? '#FFFFFF'}
                         onChange={(e) =>
                           updateDraft(
                             {
@@ -1698,7 +1698,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                     <input
                       type="text"
                       maxLength={48}
-                      value={draft.occasionBadgeText}
+                      value={draft.occasionBadgeText ?? ''}
                       onChange={(e) => updateDraft({ occasionBadgeText: e.target.value })}
                       placeholder={tr('Mfano: HERI YA MWAKA MPYA', 'e.g. HAPPY NEW YEAR')}
                       className="min-h-[44px] w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1D4E89] focus:outline-none"
@@ -1712,7 +1712,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                     <input
                       type="text"
                       maxLength={100}
-                      value={draft.topKickerText}
+                      value={draft.topKickerText ?? ''}
                       onChange={(e) => updateDraft({ topKickerText: e.target.value })}
                       placeholder="Welcome to Malosha Forums"
                       className="min-h-[44px] w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1D4E89] focus:outline-none"
@@ -1726,7 +1726,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                     <input
                       type="text"
                       maxLength={140}
-                      value={draft.taglineText}
+                      value={draft.taglineText ?? ''}
                       onChange={(e) => updateDraft({ taglineText: e.target.value })}
                       placeholder={tr(
                         'Amani, Upendo na Mafanikio kwa Familia Yote ya Malosha!',
@@ -1743,7 +1743,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                     <input
                       type="text"
                       maxLength={48}
-                      value={draft.welcomePrefixSw}
+                      value={draft.welcomePrefixSw ?? ''}
                       onChange={(e) => updateDraft({ welcomePrefixSw: e.target.value })}
                       className="min-h-[44px] w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1D4E89] focus:outline-none"
                     />
@@ -1756,7 +1756,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                     <input
                       type="text"
                       maxLength={48}
-                      value={draft.welcomePrefixEn}
+                      value={draft.welcomePrefixEn ?? ''}
                       onChange={(e) => updateDraft({ welcomePrefixEn: e.target.value })}
                       className="min-h-[44px] w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1D4E89] focus:outline-none"
                     />
@@ -1784,7 +1784,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                       </div>
                       <input
                         type="checkbox"
-                        checked={draft.marqueeEnabled}
+                        checked={Boolean(draft.marqueeEnabled)}
                         onChange={(e) => updateDraft({ marqueeEnabled: e.target.checked })}
                         className="h-4 w-4 accent-[#0E2640]"
                       />
@@ -1794,7 +1794,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                       <input
                         type="text"
                         maxLength={200}
-                        value={draft.marqueeText}
+                        value={draft.marqueeText ?? ''}
                         onChange={(e) => updateDraft({ marqueeText: e.target.value })}
                         placeholder={tr(
                           'Andika ujumbe wa kupita hapa... Mfano: Heri ya Mwaka Mpya kwa Familia ya Malosha!',
@@ -2068,7 +2068,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                       </span>
                       <input
                         type="checkbox"
-                        checked={draft.showDateStrip}
+                        checked={Boolean(draft.showDateStrip)}
                         onChange={(e) => updateDraft({ showDateStrip: e.target.checked })}
                         className="h-4 w-4 accent-[#0E2640]"
                       />
@@ -2080,7 +2080,7 @@ export const HeaderThemeStudio: React.FC<HeaderThemeStudioProps> = ({
                       </span>
                       <input
                         type="checkbox"
-                        checked={draft.brandMarkGlow}
+                        checked={Boolean(draft.brandMarkGlow)}
                         onChange={(e) => updateDraft({ brandMarkGlow: e.target.checked })}
                         className="h-4 w-4 accent-[#0E2640]"
                       />

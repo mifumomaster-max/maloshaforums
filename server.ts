@@ -659,7 +659,7 @@ async function startServer() {
     }
   });
 
-  // --- M-Ai Daily Tech & World News Briefing (cached 30 min) ---
+  // --- M-Ai Daily Tech & World News Briefing (cached 15 min) ---
   interface DailyNewsItem {
     id: string;
     title: string;
@@ -668,6 +668,7 @@ async function startServer() {
     source: string;
     category: 'tech' | 'world';
     publishedAt: string;
+    imageUrl?: string;
   }
 
   let dailyBriefCache: {
@@ -702,6 +703,38 @@ async function startServer() {
     return atomHref ? atomHref[1] : '';
   };
 
+  const sanitizeNewsImageUrl = (raw?: string): string | undefined => {
+    const clean = (raw || '').trim().replace(/&amp;/g, '&');
+    if (!clean || !/^https?:\/\//i.test(clean)) return undefined;
+    const lower = clean.toLowerCase();
+    if (
+      lower.includes('doubleclick') ||
+      lower.includes('feedburner') ||
+      lower.includes('gravatar.com') ||
+      lower.includes('pixel') ||
+      lower.includes('1x1') ||
+      lower.endsWith('.svg') ||
+      lower.includes('favicon')
+    ) {
+      return undefined;
+    }
+    if (lower.includes('ichef.bbci.co.uk/news/')) {
+      return clean.replace(/\/news\/\d+\//i, '/news/800/');
+    }
+    return clean;
+  };
+
+  const extractImageUrl = (block: string): string | undefined => {
+    const mediaTag = block.match(/<media:(?:content|thumbnail)[^>]+url=["'](https?:\/\/[^"']+)["']/i);
+    const encTag = block.match(/<enclosure[^>]+url=["'](https?:\/\/[^"']+)["']/i);
+    const imgInHtml = block.match(/&lt;img[^&]*src=["']?(https?:\/\/[^"'\s&]+)|<img[^>]+src=["'](https?:\/\/[^"']+)["']/i);
+    return (
+      sanitizeNewsImageUrl(mediaTag?.[1]) ||
+      sanitizeNewsImageUrl(encTag?.[1]) ||
+      sanitizeNewsImageUrl(imgInHtml?.[1] || imgInHtml?.[2])
+    );
+  };
+
   const fetchRssFeed = async (
     url: string,
     source: string,
@@ -731,20 +764,22 @@ async function startServer() {
             extractTag(blk, 'description') ||
             extractTag(blk, 'summary') ||
             extractTag(blk, 'content');
-          const summary = summaryRaw.length > 180 ? `${summaryRaw.slice(0, 177).trim()}…` : summaryRaw;
+          const summary = summaryRaw.length > 220 ? `${summaryRaw.slice(0, 217).trim()}…` : summaryRaw;
           const link = extractLink(blk);
           const pubRaw =
             extractTag(blk, 'pubDate') ||
             extractTag(blk, 'updated') ||
             extractTag(blk, 'published');
+          const imageUrl = extractImageUrl(blk);
           return {
-            id: `${category}-${source.toLowerCase().replace(/\s+/g, '-')}-${idx}`,
+            id: `${category}-${source.toLowerCase().replace(/\s+/g, '-')}-${idx}-${link.slice(-14)}`,
             title,
             summary,
             link,
             source,
             category,
             publishedAt: pubRaw,
+            ...(imageUrl ? { imageUrl } : {}),
           };
         })
         .filter((it) => Boolean(it.title && it.link));
@@ -765,19 +800,21 @@ async function startServer() {
     }
 
     try {
-      const [tc, verge, bbcSw, bbcWorld] = await Promise.all([
+      const [tc, verge, wired, bbcSw, bbcWorld, alJazeera] = await Promise.all([
         fetchRssFeed('https://techcrunch.com/feed/', 'TechCrunch', 'tech', 5),
         fetchRssFeed('https://www.theverge.com/rss/index.xml', 'The Verge', 'tech', 5),
-        fetchRssFeed('https://feeds.bbci.co.uk/swahili/rss.xml', 'BBC Swahili', 'world', 6),
+        fetchRssFeed('https://www.wired.com/feed/rss', 'WIRED', 'tech', 4),
+        fetchRssFeed('https://feeds.bbci.co.uk/swahili/rss.xml', 'BBC Swahili', 'world', 5),
         fetchRssFeed('https://feeds.bbci.co.uk/news/world/rss.xml', 'BBC World', 'world', 4),
+        fetchRssFeed('https://www.aljazeera.com/xml/rss/all.xml', 'Al Jazeera', 'world', 4),
       ]);
 
-      const tech = [...tc, ...verge].slice(0, 10);
-      const world = [...bbcSw, ...bbcWorld].slice(0, 10);
+      const tech = [...verge, ...tc, ...wired].slice(0, 10);
+      const world = [...bbcSw, ...bbcWorld, ...alJazeera].slice(0, 10);
       const updatedAt = new Date().toISOString();
 
       dailyBriefCache = {
-        expiresAt: Date.now() + 30 * 60 * 1000,
+        expiresAt: Date.now() + 15 * 60 * 1000,
         updatedAt,
         tech,
         world,

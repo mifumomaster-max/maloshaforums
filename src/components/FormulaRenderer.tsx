@@ -187,12 +187,109 @@ const DISPLAY_BLOCK_ENVS = new Set([
   'matrix',
 ]);
 
+function hasExplicitLatexSyntax(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.length > 220) return false;
+  if (/^#{1,6}\s|^[-*•]\s|^\d+[.)]\s|^>|\|/.test(trimmed)) return false;
+  if (
+    /\\(?:frac|sqrt|Delta|delta|theta|Theta|sin|cos|tan|cot|sec|csc|log|ln|pi|alpha|beta|gamma|epsilon|lambda|mu|rho|sigma|tau|phi|omega|Omega|Sigma|int|sum|prod|lim|infty|cdot|times|div|pm|le|ge|ne|approx|rightarrow|rightleftharpoons|ce|pu)\b/.test(
+      trimmed
+    )
+  ) {
+    return true;
+  }
+  // Standalone equation line with subscript/superscript notation like "n_1 = n_2" or "P = I^2R"
+  if (
+    trimmed.includes('=') &&
+    trimmed.length <= 120 &&
+    /[A-Za-z0-9)](?:\^|_)(?:\{[^}]+\}|[A-Za-z0-9]+)/.test(trimmed) &&
+    !/[.!?]\s+[A-Z]/.test(trimmed)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function preprocessMathText(rawInput: string): string {
+  const lines = rawInput.split(/\r?\n/);
+  let insideFenceBlock = false;
+  const out: string[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    let line = lines[i];
+    const trimmed = line.trim();
+
+    if (trimmed === '$$' || trimmed === '\\[' || trimmed === '\\]') {
+      insideFenceBlock = !insideFenceBlock;
+      out.push(line);
+      continue;
+    }
+
+    if (insideFenceBlock) {
+      out.push(line);
+      continue;
+    }
+
+    // Repair single-line mismatched "$$expr$" or "$expr$$"
+    if (/^\$\$(?!\$)[^$\n]+\$$/.test(trimmed)) {
+      line = `${trimmed}$`;
+    } else if (/^\$(?!\$)[^$\n]+\$\$$/.test(trimmed)) {
+      line = `$${trimmed}`;
+    } else {
+      const strippedLead = trimmed.startsWith('$$') ? trimmed.slice(2) : trimmed;
+      const strippedBoth = strippedLead.endsWith('$$')
+        ? strippedLead.slice(0, -2)
+        : strippedLead;
+      const hadOrphanDoubleDollar =
+        (trimmed.startsWith('$$') && !trimmed.slice(2).includes('$$')) ||
+        (trimmed.endsWith('$$') && !trimmed.slice(0, -2).includes('$$'));
+
+      if (hadOrphanDoubleDollar) {
+        if (/^(?:#{1,6}\s|[-*•]\s|\d+[.)]\s)/.test(strippedBoth.trim())) {
+          // Never let an orphan $$ near a heading/bullet swallow the next formula!
+          line = strippedBoth.trim();
+        } else if (
+          strippedBoth.trim() &&
+          (hasExplicitLatexSyntax(strippedBoth) ||
+            /[=<>+\-*/^_]/.test(strippedBoth))
+        ) {
+          line = `$$${strippedBoth.trim()}$$`;
+        } else {
+          line = strippedBoth;
+        }
+      } else if (
+        !trimmed.includes('$') &&
+        !trimmed.includes('\\(') &&
+        !trimmed.includes('\\[') &&
+        hasExplicitLatexSyntax(trimmed)
+      ) {
+        line = `$$${trimmed}$$`;
+      }
+    }
+
+    out.push(line);
+  }
+
+  return out.join('\n');
+}
+
+function isCorruptedDisplayCandidate(inner: string): boolean {
+  if (!inner.trim()) return true;
+  // A real display math block never contains blank-line breaks or Markdown headings/lists
+  if (/\n\s*\n/.test(inner)) return true;
+  if (/(?:^|\n)\s*#{1,6}\s/.test(inner)) return true;
+  if (/(?:^|\n)\s*[-*•]\s+[^\n]*\*\*|\*{2,}/.test(inner)) return true;
+  if (/(?:^|\n)\s*\d+[.)]\s+[A-Za-z]{3,}/.test(inner)) return true;
+  return false;
+}
+
 /**
  * Extracts multi-line and single-line display math blocks (`$$...$$`, `\[...\]`,
  * `\begin{equation}...\end{equation}`, etc.) BEFORE line-by-line Markdown splitting.
- * Ignores Markdown table rows containing `|` so table structure remains intact.
+ * Ignores Markdown table rows containing `|` and never pairs an orphan `$$` across headings/bullets.
  */
-export function extractDisplayMathBlocks(input: string): DisplaySplitPart[] {
+export function extractDisplayMathBlocks(rawInput: string): DisplaySplitPart[] {
+  const input = preprocessMathText(rawInput);
   const parts: DisplaySplitPart[] = [];
   const blockRegex =
     /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\begin\{(equation\*?|align\*?|aligned|gather\*?|gathered|cases|pmatrix|bmatrix|vmatrix|matrix)\}([\s\S]*?)\\end\{\3\}/g;
@@ -203,6 +300,13 @@ export function extractDisplayMathBlocks(input: string): DisplaySplitPart[] {
   while ((match = blockRegex.exec(input)) !== null) {
     const start = match.index;
     const end = start + match[0].length;
+    const innerCandidate = match[1] ?? match[2] ?? match[0];
+
+    // Guard against inverted `$$` pairing across Markdown headings, bullets, or blank lines
+    if (isCorruptedDisplayCandidate(innerCandidate)) {
+      blockRegex.lastIndex = start + 2;
+      continue;
+    }
 
     // Check line context around the match to avoid tearing apart Markdown table cells
     const lineStart = input.lastIndexOf('\n', start - 1) + 1;
@@ -300,9 +404,10 @@ function readBalancedChemEnd(input: string, openBraceIdx: number): number {
 
 export function parseInlineSegmentsWithMath(input: string): RichInlineSegment[] {
   const segments: RichInlineSegment[] = [];
-  // Note: math delimiters matched BEFORE italic/bold so `*` inside math never turns into italics
+  // Note: math delimiters matched BEFORE italic/bold so `*` inside math never turns into italics;
+  // triple-asterisk `***...***` handled before `**...**` and `*...*`.
   const tokenPattern =
-    /(`[^`\n]+`|\$\$[^\n]+?\$\$|\\\[[^\n]+?\\\]|\\\([^\n]+?\\\)|(?<!\\)\$(?!\s)((?:\\.|[^$\n])+?)(?<!\s)\$|\\(?:ce|pu)\{|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
+    /(`[^`\n]+`|\$\$[^\n]+?\$\$|\\\[[^\n]+?\\\]|\\\([^\n]+?\\\)|(?<!\\)\$(?!\s)((?:\\.|[^$\n])+?)(?<!\s)\$|\\(?:ce|pu)\{|\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
 
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -344,6 +449,8 @@ export function parseInlineSegmentsWithMath(input: string): RichInlineSegment[] 
       } else {
         segments.push({ type: 'math', value: inner });
       }
+    } else if (token.startsWith('***') && token.endsWith('***')) {
+      segments.push({ type: 'bold', value: token.slice(3, -3) });
     } else if (token.startsWith('**') && token.endsWith('**')) {
       segments.push({ type: 'bold', value: token.slice(2, -2) });
     } else if (token.startsWith('*') && token.endsWith('*')) {

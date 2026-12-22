@@ -156,14 +156,14 @@ export const OwnerBusinessAdsManager: React.FC<OwnerBusinessAdsManagerProps> = (
 
   const startEdit = (ad: BusinessAd) => {
     setEditingAdId(ad.adId);
-    setTitle(ad.title);
+    setTitle(ad.title || '');
     setBadgeLabel(ad.badgeLabel || 'Biashara Rasmi');
-    setDescription(ad.description);
-    setLinkUrl(ad.linkUrl);
-    setCtaLabel(ad.ctaLabel);
-    setContactInfo(ad.contactInfo);
+    setDescription(ad.description || '');
+    setLinkUrl(ad.linkUrl || '');
+    setCtaLabel(ad.ctaLabel || '');
+    setContactInfo(ad.contactInfo || '');
     setWhatsappNumber(ad.whatsappNumber || '');
-    setImageUrl(ad.imageUrl);
+    setImageUrl(ad.imageUrl || '');
     setLogoImageUrl(ad.logoImageUrl || '');
     setLogoSize(typeof ad.logoSize === 'number' && ad.logoSize >= 48 ? ad.logoSize : 80);
     setLogoOnCanvas(ad.logoOnCanvas !== false);
@@ -179,8 +179,8 @@ export const OwnerBusinessAdsManager: React.FC<OwnerBusinessAdsManagerProps> = (
     setXMaoniPosY(typeof ad.xMaoniPosY === 'number' ? ad.xMaoniPosY : 78);
     setXMaoniWidthPct(typeof ad.xMaoniWidthPct === 'number' ? ad.xMaoniWidthPct : 84);
     setDragLocked(true);
-    setVideoUrl(ad.videoUrl);
-    setIsActive(ad.isActive);
+    setVideoUrl(ad.videoUrl || '');
+    setIsActive(Boolean(ad.isActive));
     formTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     onToast(tr(`Unahariri: ${ad.title}. Gusa sehemu za accordion hapa chini.`, `Editing: ${ad.title}. Tap any accordion section below.`));
   };

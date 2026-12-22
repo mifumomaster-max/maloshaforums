@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  Bell,
   BookOpen,
   Check,
   Code2,
@@ -521,9 +522,9 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({
 
                 flushList(`${bIdx}-${pIdx}-${i}`);
 
-                const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
+                const hMatch = line.match(/^(#{1,4})(?:\s+|(?=[A-Za-z0-9]))(.+)$/);
                 if (hMatch) {
-                  const level = hMatch[1].length;
+                  const level = Math.min(3, hMatch[1].length);
                   nodes.push(
                     <p
                       key={`${bIdx}-${pIdx}-h-${i}`}
@@ -645,11 +646,23 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     getLiveAiStreamText(activeConvId)
   );
 
-  // Daily Tech & World News Briefing
+  // Daily Tech & World News Briefing (self-contained inside M-Ai)
   const [showBriefPanel, setShowBriefPanel] = useState(false);
-  const [briefTab, setBriefTab] = useState<'tech' | 'world'>('tech');
+  const [briefTab, setBriefTab] = useState<'all' | 'tech' | 'world'>('all');
   const [dailyBrief, setDailyBrief] = useState<DailyBriefResponse | null>(null);
   const [loadingBrief, setLoadingBrief] = useState(false);
+  const [seenBriefIds, setSeenBriefIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem(`malosha_mai_seen_brief_v1:${uid || 'guest'}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [briefBannerDismissed, setBriefBannerDismissed] = useState(false);
+  const [failedNewsImgs, setFailedNewsImgs] = useState<Record<string, boolean>>({});
 
   const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -737,17 +750,90 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     setCheckingHealth(false);
   }, []);
 
+  const allBriefItems = useMemo(() => {
+    const combined = [...(dailyBrief?.tech || []), ...(dailyBrief?.world || [])];
+    return combined.sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+  }, [dailyBrief]);
+
+  const unreadBriefItems = useMemo(() => {
+    if (allBriefItems.length === 0) return [];
+    const seenSet = new Set(seenBriefIds);
+    return allBriefItems.filter((item) => !seenSet.has(item.link || item.id));
+  }, [allBriefItems, seenBriefIds]);
+
+  const unreadBriefCount = unreadBriefItems.length;
+
+  const markBriefAsSeen = useCallback(
+    (items: DailyNewsItem[]) => {
+      if (items.length === 0) return;
+      setSeenBriefIds((prev) => {
+        const merged = Array.from(
+          new Set([...prev, ...items.map((it) => it.link || it.id)])
+        ).slice(-120);
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem(
+              `malosha_mai_seen_brief_v1:${uid || 'guest'}`,
+              JSON.stringify(merged)
+            );
+          } catch {
+            // Ignore storage quota error
+          }
+        }
+        return merged;
+      });
+    },
+    [uid]
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = window.localStorage.getItem(`malosha_mai_seen_brief_v1:${uid || 'guest'}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setSeenBriefIds(
+        Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+      );
+    } catch {
+      setSeenBriefIds([]);
+    }
+  }, [uid]);
+
   const loadBrief = useCallback(async (force = false) => {
     setLoadingBrief(true);
     const data = await fetchDailyBrief(force);
     setDailyBrief(data);
     setLoadingBrief(false);
+    if (force) {
+      setBriefBannerDismissed(false);
+    }
   }, []);
+
+  const openBriefReader = useCallback(() => {
+    setShowBriefPanel(true);
+    setBriefBannerDismissed(true);
+    setPosterStudioMsgId(null);
+    setDrawerOpen(false);
+    setMenuOpen(false);
+    if (allBriefItems.length > 0) {
+      markBriefAsSeen(allBriefItems);
+    }
+  }, [allBriefItems, markBriefAsSeen]);
+
+  useEffect(() => {
+    if (showBriefPanel && allBriefItems.length > 0) {
+      markBriefAsSeen(allBriefItems);
+    }
+  }, [showBriefPanel, allBriefItems, markBriefAsSeen]);
 
   useEffect(() => {
     if (user) {
       void refreshHealth();
       void loadBrief(false);
+      const timer = window.setInterval(() => {
+        void loadBrief(false);
+      }, 15 * 60 * 1000);
+      return () => window.clearInterval(timer);
     }
   }, [user, refreshHealth, loadBrief]);
 
@@ -1010,14 +1096,17 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   };
 
   const handleStartNewChat = () => {
-    // Do NOT abort ongoing background chats — simply switch to a fresh draft
+    // Do NOT abort ongoing background chats — simply switch to a fresh clean chat screen
     setActiveConvId(null);
     setDraft('');
     setPendingAttachments([]);
+    setPosterStudioMsgId(null);
     setShowBriefPanel(false);
     setDrawerOpen(false);
     setMenuOpen(false);
-    textareaRef.current?.focus();
+    window.setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 30);
   };
 
   const handleTogglePin = (convId: string) => {
@@ -1056,6 +1145,8 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     setConversations([]);
     if (uid) saveAiConversations(uid, []);
     setActiveConvId(null);
+    setPosterStudioMsgId(null);
+    setShowBriefPanel(false);
     setMenuOpen(false);
     setDrawerOpen(false);
     onToast?.(tr('Historia yote ya M-Ai imefutwa.', 'All M-Ai history cleared.'));
@@ -1215,6 +1306,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   };
 
   const handleExplainNewsItem = (item: DailyNewsItem) => {
+    setShowBriefPanel(false);
     const prompt = tr(
       `Nifafanulie kwa Kiswahili habari hii fupi na umuhimu wake: "${item.title}" (${item.source}). ${item.summary}`,
       `Explain this news story clearly and why it matters: "${item.title}" (${item.source}). ${item.summary}`
@@ -1377,6 +1469,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
           onClick={() => {
             setActiveConvId(conv.id);
             setShowBriefPanel(false);
+            setPosterStudioMsgId(null);
             setDrawerOpen(false);
           }}
           className={`flex min-h-[44px] w-full flex-col items-start rounded-xl px-3 py-2 pr-16 text-left transition-colors ${
@@ -1491,7 +1584,12 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     </div>
   );
 
-  const briefItems = briefTab === 'tech' ? dailyBrief?.tech || [] : dailyBrief?.world || [];
+  const briefItems =
+    briefTab === 'all'
+      ? allBriefItems
+      : briefTab === 'tech'
+        ? dailyBrief?.tech || []
+        : dailyBrief?.world || [];
 
   const formatNewsDate = (iso?: string) => {
     if (!iso) return '';
@@ -1510,56 +1608,243 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     }
   };
 
+  const renderNewsCard = (item: DailyNewsItem, compact = false) => {
+    const hasValidImage = Boolean(item.imageUrl && !failedNewsImgs[item.id]);
+    const isUnread = !seenBriefIds.includes(item.link || item.id);
+
+    return (
+      <article
+        key={item.id}
+        className={`flex flex-col overflow-hidden rounded-2xl border transition-colors ${
+          activeMAiTheme.isDark
+            ? 'border-white/10 bg-white/[0.04] hover:border-emerald-400/40'
+            : 'border-slate-200/90 bg-white hover:border-[#075E54]/40'
+        }`}
+      >
+        {hasValidImage && (
+          <div className="relative aspect-[16/9] w-full overflow-hidden bg-slate-200/60">
+            <img
+              src={item.imageUrl}
+              alt={item.title}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={() =>
+                setFailedNewsImgs((prev) => ({ ...prev, [item.id]: true }))
+              }
+              className="h-full w-full object-cover"
+            />
+          </div>
+        )}
+
+        <div className="flex flex-1 flex-col justify-between gap-2.5 p-3.5 text-left">
+          <div className="min-w-0">
+            <div
+              className={`flex flex-wrap items-center gap-1.5 text-[11px] ${
+                activeMAiTheme.isDark ? 'text-slate-400' : 'text-slate-500'
+              }`}
+            >
+              {item.category === 'tech' ? (
+                <Code2
+                  className={`h-3 w-3 shrink-0 ${
+                    activeMAiTheme.isDark ? 'text-emerald-300' : 'text-[#075E54]'
+                  }`}
+                  aria-hidden="true"
+                />
+              ) : (
+                <Globe
+                  className={`h-3 w-3 shrink-0 ${
+                    activeMAiTheme.isDark ? 'text-sky-300' : 'text-[#0E2640]'
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
+              <span
+                className={`font-semibold ${
+                  activeMAiTheme.isDark ? 'text-slate-200' : 'text-slate-700'
+                }`}
+              >
+                {item.source}
+              </span>
+              {formatNewsDate(item.publishedAt) && (
+                <span className="tabular-nums">· {formatNewsDate(item.publishedAt)}</span>
+              )}
+              {isUnread && (
+                <span
+                  className={`font-bold ${
+                    activeMAiTheme.isDark ? 'text-amber-300' : 'text-[#B45309]'
+                  }`}
+                >
+                  · {tr('Mpya', 'New')}
+                </span>
+              )}
+            </div>
+
+            <h4
+              className={`mt-1.5 font-display text-[14.5px] font-semibold leading-snug ${
+                compact ? 'line-clamp-2' : ''
+              } ${activeMAiTheme.isDark ? 'text-white' : 'text-[#0E2640]'}`}
+            >
+              {item.title}
+            </h4>
+
+            {item.summary && (
+              <p
+                className={`mt-1.5 text-[12.5px] leading-relaxed ${
+                  compact ? 'line-clamp-2' : 'line-clamp-3'
+                } ${activeMAiTheme.isDark ? 'text-slate-300' : 'text-slate-600'}`}
+              >
+                {item.summary}
+              </p>
+            )}
+          </div>
+
+          <div
+            className={`flex items-center justify-between gap-2 border-t pt-2.5 text-[12px] ${
+              activeMAiTheme.isDark ? 'border-white/10' : 'border-slate-100'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => handleExplainNewsItem(item)}
+              className={`font-semibold hover:underline ${
+                activeMAiTheme.isDark ? 'text-emerald-300' : 'text-[#075E54]'
+              }`}
+            >
+              {tr('Fafanua na M-Ai', 'Explain with M-Ai')}
+            </button>
+            <a
+              href={item.link}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-1 font-medium ${
+                activeMAiTheme.isDark
+                  ? 'text-slate-300 hover:text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>{tr('Soma Chanzo', 'Read Source')}</span>
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+      </article>
+    );
+  };
+
   const dailyBriefCard = (
-    <section className="w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3.5 py-2.5 sm:px-5">
-        <div className="flex min-w-0 items-center gap-2">
-          <Newspaper className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+    <section
+      className={`w-full overflow-hidden rounded-2xl border shadow-xs ${
+        activeMAiTheme.isDark
+          ? 'border-white/10 bg-slate-900/90 text-slate-100'
+          : 'border-slate-200 bg-white text-slate-900'
+      }`}
+    >
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-3 sm:px-5 ${
+          activeMAiTheme.isDark
+            ? 'border-white/10 bg-white/[0.03]'
+            : 'border-slate-100 bg-slate-50/90'
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          {showBriefPanel && (
+            <button
+              type="button"
+              onClick={() => setShowBriefPanel(false)}
+              aria-label={tr('Rudi kwenye Mazungumzo', 'Back to Chat')}
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                activeMAiTheme.isDark
+                  ? 'border-white/15 bg-white/5 text-white hover:bg-white/10'
+                  : 'border-slate-200 bg-white text-[#0E2640] hover:bg-slate-100'
+              }`}
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+          <Newspaper
+            className={`h-4 w-4 shrink-0 ${
+              activeMAiTheme.isDark ? 'text-emerald-300' : 'text-[#075E54]'
+            }`}
+            aria-hidden="true"
+          />
           <div className="min-w-0 leading-tight">
-            <h3 className="truncate text-[13.5px] font-semibold text-[#0E2640]">
+            <h3
+              className={`truncate text-[14px] font-semibold ${
+                activeMAiTheme.isDark ? 'text-white' : 'text-[#0E2640]'
+              }`}
+            >
               {tr('Habari za Leo · Teknolojia & Dunia', 'Daily Briefing · Tech & World')}
             </h3>
-            <p className="text-[11px] font-medium text-slate-500 tabular-nums">
-              {todayDateLabel}
+            <p
+              className={`text-[11px] font-medium tabular-nums ${
+                activeMAiTheme.isDark ? 'text-slate-400' : 'text-slate-500'
+              }`}
+            >
+              {todayDateLabel} · {allBriefItems.length} {tr('habari', 'stories')}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          <div className="flex items-center rounded-lg bg-slate-200/70 p-0.5 text-[11.5px] font-semibold">
-            <button
-              type="button"
-              onClick={() => setBriefTab('tech')}
-              className={`rounded-md px-2.5 py-1 transition-colors ${
-                briefTab === 'tech' ? 'bg-white text-[#075E54] shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              {tr('Teknolojia', 'Tech')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setBriefTab('world')}
-              className={`rounded-md px-2.5 py-1 transition-colors ${
-                briefTab === 'world' ? 'bg-white text-[#075E54] shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              {tr('Dunia', 'World')}
-            </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            className={`flex items-center rounded-lg p-0.5 text-[11.5px] font-semibold ${
+              activeMAiTheme.isDark ? 'bg-white/10' : 'bg-slate-200/75'
+            }`}
+          >
+            {(['all', 'tech', 'world'] as const).map((tabId) => (
+              <button
+                key={tabId}
+                type="button"
+                onClick={() => setBriefTab(tabId)}
+                className={`rounded-md px-2.5 py-1 transition-colors ${
+                  briefTab === tabId
+                    ? activeMAiTheme.isDark
+                      ? 'bg-[#075E54] text-white shadow-xs'
+                      : 'bg-white text-[#075E54] shadow-xs'
+                    : activeMAiTheme.isDark
+                      ? 'text-slate-300 hover:text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tabId === 'all'
+                  ? tr('Zote', 'All')
+                  : tabId === 'tech'
+                    ? tr('Teknolojia', 'Tech')
+                    : tr('Dunia', 'World')}
+              </button>
+            ))}
           </div>
           <button
             type="button"
             disabled={loadingBrief}
             onClick={() => void loadBrief(true)}
             aria-label={tr('Sasisha habari', 'Refresh news')}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-200/70 disabled:opacity-50"
+            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors disabled:opacity-50 ${
+              activeMAiTheme.isDark
+                ? 'text-slate-300 hover:bg-white/10'
+                : 'text-slate-600 hover:bg-slate-200/70'
+            }`}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loadingBrief ? 'animate-spin' : ''}`} aria-hidden="true" />
           </button>
+          {!showBriefPanel && (
+            <button
+              type="button"
+              onClick={openBriefReader}
+              className="rounded-lg bg-[#075E54] px-2.5 py-1.5 text-[11.5px] font-semibold text-white transition-colors hover:bg-[#064E46]"
+            >
+              {tr('Soma Zote', 'Open Reader')}
+            </button>
+          )}
           {showBriefPanel && (
             <button
               type="button"
               onClick={() => setShowBriefPanel(false)}
               aria-label={tr('Funga habari', 'Close briefing')}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200/70"
+              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                activeMAiTheme.isDark
+                  ? 'text-slate-300 hover:bg-white/10'
+                  : 'text-slate-500 hover:bg-slate-200/70'
+              }`}
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -1579,55 +1864,14 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               tr('Hakuna habari zilizoletwa kwa sasa. Bonyeza sasisha.', 'No updates available yet. Tap refresh.')}
           </p>
         ) : (
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-            {briefItems.slice(0, 6).map((item) => (
-              <article
-                key={item.id}
-                className="flex flex-col justify-between gap-2 rounded-xl border border-slate-200/90 bg-slate-50/60 p-3 text-left transition-colors hover:border-[#075E54]/40 hover:bg-white"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                    {item.category === 'tech' ? (
-                      <Code2 className="h-3 w-3 shrink-0 text-[#075E54]" aria-hidden="true" />
-                    ) : (
-                      <Globe className="h-3 w-3 shrink-0 text-[#0E2640]" aria-hidden="true" />
-                    )}
-                    <span className="font-medium text-slate-700">{item.source}</span>
-                    {formatNewsDate(item.publishedAt) && (
-                      <span className="tabular-nums text-slate-500">
-                        · {formatNewsDate(item.publishedAt)}
-                      </span>
-                    )}
-                  </div>
-                  <h4 className="mt-1 line-clamp-2 text-[13px] font-semibold leading-snug text-[#0E2640]">
-                    {item.title}
-                  </h4>
-                  {item.summary && (
-                    <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-slate-600">
-                      {item.summary}
-                    </p>
-                  )}
-                </div>
-                <div className="flex items-center justify-between gap-2 pt-1 text-[11.5px]">
-                  <button
-                    type="button"
-                    onClick={() => handleExplainNewsItem(item)}
-                    className="font-semibold text-[#075E54] hover:underline"
-                  >
-                    {tr('Fafanua na M-Ai', 'Explain with M-Ai')}
-                  </button>
-                  <a
-                    href={item.link}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800"
-                  >
-                    <span>{tr('Chanzo', 'Source')}</span>
-                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                  </a>
-                </div>
-              </article>
-            ))}
+          <div
+            className={`grid grid-cols-1 gap-3 ${
+              showBriefPanel ? 'md:grid-cols-2 xl:grid-cols-3' : 'md:grid-cols-2'
+            }`}
+          >
+            {(showBriefPanel ? briefItems : briefItems.slice(0, 4)).map((item) =>
+              renderNewsCard(item, !showBriefPanel)
+            )}
           </div>
         )}
       </div>
@@ -1717,14 +1961,25 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setShowBriefPanel((v) => !v)}
+              onClick={() => {
+                if (showBriefPanel) {
+                  setShowBriefPanel(false);
+                } else {
+                  openBriefReader();
+                }
+              }}
               aria-label={tr('Habari za Leo', 'Daily News')}
               title={tr('Habari za Leo · Tech & Dunia', 'Daily Tech & World News')}
-              className={`flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors sm:h-10 sm:w-10 ${
+              className={`relative flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors sm:h-10 sm:w-10 ${
                 showBriefPanel ? 'bg-white/20' : 'hover:bg-white/15'
               }`}
             >
               <Newspaper className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" aria-hidden="true" />
+              {unreadBriefCount > 0 && !showBriefPanel && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 text-[9.5px] font-bold leading-none text-slate-950 shadow-xs tabular-nums">
+                  {unreadBriefCount > 9 ? '9+' : unreadBriefCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -1925,14 +2180,64 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
           </div>
         )}
 
-        {/* FULL-PAGE Scrollable Chat Stage (mobile & desktop) */}
+        {/* In-M-Ai New News Alert Strip (strictly inside active chats, never crowding New Chat) */}
+        {!showBriefPanel && messages.length > 0 && unreadBriefCount > 0 && !briefBannerDismissed && unreadBriefItems[0] && (
+          <div
+            className={`flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2 text-xs sm:px-5 ${
+              activeMAiTheme.isDark
+                ? 'border-white/10 bg-emerald-950/75 text-emerald-100'
+                : 'border-emerald-200/80 bg-emerald-50/95 text-[#0E2640]'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={openBriefReader}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+            >
+              <Bell
+                className={`h-4 w-4 shrink-0 ${
+                  activeMAiTheme.isDark ? 'text-amber-300' : 'text-[#075E54]'
+                }`}
+                aria-hidden="true"
+              />
+              <span className="min-w-0 flex-1 truncate">
+                <strong className="font-semibold">
+                  {tr(
+                    `Habari mpya ${unreadBriefCount}:`,
+                    `${unreadBriefCount} new stories:`
+                  )}
+                </strong>{' '}
+                {unreadBriefItems[0].title}
+              </span>
+            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={openBriefReader}
+                className="rounded-lg bg-[#075E54] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#064E46]"
+              >
+                {tr('Soma', 'Read')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setBriefBannerDismissed(true)}
+                aria-label={tr('Funga taarifa', 'Dismiss alert')}
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-black/5"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* FULL-PAGE Scrollable Stage: Dedicated News Reader OR Chat Stage */}
         <div className="flex-1 overflow-y-auto overscroll-contain">
           <div className="flex min-h-full w-full flex-col px-1.5 py-3 sm:px-4 lg:px-6">
-            {showBriefPanel && <div className="mb-3">{dailyBriefCard}</div>}
-
-            {messages.length === 0 ? (
-              <div className="flex w-full flex-1 flex-col justify-between gap-5 py-2">
-                <div className="flex flex-col items-center text-center">
+            {showBriefPanel ? (
+              <div className="w-full flex-1">{dailyBriefCard}</div>
+            ) : messages.length === 0 ? (
+              <div className="my-auto flex w-full flex-col items-center justify-center py-6">
+                <div className="flex w-full max-w-4xl flex-col items-center text-center">
                   <NavSectionIcon section="ai" className="h-14 w-14 shadow-sm" />
                   <h2
                     className={`mt-3 font-display text-[24px] font-semibold leading-tight sm:text-[28px] ${
@@ -1953,7 +2258,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                     )}
                   </p>
 
-                  <div className="mt-5 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                     {quickPrompts.map((item) => {
                       const Icon = item.icon;
                       return (
@@ -1963,16 +2268,34 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                           onClick={() =>
                             void dispatchMessage(item.prompt, activeConvId, messages, [], true)
                           }
-                          className="flex min-h-[72px] items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-[#075E54]/40 hover:bg-emerald-50/40 active:scale-[0.99]"
+                          className={`flex min-h-[72px] items-start gap-3 rounded-2xl border p-3.5 text-left transition-colors active:scale-[0.99] ${
+                            activeMAiTheme.isDark
+                              ? 'border-white/15 bg-white/5 hover:border-emerald-400/50 hover:bg-white/10'
+                              : 'border-slate-200 bg-white hover:border-[#075E54]/40 hover:bg-emerald-50/40'
+                          }`}
                         >
-                          <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#075E54]/10 text-[#075E54]">
+                          <span
+                            className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                              activeMAiTheme.isDark
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : 'bg-[#075E54]/10 text-[#075E54]'
+                            }`}
+                          >
                             <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
                           </span>
                           <span className="min-w-0">
-                            <span className="block text-[13.5px] font-semibold text-[#0E2640]">
+                            <span
+                              className={`block text-[13.5px] font-semibold ${
+                                activeMAiTheme.isDark ? 'text-white' : 'text-[#0E2640]'
+                              }`}
+                            >
                               {item.title}
                             </span>
-                            <span className="mt-0.5 line-clamp-2 block text-[12px] leading-snug text-slate-600">
+                            <span
+                              className={`mt-0.5 line-clamp-2 block text-[12px] leading-snug ${
+                                activeMAiTheme.isDark ? 'text-slate-300' : 'text-slate-600'
+                              }`}
+                            >
                               {item.prompt}
                             </span>
                           </span>
@@ -1981,8 +2304,6 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                     })}
                   </div>
                 </div>
-
-                {!showBriefPanel && dailyBriefCard}
               </div>
             ) : (
               <div className="w-full space-y-4">
@@ -2115,9 +2436,16 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
 
                       {!isMsgStreaming && posterStudioMsgId === msg.id && (
                         <MaloshaAiPosterCard
+                          key={`poster-${msg.id}`}
+                          sourceKey={msg.id}
                           initialSpec={buildPosterSpecFromMarkdown(
                             msg.content,
-                            activeConversation?.title
+                            activeConversation?.title,
+                            {
+                              authorName: userDisplayName || 'Malosha AI',
+                              createdAt: msg.createdAt,
+                              imageUrl: msg.imageUrl,
+                            }
                           )}
                           onClose={() => setPosterStudioMsgId(null)}
                           onToast={onToast}

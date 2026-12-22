@@ -329,7 +329,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   const [savingUsername, setSavingUsername] = useState(false);
   const [copiedUsernameLink, setCopiedUsernameLink] = useState(false);
   const [bio, setBio] = useState(userProfile?.bio || '');
-  const [phone, setPhone] = useState(userPhone);
+  const [phone, setPhone] = useState(userPhone || '');
   const [saving, setSaving] = useState(false);
   const [sendingVerify, setSendingVerify] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
@@ -583,14 +583,14 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
 
   useEffect(() => {
     if (userProfile) {
-      setDisplayName(userProfile.displayName);
+      setDisplayName(userProfile.displayName || '');
       setUsernameInput(userProfile.username || '');
-      setBio(userProfile.bio);
+      setBio(userProfile.bio || '');
     }
   }, [userProfile]);
 
   useEffect(() => {
-    setPhone(userPhone);
+    setPhone(userPhone || '');
   }, [userPhone]);
 
   const handleSaveUsername = async () => {

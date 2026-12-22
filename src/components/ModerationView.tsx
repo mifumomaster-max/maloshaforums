@@ -1302,7 +1302,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                       {tr('Futa post za Kijiweni zilizozidi:', 'Delete Kijiweni posts older than:')}
                     </label>
                     <select
-                      value={retentionSettings.kijiweniPeriod}
+                      value={retentionSettings.kijiweniPeriod ?? '30d'}
                       onChange={(e) =>
                         void onUpdateRetentionSettings({
                           kijiweniPeriod: e.target.value as ContentRetentionPeriod,
@@ -1403,7 +1403,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                       {tr('Futa Video zilizozidi muda:', 'Delete videos older than:')}
                     </label>
                     <select
-                      value={retentionSettings.videoPeriod}
+                      value={retentionSettings.videoPeriod ?? '30d'}
                       onChange={(e) =>
                         void onUpdateRetentionSettings({
                           videoPeriod: e.target.value as ContentRetentionPeriod,
@@ -1557,7 +1557,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     {tr('Muda wa Kuchapisha:', 'Publish Every:')}
                   </label>
                   <select
-                    value={aiAutopilotSettings.intervalMinutes}
+                    value={aiAutopilotSettings.intervalMinutes ?? 60}
                     onChange={(e) =>
                       void onUpdateAiAutopilotSettings({
                         ...aiAutopilotSettings,
@@ -1583,7 +1583,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     {tr('Kikomo Kwa Siku:', 'Daily Target:')}
                   </label>
                   <select
-                    value={aiAutopilotSettings.maxKijiweniPerDay}
+                    value={aiAutopilotSettings.maxKijiweniPerDay ?? 5}
                     onChange={(e) =>
                       void onUpdateAiAutopilotSettings({
                         ...aiAutopilotSettings,
@@ -1671,7 +1671,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     {tr('Muda wa Makala:', 'Article Cadence:')}
                   </label>
                   <select
-                    value={aiAutopilotSettings.makalaIntervalMinutes}
+                    value={aiAutopilotSettings.makalaIntervalMinutes ?? 240}
                     onChange={(e) =>
                       void onUpdateAiAutopilotSettings({
                         ...aiAutopilotSettings,
@@ -1695,7 +1695,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     {tr('Makala Kwa Siku:', 'Max Articles/Day:')}
                   </label>
                   <select
-                    value={aiAutopilotSettings.maxMakalaPerDay}
+                    value={aiAutopilotSettings.maxMakalaPerDay ?? 2}
                     onChange={(e) =>
                       void onUpdateAiAutopilotSettings({
                         ...aiAutopilotSettings,
@@ -2515,7 +2515,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                         <select
                           id={`badge-${member.uid}`}
                           disabled={busy}
-                          value={member.verificationBadge}
+                          value={member.verificationBadge || 'none'}
                           onChange={(e) =>
                             void handleAssignBadge(member, e.target.value as VerificationBadgeType)
                           }
