@@ -370,22 +370,22 @@ async function runSyncUserProfile(
   let dirIsActive = true;
   let isSuspendedAccount = false;
 
-  const [snap, privSnap] = await Promise.all([
-    getDoc(userRef).catch((error) => {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('Could not reach Cloud Firestore')) {
-        return { exists: () => false, data: () => ({}) } as any;
-      }
-      handleFirestoreError(error, OperationType.GET, userPath);
-    }),
-    getDoc(privateRef).catch((error) => {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('Could not reach Cloud Firestore')) {
-        return { exists: () => false, data: () => ({}) } as any;
-      }
-      handleFirestoreError(error, OperationType.GET, privatePath);
-    }),
-  ]);
+  let snap;
+  let privSnap;
+  try {
+    [snap, privSnap] = await Promise.all([
+      runFirestoreWithRetry(() => getDoc(userRef), 2),
+      runFirestoreWithRetry(() => getDoc(privateRef), 2),
+    ]);
+  } catch (error) {
+    if (isTransientFirestoreError(error)) {
+      console.warn(
+        `Skipping profile sync while Firestore is temporarily unreachable (${userPath}).`
+      );
+      return;
+    }
+    handleFirestoreError(error, OperationType.GET, userPath);
+  }
 
   const writeTasks: Promise<unknown>[] = [];
 
@@ -403,7 +403,27 @@ async function runSyncUserProfile(
         repliesCount: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      }).catch((error) => handleFirestoreError(error, OperationType.WRITE, userPath))
+      }).catch(async (error) => {
+        if (isTransientFirestoreError(error)) {
+          return;
+        }
+        const code =
+          error && typeof error === 'object' && 'code' in error
+            ? String((error as { code?: unknown }).code || '').toLowerCase()
+            : '';
+        // Multi-tab race: if another tab created the user doc a moment earlier, skip instead of failing
+        if (code === 'permission-denied') {
+          try {
+            const recheck = await getDoc(userRef);
+            if (recheck.exists()) {
+              return;
+            }
+          } catch {
+            // Fall through to structured error handler below
+          }
+        }
+        handleFirestoreError(error, OperationType.WRITE, userPath);
+      })
     );
     writeTasks.push(
       setDoc(

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { ViteDevServer } from 'vite';
 import nodemailer from 'nodemailer';
 import * as webpush from 'web-push';
+import { GoogleGenAI } from '@google/genai';
 
 const OWNER_ADMIN_EMAIL = 'mifumomaster@gmail.com';
 const PUSH_STORE_DIR_NAME = '.malosha-push';
@@ -580,6 +581,551 @@ async function startServer() {
     .trim()
     .replace(/\/+$/, '');
 
+  const geminiAi = process.env.GEMINI_API_KEY
+    ? new GoogleGenAI({
+        apiKey: process.env.GEMINI_API_KEY,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      })
+    : null;
+
+  // --- M-Ai Multi-Category Daily News Briefing (cached 12 min) ---
+  type DailyNewsCategory = 'tanzania' | 'sports' | 'politics' | 'tech' | 'science' | 'world';
+
+  interface DailyNewsItem {
+    id: string;
+    title: string;
+    summary: string;
+    link: string;
+    source: string;
+    category: DailyNewsCategory;
+    publishedAt: string;
+    imageUrl?: string;
+  }
+
+  interface DailyBriefSnapshot {
+    expiresAt: number;
+    updatedAt: string;
+    tanzania: DailyNewsItem[];
+    sports: DailyNewsItem[];
+    politics: DailyNewsItem[];
+    tech: DailyNewsItem[];
+    science: DailyNewsItem[];
+    world: DailyNewsItem[];
+    items: DailyNewsItem[];
+  }
+
+  let dailyBriefCache: DailyBriefSnapshot | null = null;
+  const articleDetailCache = new Map<
+    string,
+    { summary: string; imageUrl?: string; at: number }
+  >();
+
+  const decodeXmlEntities = (str: string): string =>
+    str
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+      })
+      .replace(/&#(\d+);/g, (_m, n) => {
+        const code = Number(n);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+      })
+      .replace(/<\/(?:p|div|li|br|h[1-6])\s*>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/[ \t\f\v]+/g, ' ')
+      .replace(/\n\s*\n+/g, '\n\n')
+      .trim();
+
+  const cleanNewsSummary = (raw: string, maxLen = 1600): string => {
+    let text = raw
+      .replace(/\bThe post\b[\s\S]*?\bappeared first on\b.*$/i, '')
+      .replace(/\bRead more\s*\.{0,3}\s*$/i, '')
+      .replace(/\bContinue reading\s*\.{0,3}\s*$/i, '')
+      .replace(/\bSoma zaidi\s*\.{0,3}\s*$/i, '')
+      .replace(/\b\[(?:…|\.\.\.)\]\s*$/g, '')
+      .replace(/\s*\n\s*/g, '\n')
+      .trim();
+    if (text.length > maxLen) {
+      const cut = text.slice(0, maxLen);
+      const lastStop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+      text = lastStop > maxLen * 0.55 ? cut.slice(0, lastStop + 1).trim() : `${cut.trim()}…`;
+    }
+    return text;
+  };
+
+  const extractTag = (block: string, tag: string): string => {
+    const safeTag = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = block.match(new RegExp(`<${safeTag}(?:\\s[^>]*)?>([\\s\\S]*?)</${safeTag}>`, 'i'));
+    return match ? decodeXmlEntities(match[1]) : '';
+  };
+
+  const extractLink = (block: string): string => {
+    const rssLink = extractTag(block, 'link');
+    if (rssLink && /^https?:\/\//i.test(rssLink)) return rssLink;
+    const atomHref = block.match(/<link[^>]+href=["'](https?:\/\/[^"']+)["'][^>]*>/i);
+    return atomHref ? atomHref[1] : '';
+  };
+
+  const sanitizeNewsImageUrl = (raw?: string): string | undefined => {
+    let clean = (raw || '').trim().replace(/&amp;/g, '&');
+    if (clean.startsWith('//')) clean = `https:${clean}`;
+    if (!clean || !/^https?:\/\//i.test(clean)) return undefined;
+    const lower = clean.toLowerCase();
+    if (
+      lower.includes('doubleclick') ||
+      lower.includes('feedburner') ||
+      lower.includes('gravatar.com') ||
+      lower.includes('pixel') ||
+      lower.includes('1x1') ||
+      lower.includes('spacer') ||
+      lower.includes('blank.') ||
+      lower.includes('placeholder') ||
+      lower.includes('default-thumb') ||
+      lower.includes('default_thumb') ||
+      lower.includes('brand-logo') ||
+      lower.includes('brand_logo') ||
+      lower.includes('site-icon') ||
+      lower.includes('apple-touch-icon') ||
+      lower.includes('sprite') ||
+      lower.endsWith('.svg') ||
+      lower.endsWith('.ico') ||
+      lower.includes('favicon')
+    ) {
+      return undefined;
+    }
+    if (lower.includes('ichef.bbci.co.uk/news/')) {
+      clean = clean.replace(/\/news\/\d+\//i, '/news/976/');
+    }
+    return clean;
+  };
+
+  const extractImageUrl = (block: string): string | undefined => {
+    const patterns = [
+      /<media:content[^>]+url=["'](https?:\/\/[^"']+|\/\/[^"']+)["']/i,
+      /<media:thumbnail[^>]+url=["'](https?:\/\/[^"']+|\/\/[^"']+)["']/i,
+      /<enclosure[^>]+url=["'](https?:\/\/[^"']+|\/\/[^"']+)["']/i,
+      /&lt;img[^&]*src=["']?(https?:\/\/[^"'\s&]+)/i,
+      /<img[^>]+src=["'](https?:\/\/[^"']+|\/\/[^"']+)["']/i,
+    ];
+    for (const pat of patterns) {
+      const m = block.match(pat);
+      const valid = sanitizeNewsImageUrl(m?.[1]);
+      if (valid) return valid;
+    }
+    return undefined;
+  };
+
+  const parseBriefTime = (raw?: string): number => {
+    if (!raw || !raw.trim()) return 0;
+    const trimmed = raw.trim();
+    const direct = Date.parse(trimmed);
+    let ms = Number.isFinite(direct) ? direct : NaN;
+    if (!Number.isFinite(ms)) {
+      const isoAttempt = Date.parse(
+        trimmed.replace(' ', 'T') + (/[zZ]|[+-]\d{2}:\d{2}$/.test(trimmed) ? '' : 'Z')
+      );
+      if (Number.isFinite(isoAttempt)) ms = isoAttempt;
+    }
+    if (!Number.isFinite(ms) || ms <= 0) return 0;
+    // Clamp broken future timestamps so stale items never pin themselves above real breaking news
+    const maxAllowed = Date.now() + 5 * 60 * 1000;
+    return ms > maxAllowed ? Date.now() : ms;
+  };
+
+  const normalizeIsoOrEmpty = (raw?: string): string => {
+    const ms = parseBriefTime(raw);
+    return ms > 0 ? new Date(ms).toISOString() : '';
+  };
+
+  const sortNewestFirst = (items: DailyNewsItem[]): DailyNewsItem[] =>
+    [...items].sort((a, b) => parseBriefTime(b.publishedAt) - parseBriefTime(a.publishedAt));
+
+  const stripSourceSuffixFromTitle = (title: string, fallbackSource: string) => {
+    if (
+      fallbackSource.startsWith('Habari Tanzania') ||
+      fallbackSource.startsWith('Michezo TZ') ||
+      fallbackSource.startsWith('Siasa TZ') ||
+      fallbackSource.startsWith('Mitandao TZ')
+    ) {
+      const sep = title.lastIndexOf(' - ');
+      if (sep > 16 && sep < title.length - 2) {
+        const maybeSrc = title.slice(sep + 3).trim();
+        const maybeHead = title.slice(0, sep).trim();
+        if (maybeSrc.length >= 2 && maybeSrc.length <= 48 && maybeHead.length >= 10) {
+          return { title: maybeHead, source: maybeSrc };
+        }
+      }
+    }
+    return { title, source: fallbackSource };
+  };
+
+  const enrichArticleMeta = async (
+    articleUrl: string,
+    wantImage: boolean,
+    wantSummary: boolean
+  ): Promise<{ imageUrl?: string; summary?: string }> => {
+    if (!articleUrl || !/^https?:\/\//i.test(articleUrl)) return {};
+    // Google News wrapper pages rarely return article body directly
+    const isGoogleWrapper = articleUrl.includes('news.google.com/');
+    try {
+      const resp = await fetch(articleUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        headers: {
+          Accept: 'text/html,application/xhtml+xml',
+          'User-Agent':
+            'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+        },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!resp.ok) return {};
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('text/html') && !ct.includes('xhtml')) return {};
+      const html = (await resp.text()).slice(0, 180000);
+
+      let imageUrl: string | undefined;
+      if (wantImage) {
+        const metaImgPatterns = [
+          /<meta[^>]+(?:property|name)=["']og:image:secure_url["'][^>]+content=["']([^"']+)["']/i,
+          /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:image:secure_url["']/i,
+          /<meta[^>]+(?:property|name)=["']og:image["'][^>]+content=["']([^"']+)["']/i,
+          /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:image["']/i,
+          /<meta[^>]+(?:property|name)=["']twitter:image(?::src)?["'][^>]+content=["']([^"']+)["']/i,
+          /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']twitter:image(?::src)?["']/i,
+        ];
+        for (const re of metaImgPatterns) {
+          const m = html.match(re);
+          const candidate = sanitizeNewsImageUrl(m?.[1]);
+          if (candidate && !candidate.toLowerCase().includes('lh3.googleusercontent.com/j6_cof')) {
+            imageUrl = candidate;
+            break;
+          }
+        }
+        if (!imageUrl && !isGoogleWrapper) {
+          const articleChunk =
+            html.match(/<article\b[\s\S]*?<\/article>/i)?.[0] ||
+            html.match(/<main\b[\s\S]*?<\/main>/i)?.[0] ||
+            '';
+          const imgMatch = articleChunk.match(
+            /<img[^>]+(?:src|data-src)=["'](https?:\/\/[^"']+)["'][^>]*>/i
+          );
+          const inlineImg = sanitizeNewsImageUrl(imgMatch?.[1]);
+          if (inlineImg) imageUrl = inlineImg;
+        }
+      }
+
+      let summary: string | undefined;
+      if (wantSummary && !isGoogleWrapper) {
+        const mainScope =
+          html.match(/<article\b[\s\S]*?<\/article>/i)?.[0] ||
+          html.match(/<main\b[\s\S]*?<\/main>/i)?.[0] ||
+          html;
+        const cleanedScope = mainScope
+          .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<nav\b[\s\S]*?<\/nav>/gi, ' ')
+          .replace(/<footer\b[\s\S]*?<\/footer>/gi, ' ')
+          .replace(/<aside\b[\s\S]*?<\/aside>/gi, ' ');
+
+        const pMatches = cleanedScope.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || [];
+        const paragraphs: string[] = [];
+        let totalLen = 0;
+        for (const pHtml of pMatches) {
+          const pText = decodeXmlEntities(pHtml).replace(/\s+/g, ' ').trim();
+          if (pText.length < 55) continue;
+          if (
+            /(cookies?|privacy policy|terms of service|all rights reserved|subscribe now|sign up for|javascript|haki zote zimehifadhiwa|matangazo|share this|follow us)/i.test(
+              pText
+            )
+          ) {
+            continue;
+          }
+          paragraphs.push(pText);
+          totalLen += pText.length;
+          if (paragraphs.length >= 6 || totalLen >= 1350) break;
+        }
+        if (paragraphs.length > 0) {
+          summary = cleanNewsSummary(paragraphs.join('\n\n'), 1600);
+        }
+
+        if (!summary || summary.length < 180) {
+          const descPatterns = [
+            /<meta[^>]+(?:property|name)=["']og:description["'][^>]+content=["']([^"']+)["']/i,
+            /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:description["']/i,
+            /<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i,
+            /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i,
+          ];
+          for (const re of descPatterns) {
+            const m = html.match(re);
+            if (m?.[1]) {
+              const desc = cleanNewsSummary(decodeXmlEntities(m[1]), 1200);
+              if (desc.length > (summary?.length || 0)) {
+                summary = desc;
+              }
+            }
+          }
+        }
+      }
+
+      return { imageUrl, summary };
+    } catch {
+      return {};
+    }
+  };
+
+  const fetchRssFeed = async (
+    url: string,
+    source: string,
+    category: DailyNewsCategory,
+    limit = 6
+  ): Promise<DailyNewsItem[]> => {
+    try {
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml',
+          'User-Agent': 'MaloshaForums-MAi/1.0',
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!resp.ok) return [];
+      const xml = await resp.text();
+      const blocks = [
+        ...(xml.match(/<item\b[\s\S]*?<\/item>/gi) || []),
+        ...(xml.match(/<entry\b[\s\S]*?<\/entry>/gi) || []),
+      ].slice(0, limit);
+
+      return blocks
+        .map((blk, idx) => {
+          const rawTitle = extractTag(blk, 'title');
+          const { title, source: resolvedSource } = stripSourceSuffixFromTitle(rawTitle, source);
+          const contentRaw = extractTag(blk, 'content:encoded');
+          const descRaw =
+            extractTag(blk, 'description') ||
+            extractTag(blk, 'summary') ||
+            extractTag(blk, 'content');
+          const bestRaw = contentRaw.length > descRaw.length ? contentRaw : descRaw;
+          const cleaned = cleanNewsSummary(bestRaw, 1600);
+          const summary =
+            cleaned && cleaned.toLowerCase() !== title.toLowerCase() ? cleaned : '';
+          const link = extractLink(blk);
+          const pubRaw =
+            extractTag(blk, 'pubDate') ||
+            extractTag(blk, 'dc:date') ||
+            extractTag(blk, 'published') ||
+            extractTag(blk, 'updated');
+          const imageUrl = extractImageUrl(blk);
+          return {
+            id: `${category}-${resolvedSource.toLowerCase().replace(/\s+/g, '-')}-${idx}-${link.slice(-14)}`,
+            title,
+            summary,
+            link,
+            source: resolvedSource,
+            category,
+            publishedAt: normalizeIsoOrEmpty(pubRaw),
+            ...(imageUrl ? { imageUrl } : {}),
+          };
+        })
+        .filter((it) => Boolean(it.title && it.link && it.title.length >= 10));
+    } catch {
+      return [];
+    }
+  };
+
+  const dedupeNewsItems = (items: DailyNewsItem[]): DailyNewsItem[] => {
+    const seenUrls = new Set<string>();
+    const seenTitles = new Set<string>();
+    const out: DailyNewsItem[] = [];
+    for (const item of items) {
+      const urlKey = item.link.split('#')[0].replace(/\/+$/, '').toLowerCase();
+      const titleKey = item.title
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 60);
+      if (seenUrls.has(urlKey) || (titleKey.length >= 20 && seenTitles.has(titleKey))) {
+        continue;
+      }
+      seenUrls.add(urlKey);
+      if (titleKey.length >= 20) seenTitles.add(titleKey);
+      out.push(item);
+    }
+    return out;
+  };
+
+  const ensureDailyBriefCache = async (force = false): Promise<DailyBriefSnapshot> => {
+    if (!force && dailyBriefCache && Date.now() < dailyBriefCache.expiresAt) {
+      return dailyBriefCache;
+    }
+
+    const feedSpecs: Array<{
+      url: string;
+      source: string;
+      category: DailyNewsCategory;
+      limit: number;
+    }> = [
+      // Tanzania (local TV, newspapers, Swahili global desks)
+      { url: 'https://www.itv.co.tz/rss.xml', source: 'ITV Tanzania', category: 'tanzania', limit: 6 },
+      { url: 'https://habarileo.co.tz/feed/', source: 'HabariLeo', category: 'tanzania', limit: 6 },
+      { url: 'https://www.eatv.tv/rss.xml', source: 'EATV Tanzania', category: 'tanzania', limit: 5 },
+      { url: 'https://globalpublishers.co.tz/feed/', source: 'Global Publishers', category: 'tanzania', limit: 5 },
+      { url: 'https://issamichuzi.blogspot.com/feeds/posts/default?alt=rss', source: 'Michuzi Blog', category: 'tanzania', limit: 4 },
+      { url: 'https://feeds.bbci.co.uk/swahili/rss.xml', source: 'BBC Swahili', category: 'tanzania', limit: 6 },
+      { url: 'https://www.trtafrika.com/swahili/rss', source: 'TRT Afrika Swahili', category: 'tanzania', limit: 5 },
+      { url: 'https://news.google.com/rss/search?q=Tanzania+(TBC+OR+ITV+OR+Mwananchi+OR+%22Millard+Ayo%22+OR+Nipashe+OR+%22Azam+TV%22)&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Habari Tanzania', category: 'tanzania', limit: 6 },
+      // Michezo (TZ + Global Sports)
+      { url: 'https://www.salehjembe.co.tz/feed/', source: 'Saleh Jembe', category: 'sports', limit: 6 },
+      { url: 'https://news.google.com/rss/search?q=(Simba+OR+Yanga+OR+%22Taifa+Stars%22+OR+%22Ligi+Kuu+Tanzania%22)+michezo&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Michezo TZ', category: 'sports', limit: 5 },
+      { url: 'https://feeds.bbci.co.uk/sport/rss.xml', source: 'BBC Sport', category: 'sports', limit: 6 },
+      // Siasa (TZ + Africa Politics)
+      { url: 'https://rss.dw.com/xml/rss-swa-all', source: 'DW Kiswahili', category: 'politics', limit: 5 },
+      { url: 'https://feeds.bbci.co.uk/news/world/africa/rss.xml', source: 'BBC Africa', category: 'politics', limit: 5 },
+      { url: 'https://news.google.com/rss/search?q=Tanzania+(siasa+OR+bunge+OR+serikali+OR+rais+OR+waziri)&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Siasa TZ', category: 'politics', limit: 5 },
+      // Teknolojia
+      { url: 'https://techcrunch.com/feed/', source: 'TechCrunch', category: 'tech', limit: 5 },
+      { url: 'https://www.theverge.com/rss/index.xml', source: 'The Verge', category: 'tech', limit: 5 },
+      { url: 'https://www.wired.com/feed/rss', source: 'WIRED', category: 'tech', limit: 4 },
+      // Ugunduzi & Sayansi
+      { url: 'https://www.sciencedaily.com/rss/all.xml', source: 'ScienceDaily', category: 'science', limit: 6 },
+      { url: 'https://www.nasa.gov/news-release/feed/', source: 'NASA', category: 'science', limit: 5 },
+      { url: 'https://feeds.bbci.co.uk/news/science_and_environment/rss.xml', source: 'BBC Science', category: 'science', limit: 5 },
+      // Dunia
+      { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', source: 'BBC World', category: 'world', limit: 6 },
+      { url: 'https://www.aljazeera.com/xml/rss/all.xml', source: 'Al Jazeera', category: 'world', limit: 6 },
+      { url: 'https://www.africanews.com/feed/', source: 'Africanews', category: 'world', limit: 5 },
+    ];
+
+    const batches = await Promise.all(
+      feedSpecs.map((spec) => fetchRssFeed(spec.url, spec.source, spec.category, spec.limit))
+    );
+
+    const flatAll = sortNewestFirst(dedupeNewsItems(batches.flat()));
+
+    // Prioritize enriching newest items that are missing an image OR have a short summary (< 320 chars)
+    const toEnrich = flatAll
+      .filter((it) => !it.imageUrl || it.summary.length < 320)
+      .slice(0, 28);
+
+    await Promise.all(
+      toEnrich.map(async (item) => {
+        const meta = await enrichArticleMeta(item.link, !item.imageUrl, item.summary.length < 320);
+        if (meta.imageUrl && !item.imageUrl) {
+          item.imageUrl = meta.imageUrl;
+        }
+        if (meta.summary && meta.summary.length > item.summary.length) {
+          item.summary = meta.summary;
+        }
+      })
+    );
+
+    const recentCutoffMs = Date.now() - 14 * 24 * 60 * 60 * 1000;
+    const pickCategory = (cat: DailyNewsCategory, max: number) => {
+      const catAll = sortNewestFirst(flatAll.filter((it) => it.category === cat));
+      const fresh = catAll.filter((it) => parseBriefTime(it.publishedAt) >= recentCutoffMs);
+      return (fresh.length >= 4 ? fresh : catAll).slice(0, max);
+    };
+
+    const tanzania = pickCategory('tanzania', 18);
+    const sports = pickCategory('sports', 14);
+    const politics = pickCategory('politics', 14);
+    const tech = pickCategory('tech', 14);
+    const science = pickCategory('science', 14);
+    const world = pickCategory('world', 14);
+    const items = sortNewestFirst(
+      dedupeNewsItems([...tanzania, ...sports, ...politics, ...tech, ...science, ...world])
+    ).slice(0, 84);
+
+    const updatedAt = new Date().toISOString();
+    dailyBriefCache = {
+      expiresAt: Date.now() + 12 * 60 * 1000,
+      updatedAt,
+      tanzania,
+      sports,
+      politics,
+      tech,
+      science,
+      world,
+      items,
+    };
+    return dailyBriefCache;
+  };
+
+  const buildLiveEatCalendarText = (): string => {
+    const now = new Date();
+    const eatSw = new Intl.DateTimeFormat('sw-TZ', {
+      timeZone: 'Africa/Dar_es_Salaam',
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(now);
+    const eatEn = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Africa/Dar_es_Salaam',
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(now);
+    return `Tarehe na Saa Halisi (Tanzania/EAT, UTC+3): ${eatSw} (${eatEn}). Mwaka: ${now.getFullYear()}. ISO: ${now.toISOString()}.`;
+  };
+
+  const isLiveOrRecentQuery = (text: string): boolean => {
+    const clean = text.trim().toLowerCase();
+    if (!clean) return false;
+    return /\b(habari|taarifa|matukio|matokeo|jana|leo|juzi|wiki hii|mwezi huu|mwaka huu|sasa hivi|hivi karibuni|hivi sasa|kinachoendelea|kinaendelea|kilichotokea|imetokea|limetokea|yametokea|mpya|latest|news|today|yesterday|right now|current|recent|breaking|update|updates|trending|score|scores|match|standing|price|bei ya|dola|exchange rate|hali ya hewa|weather|uchaguzi|election|michezo|siasa|ugunduzi|2025|2026|2027|tarehe ngapi|saa ngapi|mwaka gani|siku gani|nani kashinda|who won|what happened)\b/i.test(
+      clean
+    );
+  };
+
+  const extractRawUserMessageFromBody = (body: Record<string, unknown>): string => {
+    if (typeof body?.rawUserMessage === 'string' && body.rawUserMessage.trim()) {
+      return body.rawUserMessage.trim();
+    }
+    const msg = typeof body?.message === 'string' ? body.message : '';
+    const markers = ['Mtumiaji:', 'User:', 'SWALI LA SASA:'];
+    for (const marker of markers) {
+      const idx = msg.lastIndexOf(marker);
+      if (idx >= 0) {
+        return msg.slice(idx + marker.length).trim();
+      }
+    }
+    return msg.trim();
+  };
+
+  const formatLiveDigestForAi = (snap: DailyBriefSnapshot): string => {
+    const pick = (arr: DailyNewsItem[], n: number) =>
+      arr
+        .slice(0, n)
+        .map(
+          (it) =>
+            `- [${it.category.toUpperCase()} | ${it.source}${it.publishedAt ? ` | ${it.publishedAt}` : ''}] ${it.title}${it.summary ? ` — ${it.summary.slice(0, 180)}` : ''} (${it.link})`
+        );
+    return [
+      ...pick(snap.tanzania, 6),
+      ...pick(snap.sports, 4),
+      ...pick(snap.politics, 4),
+      ...pick(snap.tech, 4),
+      ...pick(snap.science, 4),
+      ...pick(snap.world, 4),
+    ].join('\n');
+  };
+
   app.get('/api/malosha-ai', async (_req, res) => {
     try {
       const upstream = await fetch(`${MALOSHA_AI_WORKER_URL}/`, {
@@ -594,6 +1140,10 @@ async function startServer() {
       const ct = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
       res.status(upstream.status).set('Content-Type', ct).send(text);
     } catch {
+      if (geminiAi) {
+        res.status(200).json({ status: 'online', name: 'Malosha AI' });
+        return;
+      }
       res.status(502).json({
         status: 'offline',
         error: 'Imeshindikana kuwasiliana na huduma ya Malosha AI kwa sasa.',
@@ -601,7 +1151,114 @@ async function startServer() {
     }
   });
 
+  let geminiSearchCooldownUntil = 0;
+
+  const runWithTimeout = async <T,>(promise: Promise<T>, ms: number): Promise<T> => {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<T>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('timeout')), ms);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
   app.post('/api/malosha-ai', express.json({ limit: '6mb' }), async (req, res) => {
+    const bodyObj = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const rawUserMsg = extractRawUserMessageFromBody(bodyObj);
+    const hasImages = Array.isArray(bodyObj.images) && bodyObj.images.length > 0;
+    const isLiveQuery = !hasImages && isLiveOrRecentQuery(rawUserMsg);
+
+    let liveDigestText = '';
+    let liveCalendar = '';
+    if (isLiveQuery) {
+      liveCalendar = buildLiveEatCalendarText();
+      try {
+        const snap = await ensureDailyBriefCache(false);
+        liveDigestText = formatLiveDigestForAi(snap);
+      } catch {
+        liveDigestText = '';
+      }
+    }
+
+    // 1. Try Gemini live Google Search grounding when key is available & not on 429 cooldown
+    if (isLiveQuery && geminiAi && Date.now() >= geminiSearchCooldownUntil) {
+      try {
+        const systemInstruction = [
+          'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, uliyetengenezwa na David Malosha.',
+          liveCalendar,
+          'MUHIMU SANA: Mtumiaji anauliza kuhusu habari mpya, matukio ya sasa, muda, tarehe, mwaka, matokeo, Tanzania au dunia ya leo. Tumia zana ya utafutaji wa moja kwa moja (google_search) na taarifa za RSS zilizopo hapa chini ili kujibu habari za SASA (tarehe na mwaka halisi wa leo). KAMWE usijibu kwa habari za zamani za 2024 au kusema hujui tarehe/mwaka wa leo.',
+          'Jibu kwa lugha aliyotumia mtumiaji (Kiswahili fasaha ikiwa ameuliza kwa Kiswahili). Andika kwa mpangilio safi wa Markdown (vichwa vifupi, bullet points safi, na tarehe ya kila tukio).',
+          'Ikiwa mtumiaji anauliza habari za Tanzania au za leo, changanya taarifa za ndani ya Tanzania (ITV, TBC, HabariLeo, Mwananchi, EATV, BBC Swahili, Michezo/Simba/Yanga/Taifa Stars) pamoja na za dunia (teknolojia, siasa, michezo, ugunduzi/sayansi).',
+          'Kwa fomula za hisabati/sayansi tumia jozi safi ya $$...$$ kwenye mstari wake mwenyewe bila kuchanganya vichwa (###) ndani yake.',
+          liveDigestText
+            ? `Vichwa vya habari halisi vilivyokusanywa sasa hivi:\n${liveDigestText}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        const promptInput = rawUserMsg || 'Habari za leo Tanzania na dunia ni zipi?';
+
+        const interaction = await runWithTimeout(
+          geminiAi.interactions.create({
+            model: 'gemini-helium',
+            input: promptInput,
+            system_instruction: systemInstruction,
+            tools: [{ type: 'google_search' }],
+            store: false,
+          }),
+          6500
+        );
+
+        let answer = (interaction.output_text || '').trim();
+        if (answer) {
+          const seenSrc = new Set<string>();
+          const sources: Array<{ url: string; title: string }> = [];
+          for (const step of interaction.steps ?? []) {
+            if (step.type === 'model_output') {
+              for (const block of step.content ?? []) {
+                if (block.type === 'text') {
+                  for (const ann of block.annotations ?? []) {
+                    if (ann.type === 'url_citation' && ann.url && !seenSrc.has(ann.url)) {
+                      seenSrc.add(ann.url);
+                      sources.push({
+                        url: ann.url,
+                        title:
+                          ann.title?.trim() ||
+                          ann.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48),
+                      });
+                    }
+                  }
+                }
+              }
+            }
+          }
+          if (sources.length > 0) {
+            const linksMd = sources
+              .slice(0, 6)
+              .map((s) => `- [${s.title}](${s.url})`)
+              .join('\n');
+            answer = `${answer}\n\n### Vyanzo vya Habari\n${linksMd}`;
+          }
+          res.status(200).json({ reply: answer });
+          return;
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/429|quota|RESOURCE_EXHAUSTED|rate/i.test(msg)) {
+          geminiSearchCooldownUntil = Date.now() + 10 * 60 * 1000;
+        } else {
+          geminiSearchCooldownUntil = Date.now() + 2 * 60 * 1000;
+        }
+        console.warn('Gemini google_search skipped/cooldown:', msg.slice(0, 140));
+      }
+    }
+
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
@@ -611,7 +1268,25 @@ async function startServer() {
     if (typeof authHeader === 'string' && authHeader.trim()) {
       headers.Authorization = authHeader.trim();
     }
-    const serializedBody = JSON.stringify(req.body ?? {});
+
+    // 2. Always inject real live EAT calendar + verified 2026 RSS news digest for live queries
+    let forwardBody = bodyObj;
+    if (isLiveQuery && typeof bodyObj.message === 'string') {
+      const injectedContext = [
+        `[${liveCalendar || buildLiveEatCalendarText()}]`,
+        liveDigestText
+          ? `[TAARIFA HALISI ZA LEO (${new Date().getFullYear()}) — TUMIA HIZI KUJIBU BADALA YA DATA ZA ZAMANI ZA 2024]:\n${liveDigestText.slice(0, 4200)}\n[MWISHO WA TAARIFA ZA LEO — taja tarehe na vyanzo halisi vya taarifa hizi]`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      forwardBody = {
+        ...bodyObj,
+        message: `${injectedContext}\n\n${bodyObj.message}`,
+      };
+    }
+
+    const serializedBody = JSON.stringify(forwardBody);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
@@ -619,7 +1294,7 @@ async function startServer() {
           method: 'POST',
           headers,
           body: serializedBody,
-          signal: AbortSignal.timeout(26000),
+          signal: AbortSignal.timeout(24000),
         });
         const ct = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
         if ((upstream.status === 502 || upstream.status === 503 || upstream.status === 504) && attempt === 0) {
@@ -648,6 +1323,33 @@ async function startServer() {
           await new Promise((resolve) => setTimeout(resolve, 200));
           continue;
         }
+        // Final fallback for live queries when Worker is unreachable: answer directly via gemini-helium (low thinking) with live RSS digest
+        if (isLiveQuery && geminiAi && liveDigestText) {
+          try {
+            const fallbackInteraction = await runWithTimeout(
+              geminiAi.interactions.create({
+                model: 'gemini-helium',
+                input: rawUserMsg || 'Habari za leo Tanzania na dunia ni zipi?',
+                system_instruction: [
+                  'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, uliyetengenezwa na David Malosha.',
+                  liveCalendar,
+                  'Jibu kwa Kiswahili (au lugha ya mtumiaji) ukitumia TU taarifa hizi halisi za leo zilizokusanywa kutoka vyanzo vya Tanzania na dunia. Usitumie habari za zamani za 2024.',
+                  liveDigestText.slice(0, 4800),
+                ].join('\n\n'),
+                generation_config: { thinking_level: 'low' },
+                store: false,
+              }),
+              12000
+            );
+            const fallbackText = (fallbackInteraction.output_text || '').trim();
+            if (fallbackText) {
+              res.status(200).json({ reply: fallbackText });
+              return;
+            }
+          } catch {
+            // Fall through to error response
+          }
+        }
         const isTimeout = err instanceof Error && err.name === 'TimeoutError';
         res.status(isTimeout ? 504 : 502).json({
           error: isTimeout
@@ -659,182 +1361,61 @@ async function startServer() {
     }
   });
 
-  // --- M-Ai Daily Tech & World News Briefing (cached 15 min) ---
-  interface DailyNewsItem {
-    id: string;
-    title: string;
-    summary: string;
-    link: string;
-    source: string;
-    category: 'tech' | 'world';
-    publishedAt: string;
-    imageUrl?: string;
-  }
-
-  let dailyBriefCache: {
-    expiresAt: number;
-    updatedAt: string;
-    tech: DailyNewsItem[];
-    world: DailyNewsItem[];
-  } | null = null;
-
-  const decodeXmlEntities = (str: string): string =>
-    str
-      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;|&apos;/g, "'")
-      .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-  const extractTag = (block: string, tag: string): string => {
-    const match = block.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i'));
-    return match ? decodeXmlEntities(match[1]) : '';
-  };
-
-  const extractLink = (block: string): string => {
-    const rssLink = extractTag(block, 'link');
-    if (rssLink && /^https?:\/\//i.test(rssLink)) return rssLink;
-    const atomHref = block.match(/<link[^>]+href=["'](https?:\/\/[^"']+)["'][^>]*>/i);
-    return atomHref ? atomHref[1] : '';
-  };
-
-  const sanitizeNewsImageUrl = (raw?: string): string | undefined => {
-    const clean = (raw || '').trim().replace(/&amp;/g, '&');
-    if (!clean || !/^https?:\/\//i.test(clean)) return undefined;
-    const lower = clean.toLowerCase();
-    if (
-      lower.includes('doubleclick') ||
-      lower.includes('feedburner') ||
-      lower.includes('gravatar.com') ||
-      lower.includes('pixel') ||
-      lower.includes('1x1') ||
-      lower.endsWith('.svg') ||
-      lower.includes('favicon')
-    ) {
-      return undefined;
-    }
-    if (lower.includes('ichef.bbci.co.uk/news/')) {
-      return clean.replace(/\/news\/\d+\//i, '/news/800/');
-    }
-    return clean;
-  };
-
-  const extractImageUrl = (block: string): string | undefined => {
-    const mediaTag = block.match(/<media:(?:content|thumbnail)[^>]+url=["'](https?:\/\/[^"']+)["']/i);
-    const encTag = block.match(/<enclosure[^>]+url=["'](https?:\/\/[^"']+)["']/i);
-    const imgInHtml = block.match(/&lt;img[^&]*src=["']?(https?:\/\/[^"'\s&]+)|<img[^>]+src=["'](https?:\/\/[^"']+)["']/i);
-    return (
-      sanitizeNewsImageUrl(mediaTag?.[1]) ||
-      sanitizeNewsImageUrl(encTag?.[1]) ||
-      sanitizeNewsImageUrl(imgInHtml?.[1] || imgInHtml?.[2])
-    );
-  };
-
-  const fetchRssFeed = async (
-    url: string,
-    source: string,
-    category: 'tech' | 'world',
-    limit = 6
-  ): Promise<DailyNewsItem[]> => {
-    try {
-      const resp = await fetch(url, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml',
-          'User-Agent': 'MaloshaForums-MAi/1.0',
-        },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!resp.ok) return [];
-      const xml = await resp.text();
-      const blocks = [
-        ...(xml.match(/<item\b[\s\S]*?<\/item>/gi) || []),
-        ...(xml.match(/<entry\b[\s\S]*?<\/entry>/gi) || []),
-      ].slice(0, limit);
-
-      return blocks
-        .map((blk, idx) => {
-          const title = extractTag(blk, 'title');
-          const summaryRaw =
-            extractTag(blk, 'description') ||
-            extractTag(blk, 'summary') ||
-            extractTag(blk, 'content');
-          const summary = summaryRaw.length > 220 ? `${summaryRaw.slice(0, 217).trim()}…` : summaryRaw;
-          const link = extractLink(blk);
-          const pubRaw =
-            extractTag(blk, 'pubDate') ||
-            extractTag(blk, 'updated') ||
-            extractTag(blk, 'published');
-          const imageUrl = extractImageUrl(blk);
-          return {
-            id: `${category}-${source.toLowerCase().replace(/\s+/g, '-')}-${idx}-${link.slice(-14)}`,
-            title,
-            summary,
-            link,
-            source,
-            category,
-            publishedAt: pubRaw,
-            ...(imageUrl ? { imageUrl } : {}),
-          };
-        })
-        .filter((it) => Boolean(it.title && it.link));
-    } catch {
-      return [];
-    }
-  };
-
   app.get('/api/malosha-ai/daily-brief', async (req, res) => {
     const force = req.query.refresh === '1';
-    if (!force && dailyBriefCache && Date.now() < dailyBriefCache.expiresAt) {
-      res.status(200).json({
-        updatedAt: dailyBriefCache.updatedAt,
-        tech: dailyBriefCache.tech,
-        world: dailyBriefCache.world,
-      });
-      return;
-    }
-
     try {
-      const [tc, verge, wired, bbcSw, bbcWorld, alJazeera] = await Promise.all([
-        fetchRssFeed('https://techcrunch.com/feed/', 'TechCrunch', 'tech', 5),
-        fetchRssFeed('https://www.theverge.com/rss/index.xml', 'The Verge', 'tech', 5),
-        fetchRssFeed('https://www.wired.com/feed/rss', 'WIRED', 'tech', 4),
-        fetchRssFeed('https://feeds.bbci.co.uk/swahili/rss.xml', 'BBC Swahili', 'world', 5),
-        fetchRssFeed('https://feeds.bbci.co.uk/news/world/rss.xml', 'BBC World', 'world', 4),
-        fetchRssFeed('https://www.aljazeera.com/xml/rss/all.xml', 'Al Jazeera', 'world', 4),
-      ]);
-
-      const parseBriefTime = (raw: string): number => {
-        const ms = Date.parse(raw || '');
-        return Number.isFinite(ms) ? ms : 0;
-      };
-      const sortNewestFirst = (items: DailyNewsItem[]): DailyNewsItem[] =>
-        [...items].sort((a, b) => parseBriefTime(b.publishedAt) - parseBriefTime(a.publishedAt));
-
-      const tech = sortNewestFirst([...verge, ...tc, ...wired]).slice(0, 14);
-      const world = sortNewestFirst([...bbcSw, ...bbcWorld, ...alJazeera]).slice(0, 14);
-      const updatedAt = new Date().toISOString();
-
-      dailyBriefCache = {
-        expiresAt: Date.now() + 15 * 60 * 1000,
-        updatedAt,
-        tech,
-        world,
-      };
-
-      res.status(200).json({ updatedAt, tech, world });
+      const snap = await ensureDailyBriefCache(force);
+      res.status(200).json({
+        updatedAt: snap.updatedAt,
+        tanzania: snap.tanzania,
+        sports: snap.sports,
+        politics: snap.politics,
+        tech: snap.tech,
+        science: snap.science,
+        world: snap.world,
+        items: snap.items,
+      });
     } catch {
       res.status(502).json({
         updatedAt: new Date().toISOString(),
+        tanzania: [],
+        sports: [],
+        politics: [],
         tech: [],
+        science: [],
         world: [],
+        items: [],
         error: 'Imeshindikana kupata habari za leo kwa sasa.',
       });
+    }
+  });
+
+  // On-demand full article excerpt + hero photo inside M-Ai News Reader
+  app.post('/api/malosha-ai/article-detail', express.json({ limit: '50kb' }), async (req, res) => {
+    const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!url || !/^https?:\/\//i.test(url)) {
+      res.status(400).json({ error: 'Kiungo cha habari hakipo sahihi.' });
+      return;
+    }
+    const cached = articleDetailCache.get(url);
+    if (cached && Date.now() - cached.at < 60 * 60 * 1000) {
+      res.status(200).json({ summary: cached.summary, imageUrl: cached.imageUrl });
+      return;
+    }
+    try {
+      const meta = await enrichArticleMeta(url, true, true);
+      if (articleDetailCache.size > 250) {
+        const firstKey = articleDetailCache.keys().next().value;
+        if (firstKey) articleDetailCache.delete(firstKey);
+      }
+      const payload = {
+        summary: meta.summary || '',
+        imageUrl: meta.imageUrl,
+      };
+      articleDetailCache.set(url, { ...payload, at: Date.now() });
+      res.status(200).json(payload);
+    } catch {
+      res.status(502).json({ error: 'Imeshindikana kupata maelezo kamili kwa sasa.' });
     }
   });
 
@@ -891,7 +1472,7 @@ async function startServer() {
   app.post('/api/malosha-ai/translate', express.json({ limit: '100kb' }), async (req, res) => {
     const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 400) : '';
     const rawSummary =
-      typeof req.body?.summary === 'string' ? req.body.summary.trim().slice(0, 1200) : '';
+      typeof req.body?.summary === 'string' ? req.body.summary.trim().slice(0, 2200) : '';
 
     if (!rawTitle && !rawSummary) {
       res.status(400).json({ error: 'Hakuna maandishi ya kutafsiri.' });

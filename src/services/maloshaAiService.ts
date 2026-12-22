@@ -50,21 +50,34 @@ export interface MaloshaAiConversation {
   pinned?: boolean;
 }
 
+export type DailyNewsCategory =
+  | 'tanzania'
+  | 'sports'
+  | 'politics'
+  | 'tech'
+  | 'science'
+  | 'world';
+
 export interface DailyNewsItem {
   id: string;
   title: string;
   summary: string;
   link: string;
   source: string;
-  category: 'tech' | 'world';
+  category: DailyNewsCategory;
   publishedAt: string;
   imageUrl?: string;
 }
 
 export interface DailyBriefResponse {
   updatedAt: string;
+  tanzania?: DailyNewsItem[];
+  sports?: DailyNewsItem[];
+  politics?: DailyNewsItem[];
   tech: DailyNewsItem[];
+  science?: DailyNewsItem[];
   world: DailyNewsItem[];
+  items?: DailyNewsItem[];
   error?: string;
 }
 
@@ -161,12 +174,15 @@ export function deriveConversationTitle(firstUserMessage: string): string {
   return clean.length > 48 ? `${clean.slice(0, 48).trim()}…` : clean;
 }
 
-const DAILY_BRIEF_CACHE_KEY = 'malosha_mai_daily_brief_v3';
-const DAILY_BRIEF_TTL_MS = 15 * 60 * 1000;
+const DAILY_BRIEF_CACHE_KEY = 'malosha_mai_daily_brief_v4';
+const DAILY_BRIEF_TTL_MS = 10 * 60 * 1000;
 
-function stripHtmlSummary(input: string): string {
-  return (input || '')
+function stripHtmlSummary(input: string, maxLen = 1400): string {
+  const text = (input || '')
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<\/(?:p|div|li|br|h[1-6])\s*>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&quot;/g, '"')
@@ -174,19 +190,35 @@ function stripHtmlSummary(input: string): string {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 220);
+    .replace(/[ \t\f\v]+/g, ' ')
+    .replace(/\n\s*\n+/g, '\n\n')
+    .replace(/\bThe post\b[\s\S]*?\bappeared first on\b.*$/i, '')
+    .trim();
+  if (text.length <= maxLen) return text;
+  const cut = text.slice(0, maxLen);
+  const lastStop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+  return lastStop > maxLen * 0.55 ? cut.slice(0, lastStop + 1).trim() : `${cut.trim()}…`;
+}
+
+function parseNewsTimeMs(raw?: string | null): number {
+  if (!raw || !raw.trim()) return 0;
+  const trimmed = raw.trim();
+  const direct = Date.parse(trimmed);
+  let ms = Number.isFinite(direct) ? direct : NaN;
+  if (!Number.isFinite(ms)) {
+    const isoAttempt = Date.parse(
+      trimmed.replace(' ', 'T') + (/[zZ]|[+-]\d{2}:\d{2}$/.test(trimmed) ? '' : 'Z')
+    );
+    if (Number.isFinite(isoAttempt)) ms = isoAttempt;
+  }
+  if (!Number.isFinite(ms) || ms <= 0) return 0;
+  const maxAllowed = Date.now() + 5 * 60 * 1000;
+  return ms > maxAllowed ? Date.now() : ms;
 }
 
 function normalizeNewsDate(raw?: string | null): string {
-  if (raw && raw.trim()) {
-    const parsed = Date.parse(raw.replace(' ', 'T') + (/[zZ]|[+-]\d{2}:\d{2}$/.test(raw) ? '' : 'Z'));
-    if (!Number.isNaN(parsed)) return new Date(parsed).toISOString();
-    const direct = Date.parse(raw);
-    if (!Number.isNaN(direct)) return new Date(direct).toISOString();
-  }
-  return new Date().toISOString();
+  const ms = parseNewsTimeMs(raw);
+  return ms > 0 ? new Date(ms).toISOString() : '';
 }
 
 function isUsableNewsImageUrl(url?: string | null): string | undefined {
@@ -255,7 +287,7 @@ async function fetchWithTimeout(
 async function fetchRssViaJson(
   rssUrl: string,
   source: string,
-  category: 'tech' | 'world',
+  category: DailyNewsCategory,
   limit = 6
 ): Promise<DailyNewsItem[]> {
   const endpoint = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`;
@@ -287,10 +319,14 @@ async function fetchRssViaJson(
         extractImageFromHtmlSnippet(item.content) ||
         extractImageFromHtmlSnippet(item.description);
 
+      const rawDesc =
+        (item.content || '').length > (item.description || '').length
+          ? item.content || ''
+          : item.description || '';
       return {
-        id: `${source.toLowerCase().replace(/\s+/g, '-')}-${idx}-${(item.link || item.title || '').slice(-16)}`,
-        title: stripHtmlSummary(item.title || ''),
-        summary: stripHtmlSummary(item.description || item.content || ''),
+        id: `${category}-${source.toLowerCase().replace(/\s+/g, '-')}-${idx}-${(item.link || item.title || '').slice(-16)}`,
+        title: stripHtmlSummary(item.title || '', 260),
+        summary: stripHtmlSummary(rawDesc, 1400),
         link: (item.link || item.guid || '').trim(),
         source,
         category,
@@ -337,45 +373,73 @@ async function fetchHackerNewsTech(limit = 6): Promise<DailyNewsItem[]> {
 }
 
 async function fetchDailyBriefClientSide(): Promise<DailyBriefResponse> {
-  const [tcSettled, vergeSettled, wiredSettled, bbcSwSettled, bbcWorldSettled, ajSettled, hnSettled] =
-    await Promise.allSettled([
-      fetchRssViaJson('https://techcrunch.com/feed/', 'TechCrunch', 'tech', 5),
-      fetchRssViaJson('https://www.theverge.com/rss/index.xml', 'The Verge', 'tech', 5),
-      fetchRssViaJson('https://www.wired.com/feed/rss', 'WIRED', 'tech', 4),
-      fetchRssViaJson('https://feeds.bbci.co.uk/swahili/rss.xml', 'BBC Swahili', 'world', 5),
-      fetchRssViaJson('https://feeds.bbci.co.uk/news/world/rss.xml', 'BBC World', 'world', 4),
-      fetchRssViaJson('https://www.aljazeera.com/xml/rss/all.xml', 'Al Jazeera', 'world', 4),
-      fetchHackerNewsTech(5),
-    ]);
+  const [
+    bbcSwSettled,
+    habariLeoSettled,
+    itvSettled,
+    eatvSettled,
+    bbcSportSettled,
+    dwSwSettled,
+    tcSettled,
+    vergeSettled,
+    scienceDailySettled,
+    bbcWorldSettled,
+    ajSettled,
+    hnSettled,
+  ] = await Promise.allSettled([
+    fetchRssViaJson('https://feeds.bbci.co.uk/swahili/rss.xml', 'BBC Swahili', 'tanzania', 6),
+    fetchRssViaJson('https://habarileo.co.tz/feed/', 'HabariLeo', 'tanzania', 6),
+    fetchRssViaJson('https://www.itv.co.tz/rss.xml', 'ITV Tanzania', 'tanzania', 5),
+    fetchRssViaJson('https://www.eatv.tv/rss.xml', 'EATV Tanzania', 'tanzania', 5),
+    fetchRssViaJson('https://feeds.bbci.co.uk/sport/rss.xml', 'BBC Sport', 'sports', 6),
+    fetchRssViaJson('https://rss.dw.com/xml/rss-swa-all', 'DW Kiswahili', 'politics', 5),
+    fetchRssViaJson('https://techcrunch.com/feed/', 'TechCrunch', 'tech', 5),
+    fetchRssViaJson('https://www.theverge.com/rss/index.xml', 'The Verge', 'tech', 5),
+    fetchRssViaJson('https://www.sciencedaily.com/rss/all.xml', 'ScienceDaily', 'science', 5),
+    fetchRssViaJson('https://feeds.bbci.co.uk/news/world/rss.xml', 'BBC World', 'world', 5),
+    fetchRssViaJson('https://www.aljazeera.com/xml/rss/all.xml', 'Al Jazeera', 'world', 5),
+    fetchHackerNewsTech(5),
+  ]);
 
-  const techRaw = [
-    ...(vergeSettled.status === 'fulfilled' ? vergeSettled.value : []),
-    ...(tcSettled.status === 'fulfilled' ? tcSettled.value : []),
-    ...(wiredSettled.status === 'fulfilled' ? wiredSettled.value : []),
-  ];
-  const hnFallback = hnSettled.status === 'fulfilled' ? hnSettled.value : [];
-  const tech = (techRaw.length > 0 ? techRaw : hnFallback)
-    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
-    .slice(0, 10);
+  const sortByTime = (arr: DailyNewsItem[]) =>
+    [...arr].sort((a, b) => parseNewsTimeMs(b.publishedAt) - parseNewsTimeMs(a.publishedAt));
 
-  const world = [
-    ...(bbcSwSettled.status === 'fulfilled' ? bbcSwSettled.value : []),
-    ...(bbcWorldSettled.status === 'fulfilled' ? bbcWorldSettled.value : []),
-    ...(ajSettled.status === 'fulfilled' ? ajSettled.value : []),
-  ]
-    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
-    .slice(0, 10);
+  const pick = (s: PromiseSettledResult<DailyNewsItem[]>) =>
+    s.status === 'fulfilled' ? s.value : [];
+
+  const tanzania = sortByTime([...pick(bbcSwSettled), ...pick(habariLeoSettled), ...pick(itvSettled), ...pick(eatvSettled)]).slice(0, 14);
+  const sports = sortByTime(pick(bbcSportSettled)).slice(0, 10);
+  const politics = sortByTime(pick(dwSwSettled)).slice(0, 10);
+  const techRaw = [...pick(vergeSettled), ...pick(tcSettled)];
+  const tech = sortByTime(techRaw.length > 0 ? techRaw : pick(hnSettled)).slice(0, 10);
+  const science = sortByTime(pick(scienceDailySettled)).slice(0, 10);
+  const world = sortByTime([...pick(bbcWorldSettled), ...pick(ajSettled)]).slice(0, 10);
+  const items = sortByTime([...tanzania, ...sports, ...politics, ...tech, ...science, ...world]);
 
   return {
     updatedAt: new Date().toISOString(),
+    tanzania,
+    sports,
+    politics,
     tech,
+    science,
     world,
+    items,
     error:
-      tech.length === 0 && world.length === 0
+      items.length === 0
         ? 'Imeshindikana kupata habari za leo. Angalia mtandao kisha bonyeza sasisha.'
         : undefined,
   };
 }
+
+const normalizeBriefArray = (arr?: DailyNewsItem[]): DailyNewsItem[] =>
+  (arr || [])
+    .map((i) => ({
+      ...i,
+      publishedAt: normalizeNewsDate(i.publishedAt),
+      imageUrl: isUsableNewsImageUrl(i.imageUrl),
+    }))
+    .sort((a, b) => parseNewsTimeMs(b.publishedAt) - parseNewsTimeMs(a.publishedAt));
 
 export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse> {
   if (!force && typeof window !== 'undefined') {
@@ -384,11 +448,12 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
       if (raw) {
         const cached = JSON.parse(raw) as DailyBriefResponse & { cachedAt?: number };
         const age = Date.now() - (cached.cachedAt || 0);
-        if (
-          age >= 0 &&
-          age < DAILY_BRIEF_TTL_MS &&
-          ((cached.tech?.length || 0) > 0 || (cached.world?.length || 0) > 0)
-        ) {
+        const totalCached =
+          (cached.items?.length || 0) +
+          (cached.tanzania?.length || 0) +
+          (cached.tech?.length || 0) +
+          (cached.world?.length || 0);
+        if (age >= 0 && age < DAILY_BRIEF_TTL_MS && totalCached > 0) {
           return cached;
         }
       }
@@ -408,26 +473,39 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
           method: 'GET',
           headers: { Accept: 'application/json' },
         },
-        8000
+        14000
       );
       const ct = resp.headers.get('content-type') || '';
       if (resp.ok && !ct.toLowerCase().includes('text/html')) {
         const text = await resp.text();
         if (!isHtmlSpaPayload(text, ct)) {
           const parsed = JSON.parse(text) as DailyBriefResponse;
-          if ((parsed.tech?.length || 0) > 0 || (parsed.world?.length || 0) > 0) {
+          const totalCount =
+            (parsed.items?.length || 0) +
+            (parsed.tanzania?.length || 0) +
+            (parsed.tech?.length || 0) +
+            (parsed.world?.length || 0);
+          if (totalCount > 0) {
+            const tanzania = normalizeBriefArray(parsed.tanzania);
+            const sports = normalizeBriefArray(parsed.sports);
+            const politics = normalizeBriefArray(parsed.politics);
+            const tech = normalizeBriefArray(parsed.tech);
+            const science = normalizeBriefArray(parsed.science);
+            const world = normalizeBriefArray(parsed.world);
+            const items = normalizeBriefArray(
+              parsed.items && parsed.items.length > 0
+                ? parsed.items
+                : [...tanzania, ...sports, ...politics, ...tech, ...science, ...world]
+            );
             data = {
-              updatedAt: normalizeNewsDate(parsed.updatedAt),
-              tech: (parsed.tech || []).map((i) => ({
-                ...i,
-                publishedAt: normalizeNewsDate(i.publishedAt),
-                imageUrl: isUsableNewsImageUrl(i.imageUrl),
-              })),
-              world: (parsed.world || []).map((i) => ({
-                ...i,
-                publishedAt: normalizeNewsDate(i.publishedAt),
-                imageUrl: isUsableNewsImageUrl(i.imageUrl),
-              })),
+              updatedAt: normalizeNewsDate(parsed.updatedAt) || new Date().toISOString(),
+              tanzania,
+              sports,
+              politics,
+              tech,
+              science,
+              world,
+              items,
             };
           }
         }
@@ -442,18 +520,13 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
     data = await fetchDailyBriefClientSide();
   }
 
-  // Always guarantee strict newest-first ordering
-  const toMs = (iso?: string): number => {
-    const ms = Date.parse(iso || '');
-    return Number.isFinite(ms) ? ms : 0;
-  };
-  data = {
-    ...data,
-    tech: [...(data.tech || [])].sort((a, b) => toMs(b.publishedAt) - toMs(a.publishedAt)),
-    world: [...(data.world || [])].sort((a, b) => toMs(b.publishedAt) - toMs(a.publishedAt)),
-  };
+  const totalFinal =
+    (data.items?.length || 0) +
+    (data.tanzania?.length || 0) +
+    (data.tech?.length || 0) +
+    (data.world?.length || 0);
 
-  if (typeof window !== 'undefined' && ((data.tech?.length || 0) > 0 || (data.world?.length || 0) > 0)) {
+  if (typeof window !== 'undefined' && totalFinal > 0) {
     try {
       window.localStorage.setItem(
         DAILY_BRIEF_CACHE_KEY,
@@ -466,21 +539,54 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
   return data;
 }
 
+export async function fetchNewsArticleDetail(
+  url: string
+): Promise<{ summary: string; imageUrl?: string } | null> {
+  if (!url || isFirebaseHostingDomain()) return null;
+  try {
+    const resp = await fetchWithTimeout(
+      '/api/malosha-ai/article-detail',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ url }),
+      },
+      9000
+    );
+    if (!resp.ok) return null;
+    const ct = resp.headers.get('content-type') || '';
+    if (ct.toLowerCase().includes('text/html')) return null;
+    const parsed = (await resp.json()) as { summary?: string; imageUrl?: string };
+    return {
+      summary: (parsed.summary || '').trim(),
+      imageUrl: isUsableNewsImageUrl(parsed.imageUrl),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function isLikelyEnglishNewsItem(item: DailyNewsItem): boolean {
   const src = (item.source || '').toLowerCase();
   // Known Swahili-only outlets do not need EN -> SW button
   if (
     src.includes('bbc swahili') ||
+    src.includes('dw kiswahili') ||
+    src.includes('trt afrika') ||
     src.includes('tbc') ||
     src.includes('itv') ||
     src.includes('mwananchi') ||
+    src.includes('habarileo') ||
+    src.includes('habari leo') ||
     src.includes('millard') ||
     src.includes('startv') ||
     src.includes('eatv') ||
     src.includes('azam') ||
     src.includes('nipashe') ||
-    src.includes('habari leo') ||
     src.includes('mtanzania') ||
+    src.includes('global publishers') ||
+    src.includes('michuzi') ||
+    src.includes('saleh jembe') ||
     src.includes('jamiiforums')
   ) {
     return false;
@@ -489,22 +595,28 @@ export function isLikelyEnglishNewsItem(item: DailyNewsItem): boolean {
   const text = `${item.title || ''} ${item.summary || ''}`.toLowerCase();
   const swHits = (
     text.match(
-      /\b(na|ya|wa|za|kwa|katika|kuwa|kwamba|hiyo|hii|yake|lake|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|habari|rais|serikali|watu|mpya)\b/g
+      /\b(na|ya|wa|za|kwa|katika|kuwa|kwamba|hiyo|hii|yake|lake|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|habari|rais|serikali|watu|mpya|tanzania|simba|yanga)\b/g
     ) || []
   ).length;
   const enHits = (
     text.match(
-      /\b(the|and|for|with|that|this|from|have|has|are|was|were|will|about|into|over|after|new|says|said|how|why|what|your|their|more|than|its|not|but|can|now|year|world)\b/g
+      /\b(the|and|for|with|that|this|from|have|has|are|was|were|will|about|into|over|after|new|says|said|how|why|what|your|their|more|than|its|not|but|can|now|year|world|researchers|scientists|study)\b/g
     ) || []
   ).length;
 
-  // English tech/world outlets default to translatable unless clearly written in Swahili
+  // English tech/world/science/sport outlets default to translatable unless clearly written in Swahili
   if (
     src.includes('techcrunch') ||
     src.includes('the verge') ||
     src.includes('wired') ||
     src.includes('bbc world') ||
+    src.includes('bbc sport') ||
+    src.includes('bbc africa') ||
+    src.includes('bbc science') ||
     src.includes('al jazeera') ||
+    src.includes('africanews') ||
+    src.includes('sciencedaily') ||
+    src.includes('nasa') ||
     src.includes('hn') ||
     src.includes('reuters')
   ) {
@@ -1299,6 +1411,7 @@ export async function sendMaloshaAiMessage({
 
   const fastPayload: Record<string, unknown> = {
     message: embeddedPrompt,
+    rawUserMessage: trimmed,
   };
   if (hasImageAttachments) {
     fastPayload.images = imagePayload;

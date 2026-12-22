@@ -78,8 +78,8 @@ async function clearStaleFirestoreIndexedDb(): Promise<void> {
 function createFirestoreInstance(): Firestore {
   const settings: FirestoreSettings = {
     localCache: memoryLocalCache(),
-    experimentalForceLongPolling: true,
-    experimentalLongPollingOptions: { timeoutSeconds: 10 },
+    experimentalAutoDetectLongPolling: true,
+    experimentalLongPollingOptions: { timeoutSeconds: 30 },
   };
 
   try {
