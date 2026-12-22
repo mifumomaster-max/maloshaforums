@@ -49,6 +49,7 @@ import {
   deriveConversationTitle,
   fetchDailyBrief,
   getActiveAiJobConvIds,
+  getLiveAiStreamText,
   getShareableMAiUrl,
   isAiConvPending,
   loadAiConversations,
@@ -77,6 +78,13 @@ import { MAiCodePreviewCard } from './MAiCodePreviewCard';
 import { MAiVisualStudioModal, VisualStudioTab } from './MAiVisualStudioModal';
 import { MaloshaAiPosterCard } from './MaloshaAiPosterCard';
 import { NavSectionIcon } from './NavIcons';
+import {
+  MAI_THEMES,
+  MchatThemePreset,
+  getMAiThemeById,
+  readLocalUserMAiTheme,
+  writeLocalUserMAiTheme,
+} from '../utils/mchatThemes';
 
 interface MaloshaAiViewProps {
   user: User | null;
@@ -124,7 +132,10 @@ function parseInlineMarkdown(input: string): InlineSegment[] {
   return segments;
 }
 
-const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
+const InlineMarkdown: React.FC<{ text: string; darkMode?: boolean }> = ({
+  text,
+  darkMode = false,
+}) => {
   const segments = useMemo(() => parseInlineMarkdown(text), [text]);
   return (
     <>
@@ -133,7 +144,9 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
           return (
             <code
               key={idx}
-              className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[0.86em] text-[#0E2640]"
+              className={`rounded px-1.5 py-0.5 font-mono text-[0.86em] ${
+                darkMode ? 'bg-white/15 text-emerald-200' : 'bg-slate-100 text-[#0E2640]'
+              }`}
             >
               {seg.value}
             </code>
@@ -141,7 +154,10 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
         }
         if (seg.type === 'bold') {
           return (
-            <strong key={idx} className="font-semibold text-slate-900">
+            <strong
+              key={idx}
+              className={`font-semibold ${darkMode ? 'text-white' : 'text-slate-900'}`}
+            >
               {seg.value}
             </strong>
           );
@@ -160,7 +176,11 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
               href={seg.href}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-medium text-[#075E54] underline decoration-[#075E54]/40 underline-offset-2 hover:decoration-[#075E54]"
+              className={`font-medium underline underline-offset-2 ${
+                darkMode
+                  ? 'text-emerald-300 decoration-emerald-300/50 hover:decoration-emerald-300'
+                  : 'text-[#075E54] decoration-[#075E54]/40 hover:decoration-[#075E54]'
+              }`}
             >
               {seg.value}
             </a>
@@ -228,6 +248,8 @@ interface MessageContentProps {
   content: string;
   onCopied: () => void;
   onToast?: (message: string, kind?: 'success' | 'error') => void;
+  isStreaming?: boolean;
+  darkMode?: boolean;
 }
 
 const WEB_HTML_LANGS = new Set(['html', 'htm', 'xml', 'xhtml', 'svg']);
@@ -237,11 +259,18 @@ const WEB_JS_LANGS = new Set(['js', 'javascript', 'mjs', 'cjs']);
 /**
  * Safe Markdown renderer that automatically bundles HTML + CSS + JavaScript
  * code blocks inside a message into ONE combined runnable code card with live preview!
+ * Also supports live unclosed code fences and cursor during word-by-word streaming.
  */
-const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onToast }) => {
+const SafeAiMarkdown: React.FC<MessageContentProps> = ({
+  content,
+  onCopied,
+  onToast,
+  isStreaming = false,
+  darkMode = false,
+}) => {
   const { blocks, bundledWeb } = useMemo(() => {
     const out: Array<
-      | { kind: 'code'; lang: string; value: string }
+      | { kind: 'code'; lang: string; value: string; open?: boolean }
       | { kind: 'bundled_web' }
       | { kind: 'poster'; spec: PosterSpec }
       | { kind: 'text'; value: string }
@@ -251,7 +280,7 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
     let match: RegExpExecArray | null;
 
     const rawParts: Array<
-      | { kind: 'code'; lang: string; value: string }
+      | { kind: 'code'; lang: string; value: string; open?: boolean }
       | { kind: 'poster'; spec: PosterSpec }
       | { kind: 'text'; value: string }
     > = [];
@@ -276,7 +305,18 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
     }
 
     if (lastIndex < content.length) {
-      rawParts.push({ kind: 'text', value: content.slice(lastIndex) });
+      const remainder = content.slice(lastIndex);
+      const openFenceMatch = remainder.match(/^([\s\S]*?)```([a-zA-Z0-9_+#.-]*)(?:\r?\n([\s\S]*))?$/);
+      if (openFenceMatch) {
+        if (openFenceMatch[1]) {
+          rawParts.push({ kind: 'text', value: openFenceMatch[1] });
+        }
+        const openLang = (openFenceMatch[2] || '').trim().toLowerCase();
+        const openBody = openFenceMatch[3] || '';
+        rawParts.push({ kind: 'code', lang: openLang, value: openBody, open: true });
+      } else {
+        rawParts.push({ kind: 'text', value: remainder });
+      }
     }
 
     // Collect HTML / CSS / JS blocks across this message so they merge into ONE card
@@ -286,7 +326,7 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
     let hasWebCode = false;
 
     rawParts.forEach((p) => {
-      if (p.kind !== 'code') return;
+      if (p.kind !== 'code' || p.open) return;
       const isHtmlContent =
         WEB_HTML_LANGS.has(p.lang) ||
         (!p.lang && /<!doctype\s+html|<html\b|<body\b|<div\b|<form\b/i.test(p.value));
@@ -306,7 +346,7 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
 
     let insertedBundle = false;
     for (const p of rawParts) {
-      if (p.kind === 'code' && shouldBundleWeb) {
+      if (p.kind === 'code' && !p.open && shouldBundleWeb) {
         const isWebLang =
           WEB_HTML_LANGS.has(p.lang) ||
           WEB_CSS_LANGS.has(p.lang) ||
@@ -336,7 +376,11 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
   }, [content]);
 
   return (
-    <div className="space-y-2.5 text-[14.5px] leading-[1.68] text-slate-800 break-words">
+    <div
+      className={`space-y-2.5 text-[14.5px] leading-[1.68] break-words ${
+        darkMode ? 'text-slate-100' : 'text-slate-800'
+      }`}
+    >
       {blocks.map((block, bIdx) => {
         if (block.kind === 'bundled_web') {
           if (!bundledWeb) return null;
@@ -384,11 +428,13 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
             nodes.push(
               <ol
                 key={`${keyPrefix}-ol`}
-                className="my-1.5 list-decimal space-y-1.5 pl-5 text-slate-800"
+                className={`my-1.5 list-decimal space-y-1.5 pl-5 ${
+                  darkMode ? 'text-slate-100' : 'text-slate-800'
+                }`}
               >
                 {listItems.map((item, idx) => (
                   <li key={idx}>
-                    <InlineMarkdown text={item} />
+                    <InlineMarkdown text={item} darkMode={darkMode} />
                   </li>
                 ))}
               </ol>
@@ -397,11 +443,13 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
             nodes.push(
               <ul
                 key={`${keyPrefix}-ul`}
-                className="my-1.5 list-disc space-y-1.5 pl-5 text-slate-800"
+                className={`my-1.5 list-disc space-y-1.5 pl-5 ${
+                  darkMode ? 'text-slate-100' : 'text-slate-800'
+                }`}
               >
                 {listItems.map((item, idx) => (
                   <li key={idx}>
-                    <InlineMarkdown text={item} />
+                    <InlineMarkdown text={item} darkMode={darkMode} />
                   </li>
                 ))}
               </ul>
@@ -437,7 +485,9 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
             nodes.push(
               <div
                 key={`${bIdx}-table-${i}`}
-                className="my-2.5 overflow-x-auto rounded-xl border border-slate-200 bg-white"
+                className={`my-2.5 overflow-x-auto rounded-xl border ${
+                  darkMode ? 'border-white/15 bg-slate-900' : 'border-slate-200 bg-white'
+                }`}
               >
                 <table className="min-w-full border-collapse text-left text-[13px] tabular-nums">
                   <thead>
@@ -447,7 +497,7 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
                           key={cIdx}
                           className="border-r border-white/10 px-3 py-2 font-semibold last:border-r-0 whitespace-nowrap"
                         >
-                          <InlineMarkdown text={h} />
+                          <InlineMarkdown text={h} darkMode />
                         </th>
                       ))}
                     </tr>
@@ -456,14 +506,26 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
                     {rows.map((row, rIdx) => (
                       <tr
                         key={rIdx}
-                        className={rIdx % 2 === 1 ? 'bg-slate-50/90' : 'bg-white'}
+                        className={
+                          darkMode
+                            ? rIdx % 2 === 1
+                              ? 'bg-white/5'
+                              : 'bg-transparent'
+                            : rIdx % 2 === 1
+                              ? 'bg-slate-50/90'
+                              : 'bg-white'
+                        }
                       >
                         {row.map((cell, cIdx) => (
                           <td
                             key={cIdx}
-                            className="border-t border-r border-slate-200/80 px-3 py-2 align-top text-slate-800 last:border-r-0"
+                            className={`border-t border-r px-3 py-2 align-top last:border-r-0 ${
+                              darkMode
+                                ? 'border-white/10 text-slate-100'
+                                : 'border-slate-200/80 text-slate-800'
+                            }`}
                           >
-                            <InlineMarkdown text={cell} />
+                            <InlineMarkdown text={cell} darkMode={darkMode} />
                           </td>
                         ))}
                       </tr>
@@ -478,7 +540,12 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
 
           if (/^-{3,}$/.test(line)) {
             flushList(`${bIdx}-${i}-hr`);
-            nodes.push(<hr key={`${bIdx}-hr-${i}`} className="my-3 border-slate-200" />);
+            nodes.push(
+              <hr
+                key={`${bIdx}-hr-${i}`}
+                className={`my-3 ${darkMode ? 'border-white/15' : 'border-slate-200'}`}
+              />
+            );
             i += 1;
             continue;
           }
@@ -489,9 +556,13 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
             nodes.push(
               <blockquote
                 key={`${bIdx}-q-${i}`}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-[14px] italic text-slate-700"
+                className={`rounded-lg border px-3.5 py-2 text-[14px] italic ${
+                  darkMode
+                    ? 'border-white/15 bg-white/5 text-slate-200'
+                    : 'border-slate-200 bg-slate-50 text-slate-700'
+                }`}
               >
-                <InlineMarkdown text={quoteMatch[1]} />
+                <InlineMarkdown text={quoteMatch[1]} darkMode={darkMode} />
               </blockquote>
             );
             i += 1;
@@ -531,13 +602,19 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
                 key={`${bIdx}-h-${i}`}
                 className={
                   level === 1
-                    ? 'border-b border-slate-100 pt-1.5 pb-1 font-display text-[18px] font-bold text-[#0E2640]'
+                    ? `border-b pt-1.5 pb-1 font-display text-[18px] font-bold ${
+                        darkMode ? 'border-white/15 text-white' : 'border-slate-100 text-[#0E2640]'
+                      }`
                     : level === 2
-                      ? 'pt-2 text-[15.5px] font-bold text-[#075E54]'
-                      : 'pt-1 text-[14.5px] font-semibold text-slate-900'
+                      ? `pt-2 text-[15.5px] font-bold ${
+                          darkMode ? 'text-emerald-300' : 'text-[#075E54]'
+                        }`
+                      : `pt-1 text-[14.5px] font-semibold ${
+                          darkMode ? 'text-slate-100' : 'text-slate-900'
+                        }`
                 }
               >
-                <InlineMarkdown text={hMatch[2]} />
+                <InlineMarkdown text={hMatch[2]} darkMode={darkMode} />
               </p>
             );
             i += 1;
@@ -546,7 +623,7 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
 
           nodes.push(
             <p key={`${bIdx}-p-${i}`}>
-              <InlineMarkdown text={line} />
+              <InlineMarkdown text={line} darkMode={darkMode} />
             </p>
           );
           i += 1;
@@ -555,9 +632,35 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({ content, onCopied, onTo
         flushList(`${bIdx}-end`);
         return <React.Fragment key={`txt-${bIdx}`}>{nodes}</React.Fragment>;
       })}
+      {isStreaming && (
+        <span
+          className={`inline-block h-[1.05em] w-[3px] translate-y-[2px] animate-pulse rounded-xs align-baseline ${
+            darkMode ? 'bg-emerald-400' : 'bg-[#075E54]'
+          }`}
+          aria-hidden="true"
+        />
+      )}
     </div>
   );
 };
+
+function getNextWordBoundary(text: string, fromIndex: number, wordsCount = 1): number {
+  const len = text.length;
+  if (fromIndex >= len) return len;
+  let pos = fromIndex;
+  for (let w = 0; w < wordsCount && pos < len; w += 1) {
+    while (pos < len && /\s/.test(text[pos])) {
+      pos += 1;
+    }
+    while (pos < len && !/\s/.test(text[pos])) {
+      pos += 1;
+    }
+    while (pos < len && text[pos] === ' ') {
+      pos += 1;
+    }
+  }
+  return Math.min(len, pos);
+}
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -599,6 +702,19 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   const [health, setHealth] = useState<MaloshaAiHealth | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
 
+  // Per-user customizable M-Ai theme (100% localStorage — zero Firestore read/write!)
+  const [mAiThemeId, setMAiThemeId] = useState<string>(() => readLocalUserMAiTheme(uid));
+  const [themeDrawerOpen, setThemeDrawerOpen] = useState(false);
+
+  // Word-by-word ChatGPT-style streaming state
+  const [streamingState, setStreamingState] = useState<{
+    msgId: string;
+    shownChars: number;
+  } | null>(null);
+  const [liveStreamText, setLiveStreamText] = useState<string>(() =>
+    getLiveAiStreamText(activeConvId)
+  );
+
   // Daily Tech & World News Briefing
   const [showBriefPanel, setShowBriefPanel] = useState(false);
   const [briefTab, setBriefTab] = useState<'tech' | 'world'>('tech');
@@ -609,6 +725,31 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const activeConvIdRef = useRef<string | null>(activeConvId);
+
+  const activeMAiTheme: MchatThemePreset = useMemo(
+    () => getMAiThemeById(mAiThemeId),
+    [mAiThemeId]
+  );
+
+  const handleSelectMAiTheme = (nextThemeId: string) => {
+    const resolved = getMAiThemeById(nextThemeId);
+    setMAiThemeId(resolved.id);
+    writeLocalUserMAiTheme(uid, resolved.id);
+    onToast?.(
+      tr(`Mandhari: ${resolved.nameSw}`, `Theme: ${resolved.nameEn}`)
+    );
+  };
+
+  useEffect(() => {
+    setMAiThemeId(readLocalUserMAiTheme(uid));
+  }, [uid]);
+
+  useEffect(() => {
+    activeConvIdRef.current = activeConvId;
+    setLiveStreamText(getLiveAiStreamText(activeConvId));
+    setStreamingState(null);
+  }, [activeConvId]);
 
   useEffect(() => {
     const loaded = loadAiConversations(uid);
@@ -616,6 +757,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     const activeIds = getActiveAiJobConvIds(uid);
     setPendingConvIds(activeIds);
     setActiveConvId(activeIds[0] || loaded[0]?.id || null);
+    setStreamingState(null);
   }, [uid]);
 
   // Subscribe to background job updates — NEVER abort running requests on unmount!
@@ -624,15 +766,29 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     const syncFromStore = () => {
       setConversations(loadAiConversations(uid));
       setPendingConvIds(getActiveAiJobConvIds(uid));
+      setLiveStreamText(getLiveAiStreamText(activeConvIdRef.current));
     };
     const unsubState = subscribeAiUpdates((updatedUid) => {
       if (updatedUid === uid) syncFromStore();
     });
     const unsubDone = subscribeAiCompletion((event) => {
       if (event.uid !== uid) return;
-      syncFromStore();
+      const latestConvs = loadAiConversations(uid);
+      setConversations(latestConvs);
+      setPendingConvIds(getActiveAiJobConvIds(uid));
+      setLiveStreamText('');
       if (event.ok) {
         setHealth((prev) => (prev?.online ? prev : { online: true, name: 'M-Ai' }));
+        if (!event.alreadyStreamed && event.convId === activeConvIdRef.current) {
+          const conv = latestConvs.find((c) => c.id === event.convId);
+          const newMsg = conv?.messages.find((m) => m.id === event.msgId);
+          if (newMsg && newMsg.content.trim().length > 0) {
+            setStreamingState({
+              msgId: newMsg.id,
+              shownChars: getNextWordBoundary(newMsg.content, 0, 1),
+            });
+          }
+        }
         if (event.shouldOpenPosterStudio) {
           setPosterStudioMsgId(event.msgId);
         }
@@ -695,11 +851,56 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     [conversations, activeConvId]
   );
 
-  const messages = activeConversation?.messages || [];
+  const messages = useMemo(
+    () => activeConversation?.messages || [],
+    [activeConversation]
+  );
+
+  const streamingMsgId = streamingState?.msgId ?? null;
+  const streamingShownChars = streamingState?.shownChars ?? 0;
+
+  const streamingTargetMsg = useMemo(
+    () => (streamingMsgId ? messages.find((m) => m.id === streamingMsgId) || null : null),
+    [messages, streamingMsgId]
+  );
+
+  // Fast ChatGPT-style word-by-word reveal timer
+  useEffect(() => {
+    if (!streamingMsgId || !streamingTargetMsg) return;
+    const fullText = streamingTargetMsg.content;
+    if (!fullText) {
+      setStreamingState(null);
+      return;
+    }
+
+    const approxWords = fullText.trim().split(/\s+/).length;
+    const wordsPerTick =
+      approxWords <= 110 ? 1 : approxWords <= 240 ? 2 : approxWords <= 450 ? 3 : 5;
+    const intervalMs = approxWords <= 110 ? 24 : approxWords <= 240 ? 20 : 16;
+
+    const timer = window.setInterval(() => {
+      setStreamingState((prev) => {
+        if (!prev || prev.msgId !== streamingMsgId) return null;
+        const nextIdx = getNextWordBoundary(fullText, prev.shownChars, wordsPerTick);
+        if (nextIdx >= fullText.length) {
+          return null;
+        }
+        return { msgId: prev.msgId, shownChars: nextIdx };
+      });
+    }, intervalMs);
+
+    return () => window.clearInterval(timer);
+  }, [streamingMsgId, streamingTargetMsg]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages.length, isSending]);
+
+  useEffect(() => {
+    if (streamingShownChars > 0 || liveStreamText) {
+      scrollEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+    }
+  }, [streamingShownChars, liveStreamText]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -931,8 +1132,11 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   };
 
   const handleStop = () => {
-    if (activeConvId) {
+    if (activeConvId && isSending) {
       stopBackgroundAiRequest(activeConvId);
+    }
+    if (streamingState) {
+      setStreamingState(null);
     }
   };
 
@@ -1009,6 +1213,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     const clean = text.trim();
     if (!uid || !user || (!clean && attachmentsToSend.length === 0)) return;
     if (targetConvId && isAiConvPending(targetConvId)) return;
+    setStreamingState(null);
 
     setShowBriefPanel(false);
     let convId = targetConvId;
@@ -1154,6 +1359,67 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
       onToast?.(tr('Faili la CSV limepakuliwa!', 'CSV file downloaded!'));
     } catch {
       onToast?.(tr('Imeshindikana kutengeneza CSV.', 'Failed to export CSV.'), 'error');
+    }
+  };
+
+  const handleSaveReplyToSlideDraft = (msg: MaloshaAiMessage) => {
+    if (!uid) return;
+    try {
+      const storageKey = `malosha_mchart_note_draft_v1_${uid}`;
+      const existingRaw = window.localStorage.getItem(storageKey);
+      const existing = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : {};
+      const titleSuggestion = activeConversation?.title || tr('Slide Kutoka M-Ai', 'Slide From M-Ai');
+      const prevBody = typeof existing.rawText === 'string' ? existing.rawText.trim() : '';
+      const nextBody = prevBody ? `${prevBody}\n\n${msg.content}` : msg.content;
+      window.localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          ...existing,
+          title: typeof existing.title === 'string' && existing.title.trim() ? existing.title : titleSuggestion,
+          rawText: nextBody,
+        })
+      );
+      onToast?.(
+        tr(
+          'Imewekwa kwenye rasimu ya Slide! Fungua Mchat → Slide kuitumia.',
+          'Saved to Slide draft! Open Mchat → Slide to continue editing.'
+        )
+      );
+    } catch {
+      onToast?.(tr('Imeshindikana kuhifadhi rasimu.', 'Failed to save draft.'), 'error');
+    }
+  };
+
+  const handleSaveReplyToDiaryDraft = (msg: MaloshaAiMessage) => {
+    if (!uid) return;
+    try {
+      const storageKey = `malosha_mchart_diary_draft_v1_${uid}`;
+      const existingRaw = window.localStorage.getItem(storageKey);
+      const existing = existingRaw ? (JSON.parse(existingRaw) as Record<string, unknown>) : {};
+      const titleSuggestion = activeConversation?.title || tr('Kumbukumbu ya M-Ai', 'M-Ai Note');
+      const prevBody =
+        typeof existing.body === 'string'
+          ? existing.body.trim()
+          : typeof existing.rawBody === 'string'
+            ? existing.rawBody.trim()
+            : '';
+      const nextBody = prevBody ? `${prevBody}\n\n${msg.content}` : msg.content;
+      window.localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          ...existing,
+          title: typeof existing.title === 'string' && existing.title.trim() ? existing.title : titleSuggestion,
+          body: nextBody,
+        })
+      );
+      onToast?.(
+        tr(
+          'Imewekwa kwenye rasimu ya Dayari! Fungua Mchat → Dayari kuitumia.',
+          'Saved to Diary draft! Open Mchat → Diary to edit or save.'
+        )
+      );
+    } catch {
+      onToast?.(tr('Imeshindikana kuhifadhi rasimu.', 'Failed to save draft.'), 'error');
     }
   };
 
@@ -1438,16 +1704,13 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     </section>
   );
 
-  const statusText = checkingHealth
-    ? tr('Inakagua mtandao…', 'Checking…')
-    : health?.online
-      ? tr('Mtandaoni · Malosha AI', 'Online · Malosha AI')
-      : health?.online === false
-        ? tr('Nje ya mtandao', 'Offline')
-        : tr('Malosha AI', 'Malosha AI');
+  const statusText = 'Malosha AI';
 
   return (
-    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#F4F6F9]">
+    <div
+      className="flex h-[100dvh] w-full overflow-hidden"
+      style={{ background: activeMAiTheme.canvasBackground }}
+    >
       {/* Desktop sidebar */}
       <aside className="hidden w-[276px] shrink-0 border-r border-slate-200 lg:block">
         {historySidebarContent}
@@ -1470,35 +1733,54 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Compact sticky top bar */}
-        <header className="flex h-[56px] shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#075E54] px-2 text-white shadow-sm sm:px-4">
-          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
+        <header
+          className="flex h-[56px] shrink-0 items-center justify-between gap-1 border-b border-white/10 px-1.5 text-white shadow-sm sm:gap-2 sm:px-4"
+          style={{
+            backgroundColor: activeMAiTheme.isDark
+              ? activeMAiTheme.footerBackground
+              : activeMAiTheme.previewSwatches[2] || '#075E54',
+          }}
+        >
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2.5">
             <button
               type="button"
               onClick={onBack}
               aria-label={tr('Rudi Kijiweni', 'Back to Forum')}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 sm:h-10 sm:w-10"
             >
               <ArrowLeft className="h-5 w-5" aria-hidden="true" />
             </button>
 
-            <div className="flex min-w-0 items-center gap-2.5">
-              <NavSectionIcon section="ai" className="h-9 w-9 shrink-0" />
-              <div className="min-w-0 leading-tight">
-                <h1 className="truncate font-display text-[16px] font-semibold tracking-tight text-white">
+            <div className="flex shrink-0 items-center gap-2">
+              <NavSectionIcon section="ai" className="h-8 w-8 shrink-0 sm:h-9 sm:w-9" />
+              <div className="shrink-0 leading-tight">
+                <h1 className="whitespace-nowrap font-display text-[15px] font-semibold tracking-tight text-white sm:text-[16px]">
                   M-Ai
                 </h1>
-                <p className="truncate text-[11px] text-emerald-100/90">{statusText}</p>
+                <p className="whitespace-nowrap text-[11px] font-medium text-white/85">{statusText}</p>
               </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <div className="flex shrink-0 items-center gap-0 sm:gap-1">
+            <button
+              type="button"
+              onClick={() => setThemeDrawerOpen((v) => !v)}
+              aria-label={tr('Badili Mandhari ya M-Ai', 'Change M-Ai Theme')}
+              title={tr('Mandhari ya M-Ai (Themes)', 'M-Ai Themes')}
+              className={`flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors sm:h-10 sm:w-10 ${
+                themeDrawerOpen ? 'bg-white/25' : 'hover:bg-white/15'
+              }`}
+            >
+              <Palette className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
+
             <button
               type="button"
               onClick={() => void handleShareMAiLink()}
               aria-label={tr('Shiriki link ya M-Ai', 'Share M-Ai link')}
               title={tr('Shiriki link ya M-Ai', 'Share M-Ai link')}
-              className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 sm:h-10 sm:w-10"
             >
               <Share2 className="h-[18px] w-[18px]" aria-hidden="true" />
             </button>
@@ -1508,11 +1790,11 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               onClick={() => setShowBriefPanel((v) => !v)}
               aria-label={tr('Habari za Leo', 'Daily News')}
               title={tr('Habari za Leo · Tech & Dunia', 'Daily Tech & World News')}
-              className={`flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors ${
+              className={`flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors sm:h-10 sm:w-10 ${
                 showBriefPanel ? 'bg-white/20' : 'hover:bg-white/15'
               }`}
             >
-              <Newspaper className="h-[19px] w-[19px]" aria-hidden="true" />
+              <Newspaper className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" aria-hidden="true" />
             </button>
 
             <button
@@ -1520,9 +1802,9 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               onClick={handleStartNewChat}
               aria-label={tr('Mazungumzo mapya', 'New chat')}
               title={tr('Mazungumzo mapya', 'New chat')}
-              className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 sm:h-10 sm:w-10"
             >
-              <MessageSquarePlus className="h-[19px] w-[19px]" aria-hidden="true" />
+              <MessageSquarePlus className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" aria-hidden="true" />
             </button>
 
             <button
@@ -1530,9 +1812,9 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               onClick={() => setDrawerOpen(true)}
               aria-label={tr('Historia ya mazungumzo', 'Conversation history')}
               title={tr('Historia', 'History')}
-              className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 lg:hidden"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 sm:h-10 sm:w-10 lg:hidden"
             >
-              <History className="h-[19px] w-[19px]" aria-hidden="true" />
+              <History className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" aria-hidden="true" />
             </button>
 
             <div className="relative" ref={menuRef}>
@@ -1541,13 +1823,25 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                 onClick={() => setMenuOpen((prev) => !prev)}
                 aria-label={tr('Chaguo zaidi', 'More options')}
                 aria-expanded={menuOpen}
-                className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 sm:h-10 sm:w-10"
               >
-                <MoreVertical className="h-[19px] w-[19px]" aria-hidden="true" />
+                <MoreVertical className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" aria-hidden="true" />
               </button>
 
               {menuOpen && (
                 <div className="absolute right-0 top-full z-40 mt-1.5 w-60 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-slate-800 shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setThemeDrawerOpen((v) => !v);
+                    }}
+                    className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium hover:bg-slate-50"
+                  >
+                    <Palette className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                    <span>{tr('Badili Mandhari (Themes)', 'Change M-Ai Theme')}</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => void handleShareMAiLink()}
@@ -1628,6 +1922,79 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
           </div>
         </header>
 
+        {/* Inline M-Ai Theme Strip (NOT a popup!) */}
+        {themeDrawerOpen && (
+          <div
+            className={`shrink-0 border-b px-3 py-2.5 transition-colors sm:px-5 ${
+              activeMAiTheme.isDark
+                ? 'border-white/10 bg-slate-900/95 text-slate-100'
+                : 'border-slate-200 bg-white/95 text-slate-800'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 pb-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Palette className="h-4 w-4 shrink-0 text-[#00A884]" aria-hidden="true" />
+                <span className="truncate text-xs font-bold">
+                  {tr('Chagua Mandhari ya M-Ai (Yanahifadhiwa kwako tu)', 'Choose M-Ai Theme (Saved locally)')}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setThemeDrawerOpen(false)}
+                aria-label={tr('Funga mandhari', 'Close theme picker')}
+                className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
+                  activeMAiTheme.isDark ? 'hover:bg-white/10 text-slate-300' : 'hover:bg-slate-100 text-slate-500'
+                }`}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              {MAI_THEMES.map((preset) => {
+                const selected = preset.id === activeMAiTheme.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleSelectMAiTheme(preset.id)}
+                    className={`flex min-h-[40px] shrink-0 items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left transition-all ${
+                      selected
+                        ? 'border-[#00A884] ring-1 ring-[#00A884] bg-emerald-500/10'
+                        : activeMAiTheme.isDark
+                          ? 'border-white/15 bg-white/5 hover:border-white/30'
+                          : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                    }`}
+                  >
+                    <span
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-black/15 shadow-2xs"
+                      style={{ background: preset.canvasBackground }}
+                    >
+                      {selected && (
+                        <Check
+                          className={`h-3.5 w-3.5 ${preset.isDark ? 'text-emerald-300' : 'text-[#075E54]'}`}
+                          strokeWidth={3}
+                        />
+                      )}
+                    </span>
+                    <span className="leading-tight whitespace-nowrap">
+                      <span className="block text-[11.5px] font-semibold">
+                        {tr(preset.nameSw, preset.nameEn)}
+                      </span>
+                      <span
+                        className={`block text-[10px] ${
+                          activeMAiTheme.isDark ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                      >
+                        {preset.isDark ? tr('Giza', 'Dark') : tr('Nuru', 'Light')}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* FULL-PAGE Scrollable Chat Stage (mobile & desktop) */}
         <div className="flex-1 overflow-y-auto overscroll-contain">
           <div className="flex min-h-full w-full flex-col px-1.5 py-3 sm:px-4 lg:px-6">
@@ -1638,12 +2005,18 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                 <div className="flex flex-col items-center text-center">
                   <NavSectionIcon section="ai" className="h-14 w-14 shadow-sm" />
                   <h2
-                    className="mt-3 font-display text-[24px] font-semibold leading-tight text-[#0E2640] sm:text-[28px]"
+                    className={`mt-3 font-display text-[24px] font-semibold leading-tight sm:text-[28px] ${
+                      activeMAiTheme.isDark ? 'text-white' : 'text-[#0E2640]'
+                    }`}
                     style={{ textWrap: 'balance' }}
                   >
                     {tr('Nikusaidie nini leo?', 'How can I help today?')}
                   </h2>
-                  <p className="mt-1.5 max-w-2xl text-[14px] leading-relaxed text-slate-600">
+                  <p
+                    className={`mt-1.5 max-w-2xl text-[14px] leading-relaxed ${
+                      activeMAiTheme.isDark ? 'text-slate-300' : 'text-slate-600'
+                    }`}
+                  >
                     {tr(
                       'Uliza chochote, pakia picha au PDF/document, andika code ya HTML/CSS/JS pamoja na live preview, hariri picha/katuni, au hamisha PDF na Excel.',
                       'Ask anything, upload images or documents/PDFs, write combined HTML/CSS/JS with live preview, edit photos/cartoons, or export PDF and Excel.'
@@ -1691,7 +2064,13 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                   if (isUser) {
                     return (
                       <div key={msg.id} className="flex w-full flex-col items-end">
-                        <div className="max-w-[82%] rounded-2xl rounded-tr-md bg-[#075E54] px-4 py-2.5 text-[14.5px] leading-relaxed text-white shadow-sm sm:max-w-[66%]">
+                        <div
+                          className="max-w-[82%] rounded-2xl rounded-tr-md px-4 py-2.5 text-[14.5px] leading-relaxed shadow-sm sm:max-w-[66%]"
+                          style={{
+                            backgroundColor: activeMAiTheme.ownBubbleBg,
+                            color: activeMAiTheme.ownBubbleText,
+                          }}
+                        >
                           {msg.attachments && msg.attachments.length > 0 && (
                             <div className="mb-2 flex flex-wrap gap-1.5">
                               {msg.attachments.map((att, aIdx) =>
@@ -1713,7 +2092,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                                 ) : (
                                   <span
                                     key={aIdx}
-                                    className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-2.5 py-1 text-[11.5px] text-white"
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-2.5 py-1 text-[11.5px]"
                                   >
                                     <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                     <span className="max-w-[180px] truncate">{att.name}</span>
@@ -1724,12 +2103,20 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                           )}
                           <p className="whitespace-pre-wrap break-words">{msg.content}</p>
                         </div>
-                        <span className="mt-1 px-1 text-[11px] text-slate-500 tabular-nums">
+                        <span
+                          className="mt-1 px-1 text-[11px] tabular-nums"
+                          style={{ color: activeMAiTheme.ownMetaText }}
+                        >
                           {formatMsgTime(msg.createdAt)}
                         </span>
                       </div>
                     );
                   }
+
+                  const isMsgStreaming = streamingState?.msgId === msg.id;
+                  const visibleContent = isMsgStreaming
+                    ? msg.content.slice(0, streamingState.shownChars)
+                    : msg.content;
 
                   return (
                     <div key={msg.id} className="w-full">
@@ -1737,11 +2124,21 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                         className={`w-full overflow-hidden rounded-2xl border px-3.5 py-3.5 shadow-xs sm:px-6 ${
                           msg.error
                             ? 'border-rose-200 bg-rose-50 text-rose-800'
-                            : 'border-slate-200/90 bg-white'
+                            : activeMAiTheme.isDark
+                              ? 'border-white/10'
+                              : 'border-slate-200/90'
                         }`}
+                        style={
+                          msg.error
+                            ? undefined
+                            : {
+                                backgroundColor: activeMAiTheme.peerBubbleBg,
+                                color: activeMAiTheme.peerBubbleText,
+                              }
+                        }
                       >
                         <div className="w-full">
-                          {msg.imageUrl && (
+                          {msg.imageUrl && !isMsgStreaming && (
                             <div className="mb-3 max-w-xl overflow-hidden rounded-xl border border-slate-200">
                               <img
                                 src={msg.imageUrl}
@@ -1774,7 +2171,9 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                             <p className="text-[14px] leading-relaxed">{msg.content}</p>
                           ) : (
                             <SafeAiMarkdown
-                              content={msg.content}
+                              content={visibleContent}
+                              isStreaming={isMsgStreaming}
+                              darkMode={activeMAiTheme.isDark}
                               onCopied={() =>
                                 onToast?.(tr('Code imenakiliwa.', 'Code copied.'))
                               }
@@ -1784,29 +2183,38 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                         </div>
                       </div>
 
-                        {posterStudioMsgId === msg.id && (
-                          <MaloshaAiPosterCard
-                            initialSpec={buildPosterSpecFromMarkdown(
-                              msg.content,
-                              activeConversation?.title
-                            )}
-                            onClose={() => setPosterStudioMsgId(null)}
-                            onToast={onToast}
-                          />
-                        )}
+                      {!isMsgStreaming && posterStudioMsgId === msg.id && (
+                        <MaloshaAiPosterCard
+                          initialSpec={buildPosterSpecFromMarkdown(
+                            msg.content,
+                            activeConversation?.title
+                          )}
+                          onClose={() => setPosterStudioMsgId(null)}
+                          onToast={onToast}
+                        />
+                      )}
 
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-slate-500">
+                      {!isMsgStreaming && (
+                        <div
+                          className={`mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] ${
+                            activeMAiTheme.isDark ? 'text-slate-300' : 'text-slate-500'
+                          }`}
+                        >
                           <span className="tabular-nums">{formatMsgTime(msg.createdAt)}</span>
                           {!msg.error && (
                             <>
                               <button
                                 type="button"
                                 onClick={() => void handleCopyMessage(msg)}
-                                className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#075E54]"
+                                className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
+                                  activeMAiTheme.isDark
+                                    ? 'text-slate-200 hover:text-emerald-300'
+                                    : 'text-slate-600 hover:text-[#075E54]'
+                                }`}
                               >
                                 {copiedId === msg.id ? (
                                   <>
-                                    <Check className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                                    <Check className="h-3.5 w-3.5 text-[#00A884]" aria-hidden="true" />
                                     <span>{tr('Imenakiliwa', 'Copied')}</span>
                                   </>
                                 ) : (
@@ -1819,7 +2227,11 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleExportPdf(msg)}
-                                className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#075E54]"
+                                className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
+                                  activeMAiTheme.isDark
+                                    ? 'text-slate-200 hover:text-emerald-300'
+                                    : 'text-slate-600 hover:text-[#075E54]'
+                                }`}
                               >
                                 <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                                 <span>PDF</span>
@@ -1827,7 +2239,11 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleExportExcel(msg)}
-                                className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#075E54]"
+                                className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
+                                  activeMAiTheme.isDark
+                                    ? 'text-slate-200 hover:text-emerald-300'
+                                    : 'text-slate-600 hover:text-[#075E54]'
+                                }`}
                               >
                                 <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
                                 <span>Excel</span>
@@ -1836,7 +2252,11 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleExportCsv(msg)}
-                                  className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#075E54]"
+                                  className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
+                                    activeMAiTheme.isDark
+                                      ? 'text-slate-200 hover:text-emerald-300'
+                                      : 'text-slate-600 hover:text-[#075E54]'
+                                  }`}
                                 >
                                   <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
                                   <span>CSV</span>
@@ -1847,10 +2267,38 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                                 onClick={() =>
                                   setPosterStudioMsgId((cur) => (cur === msg.id ? null : msg.id))
                                 }
-                                className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#075E54]"
+                                className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
+                                  activeMAiTheme.isDark
+                                    ? 'text-slate-200 hover:text-emerald-300'
+                                    : 'text-slate-600 hover:text-[#075E54]'
+                                }`}
                               >
                                 <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
                                 <span>Poster</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSaveReplyToSlideDraft(msg)}
+                                title={tr('Hifadhi kwenye rasimu ya Slide (bila kutumia data ya seva)', 'Save to Slide local draft')}
+                                className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
+                                  activeMAiTheme.isDark
+                                    ? 'text-slate-200 hover:text-emerald-300'
+                                    : 'text-slate-600 hover:text-[#075E54]'
+                                }`}
+                              >
+                                <span>→ Slide</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSaveReplyToDiaryDraft(msg)}
+                                title={tr('Hifadhi kwenye rasimu ya Dayari (bila kutumia data ya seva)', 'Save to Diary local draft')}
+                                className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
+                                  activeMAiTheme.isDark
+                                    ? 'text-slate-200 hover:text-emerald-300'
+                                    : 'text-slate-600 hover:text-[#075E54]'
+                                }`}
+                              >
+                                <span>→ Dayari</span>
                               </button>
                             </>
                           )}
@@ -1858,7 +2306,11 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                             <button
                               type="button"
                               onClick={handleRegenerateLast}
-                              className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#075E54]"
+                              className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
+                                activeMAiTheme.isDark
+                                  ? 'text-slate-200 hover:text-emerald-300'
+                                  : 'text-slate-600 hover:text-[#075E54]'
+                              }`}
                             >
                               {msg.error ? (
                                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1869,26 +2321,61 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                             </button>
                           )}
                         </div>
+                      )}
                     </div>
                   );
                 })}
 
                 {isSending && (
-                  <div className="relative w-full overflow-hidden rounded-2xl border border-slate-200 bg-white px-4 py-3.5 text-[13.5px] text-slate-600 shadow-xs sm:px-6">
-                    <div className="relative z-10 inline-flex items-center gap-2.5">
-                      <span className="flex items-center gap-1" aria-hidden="true">
-                        <span className="h-1.5 w-1.5 rounded-full bg-[#075E54] animate-bounce [animation-delay:-0.2s]" />
-                        <span className="h-1.5 w-1.5 rounded-full bg-[#075E54] animate-bounce [animation-delay:-0.1s]" />
-                        <span className="h-1.5 w-1.5 rounded-full bg-[#075E54] animate-bounce" />
-                      </span>
-                      <span>
-                        {tr(
-                          'M-Ai inafikiri… (unaweza kuhama sehemu nyingine, itaendelea)',
-                          'M-Ai is thinking… (continues even if you switch tabs)'
-                        )}
-                      </span>
+                  liveStreamText ? (
+                    <div
+                      className={`w-full overflow-hidden rounded-2xl border px-3.5 py-3.5 shadow-xs sm:px-6 ${
+                        activeMAiTheme.isDark ? 'border-white/10' : 'border-slate-200/90'
+                      }`}
+                      style={{
+                        backgroundColor: activeMAiTheme.peerBubbleBg,
+                        color: activeMAiTheme.peerBubbleText,
+                      }}
+                    >
+                      <SafeAiMarkdown
+                        content={liveStreamText}
+                        isStreaming
+                        darkMode={activeMAiTheme.isDark}
+                        onCopied={() =>
+                          onToast?.(tr('Code imenakiliwa.', 'Code copied.'))
+                        }
+                        onToast={onToast}
+                      />
                     </div>
-                  </div>
+                  ) : (
+                    <div
+                      role="status"
+                      aria-label={tr('Inatafuta jibu', 'Thinking')}
+                      className={`inline-flex items-center gap-1.5 rounded-2xl border px-4 py-3.5 shadow-xs ${
+                        activeMAiTheme.isDark ? 'border-white/10' : 'border-slate-200'
+                      }`}
+                      style={{ backgroundColor: activeMAiTheme.peerBubbleBg }}
+                    >
+                      <span
+                        className={`h-2 w-2 rounded-full animate-bounce [animation-delay:-0.25s] ${
+                          activeMAiTheme.isDark ? 'bg-emerald-400' : 'bg-[#075E54]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className={`h-2 w-2 rounded-full animate-bounce [animation-delay:-0.12s] ${
+                          activeMAiTheme.isDark ? 'bg-emerald-400' : 'bg-[#075E54]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className={`h-2 w-2 rounded-full animate-bounce ${
+                          activeMAiTheme.isDark ? 'bg-emerald-400' : 'bg-[#075E54]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </div>
+                  )
                 )}
               </div>
             )}
@@ -1897,7 +2384,12 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
         </div>
 
         {/* FULL-PAGE Sticky mobile-safe composer */}
-        <div className="shrink-0 border-t border-slate-200 bg-white/95 px-2.5 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:px-5 lg:px-7">
+        <div
+          className={`shrink-0 border-t px-2.5 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:px-5 lg:px-7 ${
+            activeMAiTheme.isDark ? 'border-white/10 text-slate-100' : 'border-slate-200'
+          }`}
+          style={{ backgroundColor: activeMAiTheme.footerBackground }}
+        >
           {pendingAttachments.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-2">
               {pendingAttachments.map((att, idx) => (
@@ -1949,10 +2441,14 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               onClick={() => fileInputRef.current?.click()}
               aria-label={tr('Ambatanisha picha au faili', 'Attach image or document')}
               title={tr('Pakia picha au PDF/faili', 'Upload image or PDF/document')}
-              className="flex h-[46px] w-[42px] shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 hover:text-[#075E54] disabled:opacity-50"
+              className={`flex h-[46px] w-[42px] shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
+                activeMAiTheme.isDark
+                  ? 'text-slate-200 hover:bg-white/10 hover:text-emerald-300'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#075E54]'
+              }`}
             >
               {processingFile ? (
-                <Loader2 className="h-5 w-5 animate-spin text-[#075E54]" aria-hidden="true" />
+                <Loader2 className="h-5 w-5 animate-spin text-[#00A884]" aria-hidden="true" />
               ) : (
                 <Paperclip className="h-5 w-5" aria-hidden="true" />
               )}
@@ -1963,12 +2459,22 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               onClick={() => openStudio('editor')}
               aria-label={tr('M-Ai Studio', 'M-Ai Studio')}
               title={tr('Hariri Picha, Katuni & Poster', 'Edit Photos, Cartoons & Posters')}
-              className="flex h-[46px] w-[42px] shrink-0 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100 hover:text-[#075E54]"
+              className={`flex h-[46px] w-[42px] shrink-0 items-center justify-center rounded-full transition-colors ${
+                activeMAiTheme.isDark
+                  ? 'text-slate-200 hover:bg-white/10 hover:text-emerald-300'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#075E54]'
+              }`}
             >
               <Palette className="h-5 w-5" aria-hidden="true" />
             </button>
 
-            <div className="flex min-h-[46px] flex-1 items-end rounded-2xl border border-slate-300 bg-[#F8FAFC] px-3.5 py-2 transition-colors focus-within:border-[#075E54] focus-within:bg-white">
+            <div
+              className={`flex min-h-[46px] flex-1 items-end rounded-2xl border px-3.5 py-2 transition-colors ${
+                activeMAiTheme.isDark
+                  ? 'border-white/15 bg-white/10 focus-within:border-emerald-400 focus-within:bg-white/15'
+                  : 'border-slate-300 bg-[#F8FAFC] focus-within:border-[#075E54] focus-within:bg-white'
+              }`}
+            >
               <textarea
                 ref={textareaRef}
                 rows={1}
@@ -1977,11 +2483,15 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                 onKeyDown={handleKeyDown}
                 placeholder={tr('Andika swali lako hapa…', 'Ask M-Ai anything…')}
                 disabled={isSending}
-                className="max-h-[136px] min-h-[26px] w-full resize-none bg-transparent text-[15px] leading-snug text-slate-900 placeholder:text-slate-500 focus:outline-none disabled:opacity-60"
+                className={`max-h-[136px] min-h-[26px] w-full resize-none bg-transparent text-[15px] leading-snug focus:outline-none disabled:opacity-60 ${
+                  activeMAiTheme.isDark
+                    ? 'text-white placeholder:text-slate-300'
+                    : 'text-slate-900 placeholder:text-slate-500'
+                }`}
               />
             </div>
 
-            {isSending ? (
+            {isSending || streamingState ? (
               <button
                 type="button"
                 onClick={handleStop}

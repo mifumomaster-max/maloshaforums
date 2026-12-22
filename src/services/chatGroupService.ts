@@ -17,7 +17,12 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  db,
+  handleFirestoreError,
+  handleSnapshotObserverError,
+  OperationType,
+} from '../firebase';
 import {
   ChatAttachmentType,
   ChatGroup,
@@ -315,8 +320,7 @@ export function subscribeAllChatGroupsForOwner(
       onChange(snap.docs.map((d) => parseChatGroupDoc(d.id, d.data())));
     },
     (err) => {
-      onError?.(err);
-      handleFirestoreError(err, OperationType.LIST, path);
+      handleSnapshotObserverError(err, OperationType.LIST, path, onError);
     }
   );
 }

@@ -13,7 +13,6 @@ import {
   doc,
   getDoc,
   getDocs,
-  getDocsFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -27,7 +26,12 @@ import {
   auth,
   db,
   handleFirestoreError,
+  handleSnapshotObserverError,
+  isFirestoreQuotaCooldownActive,
+  isQuotaExceededError,
   isTransientFirestoreError,
+  markFirestoreQuotaExceeded,
+  subscribeFirestoreQuotaStatus,
   whenFirestoreConnected,
 } from './firebase';
 import {
@@ -101,6 +105,8 @@ import {
   markGroupChatRead,
   markUserNotificationRead,
   propagateUserIdentityAcrossAccount,
+  readCachedAiAutopilotSettings,
+  readCachedBusinessShowcaseSettings,
   resetHeaderThemeSettings,
   resetKijiweniAppearanceSettings,
   runKijiweniRetentionCleanup,
@@ -128,6 +134,7 @@ import {
   updateAiAutopilotSettings,
   updateBusinessAd,
   updateBusinessShowcaseSettings,
+  writeCachedBusinessShowcaseSettings,
   updateContentRetentionSettings,
   updateHideVideoTabForUsers,
   updateNotificationSoundSettings,
@@ -165,7 +172,8 @@ import { AppLaunchLoader } from './components/AppLaunchLoader';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { FloatingScrollButton } from './components/FloatingScrollButton';
-import type { MchartSubTab } from './components/ForumChatView';
+import { ForumChatView, type MchartSubTab } from './components/ForumChatView';
+import { MaloshaAiView } from './components/MaloshaAiView';
 import { MemberProfileModal } from './components/MemberProfileModal';
 import { NotificationPopStack } from './components/NotificationPopStack';
 import { AuthView } from './components/AuthView';
@@ -196,9 +204,25 @@ function isChunkLoadError(err: unknown): boolean {
   return (
     low.includes('failed to fetch dynamically imported module') ||
     low.includes('importing a module script failed') ||
+    low.includes('error loading dynamically imported module') ||
     low.includes('loading chunk') ||
     low.includes('loading css chunk')
   );
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    try {
+      const lastReload = Number(window.sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY) || '0');
+      if (!Number.isFinite(lastReload) || Date.now() - lastReload > 15000) {
+        window.sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(Date.now()));
+        window.location.reload();
+      }
+    } catch {
+      // Ignore sessionStorage restrictions
+    }
+  });
 }
 
 function lazyWithRetry<T extends ComponentType<any>>(
@@ -206,13 +230,14 @@ function lazyWithRetry<T extends ComponentType<any>>(
 ) {
   return lazy(async () => {
     let lastError: unknown;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    const retryDelays = [400, 1000];
+    for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
       try {
         return await loader();
       } catch (err) {
         lastError = err;
-        if (!isChunkLoadError(err) || attempt === 1) break;
-        await new Promise((r) => setTimeout(r, 350));
+        if (!isChunkLoadError(err) || attempt === retryDelays.length) break;
+        await new Promise((r) => setTimeout(r, retryDelays[attempt]));
       }
     }
     if (typeof window !== 'undefined' && isChunkLoadError(lastError)) {
@@ -221,6 +246,8 @@ function lazyWithRetry<T extends ComponentType<any>>(
         if (!Number.isFinite(lastReload) || Date.now() - lastReload > 15000) {
           window.sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(Date.now()));
           window.location.reload();
+          // Keep promise pending briefly so ErrorBoundary doesn't flash during reload
+          await new Promise((r) => setTimeout(r, 4000));
         }
       } catch {
         // Ignore sessionStorage restrictions
@@ -233,14 +260,8 @@ function lazyWithRetry<T extends ComponentType<any>>(
 const VideosFeedView = lazyWithRetry(() =>
   import('./components/VideosFeedView').then((m) => ({ default: m.VideosFeedView }))
 );
-const MaloshaAiView = lazyWithRetry(() =>
-  import('./components/MaloshaAiView').then((m) => ({ default: m.MaloshaAiView }))
-);
 const StandaloneSharedNoteView = lazyWithRetry(() =>
   import('./components/StandaloneSharedNoteView').then((m) => ({ default: m.StandaloneSharedNoteView }))
-);
-const ForumChatView = lazyWithRetry(() =>
-  import('./components/ForumChatView').then((m) => ({ default: m.ForumChatView }))
 );
 const VotingPollsView = lazyWithRetry(() =>
   import('./components/VotingPollsView').then((m) => ({ default: m.VotingPollsView }))
@@ -251,6 +272,14 @@ const SafetyGuidelinesView = lazyWithRetry(() =>
 const TopicDetail = lazyWithRetry(() =>
   import('./components/TopicDetail').then((m) => ({ default: m.TopicDetail }))
 );
+
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    void import('./components/VideosFeedView');
+    void import('./components/VotingPollsView');
+    void import('./components/TopicDetail');
+  }, 1200);
+}
 import { sanitizeNoteQuizConfig, sanitizeNoteTitleAlign } from './utils/noteQuizEngine';
 import {
   fetchUserBallotsForPolls,
@@ -830,9 +859,16 @@ function ForumShell() {
   const [deletedTopicIds, setDeletedTopicIds] = useState<Set<string>>(() => new Set());
   const deletedTopicIdsRef = useRef<Set<string>>(new Set());
   deletedTopicIdsRef.current = deletedTopicIds;
-  const [topicsFetchLimit, setTopicsFetchLimit] = useState(100);
+  const [topicsFetchLimit, setTopicsFetchLimit] = useState(45);
   const [hasMoreCloudTopics, setHasMoreCloudTopics] = useState(false);
   const [loadingMoreCloudTopics, setLoadingMoreCloudTopics] = useState(false);
+  const [firestoreQuotaExceeded, setFirestoreQuotaExceeded] = useState(() =>
+    isFirestoreQuotaCooldownActive()
+  );
+  const [quotaBannerDismissed, setQuotaBannerDismissed] = useState(false);
+  useEffect(() => subscribeFirestoreQuotaStatus(setFirestoreQuotaExceeded), []);
+  const checkedVideoLikeKeysRef = useRef<Set<string>>(new Set());
+  const checkedPollBallotKeysRef = useRef<Set<string>>(new Set());
   const [loadingTopics, setLoadingTopics] = useState(
     () => (initialCachedTopicsRef.current?.length || 0) === 0
   );
@@ -917,9 +953,7 @@ function ForumShell() {
     return { ...DEFAULT_HEADER_THEME_SETTINGS };
   });
   const [businessShowcaseSettings, setBusinessShowcaseSettings] =
-    useState<BusinessShowcaseSettings>(() => ({
-      ...DEFAULT_BUSINESS_SHOWCASE_SETTINGS,
-    }));
+    useState<BusinessShowcaseSettings>(() => readCachedBusinessShowcaseSettings());
   const [kijiweniAppearance, setKijiweniAppearance] = useState<KijiweniAppearanceSettings>(() =>
     readCachedKijiweniAppearance()
   );
@@ -958,9 +992,9 @@ function ForumShell() {
     videoTotal: 0,
     currentLabel: '',
   });
-  const [aiAutopilotSettings, setAiAutopilotSettings] = useState<AiAutopilotSettings>(() => ({
-    ...DEFAULT_AI_AUTOPILOT_SETTINGS,
-  }));
+  const [aiAutopilotSettings, setAiAutopilotSettings] = useState<AiAutopilotSettings>(() =>
+    readCachedAiAutopilotSettings()
+  );
   const [aiAutopilotLoaded, setAiAutopilotLoaded] = useState(false);
   const [aiAutopilotRunningBoard, setAiAutopilotRunningBoard] = useState<'Kijiweni' | 'Makala' | null>(null);
   const aiAutopilotInFlightRef = useRef(false);
@@ -1998,6 +2032,14 @@ function ForumShell() {
       setLoadingMoreCloudTopics(false);
     };
 
+    if (isFirestoreQuotaCooldownActive()) {
+      setLoadingTopics(false);
+      setLoadingMoreCloudTopics(false);
+      return () => {
+        window.clearTimeout(topicsSafetyTimer);
+      };
+    }
+
     const qPublicOrdered = query(
       collection(db, path),
       where('status', 'in', ['open', 'locked']),
@@ -2016,7 +2058,8 @@ function ForumShell() {
         if ((error as { code?: string })?.code === 'failed-precondition') {
           const qPublicUnordered = query(
             collection(db, path),
-            where('status', 'in', ['open', 'locked'])
+            where('status', 'in', ['open', 'locked']),
+            limit(topicsFetchLimit)
           );
           unsubPublicFallback = onSnapshot(
             qPublicUnordered,
@@ -2028,14 +2071,18 @@ function ForumShell() {
             (fallbackErr) => {
               setLoadingTopics(false);
               setLoadingMoreCloudTopics(false);
-              console.warn('Topics fallback listener error:', fallbackErr);
+              if (isQuotaExceededError(fallbackErr)) {
+                markFirestoreQuotaExceeded(fallbackErr);
+              }
             }
           );
           return;
         }
         setLoadingTopics(false);
         setLoadingMoreCloudTopics(false);
-        console.warn('Topics listener error:', error);
+        if (isQuotaExceededError(error)) {
+          markFirestoreQuotaExceeded(error);
+        }
       }
     );
 
@@ -2051,7 +2098,7 @@ function ForumShell() {
         where('status', 'in', ['open', 'locked']),
         where('category', '==', board),
         orderBy('createdAt', 'desc'),
-        limit(150)
+        limit(40)
       );
 
       const unsubTier1 = onSnapshot(
@@ -2061,12 +2108,16 @@ function ForumShell() {
           mergeTopicLists();
         },
         (err) => {
+          if (isQuotaExceededError(err)) {
+            markFirestoreQuotaExceeded(err);
+            return;
+          }
           if ((err as { code?: string })?.code !== 'failed-precondition') return;
           const qCategoryUnordered = query(
             collection(db, path),
             where('status', 'in', ['open', 'locked']),
             where('category', '==', board),
-            limit(200)
+            limit(40)
           );
           unsubTier2 = onSnapshot(
             qCategoryUnordered,
@@ -2075,11 +2126,15 @@ function ForumShell() {
               mergeTopicLists();
             },
             (err2) => {
+              if (isQuotaExceededError(err2)) {
+                markFirestoreQuotaExceeded(err2);
+                return;
+              }
               if ((err2 as { code?: string })?.code !== 'failed-precondition') return;
               const qBoardFallback = query(
                 collection(db, path),
                 where('status', 'in', ['open', 'locked']),
-                limit(800)
+                limit(120)
               );
               unsubTier3 = onSnapshot(
                 qBoardFallback,
@@ -2091,8 +2146,10 @@ function ForumShell() {
                   );
                   mergeTopicLists();
                 },
-                () => {
-                  // Non-fatal fallback
+                (err3) => {
+                  if (isQuotaExceededError(err3)) {
+                    markFirestoreQuotaExceeded(err3);
+                  }
                 }
               );
             }
@@ -2107,7 +2164,7 @@ function ForumShell() {
       };
     };
 
-    // Dedicated Makala & Fursa listeners so all users see every published post regardless of Kijiweni volume
+    // Dedicated Makala & Fursa listeners so all users see recent posts regardless of Kijiweni volume
     const unsubMakala = subscribeDedicatedBoard('Makala', (rows) => {
       makalaPublicTopics = rows;
     });
@@ -2117,22 +2174,24 @@ function ForumShell() {
 
     let unsubOwn: (() => void) | null = null;
     if (user?.uid) {
-      const qOwn = query(collection(db, path), where('authorId', '==', user.uid));
+      const qOwn = query(collection(db, path), where('authorId', '==', user.uid), limit(50));
       unsubOwn = onSnapshot(
         qOwn,
         (snapshot) => {
           ownTopics = snapshot.docs.map((d) => mapTopicSnapshotDoc(d));
           mergeTopicLists();
         },
-        () => {
-          // Non-fatal fallback if own topics listener encounters temporary error
+        (error) => {
+          if (isQuotaExceededError(error)) {
+            markFirestoreQuotaExceeded(error);
+          }
         }
       );
     }
 
     let unsubAdminArchived: (() => void) | null = null;
     if (isAdmin) {
-      const qAdminArchived = query(collection(db, path), where('status', '==', 'archived'));
+      const qAdminArchived = query(collection(db, path), where('status', '==', 'archived'), limit(40));
       unsubAdminArchived = onSnapshot(
         qAdminArchived,
         (snapshot) => {
@@ -2141,8 +2200,10 @@ function ForumShell() {
             .filter((item) => normalizeBoardCategory(item.category) === 'Makala');
           mergeTopicLists();
         },
-        () => {
-          // Non-fatal fallback
+        (error) => {
+          if (isQuotaExceededError(error)) {
+            markFirestoreQuotaExceeded(error);
+          }
         }
       );
     }
@@ -2159,13 +2220,8 @@ function ForumShell() {
   }, [authReady, user?.uid, isAdmin, topicsFetchLimit, isBanned]);
 
   useEffect(() => {
-    if (!authReady || isBanned) return;
-    if (
-      activeTab !== 'kijiweni' &&
-      activeTab !== 'all' &&
-      sortMode !== 'oldest' &&
-      sortMode !== 'mixed'
-    ) {
+    if (!authReady || isBanned || isFirestoreQuotaCooldownActive()) return;
+    if (sortMode !== 'oldest' && sortMode !== 'mixed') {
       return;
     }
     if (olderArchiveTopics.length > 0) return;
@@ -2178,15 +2234,19 @@ function ForumShell() {
             collection(db, 'topics'),
             where('status', 'in', ['open', 'locked']),
             orderBy('createdAt', 'asc'),
-            limit(250)
+            limit(120)
           )
         );
         if (cancelled) return;
         setOlderArchiveTopics(snap.docs.map((d) => mapTopicSnapshotDoc(d)));
-      } catch {
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          markFirestoreQuotaExceeded(err);
+          return;
+        }
         try {
           const fallbackSnap = await getDocs(
-            query(collection(db, 'topics'), where('status', 'in', ['open', 'locked']), limit(600))
+            query(collection(db, 'topics'), where('status', 'in', ['open', 'locked']), limit(200))
           );
           if (cancelled) return;
           const oldestSorted = fallbackSnap.docs
@@ -2196,10 +2256,12 @@ function ForumShell() {
               const bm = b.createdAt ? b.createdAt.toMillis() : Date.now();
               return am - bm;
             })
-            .slice(0, 250);
+            .slice(0, 120);
           setOlderArchiveTopics(oldestSorted);
-        } catch {
-          // Non-fatal
+        } catch (fallbackErr) {
+          if (isQuotaExceededError(fallbackErr)) {
+            markFirestoreQuotaExceeded(fallbackErr);
+          }
         }
       }
     })();
@@ -2207,10 +2269,10 @@ function ForumShell() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, activeTab, sortMode, olderArchiveTopics.length, isBanned]);
+  }, [authReady, sortMode, olderArchiveTopics.length, isBanned]);
 
   useEffect(() => {
-    if (!authReady || isBanned) return;
+    if (!authReady || isBanned || isFirestoreQuotaCooldownActive()) return;
     if (sortMode !== 'votes') return;
     if (popularArchiveTopics.length > 0) return;
 
@@ -2222,24 +2284,30 @@ function ForumShell() {
             collection(db, 'topics'),
             where('status', 'in', ['open', 'locked']),
             orderBy('upvotesCount', 'desc'),
-            limit(150)
+            limit(100)
           )
         );
         if (cancelled) return;
         setPopularArchiveTopics(snap.docs.map((d) => mapTopicSnapshotDoc(d)));
-      } catch {
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          markFirestoreQuotaExceeded(err);
+          return;
+        }
         try {
           const fallbackSnap = await getDocs(
-            query(collection(db, 'topics'), where('status', 'in', ['open', 'locked']), limit(500))
+            query(collection(db, 'topics'), where('status', 'in', ['open', 'locked']), limit(200))
           );
           if (cancelled) return;
           const popularSorted = fallbackSnap.docs
             .map((d) => mapTopicSnapshotDoc(d))
             .sort((a, b) => (b.upvotesCount || 0) - (a.upvotesCount || 0))
-            .slice(0, 150);
+            .slice(0, 100);
           setPopularArchiveTopics(popularSorted);
-        } catch {
-          // Non-fatal
+        } catch (fallbackErr) {
+          if (isQuotaExceededError(fallbackErr)) {
+            markFirestoreQuotaExceeded(fallbackErr);
+          }
         }
       }
     })();
@@ -2247,13 +2315,13 @@ function ForumShell() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, sortMode, popularArchiveTopics.length]);
+  }, [authReady, sortMode, popularArchiveTopics.length, isBanned]);
 
   const handleLoadMoreCloudTopics = useCallback(() => {
     if (loadingMoreCloudTopics || !hasMoreCloudTopics) return;
     suppressNextTopicsAlertRef.current = true;
     setLoadingMoreCloudTopics(true);
-    setTopicsFetchLimit((prev) => prev + 100);
+    setTopicsFetchLimit((prev) => prev + 50);
   }, [loadingMoreCloudTopics, hasMoreCloudTopics]);
 
   // Real-time Malosha Reels short videos & photo-music feed listener (plus signed-in author's private posts)
@@ -2316,11 +2384,16 @@ function ForumShell() {
       setLoadingVideos(false);
     };
 
+    if (isFirestoreQuotaCooldownActive()) {
+      setLoadingVideos(false);
+      return;
+    }
+
     const qPublic = query(
       collection(db, path),
       where('isArchived', '==', false),
       orderBy('createdAt', 'desc'),
-      limit(150)
+      limit(35)
     );
 
     const unsubPublic = onSnapshot(
@@ -2331,9 +2404,7 @@ function ForumShell() {
       },
       (error) => {
         setLoadingVideos(false);
-        if ((error as { code?: string })?.code === 'permission-denied') {
-          handleFirestoreError(error, OperationType.LIST, path);
-        }
+        handleSnapshotObserverError(error, OperationType.LIST, path);
       }
     );
 
@@ -2342,7 +2413,7 @@ function ForumShell() {
       const qOwn = query(
         collection(db, path),
         where('authorId', '==', user.uid),
-        limit(40)
+        limit(25)
       );
       unsubOwn = onSnapshot(
         qOwn,
@@ -2350,8 +2421,10 @@ function ForumShell() {
           ownPrivateList = snapshot.docs.map((d) => mapVideoDoc(d));
           mergeLists();
         },
-        () => {
-          // Non-fatal fallback
+        (error) => {
+          if (isQuotaExceededError(error)) {
+            markFirestoreQuotaExceeded(error);
+          }
         }
       );
     }
@@ -2362,24 +2435,37 @@ function ForumShell() {
     };
   }, [authReady, user?.uid, isSuspended, isBanned]);
 
-  // Sync user's liked videos
+  // Sync user's liked videos (deduplicated per videoId+uid across live updates)
   useEffect(() => {
-    if (!authReady || !user || isBanned || videos.length === 0) {
-      setLikedVideoIds(new Set());
+    if (!authReady || !user || isBanned || videos.length === 0 || isFirestoreQuotaCooldownActive()) {
+      if (!user || isBanned) {
+        checkedVideoLikeKeysRef.current.clear();
+        setLikedVideoIds(new Set());
+      }
       return;
     }
+    const uid = user.uid;
+    const uncheckedIds = videos
+      .map((v) => v.id)
+      .filter((vid) => !checkedVideoLikeKeysRef.current.has(`${uid}:${vid}`));
+    if (uncheckedIds.length === 0) return;
+
+    uncheckedIds.forEach((vid) => checkedVideoLikeKeysRef.current.add(`${uid}:${vid}`));
     let cancelled = false;
-    void checkUserVideoLikesBatch(
-      videos.map((v) => v.id),
-      user.uid
-    ).then((res) => {
-      if (cancelled) return;
-      const next = new Set<string>();
-      Object.entries(res).forEach(([vid, ok]) => {
-        if (ok) next.add(vid);
+    void checkUserVideoLikesBatch(uncheckedIds, uid)
+      .then((res) => {
+        if (cancelled) return;
+        setLikedVideoIds((prev) => {
+          const next = new Set(prev);
+          Object.entries(res).forEach(([vid, ok]) => {
+            if (ok) next.add(vid);
+          });
+          return next;
+        });
+      })
+      .catch(() => {
+        uncheckedIds.forEach((vid) => checkedVideoLikeKeysRef.current.delete(`${uid}:${vid}`));
       });
-      setLikedVideoIds(next);
-    });
     return () => {
       cancelled = true;
     };
@@ -2469,7 +2555,7 @@ function ForumShell() {
     }
   }, [loadingPolls, polls, user?.uid, isSuspended, tr, upsertPopNotification, hasNotifiedEventId, markNotifiedEventId]);
 
-  // Sync current user's ballots across loaded polls
+  // Sync current user's ballots across newly loaded polls (skip already checked poll IDs)
   useEffect(() => {
     if (!authReady) {
       if (cachedSession?.uid) return;
@@ -2477,20 +2563,31 @@ function ForumShell() {
       return;
     }
     if (!user) {
+      checkedPollBallotKeysRef.current.clear();
       setUserPollBallots({});
       return;
     }
-    if (polls.length === 0) return;
+    if (polls.length === 0 || isFirestoreQuotaCooldownActive()) return;
+    const uid = user.uid;
+    const uncheckedPollIds = polls
+      .map((p) => p.id)
+      .filter((pid) => !checkedPollBallotKeysRef.current.has(`${uid}:${pid}`));
+    if (uncheckedPollIds.length === 0) return;
+
+    uncheckedPollIds.forEach((pid) => checkedPollBallotKeysRef.current.add(`${uid}:${pid}`));
     let cancelled = false;
-    void fetchUserBallotsForPolls(
-      polls.map((p) => p.id),
-      user.uid
-    ).then((res) => {
-      if (!cancelled) {
-        setUserPollBallots(res);
-        writeCachedUserBallots(user.uid, res);
-      }
-    });
+    void fetchUserBallotsForPolls(uncheckedPollIds, uid)
+      .then((res) => {
+        if (cancelled) return;
+        setUserPollBallots((prev) => {
+          const next = { ...prev, ...res };
+          writeCachedUserBallots(uid, next);
+          return next;
+        });
+      })
+      .catch(() => {
+        uncheckedPollIds.forEach((pid) => checkedPollBallotKeysRef.current.delete(`${uid}:${pid}`));
+      });
     return () => {
       cancelled = true;
     };
@@ -2774,6 +2871,10 @@ function ForumShell() {
         activeUnsub();
         activeUnsub = null;
       }
+      if (isFirestoreQuotaCooldownActive()) {
+        setLoadingChat(false);
+        return;
+      }
       activeUnsub = onSnapshot(
         q,
         (snapshot) => {
@@ -2783,6 +2884,10 @@ function ForumShell() {
         (error) => {
           if (disposed) return;
           setLoadingChat(false);
+          if (isQuotaExceededError(error)) {
+            markFirestoreQuotaExceeded(error);
+            return;
+          }
           if ((error as { code?: string })?.code === 'permission-denied') {
             handleFirestoreError(error, OperationType.LIST, path);
             return;
@@ -2799,24 +2904,9 @@ function ForumShell() {
 
     startSubscription();
 
-    let syncingServer = false;
-    const syncGroupFromServer = async () => {
-      if (disposed || syncingServer) return;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      syncingServer = true;
-      try {
-        const snap = await getDocsFromServer(q);
-        handleGroupDocs(snap);
-      } catch {
-        // Ignore transient sync fetch errors
-      } finally {
-        syncingServer = false;
-      }
-    };
-
     const handleResume = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      void syncGroupFromServer();
+      if (isFirestoreQuotaCooldownActive()) return;
       if (!activeUnsub || retryTimer !== null) {
         retryCount = 0;
         startSubscription();
@@ -2824,22 +2914,13 @@ function ForumShell() {
     };
 
     document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('focus', handleResume);
     window.addEventListener('online', handleResume);
-
-    const watchdogTimer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        void syncGroupFromServer();
-      }
-    }, 35_000);
 
     return () => {
       disposed = true;
       clearRetry();
-      window.clearInterval(watchdogTimer);
       activeUnsub?.();
       document.removeEventListener('visibilitychange', handleResume);
-      window.removeEventListener('focus', handleResume);
       window.removeEventListener('online', handleResume);
     };
   }, [authReady, user?.uid, isSuspended]);
@@ -3634,6 +3715,7 @@ function ForumShell() {
         activeUnsub();
         activeUnsub = null;
       }
+      if (isFirestoreQuotaCooldownActive()) return;
       activeUnsub = onSnapshot(
         q,
         (snapshot) => {
@@ -3642,6 +3724,10 @@ function ForumShell() {
         },
         (error) => {
           if (disposed) return;
+          if (isQuotaExceededError(error)) {
+            markFirestoreQuotaExceeded(error);
+            return;
+          }
           if ((error as { code?: string })?.code === 'permission-denied') {
             handleFirestoreError(error, OperationType.LIST, path);
             return;
@@ -3658,24 +3744,9 @@ function ForumShell() {
 
     startSubscription();
 
-    let syncingServer = false;
-    const syncDirectFromServer = async () => {
-      if (disposed || syncingServer) return;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      syncingServer = true;
-      try {
-        const snap = await getDocsFromServer(q);
-        handleThreadDocs(snap);
-      } catch {
-        // Ignore transient server sync errors
-      } finally {
-        syncingServer = false;
-      }
-    };
-
     const handleResume = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      void syncDirectFromServer();
+      if (isFirestoreQuotaCooldownActive()) return;
       if (!activeUnsub || retryTimer !== null) {
         retryCount = 0;
         startSubscription();
@@ -3683,22 +3754,13 @@ function ForumShell() {
     };
 
     document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('focus', handleResume);
     window.addEventListener('online', handleResume);
-
-    const watchdogTimer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        void syncDirectFromServer();
-      }
-    }, 35_000);
 
     return () => {
       disposed = true;
       clearRetry();
-      window.clearInterval(watchdogTimer);
       activeUnsub?.();
       document.removeEventListener('visibilitychange', handleResume);
-      window.removeEventListener('focus', handleResume);
       window.removeEventListener('online', handleResume);
     };
   }, [authReady, user?.uid, isSuspended, isBanned]);
@@ -3774,20 +3836,25 @@ function ForumShell() {
       setLoadingStatuses(false);
     };
 
+    if (isFirestoreQuotaCooldownActive()) {
+      setLoadingStatuses(false);
+      return;
+    }
+
     const qMembers = query(
       collection(db, path),
       where('audienceTokens', 'array-contains', '__MEMBERS__'),
-      limit(100)
+      limit(40)
     );
     const qTargeted = query(
       collection(db, path),
       where('audienceTokens', 'array-contains', uid),
-      limit(100)
+      limit(40)
     );
     const qOwn = query(
       collection(db, path),
       where('authorId', '==', uid),
-      limit(50)
+      limit(25)
     );
 
     const unsubMembers = onSnapshot(
@@ -3798,9 +3865,7 @@ function ForumShell() {
       },
       (error) => {
         setLoadingStatuses(false);
-        if ((error as { code?: string })?.code === 'permission-denied') {
-          handleFirestoreError(error, OperationType.LIST, path);
-        }
+        handleSnapshotObserverError(error, OperationType.LIST, path);
       }
     );
 
@@ -3812,9 +3877,7 @@ function ForumShell() {
       },
       (error) => {
         setLoadingStatuses(false);
-        if ((error as { code?: string })?.code === 'permission-denied') {
-          handleFirestoreError(error, OperationType.LIST, path);
-        }
+        handleSnapshotObserverError(error, OperationType.LIST, path);
       }
     );
 
@@ -3826,9 +3889,7 @@ function ForumShell() {
       },
       (error) => {
         setLoadingStatuses(false);
-        if ((error as { code?: string })?.code === 'permission-denied') {
-          handleFirestoreError(error, OperationType.LIST, path);
-        }
+        handleSnapshotObserverError(error, OperationType.LIST, path);
       }
     );
 
@@ -3978,11 +4039,12 @@ function ForumShell() {
       setMemberDirectoryList((prev) => (prev.length > 0 ? prev : cachedDir));
     }
 
+    if (isFirestoreQuotaCooldownActive()) return;
     const path = 'member_directory';
     const q = query(
       collection(db, path),
       where('isActive', '==', true),
-      limit(500)
+      limit(150)
     );
 
     const unsub = onSnapshot(
@@ -4001,9 +4063,7 @@ function ForumShell() {
         writeCachedMemberDirectory(user.uid, list);
       },
       (error) => {
-        if ((error as { code?: string })?.code === 'permission-denied') {
-          handleFirestoreError(error, OperationType.LIST, path);
-        }
+        handleSnapshotObserverError(error, OperationType.LIST, path);
       }
     );
 
@@ -4355,59 +4415,98 @@ function ForumShell() {
     });
   }, [activeBusinessAds]);
 
+  const applyBusinessShowcaseVisibility = useCallback(
+    async (
+      nextHide: boolean,
+      nextHideMchart: boolean,
+      successSw: string,
+      successEn: string
+    ) => {
+      if (!user?.uid || !isAdmin) return;
+      const prev = businessShowcaseSettings;
+      const optimistic: BusinessShowcaseSettings = {
+        hideBusinessIcon: nextHide,
+        hideBusinessIconInMchart: nextHideMchart,
+        updatedBy: user.uid,
+        updatedAt: prev.updatedAt,
+      };
+      setBusinessShowcaseSettings(optimistic);
+      writeCachedBusinessShowcaseSettings(optimistic);
+      try {
+        await updateBusinessShowcaseSettings(user.uid, {
+          hideBusinessIcon: nextHide,
+          hideBusinessIconInMchart: nextHideMchart,
+        });
+        showToast(tr(successSw, successEn));
+      } catch (err) {
+        if (isQuotaExceededError(err) || isFirestoreQuotaCooldownActive()) {
+          showToast(tr(successSw, successEn));
+          return;
+        }
+        setBusinessShowcaseSettings(prev);
+        writeCachedBusinessShowcaseSettings(prev);
+        showToast(
+          err instanceof Error
+            ? err.message
+            : tr('Imeshindwa kuhifadhi muonekano wa icon.', 'Failed to update business icon visibility.'),
+          'error'
+        );
+      }
+    },
+    [user?.uid, isAdmin, businessShowcaseSettings, showToast, tr]
+  );
+
   const handleToggleHideBusinessIcon = useCallback(async () => {
-    if (!user?.uid || !isAdmin) return;
     const nextHide = !businessShowcaseSettings.hideBusinessIcon;
-    await updateBusinessShowcaseSettings(user.uid, {
-      hideBusinessIcon: nextHide,
-      hideBusinessIconInMchart: businessShowcaseSettings.hideBusinessIconInMchart,
-    });
-    showToast(
+    await applyBusinessShowcaseVisibility(
+      nextHide,
+      businessShowcaseSettings.hideBusinessIconInMchart,
       nextHide
-        ? tr(
-            'Icon ya biashara imefichwa kwenye machapisho ya Kijiweni.',
-            'Business icon hidden on Kijiweni posts.'
-          )
-        : tr(
-            'Icon ya biashara sasa inaonekana karibu na three dots Kijiweni.',
-            'Business icon is now visible next to three dots on Kijiweni.'
-          )
+        ? 'Icon ya biashara imefichwa Kijiweni, Fursa na Makala.'
+        : 'Icon ya biashara sasa inaonekana Kijiweni, Fursa na Makala.',
+      nextHide
+        ? 'Business icon hidden on Kijiweni, Fursa & Makala.'
+        : 'Business icon is now visible on Kijiweni, Fursa & Makala.'
     );
   }, [
-    user?.uid,
-    isAdmin,
     businessShowcaseSettings.hideBusinessIcon,
     businessShowcaseSettings.hideBusinessIconInMchart,
-    showToast,
-    tr,
+    applyBusinessShowcaseVisibility,
   ]);
 
   const handleToggleHideBusinessIconInMchart = useCallback(async () => {
-    if (!user?.uid || !isAdmin) return;
     const nextHideMchart = !businessShowcaseSettings.hideBusinessIconInMchart;
-    await updateBusinessShowcaseSettings(user.uid, {
-      hideBusinessIcon: businessShowcaseSettings.hideBusinessIcon,
-      hideBusinessIconInMchart: nextHideMchart,
-    });
-    showToast(
+    await applyBusinessShowcaseVisibility(
+      businessShowcaseSettings.hideBusinessIcon,
+      nextHideMchart,
       nextHideMchart
-        ? tr(
-            'Icon ya biashara imefichwa kwenye Mchart (makundi na mazungumzo ya watumiaji).',
-            'Business icon hidden inside Mchart.'
-          )
-        : tr(
-            'Icon ya biashara sasa inaonekana ndani ya Mchart kwenye kila kundi na DM.',
-            'Business icon is now visible across all groups and DMs in Mchart.'
-          )
+        ? 'Icon ya biashara imefichwa kwenye Mchart (makundi na DM).'
+        : 'Icon ya biashara sasa inaonekana kwenye makundi na DM za Mchart.',
+      nextHideMchart
+        ? 'Business icon hidden inside Mchart.'
+        : 'Business icon is now visible across all groups and DMs in Mchart.'
     );
   }, [
-    user?.uid,
-    isAdmin,
     businessShowcaseSettings.hideBusinessIcon,
     businessShowcaseSettings.hideBusinessIconInMchart,
-    showToast,
-    tr,
+    applyBusinessShowcaseVisibility,
   ]);
+
+  const handleSetAllBusinessIconsHidden = useCallback(
+    async (hideAll: boolean) => {
+      await applyBusinessShowcaseVisibility(
+        hideAll,
+        hideAll,
+        hideAll
+          ? 'Icon ya biashara imefichwa KOTE (Kijiweni, Fursa, Makala na Mchart).'
+          : 'Icon ya biashara sasa inaonekana KOTE (Kijiweni na Mchart).',
+        hideAll
+          ? 'Business icon is now hidden EVERYWHERE (Kijiweni & Mchart).'
+          : 'Business icon is now visible EVERYWHERE (Kijiweni & Mchart).'
+      );
+    },
+    [applyBusinessShowcaseVisibility]
+  );
 
   const handleCreateBusinessAd = useCallback(
     async (input: BusinessAdInput) => {
@@ -4746,7 +4845,6 @@ function ForumShell() {
           user,
           authorDisplayName: userProfile?.displayName || user.displayName || 'Mwanachama',
           settings: aiAutopilotSettingsRef.current,
-          existingTopics: topicsRef.current,
           isSuspended: false,
           isBanned: false,
           manualBoard: board,
@@ -4780,17 +4878,18 @@ function ForumShell() {
     [user, isAdmin, userProfile?.displayName, showToast, tr]
   );
 
-  // Background M-Ai Kijiweni & Makala Auto-Publisher (Spark-plan safe, non-blocking, blocked-UID aware)
+  // Background M-Ai Kijiweni & Makala Auto-Publisher (Zero Firestore reads, strictly per-user opt-in)
   useEffect(() => {
     if (
       !authReady ||
       !aiAutopilotLoaded ||
       !user ||
-      loadingTopics ||
       isSuspended ||
       isBanned ||
       !aiAutopilotSettings.enabled ||
       (!aiAutopilotSettings.kijiweniEnabled && !aiAutopilotSettings.makalaEnabled) ||
+      !Array.isArray(aiAutopilotSettings.allowedUids) ||
+      !aiAutopilotSettings.allowedUids.includes(user.uid) ||
       aiAutopilotSettings.blockedUids.includes(user.uid) ||
       platformLock.isLocked
     ) {
@@ -4808,7 +4907,6 @@ function ForumShell() {
           user,
           authorDisplayName: userProfile?.displayName || user.displayName || 'Mwanachama',
           settings: aiAutopilotSettingsRef.current,
-          existingTopics: topicsRef.current,
           isSuspended,
           isBanned,
         });
@@ -4819,13 +4917,19 @@ function ForumShell() {
       }
     };
 
-    const jitterMs = 8000 + Math.floor(Math.random() * 10000);
+    const effectiveCadenceMs = Math.max(
+      5 * 60 * 1000,
+      Math.min(
+        (aiAutopilotSettings.intervalMinutes || 90) * 60 * 1000,
+        (aiAutopilotSettings.makalaIntervalMinutes || 360) * 60 * 1000
+      )
+    );
     const startupTimer = window.setTimeout(() => {
       void executeCycle();
-    }, jitterMs);
+    }, 3500);
     const pollInterval = window.setInterval(() => {
       void executeCycle();
-    }, 10 * 60 * 1000);
+    }, effectiveCadenceMs);
 
     return () => {
       cancelled = true;
@@ -4837,12 +4941,14 @@ function ForumShell() {
     aiAutopilotLoaded,
     user,
     userProfile?.displayName,
-    loadingTopics,
     isSuspended,
     isBanned,
     aiAutopilotSettings.enabled,
     aiAutopilotSettings.kijiweniEnabled,
     aiAutopilotSettings.makalaEnabled,
+    aiAutopilotSettings.intervalMinutes,
+    aiAutopilotSettings.makalaIntervalMinutes,
+    aiAutopilotSettings.allowedUids,
     aiAutopilotSettings.blockedUids,
     platformLock.isLocked,
   ]);
@@ -5289,7 +5395,8 @@ function ForumShell() {
       return;
     }
 
-    const q = query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(40));
+    if (isFirestoreQuotaCooldownActive()) return;
+    const q = query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(25));
     const unsub = onSnapshot(
       q,
       (snapshot) => {
@@ -5328,8 +5435,10 @@ function ForumShell() {
           playIncomingMessageSound();
         }
       },
-      () => {
-        // Non-fatal fallback
+      (error) => {
+        if (isQuotaExceededError(error)) {
+          markFirestoreQuotaExceeded(error);
+        }
       }
     );
 
@@ -5341,13 +5450,13 @@ function ForumShell() {
     initialUserNotifsLoadedRef.current = false;
     knownUserNotifIdsRef.current.clear();
 
-    if (!authReady || !user || isBanned) {
+    if (!authReady || !user || isBanned || isFirestoreQuotaCooldownActive()) {
       setUserNotifications([]);
       return;
     }
 
     const path = `users/${user.uid}/notifications`;
-    const q = query(collection(db, path), where('recipientId', '==', user.uid));
+    const q = query(collection(db, path), where('recipientId', '==', user.uid), limit(80));
 
     const unsub = onSnapshot(
       q,
@@ -5905,15 +6014,15 @@ function ForumShell() {
   }, [authReady, selectedTopicId, topics, isAdmin, user?.uid, isSuspended]);
 
   useEffect(() => {
-    if (!authReady || !user || isBanned) {
+    if (!authReady || !user || isBanned || isFirestoreQuotaCooldownActive()) {
       setReports([]);
       return;
     }
 
     const path = 'reports';
     const q = isAdmin
-      ? query(collection(db, 'reports'))
-      : query(collection(db, 'reports'), where('reporterId', '==', user.uid));
+      ? query(collection(db, 'reports'), limit(80))
+      : query(collection(db, 'reports'), where('reporterId', '==', user.uid), limit(40));
 
     const unsub = onSnapshot(
       q,
@@ -5940,9 +6049,7 @@ function ForumShell() {
         setReports(list);
       },
       (error) => {
-        if ((error as { code?: string })?.code === 'permission-denied') {
-          handleFirestoreError(error, OperationType.LIST, path);
-        }
+        handleSnapshotObserverError(error, OperationType.LIST, path);
       }
     );
 
@@ -7945,6 +8052,47 @@ function ForumShell() {
         </div>
       )}
 
+      {firestoreQuotaExceeded && !quotaBannerDismissed && (
+        <div
+          role="status"
+          className="fixed bottom-16 md:bottom-4 left-3 right-3 sm:left-auto sm:right-4 sm:max-w-md z-[65] rounded-2xl border border-amber-300 bg-amber-50/95 px-4 py-3 text-xs text-amber-950 shadow-lg backdrop-blur-xs"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" aria-hidden="true" />
+            <div className="flex-1 min-w-0 leading-relaxed">
+              <p className="font-bold text-amber-950">
+                {tr(
+                  'Kikomo cha matumizi ya bure ya hifadhidata (Spark Free Quota) kimefikiwa kwa leo',
+                  'Daily free database quota reached for today'
+                )}
+              </p>
+              <p className="mt-0.5 text-[11px] text-amber-900">
+                {tr(
+                  'Unaendelea kuona machapisho yaliyohifadhiwa. Kikomo hujiweka upya usiku wa manane (Midnight PT) au unaweza kuongeza mpango:',
+                  'Showing cached posts safely. Quota resets daily at midnight PT or upgrade plan:'
+                )}{' '}
+                <a
+                  href="https://console.firebase.google.com/project/revida-social-network/firestore/databases/ai-studio-3424bd97-b7f6-47ad-860c-3a66747d5928/data?openUpgradeDialog=true"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-bold underline text-amber-950 hover:text-amber-800"
+                >
+                  Firebase Console
+                </a>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setQuotaBannerDismissed(true)}
+              aria-label={tr('Funga taarifa', 'Dismiss notice')}
+              className="rounded-lg p-1 text-amber-800 hover:bg-amber-200/60"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <main
         style={
           mobileKeyboardOpen && keyboardHeight > 0 && !isFullStageView && !isAuthView
@@ -8035,9 +8183,8 @@ function ForumShell() {
 
         <Suspense
           fallback={
-            <div className="mx-auto max-w-4xl space-y-4 px-4 py-6">
-              <div className="h-8 w-44 animate-pulse rounded-lg bg-slate-200/80" />
-              <div className="h-40 animate-pulse rounded-xl bg-white/80" />
+            <div className="flex min-h-[55vh] flex-col items-center justify-center gap-3 px-4 py-10">
+              <div className="h-8 w-8 animate-spin rounded-full border-3 border-emerald-600/25 border-t-[#075E54]" />
             </div>
           }
         >
@@ -8250,6 +8397,7 @@ function ForumShell() {
             onToggleHideBusinessIconInMchart={
               isAdmin ? handleToggleHideBusinessIconInMchart : undefined
             }
+            onSetAllBusinessIconsHidden={isAdmin ? handleSetAllBusinessIconsHidden : undefined}
             onCreateBusinessAd={isAdmin ? handleCreateBusinessAd : undefined}
             onUpdateBusinessAd={isAdmin ? handleUpdateBusinessAd : undefined}
             onToggleBusinessAdActive={isAdmin ? handleToggleBusinessAdActive : undefined}

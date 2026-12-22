@@ -11,7 +11,12 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  db,
+  handleFirestoreError,
+  handleSnapshotObserverError,
+  OperationType,
+} from '../firebase';
 import {
   DiaryAttachment,
   DiaryAttachmentType,
@@ -218,11 +223,9 @@ export function subscribeMyDiaryEntries(
       onData(entries);
     },
     (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError?.(wrapped instanceof Error ? wrapped : new Error(String(error)));
-      }
+      handleSnapshotObserverError(error, OperationType.LIST, path, (err) => {
+        onError?.(err instanceof Error ? err : new Error(String(err)));
+      });
     }
   );
 }

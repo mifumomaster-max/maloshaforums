@@ -78,7 +78,8 @@ async function clearStaleFirestoreIndexedDb(): Promise<void> {
 function createFirestoreInstance(): Firestore {
   const settings: FirestoreSettings = {
     localCache: memoryLocalCache(),
-    experimentalAutoDetectLongPolling: true,
+    experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: { timeoutSeconds: 10 },
   };
 
   try {
@@ -185,13 +186,96 @@ export function isFirestoreInternalAssertionError(error: unknown): boolean {
 }
 
 export function isQuotaExceededError(error: unknown): boolean {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
   const errMsg = (error instanceof Error ? error.message : String(error)).toLowerCase();
   return (
+    code === 'resource-exhausted' ||
+    errMsg.includes('resource-exhausted') ||
     errMsg.includes('quota exceeded') ||
     errMsg.includes('free daily') ||
     errMsg.includes('daily read units') ||
     errMsg.includes('daily write units')
   );
+}
+
+const QUOTA_COOLDOWN_KEY = 'malosha_firestore_quota_until_v1';
+const QUOTA_COOLDOWN_MS = 10 * 60 * 1000;
+let memoryQuotaCooldownUntil = 0;
+let quotaWarnedThisSession = false;
+const quotaStatusListeners = new Set<(active: boolean) => void>();
+
+export function isFirestoreQuotaCooldownActive(): boolean {
+  const now = Date.now();
+  if (memoryQuotaCooldownUntil > now) return true;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.sessionStorage.getItem(QUOTA_COOLDOWN_KEY);
+      const ts = raw ? Number(raw) : 0;
+      if (ts > now) {
+        memoryQuotaCooldownUntil = ts;
+        return true;
+      }
+    } catch {
+      // ignore storage restriction
+    }
+  }
+  return false;
+}
+
+export function markFirestoreQuotaExceeded(error?: unknown): void {
+  const until = Date.now() + QUOTA_COOLDOWN_MS;
+  const wasActive = memoryQuotaCooldownUntil > Date.now();
+  memoryQuotaCooldownUntil = until;
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.setItem(QUOTA_COOLDOWN_KEY, String(until));
+    } catch {
+      // ignore storage restriction
+    }
+  }
+  if (!quotaWarnedThisSession) {
+    quotaWarnedThisSession = true;
+    const msg = error instanceof Error ? error.message : String(error || 'Quota exceeded');
+    console.warn('Firestore Spark daily quota reached; entering cache-friendly cooldown:', msg);
+  }
+  if (!wasActive) {
+    quotaStatusListeners.forEach((cb) => {
+      try {
+        cb(true);
+      } catch {
+        // ignore subscriber errors
+      }
+    });
+  }
+}
+
+export function clearFirestoreQuotaCooldown(): void {
+  memoryQuotaCooldownUntil = 0;
+  quotaWarnedThisSession = false;
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(QUOTA_COOLDOWN_KEY);
+    } catch {
+      // ignore
+    }
+  }
+  quotaStatusListeners.forEach((cb) => {
+    try {
+      cb(false);
+    } catch {
+      // ignore
+    }
+  });
+}
+
+export function subscribeFirestoreQuotaStatus(listener: (active: boolean) => void): () => void {
+  quotaStatusListeners.add(listener);
+  return () => {
+    quotaStatusListeners.delete(listener);
+  };
 }
 
 export function isTransientFirestoreError(error: unknown): boolean {
@@ -251,7 +335,7 @@ export function handleFirestoreError(
 ): never {
   const errMsg = error instanceof Error ? error.message : String(error);
   if (isQuotaExceededError(error)) {
-    console.error('Firestore Daily Quota Exceeded:', errMsg);
+    markFirestoreQuotaExceeded(error);
     throw new Error(
       `Kikomo cha matumizi ya bure ya hifadhidata (Firestore Free Quota) kimefikiwa kwa leo. Angalia au ongeza mpango kwenye: https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/usage`
     );
@@ -280,6 +364,33 @@ export function handleFirestoreError(
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
+}
+
+export function handleSnapshotObserverError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+  onError?: (err: unknown) => void
+): void {
+  if (isQuotaExceededError(error)) {
+    markFirestoreQuotaExceeded(error);
+    onError?.(error);
+    return;
+  }
+  if (isTransientFirestoreError(error)) {
+    const errMsg = error instanceof Error ? error.message : String(error);
+    console.warn(`Firestore listener warning (${operationType} ${path || ''}):`, errMsg);
+    onError?.(error);
+    return;
+  }
+  onError?.(error);
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code || '').toLowerCase()
+      : '';
+  if (code === 'permission-denied') {
+    handleFirestoreError(error, operationType, path);
+  }
 }
 
 let resolveFirestoreConnected: (() => void) | null = null;
@@ -341,14 +452,6 @@ async function testConnection() {
     resolveFirestoreConnected?.();
     return;
   }
-
-  // Wait briefly for Firebase Auth to finish hydrating stored credentials before starting Watch streams
-  await Promise.race([
-    auth.authStateReady().catch(() => {}),
-    new Promise<void>((resolve) => {
-      setTimeout(resolve, 1500);
-    }),
-  ]);
 
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));

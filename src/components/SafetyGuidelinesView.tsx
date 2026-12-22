@@ -232,6 +232,7 @@ interface SafetyGuidelinesViewProps {
   hideBusinessIconInMchart?: boolean;
   onToggleHideBusinessIcon?: () => Promise<void>;
   onToggleHideBusinessIconInMchart?: () => Promise<void>;
+  onSetAllBusinessIconsHidden?: (hideAll: boolean) => Promise<void>;
   onCreateBusinessAd?: (input: BusinessAdInput) => Promise<void>;
   onUpdateBusinessAd?: (adId: string, input: BusinessAdInput) => Promise<void>;
   onToggleBusinessAdActive?: (adId: string, nextActive: boolean) => Promise<void>;
@@ -312,6 +313,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   hideBusinessIconInMchart = false,
   onToggleHideBusinessIcon,
   onToggleHideBusinessIconInMchart,
+  onSetAllBusinessIconsHidden,
   onCreateBusinessAd,
   onUpdateBusinessAd,
   onToggleBusinessAdActive,
@@ -3238,6 +3240,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                         hideBusinessIconInMchart={hideBusinessIconInMchart}
                         onToggleHideBusinessIcon={onToggleHideBusinessIcon}
                         onToggleHideBusinessIconInMchart={onToggleHideBusinessIconInMchart}
+                        onSetAllBusinessIconsHidden={onSetAllBusinessIconsHidden}
                         onCreateAd={onCreateBusinessAd}
                         onUpdateAd={onUpdateBusinessAd}
                         onToggleAdActive={onToggleBusinessAdActive}

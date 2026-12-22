@@ -16,7 +16,16 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { OperationType, auth, db, handleFirestoreError } from '../firebase';
+import {
+  OperationType,
+  auth,
+  db,
+  handleFirestoreError,
+  handleSnapshotObserverError,
+  isFirestoreQuotaCooldownActive,
+  isQuotaExceededError,
+  markFirestoreQuotaExceeded,
+} from '../firebase';
 import {
   POLL_CATEGORIES,
   POLL_THEME_COLORS,
@@ -336,10 +345,15 @@ export function subscribePolls(
     onUpdate(sortPollsList(Array.from(merged.values())));
   };
 
+  if (isFirestoreQuotaCooldownActive()) {
+    onError?.(new Error('quota-cooldown'));
+    return () => {};
+  }
+
   const publicQuery = query(
     collection(db, path),
     where('status', 'in', ['open', 'closed']),
-    limit(100)
+    limit(45)
   );
   const unsubPublic = onSnapshot(
     publicQuery,
@@ -348,8 +362,7 @@ export function subscribePolls(
       emitMerged();
     },
     (error) => {
-      if (onError) onError(error);
-      handleFirestoreError(error, OperationType.LIST, path);
+      handleSnapshotObserverError(error, OperationType.LIST, path, onError);
     }
   );
 
@@ -358,7 +371,7 @@ export function subscribePolls(
     const ownQuery = query(
       collection(db, path),
       where('createdBy', '==', currentUserUid),
-      limit(250)
+      limit(45)
     );
     unsubOwn = onSnapshot(
       ownQuery,
@@ -366,8 +379,10 @@ export function subscribePolls(
         ownPolls = snapshot.docs.map((d) => mapPollDoc(d.id, d.data()));
         emitMerged();
       },
-      () => {
-        // Non-fatal fallback for own private/archived listener
+      (error) => {
+        if (isQuotaExceededError(error)) {
+          markFirestoreQuotaExceeded(error);
+        }
       }
     );
   }
@@ -445,10 +460,11 @@ export async function fetchUserBallotsForPolls(
   userId: string
 ): Promise<Record<string, PollBallot>> {
   const map: Record<string, PollBallot> = {};
-  if (!userId || pollIds.length === 0) return map;
+  if (!userId || pollIds.length === 0 || isFirestoreQuotaCooldownActive()) return map;
 
   await Promise.all(
-    pollIds.map(async (pollId) => {
+    pollIds.slice(0, 40).map(async (pollId) => {
+      if (isFirestoreQuotaCooldownActive()) return;
       try {
         const snap = await getDoc(doc(db, 'polls', pollId, 'ballots', userId));
         if (snap.exists()) {
@@ -465,8 +481,10 @@ export async function fetchUserBallotsForPolls(
             updatedAt: (d.updatedAt as Timestamp) || null,
           };
         }
-      } catch {
-        // Ignore individual read error
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          markFirestoreQuotaExceeded(err);
+        }
       }
     })
   );
@@ -1650,8 +1668,7 @@ export function subscribePollComments(
       onUpdate(list);
     },
     (error) => {
-      if (onError) onError(error);
-      handleFirestoreError(error, OperationType.LIST, path);
+      handleSnapshotObserverError(error, OperationType.LIST, path, onError);
     }
   );
 }
@@ -2231,8 +2248,7 @@ export function subscribePollTournaments(
       onUpdate(list);
     },
     (error) => {
-      if (onError) onError(error);
-      handleFirestoreError(error, OperationType.LIST, path);
+      handleSnapshotObserverError(error, OperationType.LIST, path, onError);
     }
   );
 }

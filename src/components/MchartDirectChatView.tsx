@@ -3,7 +3,6 @@ import { User } from 'firebase/auth';
 import {
   Timestamp,
   collection,
-  getDocsFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -15,6 +14,7 @@ import {
   ArrowLeft,
   Ban,
   BookOpen,
+  Bot,
   Camera,
   Check,
   CheckCheck,
@@ -52,7 +52,14 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  db,
+  handleFirestoreError,
+  isFirestoreQuotaCooldownActive,
+  isQuotaExceededError,
+  markFirestoreQuotaExceeded,
+  OperationType,
+} from '../firebase';
 import {
   ChatAttachmentUploadResult,
   downloadChatAttachmentFile,
@@ -106,6 +113,7 @@ import {
 import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { ImageResizeModal } from './ImageResizeModal';
 import { InlineBusinessShowcase } from './InlineBusinessShowcase';
+import { InlineMAiHelperStrip } from './InlineMAiHelperStrip';
 import { MchartGroupInviteMessageCard, extractGroupInviteCodeFromText } from './MchartGroupInviteCard';
 import { MchartStatusTab } from './MchartStatusView';
 import { EditMessageModal, ForwardMessageModal, MessageInfoModal } from './MchartMessageModals';
@@ -1552,11 +1560,13 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
   const isPartnerTyping = !isDmBlocked && getDirectPartnerTyping(partner.uid, thread.chatId);
   const [togglingBlock, setTogglingBlock] = useState(false);
   const [businessShowcaseOpen, setBusinessShowcaseOpen] = useState(false);
+  const [mAiHelperOpen, setMAiHelperOpen] = useState(false);
   const activeBusinessAds = useMemo(() => businessAds.filter((ad) => ad.isActive), [businessAds]);
   const showBusinessIcon = !hideBusinessIconInMchart;
 
   useEffect(() => {
     setBusinessShowcaseOpen(false);
+    setMAiHelperOpen(false);
   }, [thread.chatId]);
 
   const [messages, setMessages] = useState<DirectChatMessage[]>(
@@ -1739,6 +1749,10 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
         activeUnsub = null;
       }
 
+      if (isFirestoreQuotaCooldownActive()) {
+        setLoading(false);
+        return;
+      }
       activeUnsub = onSnapshot(
         buildQuery(useOrder),
         (snapshot) => {
@@ -1749,6 +1763,11 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
           if (disposed) return;
           if (useOrder && error?.code === 'failed-precondition') {
             subscribeWithFallback(false);
+            return;
+          }
+          if (isQuotaExceededError(error)) {
+            setLoading(false);
+            markFirestoreQuotaExceeded(error);
             return;
           }
           if (error?.code === 'permission-denied') {
@@ -1769,32 +1788,9 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
 
     subscribeWithFallback(true);
 
-    let syncingServer = false;
-    const syncRoomFromServer = async () => {
-      if (disposed || syncingServer) return;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      syncingServer = true;
-      try {
-        const snap = await getDocsFromServer(buildQuery(useOrderedQuery));
-        applySnapshotDocs(snap);
-      } catch (err) {
-        if (useOrderedQuery && (err as { code?: string })?.code === 'failed-precondition') {
-          useOrderedQuery = false;
-          try {
-            const snap = await getDocsFromServer(buildQuery(false));
-            applySnapshotDocs(snap);
-          } catch {
-            // Ignore transient server sync errors
-          }
-        }
-      } finally {
-        syncingServer = false;
-      }
-    };
-
     const handleResume = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      void syncRoomFromServer();
+      if (isFirestoreQuotaCooldownActive()) return;
       if (!activeUnsub || retryTimer !== null) {
         retryCount = 0;
         subscribeWithFallback(useOrderedQuery);
@@ -1802,22 +1798,13 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
     };
 
     document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('focus', handleResume);
     window.addEventListener('online', handleResume);
-
-    const watchdogTimer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        void syncRoomFromServer();
-      }
-    }, 35_000);
 
     return () => {
       disposed = true;
       clearRetry();
-      window.clearInterval(watchdogTimer);
       activeUnsub?.();
       document.removeEventListener('visibilitychange', handleResume);
-      window.removeEventListener('focus', handleResume);
       window.removeEventListener('online', handleResume);
     };
   }, [thread.chatId, thread.participants, user.uid]);
@@ -3544,6 +3531,29 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
           </div>
         ) : (
           <>
+            <InlineMAiHelperStrip
+              isOpen={mAiHelperOpen}
+              mode="mchat"
+              user={user}
+              userDisplayName={userDisplayName}
+              currentText={draft}
+              contextSnippet={messages
+                .filter((m) => !m.isDeleted && m.text.trim())
+                .slice(0, 4)
+                .reverse()
+                .map((m) => `${m.senderName}: ${m.text.trim()}`)
+                .join('\n')}
+              onInsertReplace={(text) => {
+                setDraft(text);
+                inputRef.current?.focus();
+              }}
+              onAppend={(text) => {
+                setDraft((prev) => (prev.trim() ? `${prev.trimEnd()}\n${text}` : text));
+                inputRef.current?.focus();
+              }}
+              onClose={() => setMAiHelperOpen(false)}
+              onToast={onToast}
+            />
             <form onSubmit={handleSend} className="flex items-end gap-2">
             {!recordingVoice && (
               <div className="relative flex min-h-[46px] flex-1 items-end rounded-[24px] bg-white px-2 py-1 shadow-xs ring-1 ring-black/5">
@@ -3612,6 +3622,24 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                 />
 
                 <div className="relative flex items-center" ref={attachMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMAiHelperOpen((prev) => !prev);
+                      setAttachMenuOpen(false);
+                      setEmojiOpen(false);
+                    }}
+                    aria-pressed={mAiHelperOpen}
+                    aria-label={tr('Msaidizi wa M-Ai', 'M-Ai Assistant')}
+                    title={tr('Tumia M-Ai kuandika au kurekebisha ujumbe', 'Use M-Ai to write or polish message')}
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
+                      mAiHelperOpen
+                        ? 'bg-[#075E54] text-white'
+                        : 'text-[#075E54] hover:bg-emerald-50'
+                    }`}
+                  >
+                    <Bot className="h-4.5 w-4.5" aria-hidden="true" />
+                  </button>
 
                   <button
                     type="button"

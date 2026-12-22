@@ -778,13 +778,42 @@ export interface SendMaloshaAiParams {
   user: User | null;
   userDisplayName?: string;
   signal?: AbortSignal;
+  onStreamText?: (partialText: string) => void;
+}
+
+function extractSseChunkDelta(rawData: string): { text?: string; full?: string; done?: boolean } {
+  const trimmed = rawData.trim();
+  if (!trimmed || trimmed === '[DONE]') {
+    return { done: trimmed === '[DONE]' };
+  }
+  try {
+    const obj = JSON.parse(trimmed) as Record<string, unknown>;
+    if (typeof obj.delta === 'string') return { text: obj.delta };
+    if (typeof obj.token === 'string') return { text: obj.token };
+    if (typeof obj.reply === 'string') return { full: obj.reply };
+    if (typeof obj.text === 'string') return { text: obj.text };
+    const choices = obj.choices as Array<{ delta?: { content?: string }; text?: string }> | undefined;
+    const choiceDelta = choices?.[0]?.delta?.content ?? choices?.[0]?.text;
+    if (typeof choiceDelta === 'string') return { text: choiceDelta };
+    const candidates = obj.candidates as
+      | Array<{ content?: { parts?: Array<{ text?: string }> } }>
+      | undefined;
+    const gemText = candidates?.[0]?.content?.parts
+      ?.map((p) => (typeof p?.text === 'string' ? p.text : ''))
+      .join('');
+    if (gemText) return { text: gemText };
+  } catch {
+    return { text: trimmed };
+  }
+  return {};
 }
 
 async function postWorkerPayload(
   mode: '/api/malosha-ai' | 'direct',
   headers: Record<string, string>,
   payload: Record<string, unknown>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onStreamText?: (partialText: string) => void
 ): Promise<{ ok: boolean; status: number; parsed: unknown; isHtmlError?: boolean }> {
   const resp = await fetchWithFallback(mode, {
     method: 'POST',
@@ -793,6 +822,47 @@ async function postWorkerPayload(
     signal,
   });
   const ct = resp.headers.get('content-type') || '';
+
+  if (ct.toLowerCase().includes('text/event-stream') && resp.ok && resp.body) {
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let accumulated = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const chunk = extractSseChunkDelta(line.slice(5));
+        if (chunk.done) continue;
+        if (typeof chunk.full === 'string') {
+          accumulated = chunk.full;
+          onStreamText?.(accumulated);
+        } else if (typeof chunk.text === 'string' && chunk.text) {
+          accumulated += chunk.text;
+          onStreamText?.(accumulated);
+        }
+      }
+    }
+    if (buffer.startsWith('data:')) {
+      const chunk = extractSseChunkDelta(buffer.slice(5));
+      if (typeof chunk.full === 'string') {
+        accumulated = chunk.full;
+      } else if (typeof chunk.text === 'string' && chunk.text) {
+        accumulated += chunk.text;
+      }
+      if (accumulated) onStreamText?.(accumulated);
+    }
+    return {
+      ok: true,
+      status: resp.status,
+      parsed: { reply: accumulated },
+    };
+  }
+
   const rawText = await resp.text();
   if (isHtmlSpaPayload(rawText, ct)) {
     return { ok: false, status: 502, parsed: null, isHtmlError: true };
@@ -851,7 +921,8 @@ async function postWithTransportFallback(
   headers: Record<string, string>,
   payload: Record<string, unknown>,
   parentSignal?: AbortSignal,
-  timeoutMs = 60000
+  timeoutMs = 60000,
+  onStreamText?: (partialText: string) => void
 ): Promise<{ ok: boolean; status: number; parsed: unknown; usedMode: '/api/malosha-ai' | 'direct' }> {
   // NEVER fall back to '/api/malosha-ai' on static Firebase Hosting (it returns index.html!)
   const modes: Array<'/api/malosha-ai' | 'direct'> = isFirebaseHostingDomain()
@@ -866,7 +937,7 @@ async function postWithTransportFallback(
     }
     const { signal, cleanup } = combineSignals(parentSignal, timeoutMs);
     try {
-      const result = await postWorkerPayload(mode, headers, payload, signal);
+      const result = await postWorkerPayload(mode, headers, payload, signal, onStreamText);
       cleanup();
       if ((result.status === 502 || result.status === 503 || result.status === 504) && i === 0 && modes.length > 1) {
         await waitMs(180, parentSignal);
@@ -894,6 +965,7 @@ export async function sendMaloshaAiMessage({
   user,
   userDisplayName = '',
   signal,
+  onStreamText,
 }: SendMaloshaAiParams): Promise<MaloshaAiReplyResult> {
   if (!user) {
     throw new Error('Tafadhali ingia au jisajili kwanza ili kutumia M-Ai.');
@@ -1003,7 +1075,8 @@ export async function sendMaloshaAiMessage({
               ),
             },
         signal,
-        28000
+        28000,
+        onStreamText
       );
 
       // Refresh expired Firebase token once on 401 and retry immediately
@@ -1106,9 +1179,11 @@ export interface AiCompletionEvent {
   title: string;
   ok: boolean;
   shouldOpenPosterStudio?: boolean;
+  alreadyStreamed?: boolean;
 }
 
 const activeJobsByConv = new Map<string, BackgroundAiJob>();
+const liveStreamTextByConv = new Map<string, string>();
 const stateSubscribers = new Set<(uid: string) => void>();
 const completionSubscribers = new Set<(event: AiCompletionEvent) => void>();
 
@@ -1155,6 +1230,11 @@ export function getActiveAiJobConvIds(uid: string | null): string[] {
   return ids;
 }
 
+export function getLiveAiStreamText(convId: string | null): string {
+  if (!convId) return '';
+  return liveStreamTextByConv.get(convId) || '';
+}
+
 export function isAiConvPending(convId: string | null): boolean {
   if (!convId) return false;
   return activeJobsByConv.has(convId);
@@ -1164,6 +1244,7 @@ export function stopBackgroundAiRequest(convId: string): void {
   const job = activeJobsByConv.get(convId);
   if (!job) return;
   activeJobsByConv.delete(convId);
+  liveStreamTextByConv.delete(convId);
   job.controller.abort();
   notifyStateSubscribers(job.uid);
 }
@@ -1240,10 +1321,18 @@ export function startBackgroundAiRequest({
         user,
         userDisplayName,
         signal: controller.signal,
+        onStreamText: (partialText) => {
+          if (controller.signal.aborted) return;
+          liveStreamTextByConv.set(convId, partialText);
+          notifyStateSubscribers(uid);
+        },
       });
 
       // Ignore if explicitly stopped by user
       if (controller.signal.aborted) return;
+
+      const hadLiveStream = (liveStreamTextByConv.get(convId) || '').length > 0;
+      liveStreamTextByConv.delete(convId);
 
       const hasPosterBlock = /```poster\s*[\s\S]*?```/i.test(reply.text);
       const aiMsg = createAiMessage('assistant', reply.text, {
@@ -1259,8 +1348,10 @@ export function startBackgroundAiRequest({
         title: convTitle,
         ok: true,
         shouldOpenPosterStudio: isPosterIntent && !hasPosterBlock && !reply.imageUrl,
+        alreadyStreamed: hadLiveStream,
       });
     } catch (err) {
+      liveStreamTextByConv.delete(convId);
       if (err instanceof DOMException && err.name === 'AbortError') {
         activeJobsByConv.delete(convId);
         notifyStateSubscribers(uid);

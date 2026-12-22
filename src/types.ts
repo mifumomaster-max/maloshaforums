@@ -2451,19 +2451,21 @@ export interface AiAutopilotSettings {
   makalaIntervalMinutes: number;
   maxKijiweniPerDay: number;
   maxMakalaPerDay: number;
+  allowedUids: string[];
   blockedUids: string[];
   updatedBy: string;
   updatedAt: Timestamp | null;
 }
 
 export const DEFAULT_AI_AUTOPILOT_SETTINGS: AiAutopilotSettings = {
-  enabled: true,
-  kijiweniEnabled: true,
-  makalaEnabled: true,
+  enabled: false,
+  kijiweniEnabled: false,
+  makalaEnabled: false,
   intervalMinutes: 90,
   makalaIntervalMinutes: 360,
   maxKijiweniPerDay: 8,
   maxMakalaPerDay: 3,
+  allowedUids: [],
   blockedUids: [],
   updatedBy: '',
   updatedAt: null,

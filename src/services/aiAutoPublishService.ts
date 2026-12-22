@@ -4,13 +4,10 @@ import {
   MAKALA_COVERS,
   MakalaSection,
   Topic,
-  normalizeBoardCategory,
 } from '../types';
+import { isFirestoreQuotaCooldownActive } from '../firebase';
 import { MALOSHA_AI_WORKER_URL } from './maloshaAiService';
-import {
-  hasAiAutopublishLedgerEntry,
-  publishAutopilotTopicAtomic,
-} from './forumService';
+import { publishAutopilotTopicAtomic } from './forumService';
 
 export type NewsRegion = 'tanzania' | 'africa' | 'world';
 export type NewsBeat = 'Habari' | 'Siasa' | 'Biashara' | 'Teknolojia' | 'Michezo' | 'Jamii';
@@ -34,10 +31,14 @@ export interface AutopublishRunResult {
   title?: string;
   hasImage?: boolean;
   reason?: string;
+  results?: AutopublishRunResult[];
 }
 
-const NEWS_CACHE_KEY = 'malosha_ai_autonews_cache_v1';
-const LOCAL_COOLDOWN_KEY = 'malosha_ai_autorun_cooldown_v1';
+const NEWS_CACHE_KEY = 'malosha_ai_autonews_cache_v3';
+const LOCAL_COOLDOWN_KEY = 'malosha_ai_autorun_cooldown_v2';
+const LOCAL_LEDGER_KEY = 'malosha_ai_local_ledger_v1';
+const LOCAL_DAILY_COUNTS_KEY = 'malosha_ai_daily_counts_v1';
+const LAST_SOURCE_STORAGE_KEY = 'malosha_ai_last_source_v1';
 
 function isFirebaseHostingDomain(): boolean {
   if (typeof window === 'undefined') return false;
@@ -125,6 +126,24 @@ interface Rss2JsonEntry {
   enclosure?: { link?: string; type?: string };
 }
 
+function extractGoogleNewsTitleAndSource(
+  rawTitle: string,
+  fallbackSource: string
+): { title: string; source: string } {
+  const cleanTitle = stripHtmlSummary(rawTitle, 180);
+  if (fallbackSource.startsWith('Google') || fallbackSource.startsWith('Habari Tanzania') || fallbackSource.startsWith('Mitandao')) {
+    const idx = cleanTitle.lastIndexOf(' - ');
+    if (idx > 16 && idx < cleanTitle.length - 2) {
+      const parsedSource = cleanTitle.slice(idx + 3).trim();
+      const headline = cleanTitle.slice(0, idx).trim();
+      if (parsedSource.length >= 2 && parsedSource.length <= 48 && headline.length >= 10) {
+        return { title: headline.slice(0, 160), source: parsedSource };
+      }
+    }
+  }
+  return { title: cleanTitle.slice(0, 160), source: fallbackSource };
+}
+
 async function fetchRssFeedBrowserFallback(
   rssUrl: string,
   source: string,
@@ -137,11 +156,11 @@ async function fetchRssFeedBrowserFallback(
     const resp = await fetchWithTimeout(
       endpoint,
       { method: 'GET', headers: { Accept: 'application/json' } },
-      8500
+      5800
     );
     if (!resp.ok) return [];
-    const data = (await resp.json()) as { items?: Rss2JsonEntry[] };
-    if (!Array.isArray(data.items)) return [];
+    const data = (await resp.json()) as { status?: string; items?: Rss2JsonEntry[] };
+    if (data.status === 'error' || !Array.isArray(data.items)) return [];
 
     return data.items
       .filter((it) => it?.title && (it.link || it.guid))
@@ -151,19 +170,21 @@ async function fetchRssFeedBrowserFallback(
           normalizeImageCandidate(it.enclosure?.link) ||
           normalizeImageCandidate(it.thumbnail) ||
           extractInlineImgFromHtml(it.content || it.description);
+        const resolved = extractGoogleNewsTitleAndSource(it.title || '', source);
+        const rawSummary = stripHtmlSummary(it.content || it.description || '', 420);
         return {
-          id: `${region}-${beat.toLowerCase()}-${source.toLowerCase().replace(/\s+/g, '-')}-${idx}`,
-          title: stripHtmlSummary(it.title || '', 160),
-          summary: stripHtmlSummary(it.content || it.description || '', 420),
+          id: `${region}-${beat.toLowerCase()}-${resolved.source.toLowerCase().replace(/\s+/g, '-')}-${idx}`,
+          title: resolved.title,
+          summary: rawSummary.length >= 20 ? rawSummary : resolved.title,
           link: (it.link || it.guid || '').trim(),
-          source,
+          source: resolved.source,
           region,
           beat,
           imageUrl: img,
           publishedAt: it.pubDate || new Date().toISOString(),
         };
       })
-      .filter((it) => it.title.length >= 12 && it.link.startsWith('http'));
+      .filter((it) => it.title.length >= 10 && it.link.startsWith('http'));
   } catch {
     return [];
   }
@@ -191,7 +212,7 @@ export async function fetchLiveAutopublishNews(forceRefresh = false): Promise<Au
       const resp = await fetchWithTimeout(
         `/api/malosha-ai/news-feed${forceRefresh ? '?refresh=1' : ''}`,
         { method: 'GET', headers: { Accept: 'application/json' } },
-        14000
+        6500
       );
       const ct = resp.headers.get('content-type') || '';
       const raw = await resp.text();
@@ -202,22 +223,41 @@ export async function fetchLiveAutopublishNews(forceRefresh = false): Promise<Au
         }
       }
     } catch {
-      // fall through to browser fallback
+      // fall through to browser RSS fallback immediately
     }
   }
 
   if (items.length === 0) {
     const specs: Array<{ url: string; source: string; region: NewsRegion; beat: NewsBeat; limit: number }> = [
-      { url: 'https://feeds.bbci.co.uk/swahili/rss.xml', source: 'BBC Swahili', region: 'tanzania', beat: 'Habari', limit: 7 },
-      { url: 'https://feeds.bbci.co.uk/news/world/africa/rss.xml', source: 'BBC Africa', region: 'africa', beat: 'Siasa', limit: 5 },
-      { url: 'https://feeds.bbci.co.uk/news/business/rss.xml', source: 'BBC Business', region: 'world', beat: 'Biashara', limit: 5 },
-      { url: 'https://techcrunch.com/feed/', source: 'TechCrunch', region: 'world', beat: 'Teknolojia', limit: 5 },
-      { url: 'https://feeds.bbci.co.uk/sport/rss.xml', source: 'BBC Sport', region: 'world', beat: 'Michezo', limit: 5 },
-      { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', source: 'BBC World', region: 'world', beat: 'Siasa', limit: 5 },
+      // Tanzania local TV, Newspapers & Trending Social Media first
+      { url: 'https://www.itv.co.tz/rss.xml', source: 'ITV Tanzania', region: 'tanzania', beat: 'Habari', limit: 7 },
+      { url: 'https://news.google.com/rss/search?q=Tanzania+(TBC+OR+ITV+OR+%22Star+TV%22+OR+%22Millard+Ayo%22+OR+Mwananchi+OR+HabariLeo+OR+Nipashe)&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Habari Tanzania', region: 'tanzania', beat: 'Habari', limit: 8 },
+      { url: 'https://habarileo.co.tz/feed/', source: 'HabariLeo', region: 'tanzania', beat: 'Siasa', limit: 6 },
+      { url: 'https://news.google.com/rss/search?q=Tanzania+(Facebook+OR+Instagram+OR+Mitandao+OR+Burudani+OR+Simba+OR+Yanga+OR+Trending)&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Mitandao TZ', region: 'tanzania', beat: 'Jamii', limit: 7 },
+      { url: 'https://www.eatv.tv/rss.xml', source: 'EATV Tanzania', region: 'tanzania', beat: 'Jamii', limit: 6 },
+      { url: 'https://globalpublishers.co.tz/feed/', source: 'Global Publishers', region: 'tanzania', beat: 'Habari', limit: 6 },
+      { url: 'https://issamichuzi.blogspot.com/feeds/posts/default?alt=rss', source: 'Michuzi Blog', region: 'tanzania', beat: 'Jamii', limit: 5 },
+      { url: 'https://www.salehjembe.co.tz/feed/', source: 'Saleh Jembe', region: 'tanzania', beat: 'Michezo', limit: 5 },
+      // Regional & Global Mix
+      { url: 'https://feeds.bbci.co.uk/swahili/rss.xml', source: 'BBC Swahili', region: 'tanzania', beat: 'Habari', limit: 5 },
+      { url: 'https://feeds.bbci.co.uk/news/world/africa/rss.xml', source: 'BBC Africa', region: 'africa', beat: 'Siasa', limit: 4 },
+      { url: 'https://feeds.bbci.co.uk/news/business/rss.xml', source: 'BBC Business', region: 'world', beat: 'Biashara', limit: 4 },
+      { url: 'https://techcrunch.com/feed/', source: 'TechCrunch', region: 'world', beat: 'Teknolojia', limit: 4 },
     ];
-    const settled = await Promise.all(
-      specs.map((s) => fetchRssFeedBrowserFallback(s.url, s.source, s.region, s.beat, s.limit))
-    );
+
+    // Stagger in pairs (380ms spacing) to avoid rss2json 429 rate-limits on Firebase Hosting
+    const settled: AutopublishNewsItem[][] = [];
+    for (let i = 0; i < specs.length; i += 2) {
+      if (i > 0) {
+        await new Promise((r) => setTimeout(r, 380));
+      }
+      const chunk = specs.slice(i, i + 2);
+      const batchRes = await Promise.all(
+        chunk.map((s) => fetchRssFeedBrowserFallback(s.url, s.source, s.region, s.beat, s.limit))
+      );
+      settled.push(...batchRes);
+    }
+
     const seen = new Set<string>();
     const maxLen = Math.max(...settled.map((b) => b.length), 0);
     for (let i = 0; i < maxLen; i += 1) {
@@ -236,7 +276,7 @@ export async function fetchLiveAutopublishNews(forceRefresh = false): Promise<Au
     try {
       window.localStorage.setItem(
         NEWS_CACHE_KEY,
-        JSON.stringify({ expiresAt: Date.now() + 20 * 60 * 1000, items })
+        JSON.stringify({ expiresAt: Date.now() + 12 * 60 * 1000, items })
       );
     } catch {
       // ignore storage quota
@@ -302,7 +342,6 @@ export function buildArticleLedgerId(item: AutopublishNewsItem, board: 'Kijiweni
 }
 
 export function getEatDayKey(nowMs = Date.now()): { dayKey: string; minuteOfDay: number } {
-  // Africa/Dar_es_Salaam is permanently UTC+3 (no DST)
   const eatDate = new Date(nowMs + 3 * 60 * 60 * 1000);
   const year = eatDate.getUTCFullYear();
   const month = String(eatDate.getUTCMonth() + 1).padStart(2, '0');
@@ -311,25 +350,63 @@ export function getEatDayKey(nowMs = Date.now()): { dayKey: string; minuteOfDay:
   return { dayKey: `${year}-${month}-${day}`, minuteOfDay };
 }
 
-export function isNewsDuplicateOfExistingTopics(
-  item: AutopublishNewsItem,
-  topics: Topic[]
-): boolean {
-  const candCanon = canonicalizeUrl(item.link);
-  const candTokens = tokenizeHeadline(item.title);
-  const recentTopics = topics.slice(0, 180);
-
-  for (const t of recentTopics) {
-    const bodyUrls = extractUrlsFromText(t.body || '');
-    if (candCanon && bodyUrls.some((u) => u === candCanon || u.includes(candCanon) || candCanon.includes(u))) {
-      return true;
-    }
-    const topicTokens = tokenizeHeadline(`${t.title || ''} ${(t.body || '').slice(0, 220)}`);
-    if (candTokens.size >= 3 && jaccardSimilarity(candTokens, topicTokens) >= 0.44) {
-      return true;
-    }
+function readLocalLedgerSet(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(LOCAL_LEDGER_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((v): v is string => typeof v === 'string')) : new Set();
+  } catch {
+    return new Set();
   }
-  return false;
+}
+
+function markLocalLedgerEntries(ids: Array<string | undefined>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const current = Array.from(readLocalLedgerSet());
+    let changed = false;
+    for (const id of ids) {
+      if (id && !current.includes(id)) {
+        current.push(id);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    window.localStorage.setItem(LOCAL_LEDGER_KEY, JSON.stringify(current.slice(-300)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getLocalDailyBoardCount(dayKey: string, board: 'Kijiweni' | 'Makala'): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_DAILY_COUNTS_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as Record<string, number>;
+    return Number(parsed?.[`${dayKey}:${board}`] || 0) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function incrementLocalDailyBoardCount(dayKey: string, board: 'Kijiweni' | 'Makala'): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_DAILY_COUNTS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    const next: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed || {})) {
+      if (k.startsWith(`${dayKey}:`)) next[k] = Number(v) || 0;
+    }
+    const key = `${dayKey}:${board}`;
+    next[key] = (next[key] || 0) + 1;
+    window.localStorage.setItem(LOCAL_DAILY_COUNTS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export async function verifyRealNewsImageInBrowser(url: string): Promise<string> {
@@ -348,7 +425,7 @@ export async function verifyRealNewsImageInBrowser(url: string): Promise<string>
       img.onerror = null;
       resolve(ok ? clean : '');
     };
-    const timer = window.setTimeout(() => done(false), 4500);
+    const timer = window.setTimeout(() => done(false), 1800);
     img.onload = () => {
       const validDims = img.naturalWidth >= 180 && img.naturalHeight >= 100;
       done(validDims);
@@ -407,7 +484,7 @@ async function callMaloshaWorkerForComposition(user: User, prompt: string): Prom
   let resp = await fetchWithTimeout(
     targetUrl,
     { method: 'POST', headers, body: JSON.stringify(payload) },
-    26000
+    6500
   );
   let ct = resp.headers.get('content-type') || '';
   let raw = await resp.text();
@@ -415,7 +492,7 @@ async function callMaloshaWorkerForComposition(user: User, prompt: string): Prom
     resp = await fetchWithTimeout(
       `${MALOSHA_AI_WORKER_URL}/`,
       { method: 'POST', headers, body: JSON.stringify(payload) },
-      26000
+      6500
     );
     ct = resp.headers.get('content-type') || '';
     raw = await resp.text();
@@ -474,10 +551,19 @@ function buildFallbackKijiweniPost(item: AutopublishNewsItem): {
         ? 'Afrika'
         : 'Duniani';
   const title = item.title.slice(0, 120);
+  const summaryText = (item.summary || item.title).trim();
+  const promptQuestionByBeat: Record<NewsBeat, string> = {
+    Habari: 'Je, una mtazamo gani juu ya tukio hili na hatua zinazopaswa kuchukuliwa?',
+    Siasa: 'Wadau wanaona uamuzi huu utabadilisha nini katika mwelekeo wa kisiasa?',
+    Biashara: 'Kwa wafanyabiashara na wananchi, fursa au changamoto gani unaiona hapa?',
+    Teknolojia: 'Je, maendeleo haya mapya ya teknolojia yanakuja kurahisisha maisha yetu vipi?',
+    Michezo: 'Mashabiki mnaonaje matokeo na mwelekeo huu wa michezo?',
+    Jamii: 'Jamii inaweza kujifunza nini au kuchangia vipi katika suala hili?',
+  };
   const body = [
-    `${item.summary || item.title}`,
+    summaryText,
     '',
-    `Hii ni taarifa mpya kutoka ${regionLabel} katika sekta ya ${item.beat.toLowerCase()}. Je, una maoni gani kuhusu hatua hii na athari zake kwa wananchi?`,
+    `Taarifa hii mpya kutoka ${regionLabel} katika sekta ya ${item.beat.toLowerCase()} imeibua mjadala mpana. ${promptQuestionByBeat[item.beat]}`,
     '',
     `Chanzo: ${item.source} — ${item.link}`,
   ].join('\n');
@@ -548,7 +634,7 @@ async function composeKijiweniNewsDraft(
     'MASHARTI MUHIMU:',
     '1. USITAJE kamwe AI, M-Ai, Gemini, roboti, au "mimi ni msaidizi". Ionekane imeandikwa na mtu wa kawaida.',
     '2. Tumia Kiswahili safi, cha kuvutia, chenye ukweli pekee kulingana na taarifa hapa chini (usibuni takwimu).',
-    `3. Kichwa kiwe kifupi na cha kuvutia (herufi 20-100).`,
+    '3. Kichwa kiwe kifupi na cha kuvutia (herufi 20-100).',
     `4. Maelezo (body): aya 2 fupi zinazoeleza tukio kwa uwazi + swali zuri la kuamsha mjadala, na mwishoni weka rejea haswa: "Chanzo: ${item.source} — ${item.link}"`,
     '5. Rudisha JSON PEKEE bila maelezo mengine: {"title":"...","body":"...","tags":["tag1","tag2"]}',
     '',
@@ -584,7 +670,7 @@ async function composeKijiweniNewsDraft(
       };
     }
   } catch {
-    // fallback below
+    // instant journalistic fallback below
   }
 
   return buildFallbackKijiweniPost(item);
@@ -664,20 +750,10 @@ async function composeMakalaArticleDraft(
       };
     }
   } catch {
-    // fallback below
+    // instant journalistic fallback below
   }
 
   return buildFallbackMakalaPost(item);
-}
-
-function getLatestTopicTimeForBoard(topics: Topic[], board: 'Kijiweni' | 'Makala'): number {
-  let latest = 0;
-  for (const t of topics) {
-    if (normalizeBoardCategory(t.category) !== board) continue;
-    const ms = t.createdAt ? t.createdAt.toMillis() : 0;
-    if (ms > latest) latest = ms;
-  }
-  return latest;
 }
 
 function pickMakalaCoverForSection(section: MakalaSection, realPhoto: string): string {
@@ -707,11 +783,190 @@ function setLocalLastAttemptMs(board: 'Kijiweni' | 'Makala', ts = Date.now()): v
   }
 }
 
+function getLastPublishedSource(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (window.localStorage.getItem(LAST_SOURCE_STORAGE_KEY) || '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function setLastPublishedSource(source: string): void {
+  if (typeof window === 'undefined' || !source) return;
+  try {
+    window.localStorage.setItem(LAST_SOURCE_STORAGE_KEY, source);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function isLocalTanzanianOutlet(source: string): boolean {
+  const s = source.toLowerCase();
+  return !s.includes('bbc') && !s.includes('al jazeera') && !s.includes('techcrunch') && !s.includes('the verge') && !s.includes('dw ') && !s.includes('trt ');
+}
+
+function pickFreshCandidate(
+  newsItems: AutopublishNewsItem[],
+  targetBoard: 'Kijiweni' | 'Makala',
+  localLedger: Set<string>,
+  excludeUrls: Set<string>
+): { item: AutopublishNewsItem; articleLedgerId: string } | null {
+  const lastSrc = getLastPublishedSource();
+  const rankedCandidates = [...newsItems].sort((a, b) => {
+    const score = (n: AutopublishNewsItem) => {
+      const srcLower = n.source.toLowerCase();
+      const sameSourcePenalty = lastSrc && srcLower === lastSrc ? -6 : 0;
+      const bbcPenalty = lastSrc.includes('bbc') && srcLower.includes('bbc') ? -5 : 0;
+      const localTzBonus = n.region === 'tanzania' && isLocalTanzanianOutlet(n.source) ? 5 : 0;
+      return (
+        (n.imageUrl ? 3 : 0) +
+        (n.region === 'tanzania' ? 4 : n.region === 'africa' ? 2 : 1) +
+        localTzBonus +
+        sameSourcePenalty +
+        bbcPenalty +
+        (targetBoard === 'Makala' && (n.summary || '').length > 140 ? 2 : 0)
+      );
+    };
+    return score(b) - score(a);
+  });
+
+  // Zero Firestore reads: deduplicate strictly against local ledger & current batch
+  for (const candidate of rankedCandidates) {
+    const canon = canonicalizeUrl(candidate.link);
+    if (excludeUrls.has(canon)) continue;
+    const ledgerId = buildArticleLedgerId(candidate, targetBoard);
+    if (localLedger.has(ledgerId)) continue;
+    return { item: candidate, articleLedgerId: ledgerId };
+  }
+
+  return null;
+}
+
+async function publishBoardItem(params: {
+  user: User;
+  authorDisplayName: string;
+  targetBoard: 'Kijiweni' | 'Makala';
+  chosenItem: AutopublishNewsItem;
+  articleLedgerId: string;
+  slotLedgerId?: string;
+  dayKey: string;
+  isManual: boolean;
+}): Promise<AutopublishRunResult> {
+  const {
+    user,
+    authorDisplayName,
+    targetBoard,
+    chosenItem,
+    articleLedgerId,
+    slotLedgerId,
+    dayKey,
+    isManual,
+  } = params;
+
+  try {
+    if (targetBoard === 'Kijiweni') {
+      // Race/parallelize fast image check (1.8s max) with AI composition (6.5s max)
+      // If no photo or image fails check, Kijiweni automatically posts text-only!
+      const [verifiedPhotoUrl, draft] = await Promise.all([
+        chosenItem.imageUrl ? verifyRealNewsImageInBrowser(chosenItem.imageUrl) : Promise.resolve(''),
+        composeKijiweniNewsDraft(user, chosenItem),
+      ]);
+
+      const topicId = await publishAutopilotTopicAtomic({
+        user,
+        displayName: authorDisplayName,
+        input: {
+          title: draft.title,
+          body: draft.body,
+          category: 'Kijiweni',
+          tags: draft.tags,
+          ...(verifiedPhotoUrl
+            ? { coverImage: verifiedPhotoUrl, images: [verifiedPhotoUrl] }
+            : {}),
+        },
+        articleLedgerId,
+        slotLedgerId,
+        dayKey,
+        sourceUrl: chosenItem.link,
+        suppressErrorLog: !isManual,
+        ignoreQuotaCooldown: isManual,
+      });
+
+      markLocalLedgerEntries([articleLedgerId, slotLedgerId]);
+      incrementLocalDailyBoardCount(dayKey, 'Kijiweni');
+      setLastPublishedSource(chosenItem.source);
+
+      return {
+        status: 'published',
+        board: 'Kijiweni',
+        topicId,
+        title: draft.title,
+        hasImage: Boolean(verifiedPhotoUrl),
+      };
+    }
+
+    const [verifiedPhotoUrl, makalaDraft] = await Promise.all([
+      chosenItem.imageUrl ? verifyRealNewsImageInBrowser(chosenItem.imageUrl) : Promise.resolve(''),
+      composeMakalaArticleDraft(user, chosenItem),
+    ]);
+    const makalaCover = pickMakalaCoverForSection(makalaDraft.section, verifiedPhotoUrl);
+
+    const topicId = await publishAutopilotTopicAtomic({
+      user,
+      displayName: authorDisplayName,
+      input: {
+        title: makalaDraft.title,
+        body: makalaDraft.body,
+        category: 'Makala',
+        tags: makalaDraft.tags,
+        coverImage: makalaCover,
+      },
+      articleLedgerId,
+      slotLedgerId,
+      dayKey,
+      sourceUrl: chosenItem.link,
+      suppressErrorLog: !isManual,
+      ignoreQuotaCooldown: isManual,
+    });
+
+    markLocalLedgerEntries([articleLedgerId, slotLedgerId]);
+    incrementLocalDailyBoardCount(dayKey, 'Makala');
+    setLastPublishedSource(chosenItem.source);
+
+    return {
+      status: 'published',
+      board: 'Makala',
+      topicId,
+      title: makalaDraft.title,
+      hasImage: Boolean(verifiedPhotoUrl),
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      msg === 'AUTOPUBLISH_ALREADY_EXISTS' ||
+      msg === 'AUTOPUBLISH_SLOT_CLAIMED' ||
+      msg === 'AUTOPUBLISH_QUOTA_COOLDOWN'
+    ) {
+      if (msg === 'AUTOPUBLISH_ALREADY_EXISTS') {
+        markLocalLedgerEntries([articleLedgerId]);
+      } else if (msg === 'AUTOPUBLISH_SLOT_CLAIMED') {
+        markLocalLedgerEntries([slotLedgerId]);
+      }
+      return { status: 'skipped', board: targetBoard, reason: 'Habari au ratiba ya kipindi hiki tayari imeshachapishwa.' };
+    }
+    if (!isManual) {
+      return { status: 'skipped', board: targetBoard, reason: msg };
+    }
+    return { status: 'error', board: targetBoard, reason: msg };
+  }
+}
+
 export async function runAutopublishCycle(params: {
   user: User;
   authorDisplayName: string;
   settings: AiAutopilotSettings;
-  existingTopics: Topic[];
+  existingTopics?: Topic[];
   isSuspended?: boolean;
   isBanned?: boolean;
   manualBoard?: 'Kijiweni' | 'Makala';
@@ -720,7 +975,6 @@ export async function runAutopublishCycle(params: {
     user,
     authorDisplayName,
     settings,
-    existingTopics,
     isSuspended = false,
     isBanned = false,
     manualBoard,
@@ -732,8 +986,15 @@ export async function runAutopublishCycle(params: {
   }
 
   if (!isManual) {
+    if (isFirestoreQuotaCooldownActive()) {
+      return { status: 'skipped', reason: 'Kikomo cha hifadhidata kinapumzika kwa muda.' };
+    }
     if (!settings.enabled) {
       return { status: 'skipped', reason: 'Auto-post imezimwa na mmiliki.' };
+    }
+    // Strictly opt-in per user: disabled by default until Owner explicitly enables this UID
+    if (!Array.isArray(settings.allowedUids) || !settings.allowedUids.includes(user.uid)) {
+      return { status: 'skipped', reason: 'Auto-post haijawezeshwa kwa akaunti hii.' };
     }
     if (settings.blockedUids.includes(user.uid)) {
       return { status: 'skipped', reason: 'Akaunti hii imezuiwa kwenye auto-post.' };
@@ -741,13 +1002,13 @@ export async function runAutopublishCycle(params: {
   }
 
   const { dayKey, minuteOfDay } = getEatDayKey();
+  const localLedger = readLocalLedgerSet();
+  const dueBoards: Array<{ board: 'Kijiweni' | 'Makala'; slotLedgerId?: string }> = [];
 
-  // Decide target board: Makala or Kijiweni
-  let targetBoard: 'Kijiweni' | 'Makala' | null = manualBoard || null;
-  let slotLedgerId: string | undefined;
-
-  if (!targetBoard) {
-    const boardsToCheck: Array<{
+  if (manualBoard) {
+    dueBoards.push({ board: manualBoard, slotLedgerId: undefined });
+  } else {
+    const configs: Array<{
       board: 'Kijiweni' | 'Makala';
       enabled: boolean;
       intervalMin: number;
@@ -756,145 +1017,83 @@ export async function runAutopublishCycle(params: {
       {
         board: 'Kijiweni',
         enabled: settings.kijiweniEnabled && settings.maxKijiweniPerDay > 0,
-        intervalMin: Math.max(15, settings.intervalMinutes || 90),
+        intervalMin: Math.max(5, settings.intervalMinutes || 90),
         maxPerDay: settings.maxKijiweniPerDay,
       },
       {
         board: 'Makala',
         enabled: settings.makalaEnabled && settings.maxMakalaPerDay > 0,
-        intervalMin: Math.max(60, settings.makalaIntervalMinutes || 360),
+        intervalMin: Math.max(15, settings.makalaIntervalMinutes || 360),
         maxPerDay: settings.maxMakalaPerDay,
       },
     ];
 
-    for (const cfg of boardsToCheck) {
+    for (const cfg of configs) {
       if (!cfg.enabled) continue;
-      if (Date.now() - getLocalLastAttemptMs(cfg.board) < 3 * 60 * 1000) continue;
+      if (Date.now() - getLocalLastAttemptMs(cfg.board) < cfg.intervalMin * 60 * 1000) continue;
 
-      const latestTopicMs = getLatestTopicTimeForBoard(existingTopics, cfg.board);
-      const minQuietMs = Math.min(cfg.intervalMin * 60 * 1000, 20 * 60 * 1000);
-      if (latestTopicMs > 0 && Date.now() - latestTopicMs < minQuietMs) {
-        continue;
-      }
-
-      const todayBoardCount = existingTopics.filter((t) => {
-        if (normalizeBoardCategory(t.category) !== cfg.board) return false;
-        const ms = t.createdAt ? t.createdAt.toMillis() : 0;
-        return ms > 0 && getEatDayKey(ms).dayKey === dayKey;
-      }).length;
-      if (todayBoardCount >= cfg.maxPerDay) {
-        continue;
-      }
+      const todayBoardCount = getLocalDailyBoardCount(dayKey, cfg.board);
+      if (todayBoardCount >= cfg.maxPerDay) continue;
 
       const slotIndex = Math.floor(minuteOfDay / cfg.intervalMin);
       const candidateSlotId = `slot_${cfg.board === 'Makala' ? 'mk' : 'kj'}_${dayKey}_${slotIndex}`;
-      const alreadyClaimed = await hasAiAutopublishLedgerEntry(candidateSlotId);
-      if (alreadyClaimed) {
-        setLocalLastAttemptMs(cfg.board);
-        continue;
-      }
+      if (localLedger.has(candidateSlotId)) continue;
 
-      targetBoard = cfg.board;
-      slotLedgerId = candidateSlotId;
-      break;
+      dueBoards.push({ board: cfg.board, slotLedgerId: candidateSlotId });
     }
   }
 
-  if (!targetBoard) {
+  if (dueBoards.length === 0) {
     return { status: 'skipped', reason: 'Hakuna ratiba iliyofika bado.' };
   }
 
-  setLocalLastAttemptMs(targetBoard);
+  dueBoards.forEach((b) => setLocalLastAttemptMs(b.board));
 
-  // Fetch live multi-region news & filter out anything similar to existing posts or ledger
   const newsItems = await fetchLiveAutopublishNews(isManual);
   if (newsItems.length === 0) {
     return { status: 'error', reason: 'Habari mpya hazikupatikana kwa sasa.' };
   }
 
-  // Prefer Tanzania/Africa + items that carry a real photo first while preserving category variety
-  const rankedCandidates = [...newsItems].sort((a, b) => {
-    const score = (n: AutopublishNewsItem) =>
-      (n.imageUrl ? 4 : 0) +
-      (n.region === 'tanzania' ? 3 : n.region === 'africa' ? 2 : 1) +
-      (targetBoard === 'Makala' && (n.summary || '').length > 140 ? 2 : 0);
-    return score(b) - score(a);
-  });
+  const usedUrlsThisCycle = new Set<string>();
+  const runResults: AutopublishRunResult[] = [];
 
-  let chosenItem: AutopublishNewsItem | null = null;
-  let articleLedgerId = '';
+  for (const target of dueBoards) {
+    const picked = pickFreshCandidate(
+      newsItems,
+      target.board,
+      localLedger,
+      usedUrlsThisCycle
+    );
+    if (!picked) {
+      runResults.push({
+        status: 'skipped',
+        board: target.board,
+        reason: 'Habari zote za sasa tayari zimeshachapishwa.',
+      });
+      continue;
+    }
 
-  for (const candidate of rankedCandidates.slice(0, 24)) {
-    if (isNewsDuplicateOfExistingTopics(candidate, existingTopics)) continue;
-    const ledgerId = buildArticleLedgerId(candidate, targetBoard);
-    const existsInLedger = await hasAiAutopublishLedgerEntry(ledgerId);
-    if (existsInLedger) continue;
-    chosenItem = candidate;
-    articleLedgerId = ledgerId;
-    break;
-  }
-
-  if (!chosenItem || !articleLedgerId) {
-    return { status: 'skipped', reason: 'Habari zote za sasa tayari zimeshachapishwa.' };
-  }
-
-  // Verify real event photo loads cleanly in browser; otherwise Kijiweni posts text-only!
-  const verifiedPhotoUrl = chosenItem.imageUrl
-    ? await verifyRealNewsImageInBrowser(chosenItem.imageUrl)
-    : '';
-
-  if (targetBoard === 'Kijiweni') {
-    const draft = await composeKijiweniNewsDraft(user, chosenItem);
-    const topicId = await publishAutopilotTopicAtomic({
+    usedUrlsThisCycle.add(canonicalizeUrl(picked.item.link));
+    const res = await publishBoardItem({
       user,
-      displayName: authorDisplayName,
-      input: {
-        title: draft.title,
-        body: draft.body,
-        category: 'Kijiweni',
-        tags: draft.tags,
-        ...(verifiedPhotoUrl
-          ? { coverImage: verifiedPhotoUrl, images: [verifiedPhotoUrl] }
-          : {}),
-      },
-      articleLedgerId,
-      slotLedgerId,
+      authorDisplayName,
+      targetBoard: target.board,
+      chosenItem: picked.item,
+      articleLedgerId: picked.articleLedgerId,
+      slotLedgerId: target.slotLedgerId,
       dayKey,
-      sourceUrl: chosenItem.link,
+      isManual,
     });
-
-    return {
-      status: 'published',
-      board: 'Kijiweni',
-      topicId,
-      title: draft.title,
-      hasImage: Boolean(verifiedPhotoUrl),
-    };
+    runResults.push(res);
   }
 
-  const makalaDraft = await composeMakalaArticleDraft(user, chosenItem);
-  const makalaCover = pickMakalaCoverForSection(makalaDraft.section, verifiedPhotoUrl);
-  const topicId = await publishAutopilotTopicAtomic({
-    user,
-    displayName: authorDisplayName,
-    input: {
-      title: makalaDraft.title,
-      body: makalaDraft.body,
-      category: 'Makala',
-      tags: makalaDraft.tags,
-      coverImage: makalaCover,
-    },
-    articleLedgerId,
-    slotLedgerId,
-    dayKey,
-    sourceUrl: chosenItem.link,
-  });
-
-  return {
-    status: 'published',
-    board: 'Makala',
-    topicId,
-    title: makalaDraft.title,
-    hasImage: Boolean(verifiedPhotoUrl),
-  };
+  const publishedResult = runResults.find((r) => r.status === 'published');
+  if (publishedResult) {
+    return { ...publishedResult, results: runResults };
+  }
+  const errResult = runResults.find((r) => r.status === 'error');
+  if (errResult) {
+    return { ...errResult, results: runResults };
+  }
+  return runResults[0] || { status: 'skipped', reason: 'Hakuna chapisho jipya kwa sasa.' };
 }

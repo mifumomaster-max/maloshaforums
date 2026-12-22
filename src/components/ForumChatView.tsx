@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Ban,
   BookOpen,
+  Bot,
   Camera,
   Check,
   CheckCheck,
@@ -107,6 +108,7 @@ import { useUserPresence } from '../context/UserPresenceContext';
 import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { ImageResizeModal } from './ImageResizeModal';
 import { InlineBusinessShowcase } from './InlineBusinessShowcase';
+import { InlineMAiHelperStrip } from './InlineMAiHelperStrip';
 import { MchartDirectInbox, MchartDirectRoom } from './MchartDirectChatView';
 import {
   MchartGroupInfoModal,
@@ -647,6 +649,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const [roomMenuOpen, setRoomMenuOpen] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [businessShowcaseOpen, setBusinessShowcaseOpen] = useState(false);
+  const [mAiHelperOpen, setMAiHelperOpen] = useState(false);
   const [ownerGroupsOpen, setOwnerGroupsOpen] = useState(false);
   const [ownerAllGroups, setOwnerAllGroups] = useState<ChatGroup[]>([]);
   const [loadingOwnerGroups, setLoadingOwnerGroups] = useState(false);
@@ -659,6 +662,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   const showBusinessIcon = !hideBusinessIconInMchart;
   useEffect(() => {
     setBusinessShowcaseOpen(false);
+    setMAiHelperOpen(false);
   }, [effectiveSubTab, effectiveCustomGroupId, activeDirectChatId]);
   useEffect(() => {
     if (!user || !isAdmin || !ownerGroupsOpen) return;
@@ -3511,6 +3515,29 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
             </div>
           ) : (
             <>
+              <InlineMAiHelperStrip
+                isOpen={mAiHelperOpen}
+                mode="mchat"
+                user={user}
+                userDisplayName={userDisplayName}
+                currentText={draft}
+                contextSnippet={visibleGroupMessages
+                  .filter((m) => !m.isDeleted && m.text.trim())
+                  .slice(-4)
+                  .map((m) => `${m.senderName}: ${m.text.trim()}`)
+                  .join('\n')}
+                onInsertReplace={(text) => {
+                  setDraft(text);
+                  inputRef.current?.focus();
+                }}
+                onAppend={(text) => {
+                  setDraft((prev) => (prev.trim() ? `${prev.trimEnd()}\n${text}` : text));
+                  inputRef.current?.focus();
+                }}
+                onSignIn={() => onSignIn('chat')}
+                onClose={() => setMAiHelperOpen(false)}
+                onToast={onToast}
+              />
               <form onSubmit={(e) => void handleSend(e)} className="relative flex items-end gap-2">
               {/* Hidden File Inputs */}
               <input
@@ -3606,8 +3633,26 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                     className="max-h-[160px] flex-1 resize-none overflow-y-auto bg-transparent px-1.5 py-2 text-[15px] leading-snug text-[#111B21] placeholder-[#667781] outline-none sm:text-sm"
                   />
 
-                  {/* Attach Paperclip Button & Popover */}
+                  {/* M-Ai & Attach Paperclip Buttons */}
                   <div className="relative flex items-center" ref={attachMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMAiHelperOpen((prev) => !prev);
+                        setAttachMenuOpen(false);
+                        setEmojiOpen(false);
+                      }}
+                      aria-pressed={mAiHelperOpen}
+                      aria-label={tr('Msaidizi wa M-Ai', 'M-Ai Assistant')}
+                      title={tr('Tumia M-Ai kuandika au kurekebisha ujumbe', 'Use M-Ai to write or polish message')}
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
+                        mAiHelperOpen
+                          ? 'bg-[#075E54] text-white'
+                          : 'text-[#075E54] hover:bg-emerald-50'
+                      }`}
+                    >
+                      <Bot className="h-4.5 w-4.5" aria-hidden="true" />
+                    </button>
 
                     <button
                       type="button"

@@ -9,6 +9,7 @@ import {
   ArrowUp,
   BookMarked,
   BookOpen,
+  Bot,
   Calendar,
   Check,
   CheckSquare,
@@ -109,6 +110,7 @@ import {
   InlineMediaInsertModal,
   InsertedInlineMedia,
 } from './InlineMediaInsertModal';
+import { InlineMAiHelperStrip } from './InlineMAiHelperStrip';
 import { MakalaFormatToolbar } from './MakalaFormatToolbar';
 import { MchartTableBuilderModal } from './MchartTableBuilderModal';
 import { extractPlainTextFromPdfFile, MobilePdfNoteReader } from './MobilePdfNoteReader';
@@ -520,6 +522,7 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
 
   // Composer / Editor State
   const [composerOpen, setComposerOpen] = useState(false);
+  const [mAiHelperOpen, setMAiHelperOpen] = useState(false);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
@@ -2247,10 +2250,62 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
                     'Notebook Page (Type @@ for Table, @ for Inline Photo/Video)'
                   )}
                 </label>
-                <span className="font-mono text-[11px] text-slate-500">
-                  {fileNameInput || buildDiaryFileSlug(titleInput, entryDateInput)}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMAiHelperOpen((p) => !p)}
+                    aria-pressed={mAiHelperOpen}
+                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${
+                      mAiHelperOpen
+                        ? 'border-[#075E54] bg-[#075E54] text-white'
+                        : 'border-emerald-200 bg-emerald-50 text-[#075E54] hover:border-[#075E54]'
+                    }`}
+                  >
+                    <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{tr('Msaada wa M-Ai', 'M-Ai Assistant')}</span>
+                  </button>
+                  <span className="font-mono text-[11px] text-slate-500">
+                    {fileNameInput || buildDiaryFileSlug(titleInput, entryDateInput)}
+                  </span>
+                </div>
               </div>
+
+              {!showPreview && !inlineMediaPicker && (
+                <InlineMAiHelperStrip
+                  isOpen={mAiHelperOpen}
+                  mode="diary"
+                  user={user}
+                  userDisplayName={userDisplayName}
+                  currentTitle={titleInput}
+                  currentText={rawBody}
+                  categoryHint={categoryInput}
+                  onInsertReplace={(text, suggestedTitle) => {
+                    setRawBody(text);
+                    if (suggestedTitle && !titleInput.trim()) {
+                      setTitleInput(suggestedTitle);
+                    }
+                    bodyTextareaRef.current?.focus();
+                  }}
+                  onAppend={(text) => {
+                    setRawBody((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${text}` : text));
+                    bodyTextareaRef.current?.focus();
+                  }}
+                  onAddChecklistItems={(items) => {
+                    const base = Date.now();
+                    setChecklist((prev) => [
+                      ...prev,
+                      ...items.map((text, idx) => ({
+                        id: `chk_${base}_${idx}`,
+                        text,
+                        done: false,
+                      })),
+                    ]);
+                  }}
+                  onSignIn={onSignIn}
+                  onClose={() => setMAiHelperOpen(false)}
+                  onToast={onToast}
+                />
+              )}
 
               {inlineMediaPicker ? (
                 <div className="mt-2 min-h-[260px] overflow-hidden rounded-xl border border-stone-300">

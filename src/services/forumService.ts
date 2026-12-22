@@ -2,6 +2,7 @@ import { User } from 'firebase/auth';
 import {
   DocumentReference,
   Timestamp,
+  addDoc,
   arrayRemove,
   arrayUnion,
   collection,
@@ -27,7 +28,10 @@ import {
   auth,
   db,
   handleFirestoreError,
+  isFirestoreQuotaCooldownActive,
+  isQuotaExceededError,
   isTransientFirestoreError,
+  markFirestoreQuotaExceeded,
   OperationType,
   runFirestoreWithRetry,
 } from '../firebase';
@@ -6258,6 +6262,8 @@ export async function updateNotificationSoundSettings(
   }
 }
 
+const AI_AUTOPILOT_CACHE_KEY = 'malosha_ai_autopilot_cache_v2';
+
 function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined): AiAutopilotSettings {
   if (!data) return { ...DEFAULT_AI_AUTOPILOT_SETTINGS };
   const clampInt = (val: unknown, fallback: number, min: number, max: number) => {
@@ -6265,15 +6271,19 @@ function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined):
     if (!Number.isFinite(n)) return fallback;
     return Math.max(min, Math.min(max, n));
   };
-  const blockedUids = Array.isArray(data.blockedUids)
-    ? Array.from(
-        new Set(
-          data.blockedUids
-            .map((v) => String(v || '').trim())
-            .filter((v) => /^[a-zA-Z0-9_-]{1,128}$/.test(v))
-        )
-      ).slice(0, 200)
-    : [];
+  const cleanUidArray = (raw: unknown): string[] =>
+    Array.isArray(raw)
+      ? Array.from(
+          new Set(
+            raw
+              .map((v) => String(v || '').trim())
+              .filter((v) => /^[a-zA-Z0-9_-]{1,128}$/.test(v))
+          )
+        ).slice(0, 200)
+      : [];
+
+  const allowedUids = cleanUidArray(data.allowedUids);
+  const blockedUids = cleanUidArray(data.blockedUids);
 
   return {
     enabled: data.enabled !== undefined ? Boolean(data.enabled) : DEFAULT_AI_AUTOPILOT_SETTINGS.enabled,
@@ -6285,11 +6295,11 @@ function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined):
       data.makalaEnabled !== undefined
         ? Boolean(data.makalaEnabled)
         : DEFAULT_AI_AUTOPILOT_SETTINGS.makalaEnabled,
-    intervalMinutes: clampInt(data.intervalMinutes, DEFAULT_AI_AUTOPILOT_SETTINGS.intervalMinutes, 15, 1440),
+    intervalMinutes: clampInt(data.intervalMinutes, DEFAULT_AI_AUTOPILOT_SETTINGS.intervalMinutes, 5, 1440),
     makalaIntervalMinutes: clampInt(
       data.makalaIntervalMinutes,
       DEFAULT_AI_AUTOPILOT_SETTINGS.makalaIntervalMinutes,
-      60,
+      15,
       2880
     ),
     maxKijiweniPerDay: clampInt(
@@ -6304,27 +6314,77 @@ function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined):
       0,
       12
     ),
+    allowedUids,
     blockedUids,
     updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : '',
     updatedAt: (data.updatedAt as Timestamp | null) || null,
   };
 }
 
+export function readCachedAiAutopilotSettings(): AiAutopilotSettings {
+  if (typeof window === 'undefined') return { ...DEFAULT_AI_AUTOPILOT_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(AI_AUTOPILOT_CACHE_KEY);
+    if (!raw) return { ...DEFAULT_AI_AUTOPILOT_SETTINGS };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return sanitizeAiAutopilotSettings(parsed);
+  } catch {
+    return { ...DEFAULT_AI_AUTOPILOT_SETTINGS };
+  }
+}
+
+export function writeCachedAiAutopilotSettings(settings: AiAutopilotSettings): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      AI_AUTOPILOT_CACHE_KEY,
+      JSON.stringify({
+        enabled: settings.enabled,
+        kijiweniEnabled: settings.kijiweniEnabled,
+        makalaEnabled: settings.makalaEnabled,
+        intervalMinutes: settings.intervalMinutes,
+        makalaIntervalMinutes: settings.makalaIntervalMinutes,
+        maxKijiweniPerDay: settings.maxKijiweniPerDay,
+        maxMakalaPerDay: settings.maxMakalaPerDay,
+        allowedUids: settings.allowedUids,
+        blockedUids: settings.blockedUids,
+        updatedBy: settings.updatedBy,
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function subscribeAiAutopilotSettings(
   onUpdate: (settings: AiAutopilotSettings) => void
 ): () => void {
+  const cached = readCachedAiAutopilotSettings();
+  if (isFirestoreQuotaCooldownActive()) {
+    onUpdate(cached);
+    return () => {};
+  }
   const ref = doc(db, 'site_settings', 'ai_autopilot');
   return onSnapshot(
     ref,
     (snap) => {
       if (!snap.exists()) {
-        onUpdate({ ...DEFAULT_AI_AUTOPILOT_SETTINGS });
+        if (snap.metadata.fromCache) return;
+        const def = { ...DEFAULT_AI_AUTOPILOT_SETTINGS };
+        writeCachedAiAutopilotSettings(def);
+        onUpdate(def);
         return;
       }
-      onUpdate(sanitizeAiAutopilotSettings(snap.data()));
+      const next = sanitizeAiAutopilotSettings(snap.data());
+      writeCachedAiAutopilotSettings(next);
+      onUpdate(next);
     },
-    () => {
-      onUpdate({ ...DEFAULT_AI_AUTOPILOT_SETTINGS });
+    (error) => {
+      if (isQuotaExceededError(error)) {
+        markFirestoreQuotaExceeded(error);
+      }
+      // Keep cached/default autopilot state intact instead of forcibly disabling
+      onUpdate(readCachedAiAutopilotSettings());
     }
   );
 }
@@ -6335,6 +6395,8 @@ export async function updateAiAutopilotSettings(
 ): Promise<AiAutopilotSettings> {
   const path = 'site_settings/ai_autopilot';
   const clean = sanitizeAiAutopilotSettings(next as unknown as Record<string, unknown>);
+  const cachedNext: AiAutopilotSettings = { ...clean, updatedBy: ownerUid };
+  writeCachedAiAutopilotSettings(cachedNext);
   try {
     await setDoc(doc(db, 'site_settings', 'ai_autopilot'), {
       enabled: clean.enabled,
@@ -6344,38 +6406,61 @@ export async function updateAiAutopilotSettings(
       makalaIntervalMinutes: clean.makalaIntervalMinutes,
       maxKijiweniPerDay: clean.maxKijiweniPerDay,
       maxMakalaPerDay: clean.maxMakalaPerDay,
+      allowedUids: clean.allowedUids,
       blockedUids: clean.blockedUids,
       updatedBy: ownerUid,
       updatedAt: serverTimestamp(),
     });
-    return { ...clean, updatedBy: ownerUid };
+    return cachedNext;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
     throw error;
   }
 }
 
-export async function hasAiAutopublishLedgerEntry(entryId: string): Promise<boolean> {
+export async function checkAiAutopublishLedgerEntry(
+  entryId: string
+): Promise<'exists' | 'missing' | 'unavailable'> {
+  if (isFirestoreQuotaCooldownActive()) return 'unavailable';
   const cleanId = sanitizeTextInput(entryId, 128).replace(/[^a-zA-Z0-9_-]/g, '');
-  if (!cleanId) return false;
+  if (!cleanId) return 'unavailable';
   try {
     const snap = await getDoc(doc(db, 'ai_autopublish_ledger', cleanId));
-    return snap.exists();
-  } catch {
-    return false;
+    return snap.exists() ? 'exists' : 'missing';
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      markFirestoreQuotaExceeded(error);
+    }
+    return 'unavailable';
   }
+}
+
+export async function hasAiAutopublishLedgerEntry(entryId: string): Promise<boolean> {
+  const status = await checkAiAutopublishLedgerEntry(entryId);
+  return status !== 'missing';
 }
 
 export async function publishAutopilotTopicAtomic(params: {
   user: User;
   displayName: string;
   input: CreateTopicInput;
-  articleLedgerId: string;
+  articleLedgerId?: string;
   slotLedgerId?: string;
-  dayKey: string;
-  sourceUrl: string;
+  dayKey?: string;
+  sourceUrl?: string;
+  suppressErrorLog?: boolean;
+  ignoreQuotaCooldown?: boolean;
 }): Promise<string> {
-  const { user, displayName, input, articleLedgerId, slotLedgerId, dayKey, sourceUrl } = params;
+  const {
+    user,
+    displayName,
+    input,
+    suppressErrorLog = false,
+    ignoreQuotaCooldown = false,
+  } = params;
+  if (!ignoreQuotaCooldown && isFirestoreQuotaCooldownActive()) {
+    throw new Error('AUTOPUBLISH_QUOTA_COOLDOWN');
+  }
   const title = sanitizeTextInput(input.title, 140);
   const body = sanitizeTextInput(input.body, input.category === 'Makala' ? 900000 : 8000);
   const cleanImages = Array.isArray(input.images)
@@ -6396,13 +6481,7 @@ export async function publishAutopilotTopicAtomic(params: {
     throw new Error('Habari ya Kijiweni inahitaji maelezo.');
   }
 
-  const topicRef = doc(collection(db, 'topics'));
-  const userRef = doc(db, 'users', user.uid);
-  const articleRef = doc(db, 'ai_autopublish_ledger', articleLedgerId);
   const senderLabel = sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama';
-  const cleanDayKey = sanitizeTextInput(dayKey, 10);
-  const cleanSourceUrl = sanitizeTextInput(sourceUrl, 580);
-
   const topicPayload: Record<string, unknown> = {
     title,
     body,
@@ -6425,56 +6504,36 @@ export async function publishAutopilotTopicAtomic(params: {
   if (coverImage) topicPayload.coverImage = coverImage;
   if (cleanImages.length > 0) topicPayload.images = cleanImages;
 
-  const batch = writeBatch(db);
-  batch.set(topicRef, topicPayload);
-  batch.update(userRef, {
-    topicsCount: increment(1),
-    updatedAt: serverTimestamp(),
-  });
-  batch.set(articleRef, {
-    kind: 'article',
-    board,
-    publisherUid: user.uid,
-    dayKey: cleanDayKey,
-    sourceUrl: cleanSourceUrl,
-    title: sanitizeTextInput(title || body.slice(0, 120), 220),
-    topicId: topicRef.id,
-    createdAt: serverTimestamp(),
-  });
-  if (slotLedgerId) {
-    const slotRef = doc(db, 'ai_autopublish_ledger', slotLedgerId);
-    batch.set(slotRef, {
-      kind: 'slot',
-      board,
-      publisherUid: user.uid,
-      dayKey: cleanDayKey,
-      sourceUrl: cleanSourceUrl,
-      title: sanitizeTextInput(title || body.slice(0, 120), 220),
-      topicId: topicRef.id,
-      createdAt: serverTimestamp(),
-    });
-  }
-
+  let createdTopicId = '';
   try {
-    await batch.commit();
+    // Zero-read, single-write publish: AI does not read topics, user profile, or ledger docs
+    const createdRef = await addDoc(collection(db, 'topics'), topicPayload);
+    createdTopicId = createdRef.id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `topics/${topicRef.id}`);
+    if (isQuotaExceededError(error)) {
+      markFirestoreQuotaExceeded(error);
+      throw new Error('AUTOPUBLISH_QUOTA_COOLDOWN');
+    }
+    if (!suppressErrorLog) {
+      handleFirestoreError(error, OperationType.WRITE, 'topics');
+    }
+    throw error;
   }
 
   const tab = board === 'Makala' ? 'makala' : 'kijiweni';
   void dispatchBackgroundPush({
-    eventId: `topic:${topicRef.id}`,
+    eventId: `topic:${createdTopicId}`,
     scope: 'broadcast',
     title: `${senderLabel} · ${board}`,
     body: (title || body || 'Habari mpya Kijiweni').slice(0, 180),
-    url: `/?mada=${encodeURIComponent(topicRef.id)}`,
-    tag: `malosha-topic-${topicRef.id}`,
-    topicId: topicRef.id,
+    url: `/?mada=${encodeURIComponent(createdTopicId)}`,
+    tag: `malosha-topic-${createdTopicId}`,
+    topicId: createdTopicId,
     tab,
     ...(coverImage ? { image: coverImage } : {}),
   });
 
-  return topicRef.id;
+  return createdTopicId;
 }
 
 export function subscribeHeaderThemeSettings(
@@ -7889,6 +7948,45 @@ function sanitizeBusinessHttpsMediaUrl(raw: string): string {
   return trimmed.startsWith('https://') ? trimmed.slice(0, 500) : '';
 }
 
+const BUSINESS_SHOWCASE_CACHE_KEY = 'malosha_business_showcase_cache_v1';
+
+export function readCachedBusinessShowcaseSettings(): BusinessShowcaseSettings {
+  if (typeof window === 'undefined') return { ...DEFAULT_BUSINESS_SHOWCASE_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(BUSINESS_SHOWCASE_CACHE_KEY);
+    if (!raw) return { ...DEFAULT_BUSINESS_SHOWCASE_SETTINGS };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      hideBusinessIcon: Boolean(parsed?.hideBusinessIcon),
+      hideBusinessIconInMchart: Boolean(parsed?.hideBusinessIconInMchart),
+      updatedBy: typeof parsed?.updatedBy === 'string' ? parsed.updatedBy : '',
+      updatedAt: null,
+    };
+  } catch {
+    return { ...DEFAULT_BUSINESS_SHOWCASE_SETTINGS };
+  }
+}
+
+export function writeCachedBusinessShowcaseSettings(
+  settings: Pick<BusinessShowcaseSettings, 'hideBusinessIcon' | 'hideBusinessIconInMchart'> & {
+    updatedBy?: string;
+  }
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      BUSINESS_SHOWCASE_CACHE_KEY,
+      JSON.stringify({
+        hideBusinessIcon: Boolean(settings.hideBusinessIcon),
+        hideBusinessIconInMchart: Boolean(settings.hideBusinessIconInMchart),
+        updatedBy: typeof settings.updatedBy === 'string' ? settings.updatedBy : '',
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function subscribeBusinessShowcaseSettings(
   onUpdate: (settings: BusinessShowcaseSettings) => void
 ): () => void {
@@ -7897,19 +7995,27 @@ export function subscribeBusinessShowcaseSettings(
     ref,
     (snap) => {
       if (!snap.exists()) {
-        onUpdate({ ...DEFAULT_BUSINESS_SHOWCASE_SETTINGS });
+        if (snap.metadata.fromCache) return;
+        const def = { ...DEFAULT_BUSINESS_SHOWCASE_SETTINGS };
+        writeCachedBusinessShowcaseSettings(def);
+        onUpdate(def);
         return;
       }
       const data = snap.data();
-      onUpdate({
+      const next: BusinessShowcaseSettings = {
         hideBusinessIcon: Boolean(data?.hideBusinessIcon),
         hideBusinessIconInMchart: Boolean(data?.hideBusinessIconInMchart),
         updatedBy: typeof data?.updatedBy === 'string' ? data.updatedBy : '',
         updatedAt: (data?.updatedAt as Timestamp | null) || null,
-      });
+      };
+      writeCachedBusinessShowcaseSettings(next);
+      onUpdate(next);
     },
-    () => {
-      onUpdate({ ...DEFAULT_BUSINESS_SHOWCASE_SETTINGS });
+    (error) => {
+      if (isQuotaExceededError(error)) {
+        markFirestoreQuotaExceeded(error);
+      }
+      // Keep cached visibility state intact on transient/quota errors instead of resetting to visible!
     }
   );
 }
@@ -7922,13 +8028,22 @@ export async function updateBusinessShowcaseSettings(
   }
 ): Promise<void> {
   const path = 'site_settings/business_showcase';
+  writeCachedBusinessShowcaseSettings({
+    hideBusinessIcon: Boolean(nextSettings.hideBusinessIcon),
+    hideBusinessIconInMchart: Boolean(nextSettings.hideBusinessIconInMchart),
+    updatedBy: ownerUid,
+  });
   try {
-    await setDoc(doc(db, 'site_settings', 'business_showcase'), {
-      hideBusinessIcon: Boolean(nextSettings.hideBusinessIcon),
-      hideBusinessIconInMchart: Boolean(nextSettings.hideBusinessIconInMchart),
-      updatedBy: ownerUid,
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      doc(db, 'site_settings', 'business_showcase'),
+      {
+        hideBusinessIcon: Boolean(nextSettings.hideBusinessIcon),
+        hideBusinessIconInMchart: Boolean(nextSettings.hideBusinessIconInMchart),
+        updatedBy: ownerUid,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

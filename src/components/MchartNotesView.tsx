@@ -11,6 +11,7 @@ import {
   ArrowUp,
   Award,
   BookOpen,
+  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -54,8 +55,8 @@ import {
   X,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
-import { collection, doc, onSnapshot } from 'firebase/firestore';
-import { db } from '../firebase';
+import { collection, doc, getDocs, limit, onSnapshot, query } from 'firebase/firestore';
+import { db, isFirestoreQuotaCooldownActive, isQuotaExceededError, markFirestoreQuotaExceeded } from '../firebase';
 import { useLanguage } from '../context/LanguageContext';
 import {
   NotePdfUploadResult,
@@ -163,6 +164,7 @@ import {
   InsertedInlineMedia,
   computeTextAfterInlineMediaInsert,
 } from './InlineMediaInsertModal';
+import { InlineMAiHelperStrip } from './InlineMAiHelperStrip';
 import { MakalaFormatToolbar } from './MakalaFormatToolbar';
 import { extractPlainTextFromPdfFile, MobilePdfNoteReader } from './MobilePdfNoteReader';
 import {
@@ -582,6 +584,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     Boolean(user && (isAdmin || (!isSuspended && note.authorId === user.uid && !note.isLocked)));
 
   const [composerOpen, setComposerOpen] = useState(false);
+  const [mAiHelperOpen, setMAiHelperOpen] = useState(false);
   const [toolbarToolsExpanded, setToolbarToolsExpanded] = useState(false);
   const cabinetScrollRef = useRef<HTMLDivElement>(null);
   const composerFormRef = useRef<HTMLFormElement>(null);
@@ -1265,33 +1268,44 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     return notes.find((n) => n.id === lockModalNote.id) || lockModalNote;
   }, [notes, lockModalNote]);
 
-  // Load member list when owner selects "Specific Users" lock mode during creation
+  // Load member list when owner selects "Specific Users" lock mode during creation (bounded one-time fetch)
   useEffect(() => {
     if (!isAdmin || !composerOpen || !composerLockEnabled || composerLockMode !== 'selected') {
       return;
     }
-    const unsub = onSnapshot(collection(db, 'users'), (snap) => {
-      const list: UserProfile[] = snap.docs
-        .map((d) => {
-          const data = d.data();
-          return {
-            uid: String(data.uid || d.id),
-            displayName: String(data.displayName || 'Mwanachama'),
-            photoURL: String(data.photoURL || ''),
-            bio: String(data.bio || ''),
-            role: (data.role === 'moderator' ? 'moderator' : 'member') as 'member' | 'moderator',
-            verificationBadge: normalizeVerificationBadge(data.verificationBadge),
-            topicsCount: Number(data.topicsCount || 0),
-            repliesCount: Number(data.repliesCount || 0),
-            createdAt: data.createdAt || null,
-            updatedAt: data.updatedAt || null,
-          };
-        })
-        .filter((u) => u.verificationBadge !== 'owner')
-        .sort((a, b) => a.displayName.localeCompare(b.displayName));
-      setComposerMembers(list);
-    });
-    return () => unsub();
+    if (isFirestoreQuotaCooldownActive()) return;
+    let cancelled = false;
+    void getDocs(query(collection(db, 'users'), limit(120)))
+      .then((snap) => {
+        if (cancelled) return;
+        const list: UserProfile[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              uid: String(data.uid || d.id),
+              displayName: String(data.displayName || 'Mwanachama'),
+              photoURL: String(data.photoURL || ''),
+              bio: String(data.bio || ''),
+              role: (data.role === 'moderator' ? 'moderator' : 'member') as 'member' | 'moderator',
+              verificationBadge: normalizeVerificationBadge(data.verificationBadge),
+              topicsCount: Number(data.topicsCount || 0),
+              repliesCount: Number(data.repliesCount || 0),
+              createdAt: data.createdAt || null,
+              updatedAt: data.updatedAt || null,
+            };
+          })
+          .filter((u) => u.verificationBadge !== 'owner')
+          .sort((a, b) => a.displayName.localeCompare(b.displayName));
+        setComposerMembers(list);
+      })
+      .catch((err) => {
+        if (isQuotaExceededError(err)) {
+          markFirestoreQuotaExceeded(err);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [isAdmin, composerOpen, composerLockEnabled, composerLockMode]);
 
   // Fetch current user's access status for all locked notes
@@ -6487,6 +6501,20 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => setMAiHelperOpen((p) => !p)}
+                      aria-pressed={mAiHelperOpen}
+                      className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${
+                        mAiHelperOpen
+                          ? 'border-[#075E54] bg-[#075E54] text-white'
+                          : 'border-emerald-200 bg-emerald-50 text-[#075E54] hover:border-[#075E54]'
+                      }`}
+                    >
+                      <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tr('Msaada wa M-Ai', 'M-Ai Assistant')}</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setShowPreview((p) => !p)}
                       disabled={!rawText.trim()}
                       className="inline-flex min-h-[34px] items-center gap-1 text-xs font-bold text-[#075E54] hover:underline disabled:opacity-40"
@@ -6500,6 +6528,33 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {!showPreview && (
+                  <div className="mt-2">
+                    <InlineMAiHelperStrip
+                      isOpen={mAiHelperOpen}
+                      mode="slide"
+                      user={user}
+                      userDisplayName={userDisplayName}
+                      currentTitle={titleInput}
+                      currentText={rawText}
+                      onInsertReplace={(text, suggestedTitle) => {
+                        setRawText(text);
+                        if (suggestedTitle && !titleInput.trim()) {
+                          setTitleInput(suggestedTitle);
+                        }
+                        noteBodyTextareaRef.current?.focus();
+                      }}
+                      onAppend={(text) => {
+                        setRawText((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${text}` : text));
+                        noteBodyTextareaRef.current?.focus();
+                      }}
+                      onSignIn={onSignIn}
+                      onClose={() => setMAiHelperOpen(false)}
+                      onToast={onToast}
+                    />
+                  </div>
+                )}
 
                 {!showPreview && (
                   <MakalaFormatToolbar

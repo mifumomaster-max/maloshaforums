@@ -373,3 +373,54 @@ export function writeLocalUserMchatTheme(uid: string | null | undefined, themeId
     // Ignore storage errors
   }
 }
+
+export const MAI_CLASSIC_THEME: MchatThemePreset = {
+  id: 'mai_classic',
+  nameSw: 'M-Ai Safi (Asilia)',
+  nameEn: 'M-Ai Classic',
+  isDark: false,
+  canvasBackground: '#F4F6F9',
+  footerBackground: '#FFFFFF',
+  doodleOpacity: 0,
+  ownBubbleBg: '#075E54',
+  ownBubbleText: '#FFFFFF',
+  ownMetaText: '#64748B',
+  peerBubbleBg: '#FFFFFF',
+  peerBubbleText: '#1E293B',
+  peerMetaText: '#64748B',
+  dateBadgeBg: '#F1F5F9',
+  dateBadgeText: '#475569',
+  previewSwatches: ['#F4F6F9', '#075E54', '#0E2640'],
+};
+
+export const MAI_THEMES: readonly MchatThemePreset[] = [MAI_CLASSIC_THEME, ...MCHAT_THEMES];
+
+export const DEFAULT_MAI_THEME_ID = 'mai_classic';
+
+export function getMAiThemeById(themeId?: string | null): MchatThemePreset {
+  const clean = (themeId || '').trim();
+  return MAI_THEMES.find((t) => t.id === clean) || MAI_CLASSIC_THEME;
+}
+
+function mAiThemeLocalStorageKey(uid?: string | null): string {
+  return `malosha_mai_theme_v1:${uid || 'guest'}`;
+}
+
+export function readLocalUserMAiTheme(uid?: string | null): string {
+  if (typeof window === 'undefined') return DEFAULT_MAI_THEME_ID;
+  try {
+    const val = window.localStorage.getItem(mAiThemeLocalStorageKey(uid));
+    return val ? getMAiThemeById(val).id : DEFAULT_MAI_THEME_ID;
+  } catch {
+    return DEFAULT_MAI_THEME_ID;
+  }
+}
+
+export function writeLocalUserMAiTheme(uid: string | null | undefined, themeId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(mAiThemeLocalStorageKey(uid), getMAiThemeById(themeId).id);
+  } catch {
+    // Ignore storage errors
+  }
+}

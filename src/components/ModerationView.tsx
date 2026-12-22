@@ -1566,6 +1566,9 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     }
                     className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#1D4E89] focus:outline-none"
                   >
+                    <option value={5}>{tr('Kila Dakika 5', 'Every 5 min')}</option>
+                    <option value={10}>{tr('Kila Dakika 10', 'Every 10 min')}</option>
+                    <option value={15}>{tr('Kila Dakika 15', 'Every 15 min')}</option>
                     <option value={30}>{tr('Kila Dakika 30', 'Every 30 min')}</option>
                     <option value={60}>{tr('Kila Saa 1', 'Every 1 hour')}</option>
                     <option value={90}>{tr('Kila Dakika 90', 'Every 90 min')}</option>
@@ -1677,6 +1680,8 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     }
                     className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#1D4E89] focus:outline-none"
                   >
+                    <option value={30}>{tr('Kila Dakika 30', 'Every 30 min')}</option>
+                    <option value={60}>{tr('Kila Saa 1', 'Every 1 hour')}</option>
                     <option value={120}>{tr('Kila Saa 2', 'Every 2 hours')}</option>
                     <option value={240}>{tr('Kila Saa 4', 'Every 4 hours')}</option>
                     <option value={360}>{tr('Kila Saa 6', 'Every 6 hours')}</option>
@@ -1731,45 +1736,91 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
             </div>
           </div>
 
-          {/* Blocked Accounts from AI Auto-Post */}
+          {/* Per-User Opt-In Controls (All users start OFF until Owner enables them) */}
           <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[11px] font-semibold text-slate-700 tabular-nums">
                 {tr(
-                  `Akaunti Zilizozuiwa Kwenye AI Auto-Post: ${aiAutopilotSettings.blockedUids.length}`,
-                  `Accounts Excluded from AI Auto-Post: ${aiAutopilotSettings.blockedUids.length}`
+                  `Watumiaji Waliowezeshwa AI Auto-Post: ${aiAutopilotSettings.allowedUids.length}`,
+                  `Users Enabled for AI Auto-Post: ${aiAutopilotSettings.allowedUids.length}`
                 )}
               </p>
-              <button
-                type="button"
-                onClick={() => setSection('members')}
-                className="text-[11px] font-bold text-[#1D4E89] underline underline-offset-2 hover:text-[#0E2640]"
-              >
-                {tr('Chagua Akaunti Kwenye Orodha ya Wanachama', 'Manage in Members List')}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {currentUserUid && (() => {
+                  const selfEnabled =
+                    aiAutopilotSettings.allowedUids.includes(currentUserUid) &&
+                    !aiAutopilotSettings.blockedUids.includes(currentUserUid);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onUpdateAiAutopilotSettings({
+                          ...aiAutopilotSettings,
+                          enabled: selfEnabled ? aiAutopilotSettings.enabled : true,
+                          kijiweniEnabled: selfEnabled
+                            ? aiAutopilotSettings.kijiweniEnabled
+                            : true,
+                          allowedUids: selfEnabled
+                            ? aiAutopilotSettings.allowedUids.filter((u) => u !== currentUserUid)
+                            : Array.from(
+                                new Set([...aiAutopilotSettings.allowedUids, currentUserUid])
+                              ).slice(0, 200),
+                          blockedUids: aiAutopilotSettings.blockedUids.filter(
+                            (u) => u !== currentUserUid
+                          ),
+                        })
+                      }
+                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                        selfEnabled
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+                          : 'border-[#1D4E89] bg-[#1D4E89] text-white hover:bg-[#163A5F]'
+                      }`}
+                    >
+                      {selfEnabled
+                        ? tr('Ondoa Akaunti Yangu', 'Disable My Account')
+                        : tr('Washa Kwa Akaunti Yangu', 'Enable for My Account')}
+                    </button>
+                  );
+                })()}
+                <button
+                  type="button"
+                  onClick={() => setSection('members')}
+                  className="text-[11px] font-bold text-[#1D4E89] underline underline-offset-2 hover:text-[#0E2640]"
+                >
+                  {tr('Chagua Watumiaji Kwenye Orodha', 'Select Users in Members List')}
+                </button>
+              </div>
             </div>
-            {aiAutopilotSettings.blockedUids.length > 0 && (
+
+            {aiAutopilotSettings.allowedUids.length === 0 ? (
+              <p className="mt-1.5 text-[11px] text-amber-800">
+                {tr(
+                  'Kwa chaguo-msingi, automatic post za Kijiweni na Makala zimezimwa kwa watumiaji wote hadi uziwashe kwa kila mtumiaji unayemtaka.',
+                  'By default, automatic Kijiweni and Makala posts stay OFF for all users until you enable specific users.'
+                )}
+              </p>
+            ) : (
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {aiAutopilotSettings.blockedUids.map((blockedUid) => {
-                  const foundMember = members.find((m) => m.uid === blockedUid);
+                {aiAutopilotSettings.allowedUids.map((allowedUid) => {
+                  const foundMember = members.find((m) => m.uid === allowedUid);
                   return (
                     <span
-                      key={blockedUid}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-rose-200 bg-white px-2 py-1 text-[11px] font-semibold text-rose-900"
+                      key={allowedUid}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-white px-2 py-1 text-[11px] font-semibold text-emerald-900"
                     >
-                      <span>{foundMember?.displayName || formatMemberCode(blockedUid)}</span>
+                      <span>{foundMember?.displayName || formatMemberCode(allowedUid)}</span>
                       <button
                         type="button"
                         onClick={() =>
                           void onUpdateAiAutopilotSettings({
                             ...aiAutopilotSettings,
-                            blockedUids: aiAutopilotSettings.blockedUids.filter(
-                              (u) => u !== blockedUid
+                            allowedUids: aiAutopilotSettings.allowedUids.filter(
+                              (u) => u !== allowedUid
                             ),
                           })
                         }
-                        className="rounded px-1 text-rose-700 hover:bg-rose-50"
-                        title={tr('Ondoa kizuizi', 'Allow auto-post')}
+                        className="rounded px-1 text-emerald-700 hover:bg-emerald-50"
+                        title={tr('Zima auto-post kwa mtumiaji huyu', 'Disable auto-post for this user')}
                       >
                         ×
                       </button>
@@ -2509,37 +2560,43 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                           ))}
 
                         {onUpdateAiAutopilotSettings && (() => {
-                          const isAiBlocked = aiAutopilotSettings.blockedUids.includes(member.uid);
+                          const isAiEnabledForMember =
+                            aiAutopilotSettings.allowedUids.includes(member.uid) &&
+                            !aiAutopilotSettings.blockedUids.includes(member.uid);
                           return (
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => {
-                                const nextBlocked = isAiBlocked
-                                  ? aiAutopilotSettings.blockedUids.filter((u) => u !== member.uid)
+                                const nextAllowed = isAiEnabledForMember
+                                  ? aiAutopilotSettings.allowedUids.filter((u) => u !== member.uid)
                                   : Array.from(
-                                      new Set([...aiAutopilotSettings.blockedUids, member.uid])
+                                      new Set([...aiAutopilotSettings.allowedUids, member.uid])
                                     ).slice(0, 200);
+                                const nextBlocked = aiAutopilotSettings.blockedUids.filter(
+                                  (u) => u !== member.uid
+                                );
                                 void onUpdateAiAutopilotSettings({
                                   ...aiAutopilotSettings,
+                                  allowedUids: nextAllowed,
                                   blockedUids: nextBlocked,
                                 });
                               }}
                               className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
-                                isAiBlocked
-                                  ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                isAiEnabledForMember
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
                                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                               }`}
                             >
-                              {isAiBlocked ? (
+                              {isAiEnabledForMember ? (
                                 <>
                                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>{tr('Ruhusu AI Auto-Post', 'Allow AI Auto-Post')}</span>
+                                  <span>{tr('Zima AI Auto-Post', 'Disable AI Auto-Post')}</span>
                                 </>
                               ) : (
                                 <>
-                                  <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>{tr('Zuia AI Auto-Post', 'Block AI Auto-Post')}</span>
+                                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>{tr('Washa AI Auto-Post', 'Enable AI Auto-Post')}</span>
                                 </>
                               )}
                             </button>

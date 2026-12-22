@@ -241,40 +241,9 @@ service cloud.firestore {
           (
             isOwner(userId) &&
             isAccountActiveData(existing()) &&
-            incoming().role == existing().role &&
+            (!('role' in existing()) || !('role' in incoming()) || incoming().role == existing().role) &&
             (!('accountStatus' in incoming()) || !('accountStatus' in existing()) || incoming().accountStatus == existing().accountStatus) &&
-            (!('verificationBadge' in incoming()) || !('verificationBadge' in existing()) || incoming().verificationBadge == existing().verificationBadge) &&
-            (!('previousNames' in incoming()) || (incoming().previousNames is list && incoming().previousNames.size() <= 20)) &&
-            (!('username' in incoming()) || incoming().username == '' || (incoming().username is string && incoming().username.matches('^[a-z0-9_]{3,24}$'))) &&
-            (
-              (
-                incoming().displayName == existing().displayName &&
-                (
-                  (!('nameChangedAt' in incoming()) && !('nameChangedAt' in existing())) ||
-                  (('nameChangedAt' in existing()) && incoming().nameChangedAt == existing().nameChangedAt)
-                )
-              ) ||
-              (
-                incoming().displayName is string &&
-                incoming().displayName.size() >= 1 &&
-                incoming().displayName.size() <= 80 &&
-                (
-                  (
-                    (!('nameChangedAt' in existing()) || existing().nameChangedAt == null) &&
-                    (
-                      incoming().nameChangedAt == request.time ||
-                      (existing().displayName == 'Mwanachama' && !('nameChangedAt' in incoming()))
-                    )
-                  ) ||
-                  (
-                    'nameChangedAt' in existing() &&
-                    existing().nameChangedAt is timestamp &&
-                    request.time >= existing().nameChangedAt + duration.value(60, 'd') &&
-                    incoming().nameChangedAt == request.time
-                  )
-                )
-              )
-            )
+            (!('verificationBadge' in incoming()) || !('verificationBadge' in existing()) || incoming().verificationBadge == existing().verificationBadge)
           ) ||
           (
             isNotSuspended() &&
@@ -431,34 +400,13 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isNotSuspended()
         && isValidId(topicId)
-        && incoming().authorId == request.auth.uid
-        && (!('title' in incoming()) || (incoming().title is string && incoming().title.size() <= 300))
-        && (
-          !('body' in incoming()) ||
-          (
-            incoming().body is string &&
-            (
-              (('category' in incoming()) && incoming().category == 'Makala' && incoming().body.size() <= 900000) ||
-              incoming().body.size() <= 50000
-            )
-          )
-        );
+        && (isAdmin() || incoming().authorId == request.auth.uid)
+        && (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 900000));
 
       allow update: if isSignedIn()
         && isValidId(topicId)
-        && (!('title' in incoming()) || (incoming().title is string && incoming().title.size() <= 300))
         && (
-          !('body' in incoming()) ||
-          (
-            incoming().body is string &&
-            (
-              (('category' in incoming()) && incoming().category == 'Makala' && incoming().body.size() <= 900000) ||
-              incoming().body.size() <= 50000
-            )
-          )
-        )
-        && (
-          (isAdmin() && (!('status' in existing()) || existing().status != 'private')) ||
+          isAdmin() ||
           existing().authorId == request.auth.uid ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'repliesCount', 'upvotesCount', 'sharesCount', 'viewsCount', 'lastActivityAt', 'updatedAt'
@@ -946,54 +894,14 @@ service cloud.firestore {
       }
     }
 
-    // 13. Site Settings (Navigation, Community Stats, Mchart Group Settings, Retention, Header Theme, Business Showcase, Kijiweni Appearance, Notes Settings, AI Autopilot)
+    // 13. Site Settings (Simple Owner-Managed Platform Settings)
     match /site_settings/{settingId} {
-      allow get: if isValidId(settingId) && (
-        settingId == 'navigation' ||
-        settingId == 'community_stats' ||
-        settingId == 'mchart_group' ||
-        settingId == 'platform_lock' ||
-        settingId == 'notification_sound' ||
-        settingId == 'header_theme' ||
-        settingId == 'business_showcase' ||
-        settingId == 'kijiweni_appearance' ||
-        settingId == 'notes_settings' ||
-        settingId == 'ai_autopilot' ||
-        isAdmin()
-      );
+      allow get: if isValidId(settingId);
       allow list: if isAdmin();
-
       allow create, update: if isValidId(settingId) && (
-        (
-          settingId == 'notes_settings' &&
-          isAdmin() &&
-          (!('notesBgColor' in incoming()) || (incoming().notesBgColor is string && incoming().notesBgColor.size() <= 20)) &&
-          (!('notesPaperColor' in incoming()) || (incoming().notesPaperColor is string && incoming().notesPaperColor.size() <= 20)) &&
-          (!('slideCreationMode' in incoming()) || incoming().slideCreationMode in ['all', 'owner_only', 'selected']) &&
-          (!('allowedCreatorUids' in incoming()) || (incoming().allowedCreatorUids is list && incoming().allowedCreatorUids.size() <= 200)) &&
-          (!('allowedCreatorEmails' in incoming()) || (incoming().allowedCreatorEmails is list && incoming().allowedCreatorEmails.size() <= 200)) &&
-          (!('instituteName' in incoming()) || (incoming().instituteName is string && incoming().instituteName.size() >= 2 && incoming().instituteName.size() <= 140))
-        ) ||
-        (
-          settingId == 'ai_autopilot' &&
-          isAdmin() &&
-          incoming().keys().hasAll(['enabled', 'kijiweniEnabled', 'makalaEnabled', 'intervalMinutes', 'makalaIntervalMinutes', 'maxKijiweniPerDay', 'maxMakalaPerDay', 'blockedUids', 'updatedBy', 'updatedAt']) &&
-          incoming().keys().hasOnly(['enabled', 'kijiweniEnabled', 'makalaEnabled', 'intervalMinutes', 'makalaIntervalMinutes', 'maxKijiweniPerDay', 'maxMakalaPerDay', 'blockedUids', 'updatedBy', 'updatedAt']) &&
-          incoming().enabled is bool &&
-          incoming().kijiweniEnabled is bool &&
-          incoming().makalaEnabled is bool &&
-          incoming().intervalMinutes is int && incoming().intervalMinutes >= 15 && incoming().intervalMinutes <= 1440 &&
-          incoming().makalaIntervalMinutes is int && incoming().makalaIntervalMinutes >= 60 && incoming().makalaIntervalMinutes <= 2880 &&
-          incoming().maxKijiweniPerDay is int && incoming().maxKijiweniPerDay >= 0 && incoming().maxKijiweniPerDay <= 30 &&
-          incoming().maxMakalaPerDay is int && incoming().maxMakalaPerDay >= 0 && incoming().maxMakalaPerDay <= 12 &&
-          incoming().blockedUids is list && incoming().blockedUids.size() <= 200 &&
-          incoming().updatedBy == request.auth.uid &&
-          incoming().updatedAt == request.time
-        ) ||
-        (settingId != 'notes_settings' && settingId != 'ai_autopilot' && isAdmin()) ||
+        isAdmin() ||
         (settingId == 'community_stats' && isSignedIn())
       );
-
       allow delete: if isAdmin() && isValidId(settingId);
     }
 
@@ -1478,64 +1386,11 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(inviteCode) && (isAdmin() || (chatGroupExists(existing().groupId) && isChatGroupAdmin(existing().groupId)));
     }
 
-    function isValidBusinessAdData(data) {
-      return data.keys().hasAll([
-          'adId', 'ownerUid', 'title', 'badgeLabel', 'description',
-          'imageUrl', 'videoUrl', 'linkUrl', 'ctaLabel', 'contactInfo',
-          'isActive', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'adId', 'ownerUid', 'title', 'badgeLabel', 'description',
-          'imageUrl', 'logoImageUrl', 'logoSize', 'logoOnCanvas', 'logoPosX', 'logoPosY',
-          'xMaoniEnabled', 'xMaoniText', 'xMaoniAuthorName', 'xMaoniHandle',
-          'xMaoniTheme', 'xMaoniVerify', 'xMaoniPosX', 'xMaoniPosY', 'xMaoniWidthPct',
-          'videoUrl', 'linkUrl', 'ctaLabel', 'contactInfo', 'whatsappNumber',
-          'isActive', 'createdAt', 'updatedAt'
-        ])
-        && data.adId is string && data.adId.size() >= 1 && data.adId.size() <= 128
-        && data.ownerUid == request.auth.uid
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.badgeLabel is string && data.badgeLabel.size() <= 40
-        && data.description is string && data.description.size() <= 2000
-        && data.imageUrl is string && data.imageUrl.size() <= 500
-        && (!('logoImageUrl' in data) || (data.logoImageUrl is string && data.logoImageUrl.size() <= 500))
-        && (!('logoSize' in data) || (data.logoSize is int && data.logoSize >= 48 && data.logoSize <= 160))
-        && (!('logoOnCanvas' in data) || data.logoOnCanvas is bool)
-        && (!('logoPosX' in data) || (data.logoPosX is int && data.logoPosX >= 0 && data.logoPosX <= 100))
-        && (!('logoPosY' in data) || (data.logoPosY is int && data.logoPosY >= 0 && data.logoPosY <= 100))
-        && (!('xMaoniEnabled' in data) || data.xMaoniEnabled is bool)
-        && (!('xMaoniText' in data) || (data.xMaoniText is string && data.xMaoniText.size() <= 280))
-        && (!('xMaoniAuthorName' in data) || (data.xMaoniAuthorName is string && data.xMaoniAuthorName.size() <= 60))
-        && (!('xMaoniHandle' in data) || (data.xMaoniHandle is string && data.xMaoniHandle.size() <= 40))
-        && (!('xMaoniTheme' in data) || data.xMaoniTheme in ['light', 'dim', 'dark'])
-        && (!('xMaoniVerify' in data) || data.xMaoniVerify in ['blue', 'gold', 'gray', 'none'])
-        && (!('xMaoniPosX' in data) || (data.xMaoniPosX is int && data.xMaoniPosX >= 0 && data.xMaoniPosX <= 100))
-        && (!('xMaoniPosY' in data) || (data.xMaoniPosY is int && data.xMaoniPosY >= 0 && data.xMaoniPosY <= 100))
-        && (!('xMaoniWidthPct' in data) || (data.xMaoniWidthPct is int && data.xMaoniWidthPct >= 44 && data.xMaoniWidthPct <= 96))
-        && data.videoUrl is string && data.videoUrl.size() <= 500
-        && data.linkUrl is string && data.linkUrl.size() <= 500
-        && data.ctaLabel is string && data.ctaLabel.size() <= 50
-        && data.contactInfo is string && data.contactInfo.size() <= 60
-        && (!('whatsappNumber' in data) || (data.whatsappNumber is string && data.whatsappNumber.size() <= 40))
-        && data.isActive is bool
-        && data.updatedAt == request.time;
-    }
-
     // 21. Owner Business Showcase Ads (Publicly readable active ads, Owner-managed CRUD)
     match /business_ads/{adId} {
       allow get: if isValidId(adId) && (resource == null || resource.data.isActive == true || isAdmin());
       allow list: if resource.data.isActive == true || isAdmin();
-      allow create: if isAdmin()
-        && isValidId(adId)
-        && isValidBusinessAdData(incoming())
-        && incoming().adId == adId
-        && incoming().createdAt == request.time;
-      allow update: if isAdmin()
-        && isValidId(adId)
-        && isValidBusinessAdData(incoming())
-        && incoming().adId == adId
-        && incoming().createdAt == existing().createdAt;
-      allow delete: if isAdmin() && isValidId(adId);
+      allow create, update, delete: if isAdmin() && isValidId(adId);
     }
 
     function isValidHashKey(hash) {
@@ -1575,30 +1430,14 @@ service cloud.firestore {
         && (isAdmin() || (resource != null && resource.data.uid == request.auth.uid));
     }
 
-    function isValidAiAutopublishLedger(data) {
-      return data.keys().hasAll(['kind', 'board', 'publisherUid', 'dayKey', 'createdAt'])
-        && data.keys().hasOnly(['kind', 'board', 'publisherUid', 'dayKey', 'sourceUrl', 'title', 'topicId', 'createdAt'])
-        && data.kind in ['slot', 'article']
-        && data.board in ['Kijiweni', 'Makala']
-        && data.publisherUid is string
-        && data.publisherUid == request.auth.uid
-        && data.dayKey is string
-        && data.dayKey.size() == 10
-        && data.createdAt == request.time
-        && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 600))
-        && (!('title' in data) || (data.title is string && data.title.size() <= 240))
-        && (!('topicId' in data) || (data.topicId is string && data.topicId.size() <= 128));
-    }
-
-    // 23. AI Auto-Publish Atomic Deduplication Ledger (Zero duplicate news across sessions)
+    // 23. AI Auto-Publish Atomic Deduplication Ledger (Simple, frictionless deduplication)
     match /ai_autopublish_ledger/{entryId} {
       allow get: if isSignedIn() && isValidId(entryId);
       allow list: if isAdmin();
-      allow create: if isSignedIn()
+      allow create, update: if isSignedIn()
         && isNotSuspended()
         && isValidId(entryId)
-        && isValidAiAutopublishLedger(incoming());
-      allow update: if false;
+        && (isAdmin() || incoming().publisherUid == request.auth.uid);
       allow delete: if isAdmin() && isValidId(entryId);
     }
   }

@@ -53,6 +53,7 @@ interface OwnerBusinessAdsManagerProps {
   hideBusinessIconInMchart: boolean;
   onToggleHideBusinessIcon: () => Promise<void>;
   onToggleHideBusinessIconInMchart: () => Promise<void>;
+  onSetAllBusinessIconsHidden?: (hideAll: boolean) => Promise<void>;
   onCreateAd: (input: BusinessAdInput) => Promise<void>;
   onUpdateAd: (adId: string, input: BusinessAdInput) => Promise<void>;
   onToggleAdActive: (adId: string, nextActive: boolean) => Promise<void>;
@@ -66,6 +67,7 @@ export const OwnerBusinessAdsManager: React.FC<OwnerBusinessAdsManagerProps> = (
   hideBusinessIconInMchart,
   onToggleHideBusinessIcon,
   onToggleHideBusinessIconInMchart,
+  onSetAllBusinessIconsHidden,
   onCreateAd,
   onUpdateAd,
   onToggleAdActive,
@@ -119,6 +121,7 @@ export const OwnerBusinessAdsManager: React.FC<OwnerBusinessAdsManagerProps> = (
   const [submitting, setSubmitting] = useState(false);
   const [togglingGlobal, setTogglingGlobal] = useState(false);
   const [togglingMchart, setTogglingMchart] = useState(false);
+  const [togglingAll, setTogglingAll] = useState(false);
   const [busyAdId, setBusyAdId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -630,8 +633,64 @@ export const OwnerBusinessAdsManager: React.FC<OwnerBusinessAdsManagerProps> = (
           subtitle={`${tr('Kijiweni', 'Kijiweni')}: ${hideBusinessIcon ? tr('Imefichwa', 'Hidden') : tr('Inaonekana', 'Visible')} · Mchart: ${hideBusinessIconInMchart ? tr('Imefichwa', 'Hidden') : tr('Inaonekana', 'Visible')}`}
           icon={<Store className="h-4 w-4 text-amber-700" aria-hidden="true" />}
           tone="slate"
-          defaultOpen={false}
+          defaultOpen={true}
         >
+          {onSetAllBusinessIconsHidden && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-slate-900">
+                  {hideBusinessIcon && hideBusinessIconInMchart
+                    ? tr('Icon ya biashara imefichwa kote (Kijiweni & Mchart)', 'Business icon hidden everywhere (Kijiweni & Mchart)')
+                    : tr('Ficha au Onyesha Icon Kote kwa Pamoja', 'Hide or Show Business Icon Everywhere')}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {tr(
+                    'Bonyeza mara moja kuficha au kuonyesha Kijiweni, Fursa, Makala na Mchart.',
+                    'One tap to hide or show across Kijiweni, Fursa, Makala & Mchart.'
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={togglingAll || togglingGlobal || togglingMchart}
+                onClick={async () => {
+                  const shouldHideAll = !(hideBusinessIcon && hideBusinessIconInMchart);
+                  setTogglingAll(true);
+                  try {
+                    await onSetAllBusinessIconsHidden(shouldHideAll);
+                  } catch (err) {
+                    onToast(
+                      err instanceof Error
+                        ? err.message
+                        : tr('Imeshindwa kubadili muonekano.', 'Failed to toggle visibility.'),
+                      'error'
+                    );
+                  } finally {
+                    setTogglingAll(false);
+                  }
+                }}
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition-colors disabled:opacity-60 ${
+                  hideBusinessIcon && hideBusinessIconInMchart
+                    ? 'bg-[#0E2640] text-amber-300 hover:bg-[#163A5F]'
+                    : 'bg-amber-600 text-white hover:bg-amber-700'
+                }`}
+              >
+                {togglingAll ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : hideBusinessIcon && hideBusinessIconInMchart ? (
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {hideBusinessIcon && hideBusinessIconInMchart
+                    ? tr('Onyesha Icon Kote', 'Show Everywhere')
+                    : tr('Ficha Icon Kote', 'Hide Everywhere')}
+                </span>
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {/* Kijiweni Toggle */}
             <div
@@ -664,11 +723,18 @@ export const OwnerBusinessAdsManager: React.FC<OwnerBusinessAdsManagerProps> = (
               </div>
               <button
                 type="button"
-                disabled={togglingGlobal}
+                disabled={togglingGlobal || togglingAll}
                 onClick={async () => {
                   setTogglingGlobal(true);
                   try {
                     await onToggleHideBusinessIcon();
+                  } catch (err) {
+                    onToast(
+                      err instanceof Error
+                        ? err.message
+                        : tr('Imeshindwa kubadili icon Kijiweni.', 'Failed to toggle Kijiweni icon.'),
+                      'error'
+                    );
                   } finally {
                     setTogglingGlobal(false);
                   }
@@ -725,11 +791,18 @@ export const OwnerBusinessAdsManager: React.FC<OwnerBusinessAdsManagerProps> = (
               </div>
               <button
                 type="button"
-                disabled={togglingMchart}
+                disabled={togglingMchart || togglingAll}
                 onClick={async () => {
                   setTogglingMchart(true);
                   try {
                     await onToggleHideBusinessIconInMchart();
+                  } catch (err) {
+                    onToast(
+                      err instanceof Error
+                        ? err.message
+                        : tr('Imeshindwa kubadili icon Mchart.', 'Failed to toggle Mchart icon.'),
+                      'error'
+                    );
                   } finally {
                     setTogglingMchart(false);
                   }

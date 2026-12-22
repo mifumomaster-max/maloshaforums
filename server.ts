@@ -621,12 +621,26 @@ async function startServer() {
           body: serializedBody,
           signal: AbortSignal.timeout(26000),
         });
-        const text = await upstream.text();
         const ct = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
         if ((upstream.status === 502 || upstream.status === 503 || upstream.status === 504) && attempt === 0) {
           await new Promise((resolve) => setTimeout(resolve, 200));
           continue;
         }
+        if (ct.toLowerCase().includes('text/event-stream') && upstream.body) {
+          res.status(upstream.status);
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache, no-transform');
+          res.setHeader('Connection', 'keep-alive');
+          const reader = upstream.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) res.write(Buffer.from(value));
+          }
+          res.end();
+          return;
+        }
+        const text = await upstream.text();
         res.status(upstream.status).set('Content-Type', ct).send(text);
         return;
       } catch (err) {
@@ -901,13 +915,26 @@ async function startServer() {
 
       return blocks
         .map((blk, idx) => {
-          const title = extractTag(blk, 'title');
+          let title = extractTag(blk, 'title');
+          let resolvedSource = source;
+          if (source.startsWith('Habari Tanzania') || source.startsWith('Mitandao TZ')) {
+            const sep = title.lastIndexOf(' - ');
+            if (sep > 16 && sep < title.length - 2) {
+              const maybeSrc = title.slice(sep + 3).trim();
+              const maybeHead = title.slice(0, sep).trim();
+              if (maybeSrc.length >= 2 && maybeSrc.length <= 48 && maybeHead.length >= 10) {
+                resolvedSource = maybeSrc;
+                title = maybeHead;
+              }
+            }
+          }
           const summaryRaw =
             extractTag(blk, 'content:encoded') ||
             extractTag(blk, 'description') ||
             extractTag(blk, 'summary') ||
             extractTag(blk, 'content');
-          const summary = summaryRaw.length > 420 ? `${summaryRaw.slice(0, 417).trim()}…` : summaryRaw;
+          const summaryClean = summaryRaw.length > 420 ? `${summaryRaw.slice(0, 417).trim()}…` : summaryRaw;
+          const summary = summaryClean.length >= 20 ? summaryClean : title;
           const link = extractLink(blk);
           const pubRaw =
             extractTag(blk, 'pubDate') ||
@@ -916,11 +943,11 @@ async function startServer() {
             extractTag(blk, 'published');
           const imageUrl = extractXmlImage(blk);
           return {
-            id: `${region}-${beat.toLowerCase()}-${source.toLowerCase().replace(/\s+/g, '-')}-${idx}`,
+            id: `${region}-${beat.toLowerCase()}-${resolvedSource.toLowerCase().replace(/\s+/g, '-')}-${idx}`,
             title,
             summary,
             link,
-            source,
+            source: resolvedSource,
             region,
             beat,
             imageUrl,
@@ -951,17 +978,27 @@ async function startServer() {
         beat: AutopublishNewsItem['beat'];
         limit: number;
       }> = [
-        { url: 'https://feeds.bbci.co.uk/swahili/rss.xml', source: 'BBC Swahili', region: 'tanzania', beat: 'Habari', limit: 8 },
-        { url: 'https://www.trtafrika.com/swahili/rss', source: 'TRT Afrika Swahili', region: 'tanzania', beat: 'Habari', limit: 5 },
-        { url: 'https://rss.dw.com/xml/rss-swa-all', source: 'DW Kiswahili', region: 'tanzania', beat: 'Siasa', limit: 5 },
-        { url: 'https://feeds.bbci.co.uk/news/world/africa/rss.xml', source: 'BBC Africa', region: 'africa', beat: 'Siasa', limit: 6 },
-        { url: 'https://www.africanews.com/feed/', source: 'Africanews', region: 'africa', beat: 'Jamii', limit: 6 },
-        { url: 'https://feeds.bbci.co.uk/news/business/rss.xml', source: 'BBC Business', region: 'world', beat: 'Biashara', limit: 5 },
-        { url: 'https://techcrunch.com/feed/', source: 'TechCrunch', region: 'world', beat: 'Teknolojia', limit: 5 },
-        { url: 'https://www.theverge.com/rss/index.xml', source: 'The Verge', region: 'world', beat: 'Teknolojia', limit: 4 },
-        { url: 'https://feeds.bbci.co.uk/sport/rss.xml', source: 'BBC Sport', region: 'world', beat: 'Michezo', limit: 5 },
-        { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', source: 'BBC World', region: 'world', beat: 'Siasa', limit: 5 },
-        { url: 'https://www.aljazeera.com/xml/rss/all.xml', source: 'Al Jazeera', region: 'world', beat: 'Habari', limit: 5 },
+        // Tanzanian local TV, Press, Blogs & Trending Social Media first
+        { url: 'https://www.itv.co.tz/rss.xml', source: 'ITV Tanzania', region: 'tanzania', beat: 'Habari', limit: 7 },
+        { url: 'https://news.google.com/rss/search?q=Tanzania+(TBC+OR+ITV+OR+%22Star+TV%22+OR+%22Millard+Ayo%22+OR+Mwananchi+OR+HabariLeo+OR+Nipashe)&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Habari Tanzania', region: 'tanzania', beat: 'Habari', limit: 8 },
+        { url: 'https://habarileo.co.tz/feed/', source: 'HabariLeo', region: 'tanzania', beat: 'Siasa', limit: 6 },
+        { url: 'https://news.google.com/rss/search?q=Tanzania+(Facebook+OR+Instagram+OR+Mitandao+OR+Burudani+OR+Simba+OR+Yanga+OR+Trending)&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Mitandao TZ', region: 'tanzania', beat: 'Jamii', limit: 7 },
+        { url: 'https://www.eatv.tv/rss.xml', source: 'EATV Tanzania', region: 'tanzania', beat: 'Jamii', limit: 6 },
+        { url: 'https://globalpublishers.co.tz/feed/', source: 'Global Publishers', region: 'tanzania', beat: 'Habari', limit: 6 },
+        { url: 'https://issamichuzi.blogspot.com/feeds/posts/default?alt=rss', source: 'Michuzi Blog', region: 'tanzania', beat: 'Jamii', limit: 5 },
+        { url: 'https://www.salehjembe.co.tz/feed/', source: 'Saleh Jembe', region: 'tanzania', beat: 'Michezo', limit: 5 },
+        // Regional & Global Mix
+        { url: 'https://feeds.bbci.co.uk/swahili/rss.xml', source: 'BBC Swahili', region: 'tanzania', beat: 'Habari', limit: 5 },
+        { url: 'https://www.trtafrika.com/swahili/rss', source: 'TRT Afrika Swahili', region: 'tanzania', beat: 'Habari', limit: 4 },
+        { url: 'https://rss.dw.com/xml/rss-swa-all', source: 'DW Kiswahili', region: 'tanzania', beat: 'Siasa', limit: 4 },
+        { url: 'https://feeds.bbci.co.uk/news/world/africa/rss.xml', source: 'BBC Africa', region: 'africa', beat: 'Siasa', limit: 5 },
+        { url: 'https://www.africanews.com/feed/', source: 'Africanews', region: 'africa', beat: 'Jamii', limit: 5 },
+        { url: 'https://feeds.bbci.co.uk/news/business/rss.xml', source: 'BBC Business', region: 'world', beat: 'Biashara', limit: 4 },
+        { url: 'https://techcrunch.com/feed/', source: 'TechCrunch', region: 'world', beat: 'Teknolojia', limit: 4 },
+        { url: 'https://www.theverge.com/rss/index.xml', source: 'The Verge', region: 'world', beat: 'Teknolojia', limit: 3 },
+        { url: 'https://feeds.bbci.co.uk/sport/rss.xml', source: 'BBC Sport', region: 'world', beat: 'Michezo', limit: 4 },
+        { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', source: 'BBC World', region: 'world', beat: 'Siasa', limit: 4 },
+        { url: 'https://www.aljazeera.com/xml/rss/all.xml', source: 'Al Jazeera', region: 'world', beat: 'Habari', limit: 4 },
       ];
 
       const batches = await Promise.all(
@@ -997,7 +1034,7 @@ async function startServer() {
         })
       );
 
-      const items = mixed.slice(0, 48);
+      const items = mixed.slice(0, 60);
       const updatedAt = new Date().toISOString();
       autoNewsCache = {
         expiresAt: Date.now() + 20 * 60 * 1000,
