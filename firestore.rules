@@ -228,7 +228,7 @@ service cloud.firestore {
 
     // 4. Users + Isolated Private Info + Notifications + Followers
     match /users/{userId} {
-      allow get: if isValidId(userId);
+      allow get: if isSignedIn() && isValidId(userId);
       allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
 
       allow create: if isSignedIn()
@@ -401,20 +401,22 @@ service cloud.firestore {
 
     match /topics/{topicId} {
       allow get: if isValidId(topicId)
-        && (!isSignedIn() || isNotBanned())
+        && isSignedIn()
+        && isNotBanned()
         && (
           isAdmin() ||
           !('status' in existing()) ||
           existing().status in ['open', 'locked'] ||
-          (isSignedIn() && existing().authorId == request.auth.uid)
+          existing().authorId == request.auth.uid
         );
 
-      allow list: if (!isSignedIn() || isNotBanned())
+      allow list: if isSignedIn()
+        && isNotBanned()
         && (
           !('status' in resource.data)
           || resource.data.status in ['open', 'locked']
           || (isAdmin() && (!('status' in resource.data) || resource.data.status != 'private'))
-          || (isSignedIn() && resource.data.authorId == request.auth.uid)
+          || resource.data.authorId == request.auth.uid
         );
 
       allow create: if isSignedIn()
@@ -473,13 +475,19 @@ service cloud.firestore {
       match /replies/{replyId} {
         allow get: if isValidId(topicId)
           && isValidId(replyId)
-          && (!('isDeleted' in existing()) || existing().isDeleted != true || isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
+          && isSignedIn()
+          && isNotBanned()
+          && (!('isDeleted' in existing()) || existing().isDeleted != true || isAdmin() || existing().authorId == request.auth.uid);
 
-        allow list: if !('isDeleted' in resource.data)
-          || resource.data.isDeleted != true
-          || isAdmin()
-          || (isSignedIn() && resource.data.authorId == request.auth.uid)
-          || (isAiNewsAssistant() && isPurgeableKijiweniTopic(topicId));
+        allow list: if isSignedIn()
+          && isNotBanned()
+          && (
+            !('isDeleted' in resource.data)
+            || resource.data.isDeleted != true
+            || isAdmin()
+            || resource.data.authorId == request.auth.uid
+            || (isAiNewsAssistant() && isPurgeableKijiweniTopic(topicId))
+          );
 
         allow create: if isSignedIn()
           && isNotSuspended()
@@ -556,12 +564,6 @@ service cloud.firestore {
               (!('isArchived' in existing()) || existing().isArchived != true)
             )
           )
-        ) ||
-        (
-          !isSignedIn() &&
-          resource != null &&
-          (!('visibility' in existing()) || existing().visibility != 'private') &&
-          (!('isArchived' in existing()) || existing().isArchived != true)
         )
       );
 
@@ -686,13 +688,6 @@ service cloud.firestore {
               (!('isArchived' in existing()) || existing().isArchived != true)
             )
           )
-        ) ||
-        (
-          !isSignedIn() &&
-          resource != null &&
-          (!('visibility' in existing()) || existing().visibility != 'private') &&
-          (!('isLocked' in existing()) || existing().isLocked != true) &&
-          (!('isArchived' in existing()) || existing().isArchived != true)
         )
       );
 
@@ -867,7 +862,7 @@ service cloud.firestore {
     }
 
     match /user_presence/{userId} {
-      allow read: if true;
+      allow read: if isSignedIn() && isNotBanned();
       allow write: if isNotBanned() && isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
@@ -908,15 +903,17 @@ service cloud.firestore {
     // 12. Videos & Reels (Simple, Frictionless Member Rules for Video & Photo Posts)
     match /videos/{videoId} {
       allow get: if isValidId(videoId)
-        && (!isSignedIn() || isNotBanned())
-        && (!('isArchived' in existing()) || existing().isArchived != true || isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
+        && isSignedIn()
+        && isNotBanned()
+        && (!('isArchived' in existing()) || existing().isArchived != true || isAdmin() || existing().authorId == request.auth.uid);
 
-      allow list: if (!isSignedIn() || isNotBanned())
+      allow list: if isSignedIn()
+        && isNotBanned()
         && (
           !('isArchived' in resource.data)
           || resource.data.isArchived != true
           || isAdmin()
-          || (isSignedIn() && resource.data.authorId == request.auth.uid)
+          || resource.data.authorId == request.auth.uid
         );
 
       allow create: if isSignedIn() && isNotSuspended() && isValidId(videoId) && incoming().authorId == request.auth.uid;
@@ -941,12 +938,18 @@ service cloud.firestore {
       match /comments/{commentId} {
         allow get: if isValidId(videoId)
           && isValidId(commentId)
-          && (!('isDeleted' in existing()) || existing().isDeleted != true || isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
+          && isSignedIn()
+          && isNotBanned()
+          && (!('isDeleted' in existing()) || existing().isDeleted != true || isAdmin() || existing().authorId == request.auth.uid);
 
-        allow list: if !('isDeleted' in resource.data)
-          || resource.data.isDeleted != true
-          || isAdmin()
-          || (isSignedIn() && resource.data.authorId == request.auth.uid);
+        allow list: if isSignedIn()
+          && isNotBanned()
+          && (
+            !('isDeleted' in resource.data)
+            || resource.data.isDeleted != true
+            || isAdmin()
+            || resource.data.authorId == request.auth.uid
+          );
 
         allow create: if isSignedIn() && isNotSuspended() && isValidId(videoId) && isValidId(commentId);
         allow update, delete: if isSignedIn() && isValidId(videoId) && isValidId(commentId) && (isAdmin() || existing().authorId == request.auth.uid);
@@ -1001,7 +1004,8 @@ service cloud.firestore {
     // 15. Community Polls & Voting
     match /polls/{pollId} {
       allow get: if isValidId(pollId)
-        && (!isSignedIn() || isNotBanned())
+        && isSignedIn()
+        && isNotBanned()
         && (
           (
             (!('status' in existing()) || existing().status in ['open', 'closed'])
@@ -1014,13 +1018,14 @@ service cloud.firestore {
               || ('allowPublicAfterExpiry' in existing() && existing().allowPublicAfterExpiry == true)
             )
           )
-          || (isSignedIn() && existing().createdBy == request.auth.uid)
+          || existing().createdBy == request.auth.uid
         );
 
-      allow list: if (!isSignedIn() || isNotBanned())
+      allow list: if isSignedIn()
+        && isNotBanned()
         && (
           resource.data.status in ['open', 'closed']
-          || (isSignedIn() && resource.data.createdBy == request.auth.uid)
+          || resource.data.createdBy == request.auth.uid
         );
 
       allow create: if isSignedIn() && isNotSuspended() && isValidId(pollId) && incoming().createdBy == request.auth.uid;
@@ -1038,7 +1043,7 @@ service cloud.firestore {
         && (isAdmin() || ('createdBy' in existing() && existing().createdBy == request.auth.uid));
 
       match /tallies/{optionId} {
-        allow list, get: if isValidId(pollId) && isValidId(optionId);
+        allow list, get: if isSignedIn() && isNotBanned() && isValidId(pollId) && isValidId(optionId);
         allow create, update: if isSignedIn() && isNotSuspended() && isValidId(pollId) && isValidId(optionId);
         allow delete: if isSignedIn() && isValidId(pollId) && isValidId(optionId) && (
           isAdmin() ||
@@ -1071,8 +1076,8 @@ service cloud.firestore {
       }
 
       match /comments/{commentId} {
-        allow get: if isValidId(pollId) && isValidId(commentId);
-        allow list: if true;
+        allow get: if isSignedIn() && isNotBanned() && isValidId(pollId) && isValidId(commentId);
+        allow list: if isSignedIn() && isNotBanned();
         allow create: if isSignedIn() && isNotSuspended() && isValidId(pollId) && isValidId(commentId) && incoming().authorId == request.auth.uid;
         allow update: if isSignedIn() && isValidId(pollId) && isValidId(commentId) && (
           isAdmin() ||
@@ -1095,8 +1100,8 @@ service cloud.firestore {
 
     // 16. Poll Tournaments
     match /poll_tournaments/{tournamentId} {
-      allow get: if isValidId(tournamentId) && (!isSignedIn() || isNotSuspended());
-      allow list: if true;
+      allow get: if isValidId(tournamentId) && isNotSuspended();
+      allow list: if isSignedIn() && isNotBanned();
       allow create: if isNotSuspended() && isValidId(tournamentId) && incoming().createdBy == request.auth.uid;
       allow update, delete: if isSignedIn() && isValidId(tournamentId) && (isAdmin() || (isNotSuspended() && 'createdBy' in existing() && existing().createdBy == request.auth.uid));
     }
@@ -1447,8 +1452,8 @@ service cloud.firestore {
 
     // 21. Owner Business Showcase Ads (Publicly readable active ads, Owner-managed CRUD)
     match /business_ads/{adId} {
-      allow get: if isValidId(adId) && (resource == null || resource.data.isActive == true || isAdmin());
-      allow list: if resource.data.isActive == true || isAdmin();
+      allow get: if isSignedIn() && isValidId(adId) && (resource == null || resource.data.isActive == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.isActive == true || isAdmin());
       allow create, update, delete: if isAdmin() && isValidId(adId);
     }
 

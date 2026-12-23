@@ -920,7 +920,35 @@ function ForumShell() {
   const [deletedTopicIds, setDeletedTopicIds] = useState<Set<string>>(() => new Set());
   const deletedTopicIdsRef = useRef<Set<string>>(new Set());
   deletedTopicIdsRef.current = deletedTopicIds;
-  const [topicsFetchLimit, setTopicsFetchLimit] = useState(24);
+  const [topicsFetchLimit, setTopicsFetchLimit] = useState(12);
+  const [topicsRefreshTick, setTopicsRefreshTick] = useState(0);
+  const topicsBoardCacheRef = useRef<{
+    uid: string;
+    ts: number;
+    limitFetched: number;
+    publicTopics: Topic[];
+    makalaLoaded: boolean;
+    makalaTopics: Topic[];
+    fursaLoaded: boolean;
+    fursaTopics: Topic[];
+    ownLoaded: boolean;
+    ownTopics: Topic[];
+    adminArchivedLoaded: boolean;
+    adminArchivedMakala: Topic[];
+  }>({
+    uid: '',
+    ts: 0,
+    limitFetched: 0,
+    publicTopics: [],
+    makalaLoaded: false,
+    makalaTopics: [],
+    fursaLoaded: false,
+    fursaTopics: [],
+    ownLoaded: false,
+    ownTopics: [],
+    adminArchivedLoaded: false,
+    adminArchivedMakala: [],
+  });
   const [hasMoreCloudTopics, setHasMoreCloudTopics] = useState(false);
   const [loadingMoreCloudTopics, setLoadingMoreCloudTopics] = useState(false);
   const [firestoreQuotaExceeded, setFirestoreQuotaExceeded] = useState(() =>
@@ -2070,51 +2098,68 @@ function ForumShell() {
 
   useEffect(() => {
     if (!authReady) return;
-    if (isBanned) {
+    if (!user || isBanned) {
       setBaseTopics([]);
       setLoadingTopics(false);
       setLoadingMoreCloudTopics(false);
       return;
     }
-    if (!hasLoadedInitialTopicsRef.current) {
-      setLoadingTopics(true);
-    }
-    const topicsSafetyTimer = window.setTimeout(() => {
+    if (isFirestoreQuotaCooldownActive()) {
       setLoadingTopics(false);
       setLoadingMoreCloudTopics(false);
-    }, 5000);
+      return;
+    }
+
+    const TOPICS_CACHE_TTL_MS = 2 * 60 * 1000;
+    const cache = topicsBoardCacheRef.current;
+    const uid = user.uid;
+    const cacheExpired = cache.uid !== uid || Date.now() - cache.ts >= TOPICS_CACHE_TTL_MS;
+    if (cacheExpired) {
+      cache.uid = uid;
+      cache.ts = Date.now();
+      cache.limitFetched = 0;
+      cache.publicTopics = [];
+      cache.makalaLoaded = false;
+      cache.makalaTopics = [];
+      cache.fursaLoaded = false;
+      cache.fursaTopics = [];
+      cache.ownLoaded = false;
+      cache.ownTopics = [];
+      cache.adminArchivedLoaded = false;
+      cache.adminArchivedMakala = [];
+    }
+
+    const needPublic = cache.limitFetched < topicsFetchLimit;
+    const needMakala = activeTab === 'makala' && !cache.makalaLoaded;
+    const needFursa = activeTab === 'fursa' && !cache.fursaLoaded;
+    const needOwn = onlyMine && !cache.ownLoaded;
+    const needAdminArchived = isAdmin && activeTab === 'makala' && !cache.adminArchivedLoaded;
+
     const path = 'topics';
-
-    let publicTopics: Topic[] = [];
-    let makalaPublicTopics: Topic[] = [];
-    let fursaPublicTopics: Topic[] = [];
-    let ownTopics: Topic[] = [];
-    let adminArchivedMakala: Topic[] = [];
-
     const mergeTopicLists = () => {
       const hiddenDeleted = deletedTopicIdsRef.current;
       const byId = new Map<string, Topic>();
-      for (const item of publicTopics) {
+      for (const item of cache.publicTopics) {
         if (!hiddenDeleted.has(item.id) && item.status !== 'archived' && item.status !== 'private') {
           byId.set(item.id, item);
         }
       }
-      for (const item of makalaPublicTopics) {
+      for (const item of cache.makalaTopics) {
         if (!hiddenDeleted.has(item.id) && item.status !== 'archived' && item.status !== 'private') {
           byId.set(item.id, item);
         }
       }
-      for (const item of fursaPublicTopics) {
+      for (const item of cache.fursaTopics) {
         if (!hiddenDeleted.has(item.id) && item.status !== 'archived' && item.status !== 'private') {
           byId.set(item.id, item);
         }
       }
-      for (const item of ownTopics) {
+      for (const item of cache.ownTopics) {
         if (!hiddenDeleted.has(item.id) && (item.status !== 'archived' || normalizeBoardCategory(item.category) === 'Makala')) {
           byId.set(item.id, item);
         }
       }
-      for (const item of adminArchivedMakala) {
+      for (const item of cache.adminArchivedMakala) {
         if (!hiddenDeleted.has(item.id) && normalizeBoardCategory(item.category) === 'Makala') {
           byId.set(item.id, item);
         }
@@ -2131,195 +2176,201 @@ function ForumShell() {
       setLoadingMoreCloudTopics(false);
     };
 
-    if (isFirestoreQuotaCooldownActive()) {
-      setLoadingTopics(false);
-      setLoadingMoreCloudTopics(false);
-      return () => {
-        window.clearTimeout(topicsSafetyTimer);
-      };
-    }
-
-    const qPublicOrdered = query(
-      collection(db, path),
-      where('status', 'in', ['open', 'locked']),
-      orderBy('createdAt', 'desc'),
-      limit(topicsFetchLimit)
-    );
-    let unsubPublicFallback: (() => void) | null = null;
-    const unsubPublic = onSnapshot(
-      qPublicOrdered,
-      (snapshot) => {
-        publicTopics = snapshot.docs.map((d) => mapTopicSnapshotDoc(d));
-        setHasMoreCloudTopics(snapshot.docs.length >= topicsFetchLimit);
+    if (!needPublic && !needMakala && !needFursa && !needOwn && !needAdminArchived) {
+      if (cache.publicTopics.length > 0 || cache.makalaTopics.length > 0 || cache.fursaTopics.length > 0) {
         mergeTopicLists();
-      },
-      (error) => {
-        if ((error as { code?: string })?.code === 'failed-precondition') {
-          const qPublicUnordered = query(
-            collection(db, path),
-            where('status', 'in', ['open', 'locked']),
-            limit(topicsFetchLimit)
-          );
-          unsubPublicFallback = onSnapshot(
-            qPublicUnordered,
-            (snapshot) => {
-              publicTopics = snapshot.docs.map((d) => mapTopicSnapshotDoc(d));
-              setHasMoreCloudTopics(false);
-              mergeTopicLists();
-            },
-            (fallbackErr) => {
-              setLoadingTopics(false);
-              setLoadingMoreCloudTopics(false);
-              if (isQuotaExceededError(fallbackErr)) {
-                markFirestoreQuotaExceeded(fallbackErr);
-              }
-            }
-          );
-          return;
-        }
+      } else {
         setLoadingTopics(false);
         setLoadingMoreCloudTopics(false);
-        if (isQuotaExceededError(error)) {
-          markFirestoreQuotaExceeded(error);
-        }
       }
-    );
+      return;
+    }
 
-    const subscribeDedicatedBoard = (
-      board: 'Makala' | 'Fursa',
-      assignTopics: (rows: Topic[]) => void
-    ) => {
-      let unsubTier2: (() => void) | null = null;
-      let unsubTier3: (() => void) | null = null;
+    if (!hasLoadedInitialTopicsRef.current) {
+      setLoadingTopics(true);
+    }
 
-      const qOrdered = query(
-        collection(db, path),
-        where('status', 'in', ['open', 'locked']),
-        where('category', '==', board),
-        orderBy('createdAt', 'desc'),
-        limit(20)
-      );
+    let cancelled = false;
+    const tasks: Array<Promise<void>> = [];
 
-      const unsubTier1 = onSnapshot(
-        qOrdered,
-        (snapshot) => {
-          assignTopics(snapshot.docs.map((d) => mapTopicSnapshotDoc(d)));
-          mergeTopicLists();
-        },
-        (err) => {
-          if (isQuotaExceededError(err)) {
-            markFirestoreQuotaExceeded(err);
-            return;
-          }
-          if ((err as { code?: string })?.code !== 'failed-precondition') return;
-          const qCategoryUnordered = query(
-            collection(db, path),
-            where('status', 'in', ['open', 'locked']),
-            where('category', '==', board),
-            limit(20)
-          );
-          unsubTier2 = onSnapshot(
-            qCategoryUnordered,
-            (snap2) => {
-              assignTopics(snap2.docs.map((d) => mapTopicSnapshotDoc(d)));
-              mergeTopicLists();
-            },
-            (err2) => {
-              if (isQuotaExceededError(err2)) {
-                markFirestoreQuotaExceeded(err2);
-                return;
-              }
-              if ((err2 as { code?: string })?.code !== 'failed-precondition') return;
-              const qBoardFallback = query(
+    if (needPublic) {
+      tasks.push(
+        (async () => {
+          try {
+            const snap = await getDocs(
+              query(
                 collection(db, path),
                 where('status', 'in', ['open', 'locked']),
-                limit(45)
-              );
-              unsubTier3 = onSnapshot(
-                qBoardFallback,
-                (snap3) => {
-                  assignTopics(
-                    snap3.docs
-                      .map((d) => mapTopicSnapshotDoc(d))
-                      .filter((item) => normalizeBoardCategory(item.category) === board)
-                  );
-                  mergeTopicLists();
-                },
-                (err3) => {
-                  if (isQuotaExceededError(err3)) {
-                    markFirestoreQuotaExceeded(err3);
-                  }
-                }
-              );
+                orderBy('createdAt', 'desc'),
+                limit(topicsFetchLimit)
+              )
+            );
+            if (cancelled) return;
+            cache.publicTopics = snap.docs.map((d) => mapTopicSnapshotDoc(d));
+            cache.limitFetched = topicsFetchLimit;
+            cache.ts = Date.now();
+            setHasMoreCloudTopics(snap.docs.length >= topicsFetchLimit);
+          } catch (error) {
+            if (isQuotaExceededError(error)) {
+              markFirestoreQuotaExceeded(error);
+              return;
             }
-          );
-        }
-      );
-
-      return () => {
-        unsubTier1();
-        if (unsubTier2) unsubTier2();
-        if (unsubTier3) unsubTier3();
-      };
-    };
-
-    // Dedicated Makala & Fursa listeners so all users see recent posts regardless of Kijiweni volume
-    const unsubMakala = subscribeDedicatedBoard('Makala', (rows) => {
-      makalaPublicTopics = rows;
-    });
-    const unsubFursa = subscribeDedicatedBoard('Fursa', (rows) => {
-      fursaPublicTopics = rows;
-    });
-
-    let unsubOwn: (() => void) | null = null;
-    if (user?.uid) {
-      const qOwn = query(collection(db, path), where('authorId', '==', user.uid), limit(25));
-      unsubOwn = onSnapshot(
-        qOwn,
-        (snapshot) => {
-          ownTopics = snapshot.docs.map((d) => mapTopicSnapshotDoc(d));
-          mergeTopicLists();
-        },
-        (error) => {
-          if (isQuotaExceededError(error)) {
-            markFirestoreQuotaExceeded(error);
+            if ((error as { code?: string })?.code === 'failed-precondition') {
+              try {
+                const fallbackSnap = await getDocs(
+                  query(
+                    collection(db, path),
+                    where('status', 'in', ['open', 'locked']),
+                    limit(topicsFetchLimit)
+                  )
+                );
+                if (cancelled) return;
+                cache.publicTopics = fallbackSnap.docs.map((d) => mapTopicSnapshotDoc(d));
+                cache.limitFetched = topicsFetchLimit;
+                setHasMoreCloudTopics(false);
+              } catch (fallbackErr) {
+                if (isQuotaExceededError(fallbackErr)) markFirestoreQuotaExceeded(fallbackErr);
+              }
+            }
           }
-        }
+        })()
       );
     }
 
-    let unsubAdminArchived: (() => void) | null = null;
-    if (isAdmin) {
-      const qAdminArchived = query(collection(db, path), where('status', '==', 'archived'), limit(20));
-      unsubAdminArchived = onSnapshot(
-        qAdminArchived,
-        (snapshot) => {
-          adminArchivedMakala = snapshot.docs
-            .map((d) => mapTopicSnapshotDoc(d))
-            .filter((item) => normalizeBoardCategory(item.category) === 'Makala');
-          mergeTopicLists();
-        },
-        (error) => {
-          if (isQuotaExceededError(error)) {
-            markFirestoreQuotaExceeded(error);
+    if (needMakala) {
+      tasks.push(
+        (async () => {
+          try {
+            const snap = await getDocs(
+              query(
+                collection(db, path),
+                where('status', 'in', ['open', 'locked']),
+                where('category', '==', 'Makala'),
+                orderBy('createdAt', 'desc'),
+                limit(10)
+              )
+            );
+            if (cancelled) return;
+            cache.makalaTopics = snap.docs.map((d) => mapTopicSnapshotDoc(d));
+            cache.makalaLoaded = true;
+          } catch (err) {
+            if (isQuotaExceededError(err)) {
+              markFirestoreQuotaExceeded(err);
+              return;
+            }
+            if ((err as { code?: string })?.code === 'failed-precondition') {
+              try {
+                const snap2 = await getDocs(
+                  query(
+                    collection(db, path),
+                    where('status', 'in', ['open', 'locked']),
+                    where('category', '==', 'Makala'),
+                    limit(10)
+                  )
+                );
+                if (cancelled) return;
+                cache.makalaTopics = snap2.docs.map((d) => mapTopicSnapshotDoc(d));
+                cache.makalaLoaded = true;
+              } catch {
+                // ignore
+              }
+            }
           }
-        }
+        })()
       );
     }
+
+    if (needFursa) {
+      tasks.push(
+        (async () => {
+          try {
+            const snap = await getDocs(
+              query(
+                collection(db, path),
+                where('status', 'in', ['open', 'locked']),
+                where('category', '==', 'Fursa'),
+                orderBy('createdAt', 'desc'),
+                limit(10)
+              )
+            );
+            if (cancelled) return;
+            cache.fursaTopics = snap.docs.map((d) => mapTopicSnapshotDoc(d));
+            cache.fursaLoaded = true;
+          } catch (err) {
+            if (isQuotaExceededError(err)) {
+              markFirestoreQuotaExceeded(err);
+              return;
+            }
+            if ((err as { code?: string })?.code === 'failed-precondition') {
+              try {
+                const snap2 = await getDocs(
+                  query(
+                    collection(db, path),
+                    where('status', 'in', ['open', 'locked']),
+                    where('category', '==', 'Fursa'),
+                    limit(10)
+                  )
+                );
+                if (cancelled) return;
+                cache.fursaTopics = snap2.docs.map((d) => mapTopicSnapshotDoc(d));
+                cache.fursaLoaded = true;
+              } catch {
+                // ignore
+              }
+            }
+          }
+        })()
+      );
+    }
+
+    if (needOwn) {
+      tasks.push(
+        (async () => {
+          try {
+            const snap = await getDocs(
+              query(collection(db, path), where('authorId', '==', uid), limit(12))
+            );
+            if (cancelled) return;
+            cache.ownTopics = snap.docs.map((d) => mapTopicSnapshotDoc(d));
+            cache.ownLoaded = true;
+          } catch (err) {
+            if (isQuotaExceededError(err)) markFirestoreQuotaExceeded(err);
+          }
+        })()
+      );
+    }
+
+    if (needAdminArchived) {
+      tasks.push(
+        (async () => {
+          try {
+            const snap = await getDocs(
+              query(collection(db, path), where('status', '==', 'archived'), limit(10))
+            );
+            if (cancelled) return;
+            cache.adminArchivedMakala = snap.docs
+              .map((d) => mapTopicSnapshotDoc(d))
+              .filter((item) => normalizeBoardCategory(item.category) === 'Makala');
+            cache.adminArchivedLoaded = true;
+          } catch (err) {
+            if (isQuotaExceededError(err)) markFirestoreQuotaExceeded(err);
+          }
+        })()
+      );
+    }
+
+    void Promise.all(tasks).finally(() => {
+      if (cancelled) return;
+      mergeTopicLists();
+    });
 
     return () => {
-      window.clearTimeout(topicsSafetyTimer);
-      unsubPublic();
-      if (unsubPublicFallback) unsubPublicFallback();
-      unsubMakala();
-      unsubFursa();
-      if (unsubOwn) unsubOwn();
-      if (unsubAdminArchived) unsubAdminArchived();
+      cancelled = true;
     };
-  }, [authReady, user?.uid, isAdmin, topicsFetchLimit, isBanned]);
+  }, [authReady, user?.uid, isAdmin, topicsFetchLimit, topicsRefreshTick, activeTab, onlyMine, isBanned]);
 
   useEffect(() => {
-    if (!authReady || isBanned || isFirestoreQuotaCooldownActive()) return;
+    if (!authReady || !user || isBanned || isFirestoreQuotaCooldownActive()) return;
     if (sortMode !== 'oldest' && sortMode !== 'mixed') {
       return;
     }
@@ -2333,7 +2384,7 @@ function ForumShell() {
             collection(db, 'topics'),
             where('status', 'in', ['open', 'locked']),
             orderBy('createdAt', 'asc'),
-            limit(120)
+            limit(20)
           )
         );
         if (cancelled) return;
@@ -2341,26 +2392,6 @@ function ForumShell() {
       } catch (err) {
         if (isQuotaExceededError(err)) {
           markFirestoreQuotaExceeded(err);
-          return;
-        }
-        try {
-          const fallbackSnap = await getDocs(
-            query(collection(db, 'topics'), where('status', 'in', ['open', 'locked']), limit(200))
-          );
-          if (cancelled) return;
-          const oldestSorted = fallbackSnap.docs
-            .map((d) => mapTopicSnapshotDoc(d))
-            .sort((a, b) => {
-              const am = a.createdAt ? a.createdAt.toMillis() : Date.now();
-              const bm = b.createdAt ? b.createdAt.toMillis() : Date.now();
-              return am - bm;
-            })
-            .slice(0, 120);
-          setOlderArchiveTopics(oldestSorted);
-        } catch (fallbackErr) {
-          if (isQuotaExceededError(fallbackErr)) {
-            markFirestoreQuotaExceeded(fallbackErr);
-          }
         }
       }
     })();
@@ -2368,10 +2399,10 @@ function ForumShell() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, sortMode, olderArchiveTopics.length, isBanned]);
+  }, [authReady, user?.uid, sortMode, olderArchiveTopics.length, isBanned]);
 
   useEffect(() => {
-    if (!authReady || isBanned || isFirestoreQuotaCooldownActive()) return;
+    if (!authReady || !user || isBanned || isFirestoreQuotaCooldownActive()) return;
     if (sortMode !== 'votes') return;
     if (popularArchiveTopics.length > 0) return;
 
@@ -2383,7 +2414,7 @@ function ForumShell() {
             collection(db, 'topics'),
             where('status', 'in', ['open', 'locked']),
             orderBy('upvotesCount', 'desc'),
-            limit(100)
+            limit(20)
           )
         );
         if (cancelled) return;
@@ -2391,22 +2422,6 @@ function ForumShell() {
       } catch (err) {
         if (isQuotaExceededError(err)) {
           markFirestoreQuotaExceeded(err);
-          return;
-        }
-        try {
-          const fallbackSnap = await getDocs(
-            query(collection(db, 'topics'), where('status', 'in', ['open', 'locked']), limit(200))
-          );
-          if (cancelled) return;
-          const popularSorted = fallbackSnap.docs
-            .map((d) => mapTopicSnapshotDoc(d))
-            .sort((a, b) => (b.upvotesCount || 0) - (a.upvotesCount || 0))
-            .slice(0, 100);
-          setPopularArchiveTopics(popularSorted);
-        } catch (fallbackErr) {
-          if (isQuotaExceededError(fallbackErr)) {
-            markFirestoreQuotaExceeded(fallbackErr);
-          }
         }
       }
     })();
@@ -2414,19 +2429,27 @@ function ForumShell() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, sortMode, popularArchiveTopics.length, isBanned]);
+  }, [authReady, user?.uid, sortMode, popularArchiveTopics.length, isBanned]);
 
   const handleLoadMoreCloudTopics = useCallback(() => {
     if (loadingMoreCloudTopics || !hasMoreCloudTopics) return;
     suppressNextTopicsAlertRef.current = true;
     setLoadingMoreCloudTopics(true);
-    setTopicsFetchLimit((prev) => prev + 24);
+    setTopicsFetchLimit((prev) => prev + 12);
   }, [loadingMoreCloudTopics, hasMoreCloudTopics]);
 
-  // Real-time Malosha Reels short videos & photo-music feed listener (plus signed-in author's private posts)
+  // Lazy one-time Malosha Reels videos loader (only fetches when Video tab or deep-link video is opened)
   useEffect(() => {
-    if (!authReady || isSuspended || isBanned) {
+    if (!authReady || !user || isSuspended || isBanned) {
       setVideos([]);
+      setLoadingVideos(false);
+      return;
+    }
+    if (activeTab !== 'video' && !initialVideoId) {
+      setLoadingVideos(false);
+      return;
+    }
+    if (videos.length > 0 || isFirestoreQuotaCooldownActive()) {
       setLoadingVideos(false);
       return;
     }
@@ -2467,72 +2490,52 @@ function ForumShell() {
       };
     };
 
-    let publicList: VideoPost[] = [];
-    let ownPrivateList: VideoPost[] = [];
-
-    const mergeLists = () => {
-      const byId = new Map<string, VideoPost>();
-      for (const item of publicList) byId.set(item.id, item);
-      for (const item of ownPrivateList) byId.set(item.id, item);
-      const merged = Array.from(byId.values()).sort((a, b) => {
-        const msA = a.createdAt ? a.createdAt.toMillis() : Date.now();
-        const msB = b.createdAt ? b.createdAt.toMillis() : Date.now();
-        return msB - msA;
-      });
-      setVideos(merged);
-      setLoadingVideos(false);
-    };
-
-    if (isFirestoreQuotaCooldownActive()) {
-      setLoadingVideos(false);
-      return;
-    }
-
-    const qPublic = query(
-      collection(db, path),
-      where('isArchived', '==', false),
-      orderBy('createdAt', 'desc'),
-      limit(20)
-    );
-
-    const unsubPublic = onSnapshot(
-      qPublic,
-      (snapshot) => {
-        publicList = snapshot.docs.map((d) => mapVideoDoc(d));
-        mergeLists();
-      },
-      (error) => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [publicSnap, ownSnap] = await Promise.all([
+          getDocs(
+            query(
+              collection(db, path),
+              where('isArchived', '==', false),
+              orderBy('createdAt', 'desc'),
+              limit(12)
+            )
+          ),
+          getDocs(
+            query(collection(db, path), where('authorId', '==', user.uid), limit(8))
+          ).catch(() => null),
+        ]);
+        if (cancelled) return;
+        const byId = new Map<string, VideoPost>();
+        for (const d of publicSnap.docs) {
+          const item = mapVideoDoc(d);
+          byId.set(item.id, item);
+        }
+        if (ownSnap) {
+          for (const d of ownSnap.docs) {
+            const item = mapVideoDoc(d);
+            byId.set(item.id, item);
+          }
+        }
+        const merged = Array.from(byId.values()).sort((a, b) => {
+          const msA = a.createdAt ? a.createdAt.toMillis() : Date.now();
+          const msB = b.createdAt ? b.createdAt.toMillis() : Date.now();
+          return msB - msA;
+        });
+        setVideos(merged);
+        setLoadingVideos(false);
+      } catch (error) {
+        if (cancelled) return;
         setLoadingVideos(false);
         handleSnapshotObserverError(error, OperationType.LIST, path);
       }
-    );
-
-    let unsubOwn: (() => void) | null = null;
-    if (user?.uid) {
-      const qOwn = query(
-        collection(db, path),
-        where('authorId', '==', user.uid),
-        limit(15)
-      );
-      unsubOwn = onSnapshot(
-        qOwn,
-        (snapshot) => {
-          ownPrivateList = snapshot.docs.map((d) => mapVideoDoc(d));
-          mergeLists();
-        },
-        (error) => {
-          if (isQuotaExceededError(error)) {
-            markFirestoreQuotaExceeded(error);
-          }
-        }
-      );
-    }
+    })();
 
     return () => {
-      unsubPublic();
-      if (unsubOwn) unsubOwn();
+      cancelled = true;
     };
-  }, [authReady, user?.uid, isSuspended, isBanned]);
+  }, [authReady, user?.uid, activeTab, initialVideoId, isSuspended, isBanned, videos.length]);
 
   // Sync user's liked videos ONLY when user visits Video tab or opens a shared video (saves 20-35 getDoc reads on startup)
   useEffect(() => {
@@ -2573,19 +2576,22 @@ function ForumShell() {
     };
   }, [authReady, user, videos, isBanned, activeTab, initialVideoId]);
 
-  // Real-time community polls listener (open & closed public polls + own drafts)
+  // Lazy cached community polls loader (ONLY when signed in AND viewing Mpoll or opening a shared poll)
   useEffect(() => {
-    if (isSuspended || isBanned) {
-      setPolls([]);
+    if (!authReady || !user || isSuspended || isBanned) {
+      if (!user || isSuspended || isBanned) {
+        setPolls([]);
+      }
       setLoadingPolls(false);
       return;
     }
-    if (!authReady) {
+    if (activeTab !== 'votes' && !selectedPollId) {
+      setLoadingPolls(false);
       return;
     }
     const unsub = subscribePolls(
       isAdmin,
-      user?.uid || null,
+      user.uid,
       (list) => {
         setPolls(list);
         writeCachedPolls(list);
@@ -2596,7 +2602,7 @@ function ForumShell() {
       }
     );
     return () => unsub();
-  }, [authReady, isAdmin, user?.uid, isSuspended, isBanned]);
+  }, [authReady, isAdmin, user?.uid, activeTab, selectedPollId, isSuspended, isBanned]);
 
   // Real-time Facebook-style pop, sound & phone notification when a new Mpoll is published today
   useEffect(() => {
@@ -2703,13 +2709,15 @@ function ForumShell() {
     }
   }, [user]);
 
-  // Lightweight visible-only vote lookup (no N+1 listeners across all topics)
+  // Lightweight visible-only vote lookup (skips client-only live_news_ IDs, caps batch to 12, honors quota cooldown)
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authReady || !user || isFirestoreQuotaCooldownActive()) return;
     const uid = user.uid;
     const idsToCheck = Array.from(
-      new Set([...visibleTopicIds, ...(selectedTopicId ? [selectedTopicId] : [])])
-    ).filter((id) => !checkedVoteKeysRef.current.has(`${uid}:${id}`));
+      new Set([...visibleTopicIds.slice(0, 12), ...(selectedTopicId ? [selectedTopicId] : [])])
+    ).filter(
+      (id) => !id.startsWith('live_news_') && !checkedVoteKeysRef.current.has(`${uid}:${id}`)
+    );
 
     if (idsToCheck.length === 0) return;
     let cancelled = false;
@@ -2720,8 +2728,12 @@ function ForumShell() {
         try {
           const snap = await getDoc(doc(db, 'topics', topicId, 'votes', uid));
           return { topicId, voted: snap.exists() };
-        } catch {
-          checkedVoteKeysRef.current.delete(`${uid}:${topicId}`);
+        } catch (err) {
+          if (isQuotaExceededError(err)) {
+            markFirestoreQuotaExceeded(err);
+          } else {
+            checkedVoteKeysRef.current.delete(`${uid}:${topicId}`);
+          }
           return null;
         }
       })
@@ -2784,31 +2796,33 @@ function ForumShell() {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Subscribe Mchart Group Settings (public metadata for group photo, lock, disappearing timer, invite preview)
+  // Cached Mchart Group Settings (ONLY when signed in)
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user) return;
     const unsub = subscribeMchartGroupSettings((settings) => {
       setMchartGroupSettings(settings);
     });
     return () => unsub();
-  }, [authReady]);
+  }, [authReady, user?.uid]);
 
-  // Subscribe Mchart Group Read Cursors (true gray vs blue ticks across group members)
+  // Cached Mchart Group Read Cursors (ONLY when signed in AND inside Mchat)
   useEffect(() => {
-    if (!authReady || !user || isBanned) {
-      setGroupReadCursors([]);
+    if (!authReady || !user || isBanned || activeTab !== 'chat') {
+      if (!user || isBanned) setGroupReadCursors([]);
       return;
     }
     const unsub = subscribeMchartGroupReadCursors((cursors) => {
       setGroupReadCursors(cursors);
     });
     return () => unsub();
-  }, [authReady, user, isBanned]);
+  }, [authReady, user?.uid, isBanned, activeTab]);
 
-  // Real-time community group chat listener (auto-reconnect + server catch-up sync so long sessions never stall)
+  // Real-time community group chat listener (ONLY inside Mchat tab to avoid idle read spikes)
   useEffect(() => {
-    if (isSuspended || isBanned) {
-      setRawChatMessages([]);
+    if (isSuspended || isBanned || activeTab !== 'chat') {
+      if (isSuspended || isBanned || !user) {
+        setRawChatMessages([]);
+      }
       setLoadingChat(false);
       return;
     }
@@ -2833,7 +2847,7 @@ function ForumShell() {
     const q = query(
       collection(db, path),
       orderBy('createdAt', 'desc'),
-      limit(80)
+      limit(35)
     );
 
     let disposed = false;
@@ -3025,7 +3039,7 @@ function ForumShell() {
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('online', handleResume);
     };
-  }, [authReady, user?.uid, isSuspended]);
+  }, [authReady, user?.uid, isSuspended, isBanned, activeTab]);
 
   // Apply dynamic disappearing-messages filter in real time
   const chatMessages = useMemo(() => {
@@ -3035,11 +3049,13 @@ function ForumShell() {
     return rawChatMessages.filter((m) => !m.createdAt || m.createdAt.toMillis() >= cutoffMs);
   }, [rawChatMessages, mchartGroupSettings.disappearAfterSeconds, nowTickMs]);
 
-  // Real-time Mchart Notes listener (signed-in members: public notes + own private notes; owner sees all)
+  // Mchart Notes listener (ONLY when signed in AND inside Mchat tab)
   const backfilledNoteVisibilityRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (isSuspended || isBanned) {
-      setMchartNotes([]);
+    if (isSuspended || isBanned || activeTab !== 'chat') {
+      if (isSuspended || isBanned || !user) {
+        setMchartNotes([]);
+      }
       setLoadingNotes(false);
       return;
     }
@@ -3202,7 +3218,7 @@ function ForumShell() {
       const qAdmin = query(
         collection(db, path),
         orderBy('createdAt', 'desc'),
-        limit(120)
+        limit(45)
       );
       let backfillTimer: number | null = null;
       let disposed = false;
@@ -3280,7 +3296,7 @@ function ForumShell() {
       collection(db, path),
       where('visibility', '==', 'public'),
       orderBy('createdAt', 'desc'),
-      limit(80)
+      limit(40)
     );
     let unsubPublicFallback: (() => void) | null = null;
     const unsubPublic = onSnapshot(
@@ -3294,7 +3310,8 @@ function ForumShell() {
         if ((error as { code?: string })?.code === 'failed-precondition') {
           const qPublicUnordered = query(
             collection(db, path),
-            where('visibility', '==', 'public')
+            where('visibility', '==', 'public'),
+            limit(40)
           );
           unsubPublicFallback = onSnapshot(
             qPublicUnordered,
@@ -3321,7 +3338,8 @@ function ForumShell() {
 
     const qOwn = query(
       collection(db, path),
-      where('authorId', '==', user.uid)
+      where('authorId', '==', user.uid),
+      limit(25)
     );
     const unsubOwn = onSnapshot(
       qOwn,
@@ -3341,7 +3359,7 @@ function ForumShell() {
       unsubPublicFallback?.();
       unsubOwn();
     };
-  }, [authReady, user?.uid, isAdmin, isSuspended, isBanned]);
+  }, [authReady, user?.uid, isAdmin, isSuspended, isBanned, activeTab]);
 
   const isKickedFromGroup = useMemo(
     () => Boolean(user?.uid && !isAdmin && mchartGroupSettings.kickedUids.includes(user.uid)),
@@ -3654,7 +3672,7 @@ function ForumShell() {
     const q = query(
       collection(db, path),
       where('participants', 'array-contains', uid),
-      limit(80)
+      limit(25)
     );
 
     let disposed = false;
@@ -3867,10 +3885,10 @@ function ForumShell() {
     };
   }, [authReady, user?.uid, isSuspended, isBanned]);
 
-  // Real-time 24h Mchart Photo Statuses (Members + Personal audience + Author's own statuses)
+  // Real-time 24h Mchart Photo Statuses (ONLY inside Mchat tab)
   useEffect(() => {
-    if (isSuspended || isBanned) {
-      setMchartStatuses([]);
+    if (isSuspended || isBanned || activeTab !== 'chat') {
+      if (isSuspended || isBanned || !user) setMchartStatuses([]);
       setLoadingStatuses(false);
       return;
     }
@@ -3946,17 +3964,17 @@ function ForumShell() {
     const qMembers = query(
       collection(db, path),
       where('audienceTokens', 'array-contains', '__MEMBERS__'),
-      limit(40)
+      limit(20)
     );
     const qTargeted = query(
       collection(db, path),
       where('audienceTokens', 'array-contains', uid),
-      limit(40)
+      limit(20)
     );
     const qOwn = query(
       collection(db, path),
       where('authorId', '==', uid),
-      limit(25)
+      limit(10)
     );
 
     const unsubMembers = onSnapshot(
@@ -4000,7 +4018,7 @@ function ForumShell() {
       unsubTargeted();
       unsubOwn();
     };
-  }, [authReady, user?.uid, isSuspended, isBanned]);
+  }, [authReady, user?.uid, isSuspended, isBanned, activeTab]);
 
   // Read shared photo + link/text from OS Share Sheet (Service Worker Cache or URL params) on launch or focus
   useEffect(() => {
@@ -4121,24 +4139,20 @@ function ForumShell() {
     };
   }, []);
 
-  // Real-time Active Platform Member Directory listener (for Private Chat A-Z listing & search)
+  // One-time Active Platform Member Directory loader (ONLY inside Mchat tab, bounded to 60)
   useEffect(() => {
     if (isBanned) {
       setMemberDirectoryList([]);
       return;
     }
-    if (!authReady) {
-      if (cachedSession?.uid) return;
-      setMemberDirectoryList([]);
-      return;
-    }
-    if (!user) {
-      setMemberDirectoryList([]);
+    if (!authReady || !user || activeTab !== 'chat') {
+      if (!user) setMemberDirectoryList([]);
       return;
     }
     const cachedDir = readCachedMemberDirectory(user.uid);
     if (cachedDir.length > 0) {
       setMemberDirectoryList((prev) => (prev.length > 0 ? prev : cachedDir));
+      return;
     }
 
     if (isFirestoreQuotaCooldownActive()) return;
@@ -4146,12 +4160,13 @@ function ForumShell() {
     const q = query(
       collection(db, path),
       where('isActive', '==', true),
-      limit(150)
+      limit(60)
     );
+    let cancelled = false;
 
-    const unsub = onSnapshot(
-      q,
-      (snapshot) => {
+    void getDocs(q)
+      .then((snapshot) => {
+        if (cancelled) return;
         const list: MemberDirectoryCandidate[] = snapshot.docs.map((d) => {
           const data = d.data();
           return {
@@ -4163,14 +4178,17 @@ function ForumShell() {
         });
         setMemberDirectoryList(list);
         writeCachedMemberDirectory(user.uid, list);
-      },
-      (error) => {
-        handleSnapshotObserverError(error, OperationType.LIST, path);
-      }
-    );
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          handleSnapshotObserverError(error, OperationType.LIST, path);
+        }
+      });
 
-    return () => unsub();
-  }, [authReady, cachedSession?.uid, user?.uid, isBanned]);
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user?.uid, isBanned, activeTab]);
 
   const memberDirectoryCandidates = useMemo<MemberDirectoryCandidate[]>(() => {
     const map = new Map<string, MemberDirectoryCandidate>();
@@ -4320,9 +4338,9 @@ function ForumShell() {
     [effectiveUserNotifications, todayStartMs]
   );
 
-  // Real-time owner-controlled navigation setting (hideVideoTabForUsers, hideMpollTabForUsers, hideGoogleSignInForUsers)
+  // Cached owner-controlled navigation setting (ONLY when signed in)
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user) return;
     const unsub = subscribeSiteNavSettings((settings) => {
       setHideVideoTabForUsers(settings.hideVideoTabForUsers);
       setHideMpollTabForUsers(Boolean(settings.hideMpollTabForUsers));
@@ -4335,31 +4353,31 @@ function ForumShell() {
       }
     });
     return () => unsub();
-  }, [authReady]);
+  }, [authReady, user?.uid]);
 
-  // Real-time owner-controlled AI Autopilot config (Kijiweni & Makala auto-news + blocked accounts)
+  // Cached owner-controlled AI Autopilot config (ONLY when signed in)
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user) return;
     const unsub = subscribeAiAutopilotSettings((settings) => {
       setAiAutopilotSettings(settings);
       setAiAutopilotLoaded(true);
     });
     return () => unsub();
-  }, [authReady]);
+  }, [authReady, user?.uid]);
 
-  // Real-time global platform lock listener
+  // Cached global platform lock check (ONLY when signed in)
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user) return;
     const unsub = subscribePlatformLockSettings((settings) => {
       setPlatformLock(settings);
       setPlatformLockLoaded(true);
     });
     return () => unsub();
-  }, [authReady]);
+  }, [authReady, user?.uid]);
 
-  // Real-time global custom notification sound stored in Firestore (used in Mchart & Notification Bell)
+  // Cached global custom notification sound (ONLY when signed in)
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user) return;
     const unsub = subscribeNotificationSoundSettings((settings) => {
       setNotificationSoundSettings(settings);
       setConfiguredNotificationSound({
@@ -4368,11 +4386,11 @@ function ForumShell() {
       });
     });
     return () => unsub();
-  }, [authReady]);
+  }, [authReady, user?.uid]);
 
-  // Real-time global Header decoration theme (configured by Owner in Header Studio)
+  // Cached global Header decoration theme (ONLY when signed in)
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user) return;
     const unsub = subscribeHeaderThemeSettings((settings) => {
       setHeaderTheme(settings);
       try {
@@ -4382,7 +4400,7 @@ function ForumShell() {
       }
     });
     return () => unsub();
-  }, [authReady]);
+  }, [authReady, user?.uid]);
 
   const handlePublishHeaderTheme = useCallback(
     async (nextTheme: HeaderThemeSettings) => {
@@ -4428,23 +4446,23 @@ function ForumShell() {
     [user?.uid, isAdmin, showToast, tr]
   );
 
-  // Real-time Owner Business Showcase visibility setting (show/hide Kijiweni business icon)
+  // Cached Owner Business Showcase visibility setting (ONLY when signed in)
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user) return;
     const unsub = subscribeBusinessShowcaseSettings((settings) => {
       setBusinessShowcaseSettings(settings);
     });
     return () => unsub();
-  }, [authReady]);
+  }, [authReady, user?.uid]);
 
-  // Real-time global Kijiweni Appearance Studio settings (applies to all user accounts)
+  // Cached global Kijiweni Appearance Studio settings (ONLY when signed in)
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user) return;
     const unsub = subscribeKijiweniAppearanceSettings((settings) => {
       setKijiweniAppearance(settings);
     });
     return () => unsub();
-  }, [authReady]);
+  }, [authReady, user?.uid]);
 
   const handleSaveKijiweniAppearance = useCallback(
     async (settings: KijiweniAppearanceSettings) => {
@@ -4461,14 +4479,17 @@ function ForumShell() {
     setKijiweniAppearance(reset || { ...DEFAULT_KIJIWENI_APPEARANCE });
   }, [user?.uid, isAdmin]);
 
-  // Real-time Owner Business Ads subscription (admins see all, members/guests see active ads immediately)
+  // Cached Owner Business Ads (ONLY when signed in)
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user) {
+      if (!user) setBusinessAds([]);
+      return;
+    }
     const unsub = subscribeBusinessAds(isAdmin, (ads) => {
       setBusinessAds(ads);
     });
     return () => unsub();
-  }, [authReady, isAdmin]);
+  }, [authReady, user?.uid, isAdmin]);
 
   const activeBusinessAds = useMemo(
     () => businessAds.filter((ad) => ad.isActive),
@@ -4703,7 +4724,7 @@ function ForumShell() {
   }, []);
 
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user) return;
     void refreshPlatformUsersCount();
   }, [authReady, isAdmin, user?.uid, adminRecentSignups.length, refreshPlatformUsersCount]);
 
@@ -5029,8 +5050,13 @@ function ForumShell() {
     [showToast, tr]
   );
 
-  // Automatic real-time news feed sync (runs even when LOGGED OUT — zero Firestore reads/writes)
+  // Automatic live news feed sync (ONLY when signed in — blocked for logged-out visitors)
   useEffect(() => {
+    if (!authReady || !user) {
+      setLiveNewsRawItems([]);
+      setLiveNewsBannerCount(0);
+      return;
+    }
     void syncLivePublicNews(false, false);
     const intervalId = window.setInterval(() => {
       void syncLivePublicNews(true, true);
@@ -5038,14 +5064,16 @@ function ForumShell() {
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [syncLivePublicNews]);
+  }, [authReady, user?.uid, syncLivePublicNews]);
 
   const handleRefreshKijiweniNews = useCallback(async () => {
-    if (refreshingKijiweniNews) return;
+    if (refreshingKijiweniNews || !user) return;
     setRefreshingKijiweniNews(true);
     try {
       setNowTickMs(Date.now());
       setLiveNewsBannerCount(0);
+      topicsBoardCacheRef.current.ts = 0;
+      setTopicsRefreshTick((prev) => prev + 1);
       const liveNewCount = await syncLivePublicNews(true, false);
       if (user && (isAdmin || isAiNewsAssistantEmail(user.email)) && !platformLock.isLocked) {
         await purgeExpiredAiNewsAtMidnight30(topicsRef.current, user, isAdmin);
@@ -5649,10 +5677,11 @@ function ForumShell() {
     }
 
     if (isFirestoreQuotaCooldownActive()) return;
-    const q = query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(25));
-    const unsub = onSnapshot(
-      q,
-      (snapshot) => {
+    const q = query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(15));
+    let cancelled = false;
+    void getDocs(q)
+      .then((snapshot) => {
+        if (cancelled) return;
         const list: UserProfile[] = snapshot.docs.map((d) => {
           const data = d.data();
           return {
@@ -5672,30 +5701,19 @@ function ForumShell() {
             updatedAt: data.updatedAt || null,
           };
         });
-
         setAdminRecentSignups(list);
-
-        if (!initialAdminSignupsLoadedRef.current) {
-          knownAdminSignupIdsRef.current = new Set(list.map((u) => u.uid));
-          initialAdminSignupsLoadedRef.current = true;
-          return;
-        }
-
-        // Keep new member registration notifications exclusively in the Header Notification Bell (play bell sound on new signup)
-        const hasNewSignup = list.some((u) => !knownAdminSignupIdsRef.current.has(u.uid));
-        list.forEach((u) => knownAdminSignupIdsRef.current.add(u.uid));
-        if (hasNewSignup) {
-          playIncomingMessageSound();
-        }
-      },
-      (error) => {
+        knownAdminSignupIdsRef.current = new Set(list.map((u) => u.uid));
+        initialAdminSignupsLoadedRef.current = true;
+      })
+      .catch((error) => {
         if (isQuotaExceededError(error)) {
           markFirestoreQuotaExceeded(error);
         }
-      }
-    );
+      });
 
-    return () => unsub();
+    return () => {
+      cancelled = true;
+    };
   }, [authReady, user, isAdmin]);
 
   // Real-time Facebook-style reply & comment notifications for the signed-in user
@@ -5709,7 +5727,7 @@ function ForumShell() {
     }
 
     const path = `users/${user.uid}/notifications`;
-    const q = query(collection(db, path), where('recipientId', '==', user.uid), limit(80));
+    const q = query(collection(db, path), where('recipientId', '==', user.uid), limit(25));
 
     const unsub = onSnapshot(
       q,
@@ -6267,19 +6285,20 @@ function ForumShell() {
   }, [authReady, selectedTopicId, topics, isAdmin, user?.uid, isSuspended]);
 
   useEffect(() => {
-    if (!authReady || !user || isBanned || isFirestoreQuotaCooldownActive()) {
-      setReports([]);
+    if (!authReady || !user || isBanned || activeTab !== 'safety' || isFirestoreQuotaCooldownActive()) {
+      if (!user || isBanned) setReports([]);
       return;
     }
 
     const path = 'reports';
     const q = isAdmin
-      ? query(collection(db, 'reports'), limit(80))
-      : query(collection(db, 'reports'), where('reporterId', '==', user.uid), limit(40));
+      ? query(collection(db, 'reports'), limit(25))
+      : query(collection(db, 'reports'), where('reporterId', '==', user.uid), limit(20));
 
-    const unsub = onSnapshot(
-      q,
-      (snapshot) => {
+    let cancelled = false;
+    void getDocs(q)
+      .then((snapshot) => {
+        if (cancelled) return;
         const list: Report[] = snapshot.docs.map((d) => {
           const data = d.data();
           return {
@@ -6300,14 +6319,17 @@ function ForumShell() {
           return bm - am;
         });
         setReports(list);
-      },
-      (error) => {
-        handleSnapshotObserverError(error, OperationType.LIST, path);
-      }
-    );
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          handleSnapshotObserverError(error, OperationType.LIST, path);
+        }
+      });
 
-    return () => unsub();
-  }, [authReady, user, isAdmin, isBanned]);
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, isAdmin, isBanned, activeTab]);
 
   const selectedTopic = useMemo(
     () =>
@@ -7470,12 +7492,16 @@ function ForumShell() {
       if (!options?.silent) {
         showToast(tr('Mabadiliko yamehifadhiwa.', 'Changes saved.'));
       }
+      topicsBoardCacheRef.current.ts = 0;
+      setTopicsRefreshTick((prev) => prev + 1);
     } else {
       const newId = await createTopic(
         user,
         userProfile?.displayName || user.displayName || 'Mwanachama',
         data
       );
+      topicsBoardCacheRef.current.ts = 0;
+      setTopicsRefreshTick((prev) => prev + 1);
       if (!options?.silent) {
         if (!options?.stayOnFeed) {
           setSelectedTopicId(newId);
@@ -7523,6 +7549,8 @@ function ForumShell() {
         ...(data.status === 'private' ? { status: 'private' } : {}),
       }
     );
+    topicsBoardCacheRef.current.ts = 0;
+    setTopicsRefreshTick((prev) => prev + 1);
     if (!options?.silent) {
       showToast(
         data.status === 'private'
@@ -7574,6 +7602,8 @@ function ForumShell() {
         ...(data.coverImage ? { coverImage: data.coverImage } : {}),
       }
     );
+    topicsBoardCacheRef.current.ts = 0;
+    setTopicsRefreshTick((prev) => prev + 1);
     showToast(tr('Tangazo lako la fursa limewekwa hewani!', 'Your opportunity listing is live!'));
   };
 
@@ -7582,7 +7612,8 @@ function ForumShell() {
     body: string;
     tags: string[];
     coverImage?: string;
-  }) => {
+    references?: Array<{ label: string; url: string }>;
+  }): Promise<string | void> => {
     if (!user) {
       showToast(
         tr(
@@ -7595,7 +7626,7 @@ function ForumShell() {
       return;
     }
     if (blockIfSuspended()) return;
-    await createTopic(
+    const createdId = await createTopic(
       user,
       userProfile?.displayName || user.displayName || 'Mwanachama',
       {
@@ -7604,14 +7635,18 @@ function ForumShell() {
         category: 'Makala',
         tags: data.tags,
         ...(data.coverImage ? { coverImage: data.coverImage } : {}),
+        ...(data.references && data.references.length > 0 ? { references: data.references } : {}),
       }
     );
+    topicsBoardCacheRef.current.ts = 0;
+    setTopicsRefreshTick((prev) => prev + 1);
     showToast(
       tr(
         'Makala yako imechapishwa kwenye chumba cha habari!',
         'Your article has been published to the newsroom!'
       )
     );
+    return createdId;
   };
 
   const handleToggleTopicVote = async (topic: Topic) => {
@@ -7795,6 +7830,7 @@ function ForumShell() {
 
         try {
           await deleteTopic(targetId, { isAdmin });
+          topicsBoardCacheRef.current.ts = 0;
           setSelectedTopicId((prev) => (prev === targetId ? null : prev));
           showToast(tr('Mada imefutwa kabisa.', 'Post permanently deleted.'));
         } catch (err) {
@@ -7939,7 +7975,7 @@ function ForumShell() {
   const isMpollView = activeTab === 'votes' && !selectedTopic && !selectedTopicId;
   const isAiView = activeTab === 'ai' && !selectedTopic && !selectedTopicId;
   const isMpollDarkBlue = isMpollView && mpollBgTheme === 'darkblue';
-  const isAuthView = activeTab === 'auth' && !user && !cachedSession;
+  const isAuthView = !user && !cachedSession;
   const isFullStageView = isMchartView || isVideoView || isAiView;
   const isKijiweniView =
     !isFullStageView &&
@@ -8455,57 +8491,15 @@ function ForumShell() {
             </div>
           }
         >
-        {selectedTopic && (!isSuspended || normalizeBoardCategory(selectedTopic.category) === 'Kijiweni') ? (
-          <TopicDetail
-            topic={selectedTopic}
-            latestMakala={isSuspended ? [] : latestMakala}
-            onOpenTopic={openTopicFromFeed}
-            userUid={user?.uid || null}
-            userDisplayName={userProfile?.displayName || user?.displayName || 'Mwanachama'}
-            userPhoto={userProfile ? userProfile.photoURL : user?.photoURL || ''}
-            isAdmin={isAdmin}
-            isSuspended={isSuspended}
-            hasVotedTopic={
-              selectedTopic.id.startsWith('live_news_')
-                ? liveNewsLikesSet.has(selectedTopic.id)
-                : votedTopicIds.has(selectedTopic.id)
-            }
-            onBack={returnToFeed}
-            onSelectBoard={handleSelectBoard}
-            onToggleTopicVote={handleToggleTopicVote}
-            onShareTopic={handleShareTopicAction}
-            onEditTopic={(t) => {
-              if (blockIfSuspended()) return;
-              setEditingTopic(t);
-              setComposerOpen(true);
-            }}
-            onToggleLock={handleToggleLock}
-            onTogglePin={handleTogglePin}
-            onToggleArchive={handleToggleArchive}
-            onTogglePrivate={handleTogglePrivateTopic}
-            onDeleteTopic={handleDeleteTopic}
-            onOpenReport={(targetType, targetId) => {
-              if (blockIfSuspended()) return;
-              setReportTarget({
-                targetType,
-                targetId,
-                topicId: selectedTopic.id,
-              });
-            }}
-            onAuthorClick={(author) => setProfileModalTarget(author)}
-            onSignIn={handleSignIn}
-            onToast={showToast}
-            onRequestConfirm={(opts) => setConfirmState(opts)}
-            businessAds={activeBusinessAds}
-            hideBusinessIcon={businessShowcaseSettings.hideBusinessIcon}
-            hasUnseenBusinessAds={hasUnseenBusinessAds}
-            unseenBusinessAdsCount={unseenBusinessAdsCount}
-            onMarkBusinessAdsSeen={handleMarkBusinessAdsSeen}
-          />
-        ) : activeTab === 'auth' && !user && !cachedSession ? (
+        {!authReady && !cachedSession ? (
+          <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-3 px-4 py-10">
+            <div className="h-8 w-8 animate-spin rounded-full border-3 border-emerald-600/25 border-t-[#075E54]" />
+          </div>
+        ) : isAuthView ? (
           <AuthView
             promptReason={authPromptReason}
             hideGoogleSignIn={hideGoogleSignInForUsers}
+            hideBackButton
             onBack={() => {
               const dest = returnDestinationRef.current;
               setAuthPromptReason(null);
@@ -8589,6 +8583,49 @@ function ForumShell() {
                     )
               );
             }}
+          />
+        ) : selectedTopic && (!isSuspended || normalizeBoardCategory(selectedTopic.category) === 'Kijiweni') ? (
+          <TopicDetail
+            topic={selectedTopic}
+            latestMakala={isSuspended ? [] : latestMakala}
+            onOpenTopic={openTopicFromFeed}
+            userUid={user?.uid || null}
+            userDisplayName={userProfile?.displayName || user?.displayName || 'Mwanachama'}
+            userPhoto={userProfile ? userProfile.photoURL : user?.photoURL || ''}
+            isAdmin={isAdmin}
+            isSuspended={isSuspended}
+            hasVotedTopic={
+              selectedTopic.id.startsWith('live_news_')
+                ? liveNewsLikesSet.has(selectedTopic.id)
+                : votedTopicIds.has(selectedTopic.id)
+            }
+            onBack={returnToFeed}
+            onSelectBoard={handleSelectBoard}
+            onToggleTopicVote={handleToggleTopicVote}
+            onShareTopic={handleShareTopicAction}
+            onEditTopic={(t) => {
+              if (blockIfSuspended()) return;
+              setEditingTopic(t);
+              setComposerOpen(true);
+            }}
+            onToggleLock={handleToggleLock}
+            onTogglePin={handleTogglePin}
+            onToggleArchive={handleToggleArchive}
+            onTogglePrivate={handleTogglePrivateTopic}
+            onDeleteTopic={handleDeleteTopic}
+            onOpenReport={(targetType, targetId) => {
+              if (blockIfSuspended()) return;
+              setReportTarget({ targetType, targetId, topicId: selectedTopic.id });
+            }}
+            onAuthorClick={(author) => setProfileModalTarget(author)}
+            onSignIn={handleSignIn}
+            onToast={showToast}
+            onRequestConfirm={(opts) => setConfirmState(opts)}
+            businessAds={activeBusinessAds}
+            hideBusinessIcon={businessShowcaseSettings.hideBusinessIcon}
+            hasUnseenBusinessAds={hasUnseenBusinessAds}
+            unseenBusinessAdsCount={unseenBusinessAdsCount}
+            onMarkBusinessAdsSeen={handleMarkBusinessAdsSeen}
           />
         ) : activeTab === 'safety' ? (
           <SafetyGuidelinesView
@@ -8833,7 +8870,9 @@ function ForumShell() {
             onOpenComposer={handleOpenNewTopic}
             onCreateKijiweniPost={handleCreateKijiweniPost}
             onCreateFursaPost={handleCreateFursaPost}
-            onCreateMakalaPost={handleCreateMakalaPost}
+            onCreateMakalaPost={async (data) => {
+              await handleCreateMakalaPost(data);
+            }}
             inlineExpandRequest={inlineExpandRequest}
             sharedKijiweniPayload={sharedKijiweniPayload}
             onClearSharedKijiweniPayload={(id) =>

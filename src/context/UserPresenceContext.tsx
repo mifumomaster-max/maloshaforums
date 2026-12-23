@@ -7,14 +7,23 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType, whenFirestoreConnected } from '../firebase';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  isFirestoreQuotaCooldownActive,
+  isQuotaExceededError,
+  markFirestoreQuotaExceeded,
+  OperationType,
+  whenFirestoreConnected,
+} from '../firebase';
 import { writeUserPresence } from '../services/forumService';
 import { PresenceArea, UserPresence } from '../types';
 
-const ONLINE_TTL_MS = 95_000;
+const ONLINE_TTL_MS = 260_000;
 const TYPING_TTL_MS = 10_000;
-const HEARTBEAT_INTERVAL_MS = 30_000;
+const HEARTBEAT_INTERVAL_MS = 120_000;
 
 interface UserPresenceContextValue {
   onlineUsers: UserPresence[];
@@ -82,11 +91,14 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
     return () => window.clearInterval(timer);
   }, []);
 
-  // Single real-time subscription to currently online members (with auto-reconnect on transient errors)
+  // Single real-time subscription to currently online members (ONLY when signed in)
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !userUid || isFirestoreQuotaCooldownActive()) {
+      setRawOnlineDocs([]);
+      return;
+    }
     const path = 'user_presence';
-    const q = query(collection(db, path), where('isOnline', '==', true));
+    const q = query(collection(db, path), where('isOnline', '==', true), limit(50));
     let disposed = false;
     let activeUnsub: (() => void) | null = null;
     let retryTimer: number | null = null;
@@ -140,12 +152,16 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
         },
         (error) => {
           if (disposed) return;
+          if (isQuotaExceededError(error)) {
+            markFirestoreQuotaExceeded(error);
+            return;
+          }
           if (error && (error as { code?: string }).code === 'permission-denied') {
             handleFirestoreError(error, OperationType.LIST, path);
             return;
           }
           retryCount = Math.min(retryCount + 1, 5);
-          const delayMs = Math.min(15_000, 1500 * Math.pow(2, retryCount - 1));
+          const delayMs = Math.min(30_000, 2000 * Math.pow(2, retryCount - 1));
           clearRetry();
           retryTimer = window.setTimeout(() => {
             startSubscription();
@@ -158,6 +174,7 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
 
     const handleResume = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        if (isFirestoreQuotaCooldownActive()) return;
         if (!activeUnsub || retryTimer !== null) {
           retryCount = 0;
           startSubscription();
@@ -174,7 +191,7 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('online', handleResume);
     };
-  }, [authReady]);
+  }, [authReady, userUid]);
 
   // Heartbeat + visibility presence writer for signed-in active user
   useEffect(() => {

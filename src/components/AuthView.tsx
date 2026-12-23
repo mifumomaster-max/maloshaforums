@@ -55,6 +55,7 @@ import { ImageResizeModal } from './ImageResizeModal';
 interface AuthViewProps {
   promptReason?: AuthPromptReason | null;
   hideGoogleSignIn?: boolean;
+  hideBackButton?: boolean;
   onBack: () => void;
   onSuccess: (user: User, isNewUser: boolean, phoneNumber?: string) => void | Promise<void>;
 }
@@ -186,6 +187,7 @@ function supportsBrowserPasswordPicker(): boolean {
 export const AuthView: React.FC<AuthViewProps> = ({
   promptReason = null,
   hideGoogleSignIn = false,
+  hideBackButton = false,
   onBack,
   onSuccess,
 }) => {
@@ -1586,14 +1588,16 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   <span className="text-[#009CE6]">Privacy Policy</span>.
                 </p>
 
-                <button
-                  type="button"
-                  onClick={onBack}
-                  className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#0E2640] transition-colors"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{tr('Rudi Nyumbani', 'Back Home')}</span>
-                </button>
+                {!hideBackButton && (
+                  <button
+                    type="button"
+                    onClick={onBack}
+                    className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#0E2640] transition-colors"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{tr('Rudi Nyumbani', 'Back Home')}</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>

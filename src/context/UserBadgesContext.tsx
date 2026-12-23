@@ -8,10 +8,12 @@ import React, {
 } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
 import {
+  auth,
   db,
-  handleFirestoreError,
+  isFirestoreQuotaCooldownActive,
+  isQuotaExceededError,
   isTransientFirestoreError,
-  OperationType,
+  markFirestoreQuotaExceeded,
   whenFirestoreConnected,
 } from '../firebase';
 import {
@@ -54,21 +56,102 @@ const UserBadgesContext = createContext<UserBadgesContextValue>({
 });
 
 const VALID_UID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+const BADGES_CACHE_KEY = 'malosha_user_badges_cache_v1';
+const BADGES_CACHE_TTL_MS = 15 * 60 * 1000;
+
+interface CachedBadgeEntry {
+  displayName: string;
+  photoURL: string;
+  badge: VerificationBadgeType;
+  status: AccountStatus;
+  ts: number;
+}
+
+function readCachedBadgeEntries(): Record<string, CachedBadgeEntry> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(BADGES_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, CachedBadgeEntry>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const now = Date.now();
+    const fresh: Record<string, CachedBadgeEntry> = {};
+    for (const [uid, entry] of Object.entries(parsed)) {
+      if (entry && typeof entry.ts === 'number' && now - entry.ts < BADGES_CACHE_TTL_MS) {
+        fresh[uid] = entry;
+      }
+    }
+    return fresh;
+  } catch {
+    return {};
+  }
+}
+
+function writeCachedBadgeEntry(uid: string, entry: CachedBadgeEntry): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const current = readCachedBadgeEntries();
+    current[uid] = entry;
+    const keys = Object.keys(current);
+    if (keys.length > 120) {
+      keys
+        .sort((a, b) => (current[a]?.ts || 0) - (current[b]?.ts || 0))
+        .slice(0, keys.length - 120)
+        .forEach((k) => delete current[k]);
+    }
+    window.localStorage.setItem(BADGES_CACHE_KEY, JSON.stringify(current));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export const UserBadgesProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [badges, setBadges] = useState<Record<string, VerificationBadgeType>>({});
-  const [statuses, setStatuses] = useState<Record<string, AccountStatus>>({});
-  const [profiles, setProfiles] = useState<Record<string, UserIdentitySnapshot>>({});
-  const fetchedRef = useRef<Set<string>>(new Set());
+  const initialCacheRef = useRef<Record<string, CachedBadgeEntry> | null>(null);
+  if (initialCacheRef.current === null) {
+    initialCacheRef.current = readCachedBadgeEntries();
+  }
+  const [badges, setBadges] = useState<Record<string, VerificationBadgeType>>(() => {
+    const map: Record<string, VerificationBadgeType> = {};
+    for (const [uid, entry] of Object.entries(initialCacheRef.current || {})) {
+      map[uid] = entry.badge;
+    }
+    return map;
+  });
+  const [statuses, setStatuses] = useState<Record<string, AccountStatus>>(() => {
+    const map: Record<string, AccountStatus> = {};
+    for (const [uid, entry] of Object.entries(initialCacheRef.current || {})) {
+      map[uid] = entry.status;
+    }
+    return map;
+  });
+  const [profiles, setProfiles] = useState<Record<string, UserIdentitySnapshot>>(() => {
+    const map: Record<string, UserIdentitySnapshot> = {};
+    for (const [uid, entry] of Object.entries(initialCacheRef.current || {})) {
+      map[uid] = { displayName: entry.displayName, photoURL: entry.photoURL, loaded: true };
+    }
+    return map;
+  });
+  const fetchedRef = useRef<Set<string>>(new Set(Object.keys(initialCacheRef.current || {})));
 
   const fetchUserRecord = useCallback((uid: string) => {
     if (!uid || !VALID_UID_PATTERN.test(uid)) return;
+    if (!auth.currentUser || isFirestoreQuotaCooldownActive()) {
+      fetchedRef.current.delete(uid);
+      return;
+    }
     const path = `users/${uid}`;
     void whenFirestoreConnected
-      .then(() => getDoc(doc(db, 'users', uid)))
+      .then(() => {
+        if (!auth.currentUser || isFirestoreQuotaCooldownActive()) {
+          fetchedRef.current.delete(uid);
+          return null;
+        }
+        return getDoc(doc(db, 'users', uid));
+      })
       .then((snap) => {
+        if (!snap) return;
         const data = snap.exists() ? snap.data() : null;
         const badge = data
           ? normalizeVerificationBadge(data.verificationBadge)
@@ -76,6 +159,17 @@ export const UserBadgesProvider: React.FC<{ children: React.ReactNode }> = ({
         const status = data
           ? normalizeAccountStatus(data.accountStatus)
           : 'active';
+        const nextName =
+          data && typeof data.displayName === 'string' ? data.displayName.trim() : '';
+        const nextPhoto =
+          data && typeof data.photoURL === 'string' ? data.photoURL.trim() : '';
+        writeCachedBadgeEntry(uid, {
+          displayName: nextName,
+          photoURL: nextPhoto,
+          badge,
+          status,
+          ts: Date.now(),
+        });
         setBadges((prev) => {
           if (prev[uid] === badge) return prev;
           return { ...prev, [uid]: badge };
@@ -85,10 +179,6 @@ export const UserBadgesProvider: React.FC<{ children: React.ReactNode }> = ({
           return { ...prev, [uid]: status };
         });
         if (data) {
-          const nextName =
-            typeof data.displayName === 'string' ? data.displayName.trim() : '';
-          const nextPhoto =
-            typeof data.photoURL === 'string' ? data.photoURL.trim() : '';
           setProfiles((prev) => {
             const existing = prev[uid];
             if (
@@ -111,6 +201,10 @@ export const UserBadgesProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       })
       .catch((error) => {
+        if (isQuotaExceededError(error)) {
+          markFirestoreQuotaExceeded(error);
+          return;
+        }
         if (isTransientFirestoreError(error)) {
           fetchedRef.current.delete(uid);
           return;
@@ -122,6 +216,7 @@ export const UserBadgesProvider: React.FC<{ children: React.ReactNode }> = ({
   const subscribeUser = useCallback(
     (uid: string) => {
       if (!uid || !VALID_UID_PATTERN.test(uid)) return;
+      if (!auth.currentUser) return;
       if (fetchedRef.current.has(uid)) return;
       fetchedRef.current.add(uid);
       fetchUserRecord(uid);

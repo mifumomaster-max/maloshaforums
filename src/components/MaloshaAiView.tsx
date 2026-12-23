@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
   BookOpen,
+  Brain,
   Check,
   Code2,
   Copy,
@@ -25,6 +26,7 @@ import {
   Send,
   Share2,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Table2,
   Trash2,
@@ -38,7 +40,10 @@ import {
   MaloshaAiConversation,
   MaloshaAiHealth,
   MaloshaAiMessage,
+  MaloshaAiResponseMode,
+  MaloshaAiUserMemory,
   checkMaloshaAiHealth,
+  clearAiUserMemory,
   createAiConversation,
   createAiMessage,
   deriveConversationTitle,
@@ -47,12 +52,15 @@ import {
   getShareableMAiUrl,
   isAiConvPending,
   loadAiConversations,
+  loadAiUserMemory,
+  readStoredAiResponseMode,
   saveAiConversations,
   sortConversations,
   startBackgroundAiRequest,
   stopBackgroundAiRequest,
   subscribeAiCompletion,
   subscribeAiUpdates,
+  writeStoredAiResponseMode,
 } from '../services/maloshaAiService';
 import {
   PosterSpec,
@@ -619,6 +627,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [openMsgMenuId, setOpenMsgMenuId] = useState<string | null>(null);
   const [posterStudioMsgId, setPosterStudioMsgId] = useState<string | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioInitialTab, setStudioInitialTab] = useState<VisualStudioTab>('editor');
@@ -629,6 +638,15 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   // Per-user customizable M-Ai theme (100% localStorage — zero Firestore read/write!)
   const [mAiThemeId, setMAiThemeId] = useState<string>(() => readLocalUserMAiTheme(uid));
   const [themeDrawerOpen, setThemeDrawerOpen] = useState(false);
+
+  // Depth mode (Standard vs Deep Article Mode) + Cross-chat Memory
+  const [responseMode, setResponseMode] = useState<MaloshaAiResponseMode>(() =>
+    readStoredAiResponseMode(uid)
+  );
+  const [userMemory, setUserMemory] = useState<MaloshaAiUserMemory>(() =>
+    loadAiUserMemory(uid)
+  );
+  const [memoryPanelOpen, setMemoryPanelOpen] = useState(false);
 
   // Word-by-word ChatGPT-style streaming state
   const [streamingState, setStreamingState] = useState<{
@@ -661,7 +679,28 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
 
   useEffect(() => {
     setMAiThemeId(readLocalUserMAiTheme(uid));
+    setResponseMode(readStoredAiResponseMode(uid));
+    setUserMemory(loadAiUserMemory(uid));
   }, [uid]);
+
+  const handleSelectResponseMode = (nextMode: MaloshaAiResponseMode) => {
+    setResponseMode(nextMode);
+    writeStoredAiResponseMode(uid, nextMode);
+    onToast?.(
+      nextMode === 'deep'
+        ? tr(
+            'Modi ya Kina (Article): M-Ai itatoa maelezo marefu na ya kina bila kufupisha.',
+            'Deep Article Mode: M-Ai will write thorough, full-length answers.'
+          )
+        : tr('Modi ya Kawaida imewashwa.', 'Standard mode enabled.')
+    );
+  };
+
+  const handleClearMemory = () => {
+    clearAiUserMemory(uid);
+    setUserMemory({ facts: [], entries: [], updatedAt: 0 });
+    onToast?.(tr('Kumbukumbu ya M-Ai imefutwa.', 'M-Ai memory cleared.'));
+  };
 
   useEffect(() => {
     activeConvIdRef.current = activeConvId;
@@ -697,6 +736,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
       setLiveStreamText('');
       if (event.ok) {
         setHealth((prev) => (prev?.online ? prev : { online: true, name: 'M-Ai' }));
+        setUserMemory(loadAiUserMemory(uid));
         if (!event.alreadyStreamed && event.convId === activeConvIdRef.current) {
           const conv = latestConvs.find((c) => c.id === event.convId);
           const newMsg = conv?.messages.find((m) => m.id === event.msgId);
@@ -733,12 +773,26 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as HTMLElement | null;
+      if (menuRef.current && target && !menuRef.current.contains(target)) {
         setMenuOpen(false);
+      }
+      if (target && !target.closest('[data-msg-action-menu]')) {
+        setOpenMsgMenuId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setOpenMsgMenuId(null);
       }
     };
     document.addEventListener('mousedown', onOutside);
-    return () => document.removeEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   const isSending = isAiConvPending(activeConvId);
@@ -1179,6 +1233,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
       attachments: attachmentsToSend,
       user,
       userDisplayName,
+      responseMode,
       isPosterIntent: detectPosterIntent(clean),
     });
   };
@@ -1513,7 +1568,26 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
           <div className="flex shrink-0 items-center gap-0 sm:gap-1">
             <button
               type="button"
-              onClick={() => setThemeDrawerOpen((v) => !v)}
+              onClick={() => {
+                setThemeDrawerOpen(false);
+                setMemoryPanelOpen((v) => !v);
+                setUserMemory(loadAiUserMemory(uid));
+              }}
+              aria-label={tr('Kumbukumbu ya M-Ai', 'M-Ai Memory')}
+              title={tr('Kumbukumbu ya M-Ai', 'M-Ai Memory')}
+              className={`relative flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors sm:h-10 sm:w-10 ${
+                memoryPanelOpen ? 'bg-white/25' : 'hover:bg-white/15'
+              }`}
+            >
+              <Brain className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMemoryPanelOpen(false);
+                setThemeDrawerOpen((v) => !v);
+              }}
               aria-label={tr('Badili Mandhari ya M-Ai', 'Change M-Ai Theme')}
               title={tr('Mandhari ya M-Ai (Themes)', 'M-Ai Themes')}
               className={`flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors sm:h-10 sm:w-10 ${
@@ -1731,6 +1805,82 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
           </div>
         )}
 
+        {/* Inline Cross-Chat Memory Panel */}
+        {memoryPanelOpen && (
+          <div
+            className={`shrink-0 border-b px-3 py-3 transition-colors sm:px-5 ${
+              activeMAiTheme.isDark
+                ? 'border-white/10 bg-slate-900/95 text-slate-100'
+                : 'border-slate-200 bg-white/98 text-slate-800'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 pb-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold">
+                <Brain className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                <span>
+                  {tr('Kumbukumbu ya M-Ai', 'M-Ai Memory')} ({userMemory.facts.length + userMemory.entries.length})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMemoryPanelOpen(false)}
+                aria-label={tr('Funga panel', 'Close panel')}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] text-slate-600">
+                  {tr(
+                    'M-Ai hukumbuka mada na mazungumzo ya nyuma kwenye kifaa chako (bila kutumia Reads za database) ili muendelezo uwe rahisi.',
+                    'M-Ai remembers topics from past chats locally on your device (zero DB reads) for seamless continuity.'
+                  )}
+                </p>
+                {(userMemory.facts.length > 0 || userMemory.entries.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={handleClearMemory}
+                    className="shrink-0 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                  >
+                    {tr('Futa', 'Clear')}
+                  </button>
+                )}
+              </div>
+              {userMemory.facts.length === 0 && userMemory.entries.length === 0 ? (
+                <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11.5px] text-slate-500">
+                  {tr(
+                    'Bado hakuna kumbukumbu iliyohifadhiwa. Endelea kuchat na M-Ai itaanza kujifunza mada unazopenda.',
+                    'No memory saved yet. Keep chatting and M-Ai will remember your interests and past topics.'
+                  )}
+                </p>
+              ) : (
+                <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                  {userMemory.facts.slice(0, 6).map((fact, idx) => (
+                    <div
+                      key={`fact-${idx}`}
+                      className="rounded-lg border border-emerald-200/70 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] text-emerald-950"
+                    >
+                      <span className="font-bold">{tr('Kuhusu wewe:', 'About you:')}</span> {fact.text}
+                    </div>
+                  ))}
+                  {userMemory.entries.slice(0, 6).map((entry, idx) => (
+                    <div
+                      key={`mem-${idx}`}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-800"
+                    >
+                      <p className="truncate font-bold">{entry.title}</p>
+                      <p className="line-clamp-1 text-slate-500">{entry.userPrompt}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* FULL-PAGE Scrollable Chat Stage */}
         <div className="relative flex min-h-0 flex-1 flex-col">
         <div
@@ -1747,7 +1897,18 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                     }`}
                     style={{ textWrap: 'balance' }}
                   >
-                    {tr('Nikusaidie nini leo?', 'How can I help today?')}
+                    {(() => {
+                      const firstName =
+                        userDisplayName && userDisplayName.trim().toLowerCase() !== 'mwanachama'
+                          ? userDisplayName.trim().split(/\s+/)[0]
+                          : '';
+                      return firstName
+                        ? tr(
+                            `Habari ${firstName}! Nikusaidie nini leo?`,
+                            `Hey ${firstName}! How can I help today?`
+                          )
+                        : tr('Nikusaidie nini leo?', 'How can I help today?');
+                    })()}
                   </h2>
                   <p
                     className={`mt-1.5 max-w-2xl text-[14px] leading-relaxed ${
@@ -1954,134 +2115,213 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                         />
                       )}
 
-                      {!isMsgStreaming && (
-                        <div
-                          className={`mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] ${
-                            activeMAiTheme.isDark ? 'text-slate-300' : 'text-slate-500'
-                          }`}
-                        >
-                          <span className="tabular-nums">{formatMsgTime(msg.createdAt)}</span>
-                          {!msg.error && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => void handleCopyMessage(msg)}
-                                className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
-                                  activeMAiTheme.isDark
-                                    ? 'text-slate-200 hover:text-emerald-300'
-                                    : 'text-slate-600 hover:text-[#075E54]'
-                                }`}
-                              >
-                                {copiedId === msg.id ? (
-                                  <>
-                                    <Check className="h-3.5 w-3.5 text-[#00A884]" aria-hidden="true" />
-                                    <span>{tr('Imenakiliwa', 'Copied')}</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                                    <span>{tr('Nakili', 'Copy')}</span>
-                                  </>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleExportPdf(msg)}
-                                className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
-                                  activeMAiTheme.isDark
-                                    ? 'text-slate-200 hover:text-emerald-300'
-                                    : 'text-slate-600 hover:text-[#075E54]'
-                                }`}
-                              >
-                                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>PDF</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleExportExcel(msg)}
-                                className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
-                                  activeMAiTheme.isDark
-                                    ? 'text-slate-200 hover:text-emerald-300'
-                                    : 'text-slate-600 hover:text-[#075E54]'
-                                }`}
-                              >
-                                <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Excel</span>
-                              </button>
-                              {hasTables && (
+                      {!isMsgStreaming && (() => {
+                        const showMenu = !msg.error;
+                        const isMenuOpen = openMsgMenuId === msg.id;
+                        const menuItemClass = `flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[12px] font-medium transition-colors ${
+                          activeMAiTheme.isDark
+                            ? 'text-slate-100 hover:bg-white/10'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`;
+                        return (
+                          <div
+                            className={`mt-1.5 flex w-full max-w-[92%] items-center justify-between gap-2 px-1 text-[11px] sm:max-w-[85%] ${
+                              activeMAiTheme.isDark ? 'text-slate-300' : 'text-slate-500'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3">
+                              <span className="tabular-nums">{formatMsgTime(msg.createdAt)}</span>
+                              {msg.error && isLastAssistant && !isSending && (
                                 <button
                                   type="button"
-                                  onClick={() => handleExportCsv(msg)}
+                                  onClick={handleRegenerateLast}
                                   className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
                                     activeMAiTheme.isDark
                                       ? 'text-slate-200 hover:text-emerald-300'
                                       : 'text-slate-600 hover:text-[#075E54]'
                                   }`}
                                 >
-                                  <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>CSV</span>
+                                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>{tr('Jaribu tena', 'Retry')}</span>
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPosterStudioMsgId((cur) => (cur === msg.id ? null : msg.id))
-                                }
-                                className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
-                                  activeMAiTheme.isDark
-                                    ? 'text-slate-200 hover:text-emerald-300'
-                                    : 'text-slate-600 hover:text-[#075E54]'
-                                }`}
-                              >
-                                <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Poster</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleSaveReplyToSlideDraft(msg)}
-                                title={tr('Hifadhi kwenye rasimu ya Slide (bila kutumia data ya seva)', 'Save to Slide local draft')}
-                                className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
-                                  activeMAiTheme.isDark
-                                    ? 'text-slate-200 hover:text-emerald-300'
-                                    : 'text-slate-600 hover:text-[#075E54]'
-                                }`}
-                              >
-                                <span>→ Slide</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleSaveReplyToDiaryDraft(msg)}
-                                title={tr('Hifadhi kwenye rasimu ya Dayari (bila kutumia data ya seva)', 'Save to Diary local draft')}
-                                className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
-                                  activeMAiTheme.isDark
-                                    ? 'text-slate-200 hover:text-emerald-300'
-                                    : 'text-slate-600 hover:text-[#075E54]'
-                                }`}
-                              >
-                                <span>→ Dayari</span>
-                              </button>
-                            </>
-                          )}
-                          {isLastAssistant && !isSending && (
-                            <button
-                              type="button"
-                              onClick={handleRegenerateLast}
-                              className={`inline-flex min-h-[28px] items-center gap-1 font-medium transition-colors ${
-                                activeMAiTheme.isDark
-                                  ? 'text-slate-200 hover:text-emerald-300'
-                                  : 'text-slate-600 hover:text-[#075E54]'
-                              }`}
-                            >
-                              {msg.error ? (
-                                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                              ) : (
-                                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                              )}
-                              <span>{tr('Jaribu tena', 'Retry')}</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
+                            </div>
+
+                            {showMenu && (
+                              <div className="relative" data-msg-action-menu="true">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenMsgMenuId((cur) => (cur === msg.id ? null : msg.id))
+                                  }
+                                  aria-label={tr('Chaguo zaidi za jibu', 'More message actions')}
+                                  aria-expanded={isMenuOpen}
+                                  aria-haspopup="menu"
+                                  className={`inline-flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
+                                    isMenuOpen
+                                      ? activeMAiTheme.isDark
+                                        ? 'bg-white/15 text-white'
+                                        : 'bg-slate-200/80 text-slate-900'
+                                      : activeMAiTheme.isDark
+                                        ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                                        : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
+                                  }`}
+                                >
+                                  <MoreVertical className="h-4 w-4" aria-hidden="true" />
+                                </button>
+
+                                {isMenuOpen && (
+                                  <div
+                                    role="menu"
+                                    className={`absolute bottom-full right-0 z-30 mb-1.5 w-48 origin-bottom-right rounded-xl border p-1.5 shadow-xl ${
+                                      activeMAiTheme.isDark
+                                        ? 'border-white/15 bg-slate-900/95 text-slate-100 backdrop-blur-md'
+                                        : 'border-slate-200 bg-white text-slate-800'
+                                    }`}
+                                  >
+                                    {!msg.error && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            void handleCopyMessage(msg);
+                                            setOpenMsgMenuId(null);
+                                          }}
+                                          className={menuItemClass}
+                                        >
+                                          {copiedId === msg.id ? (
+                                            <Check className="h-4 w-4 shrink-0 text-[#00A884]" aria-hidden="true" />
+                                          ) : (
+                                            <Copy className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                                          )}
+                                          <span>
+                                            {copiedId === msg.id
+                                              ? tr('Imenakiliwa', 'Copied')
+                                              : tr('Nakili', 'Copy')}
+                                          </span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            handleExportPdf(msg);
+                                            setOpenMsgMenuId(null);
+                                          }}
+                                          className={menuItemClass}
+                                        >
+                                          <FileText className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                                          <span>{tr('Pakua PDF', 'Export PDF')}</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            handleExportExcel(msg);
+                                            setOpenMsgMenuId(null);
+                                          }}
+                                          className={menuItemClass}
+                                        >
+                                          <FileSpreadsheet className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                                          <span>{tr('Pakua Excel', 'Export Excel')}</span>
+                                        </button>
+                                        {hasTables && (
+                                          <button
+                                            type="button"
+                                            role="menuitem"
+                                            onClick={() => {
+                                              handleExportCsv(msg);
+                                              setOpenMsgMenuId(null);
+                                            }}
+                                            className={menuItemClass}
+                                          >
+                                            <Table2 className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                                            <span>{tr('Pakua CSV', 'Export CSV')}</span>
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            setPosterStudioMsgId((cur) =>
+                                              cur === msg.id ? null : msg.id
+                                            );
+                                            setOpenMsgMenuId(null);
+                                          }}
+                                          className={menuItemClass}
+                                        >
+                                          <ImagePlus className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                                          <span>{tr('Tengeneza Poster', 'Create Poster')}</span>
+                                        </button>
+                                        <div
+                                          className={`my-1 border-t ${
+                                            activeMAiTheme.isDark
+                                              ? 'border-white/10'
+                                              : 'border-slate-100'
+                                          }`}
+                                        />
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            handleSaveReplyToSlideDraft(msg);
+                                            setOpenMsgMenuId(null);
+                                          }}
+                                          className={menuItemClass}
+                                        >
+                                          <BookOpen className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                                          <span>{tr('Hifadhi → Slide', 'Save → Slide')}</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            handleSaveReplyToDiaryDraft(msg);
+                                            setOpenMsgMenuId(null);
+                                          }}
+                                          className={menuItemClass}
+                                        >
+                                          <Sparkles className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                                          <span>{tr('Hifadhi → Dayari', 'Save → Diary')}</span>
+                                        </button>
+                                      </>
+                                    )}
+                                    {isLastAssistant && !isSending && (
+                                      <>
+                                        {!msg.error && (
+                                          <div
+                                            className={`my-1 border-t ${
+                                              activeMAiTheme.isDark
+                                                ? 'border-white/10'
+                                                : 'border-slate-100'
+                                            }`}
+                                          />
+                                        )}
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            handleRegenerateLast();
+                                            setOpenMsgMenuId(null);
+                                          }}
+                                          className={menuItemClass}
+                                        >
+                                          {msg.error ? (
+                                            <RefreshCw className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                                          ) : (
+                                            <RotateCcw className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                                          )}
+                                          <span>{tr('Jaribu tena', 'Retry')}</span>
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}
@@ -2185,6 +2425,46 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               ))}
             </div>
           )}
+
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <div
+              className={`inline-flex items-center rounded-lg border p-0.5 text-[11px] font-semibold ${
+                activeMAiTheme.isDark
+                  ? 'border-white/15 bg-white/5 text-slate-300'
+                  : 'border-slate-200 bg-slate-100/90 text-slate-600'
+              }`}
+              role="group"
+              aria-label={tr('Urefu wa majibu', 'Answer depth')}
+            >
+              <button
+                type="button"
+                onClick={() => handleSelectResponseMode('standard')}
+                className={`rounded-md px-2.5 py-1 transition-colors ${
+                  responseMode === 'standard'
+                    ? 'bg-[#075E54] text-white shadow-xs'
+                    : activeMAiTheme.isDark
+                      ? 'hover:text-white'
+                      : 'hover:text-slate-900'
+                }`}
+              >
+                {tr('Kawaida', 'Standard')}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectResponseMode('deep')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors ${
+                  responseMode === 'deep'
+                    ? 'bg-[#075E54] text-white shadow-xs'
+                    : activeMAiTheme.isDark
+                      ? 'hover:text-white'
+                      : 'hover:text-slate-900'
+                }`}
+              >
+                <BookOpen className="h-3 w-3" aria-hidden="true" />
+                <span>{tr('Kina / Article', 'Deep Article')}</span>
+              </button>
+            </div>
+          </div>
 
           <form onSubmit={handleSubmit} className="flex w-full items-end gap-1.5 sm:gap-2">
             <input

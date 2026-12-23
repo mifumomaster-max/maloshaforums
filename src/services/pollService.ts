@@ -323,73 +323,84 @@ function sortPollsList(list: Poll[]): Poll[] {
   });
 }
 
+const POLLS_MEMORY_CACHE_TTL_MS = 3 * 60 * 1000;
+let pollsMemoryCache: { uid: string; ts: number; list: Poll[] } | null = null;
+
+export function invalidatePollsCache(): void {
+  pollsMemoryCache = null;
+}
+
 export function subscribePolls(
   _isAdmin: boolean,
   currentUserUid: string | null,
   onUpdate: (polls: Poll[]) => void,
-  onError?: (err: unknown) => void
+  onError?: (err: unknown) => void,
+  forceRefresh = false
 ): () => void {
   const path = 'polls';
-  let publicPolls: Poll[] = [];
-  let ownPolls: Poll[] = [];
+  if (!currentUserUid) {
+    onUpdate([]);
+    return () => {};
+  }
 
-  const emitMerged = () => {
-    const merged = new Map<string, Poll>();
-    for (const p of publicPolls) {
-      if (p.visibility === 'private' || p.status === 'private' || p.status === 'draft') continue;
-      merged.set(p.id, p);
-    }
-    for (const p of ownPolls) {
-      merged.set(p.id, p);
-    }
-    onUpdate(sortPollsList(Array.from(merged.values())));
-  };
+  if (
+    !forceRefresh &&
+    pollsMemoryCache &&
+    pollsMemoryCache.uid === currentUserUid &&
+    Date.now() - pollsMemoryCache.ts < POLLS_MEMORY_CACHE_TTL_MS
+  ) {
+    onUpdate(pollsMemoryCache.list);
+    return () => {};
+  }
 
   if (isFirestoreQuotaCooldownActive()) {
     onError?.(new Error('quota-cooldown'));
     return () => {};
   }
 
-  const publicQuery = query(
-    collection(db, path),
-    where('status', 'in', ['open', 'closed']),
-    limit(45)
-  );
-  const unsubPublic = onSnapshot(
-    publicQuery,
-    (snapshot) => {
-      publicPolls = snapshot.docs.map((d) => mapPollDoc(d.id, d.data()));
-      emitMerged();
-    },
-    (error) => {
-      handleSnapshotObserverError(error, OperationType.LIST, path, onError);
-    }
-  );
-
-  let unsubOwn: (() => void) | null = null;
-  if (currentUserUid) {
-    const ownQuery = query(
-      collection(db, path),
-      where('createdBy', '==', currentUserUid),
-      limit(45)
-    );
-    unsubOwn = onSnapshot(
-      ownQuery,
-      (snapshot) => {
-        ownPolls = snapshot.docs.map((d) => mapPollDoc(d.id, d.data()));
-        emitMerged();
-      },
-      (error) => {
-        if (isQuotaExceededError(error)) {
-          markFirestoreQuotaExceeded(error);
+  let cancelled = false;
+  void (async () => {
+    try {
+      const [publicSnap, ownSnap] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, path),
+            where('status', 'in', ['open', 'closed']),
+            limit(15)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, path),
+            where('createdBy', '==', currentUserUid),
+            limit(10)
+          )
+        ).catch(() => null),
+      ]);
+      if (cancelled) return;
+      const merged = new Map<string, Poll>();
+      for (const d of publicSnap.docs) {
+        const p = mapPollDoc(d.id, d.data());
+        if (p.visibility === 'private' || p.status === 'private' || p.status === 'draft') continue;
+        merged.set(p.id, p);
+      }
+      if (ownSnap) {
+        for (const d of ownSnap.docs) {
+          const p = mapPollDoc(d.id, d.data());
+          merged.set(p.id, p);
         }
       }
-    );
-  }
+      const sorted = sortPollsList(Array.from(merged.values()));
+      pollsMemoryCache = { uid: currentUserUid, ts: Date.now(), list: sorted };
+      onUpdate(sorted);
+    } catch (error) {
+      if (cancelled) return;
+      handleSnapshotObserverError(error, OperationType.LIST, path, onError);
+    }
+  })();
 
   return () => {
-    unsubPublic();
-    if (unsubOwn) unsubOwn();
+    cancelled = true;
   };
 }
 

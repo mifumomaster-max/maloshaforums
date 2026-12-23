@@ -1285,6 +1285,18 @@ export async function createTopic(
   if (input.bodyFontStyle !== undefined) {
     payload.bodyFontStyle = normalizeKijiweniFontStyle(input.bodyFontStyle);
   }
+  if (Array.isArray(input.references) && input.references.length > 0) {
+    const cleanRefs = input.references
+      .filter((r) => r && typeof r.url === 'string' && /^https?:\/\//i.test(r.url.trim()))
+      .slice(0, 10)
+      .map((r) => ({
+        label: sanitizeTextInput(r.label || r.url, 120),
+        url: sanitizeTextInput(r.url, 500),
+      }));
+    if (cleanRefs.length > 0) {
+      payload.references = cleanRefs;
+    }
+  }
 
   try {
     const batch = writeBatch(db);
@@ -2287,19 +2299,47 @@ function parseGroupSettingsDoc(data: Record<string, unknown> | undefined): Mchar
   };
 }
 
+const SETTINGS_READ_CACHE_TTL_MS = 5 * 60 * 1000;
+const settingsReadCache = new Map<string, { ts: number; data: unknown }>();
+
+function readCachedSettingEntry<T>(key: string): T | null {
+  const hit = settingsReadCache.get(key);
+  if (!hit || Date.now() - hit.ts >= SETTINGS_READ_CACHE_TTL_MS) return null;
+  return hit.data as T;
+}
+
+function writeCachedSettingEntry(key: string, data: unknown): void {
+  settingsReadCache.set(key, { ts: Date.now(), data });
+}
+
 export function subscribeMchartGroupSettings(
   onChange: (settings: MchartGroupSettings) => void
 ): () => void {
-  const ref = doc(db, 'site_settings', 'mchart_group');
-  return onSnapshot(
-    ref,
-    (snap) => {
-      onChange(snap.exists() ? parseGroupSettingsDoc(snap.data()) : DEFAULT_MCHART_GROUP_SETTINGS);
-    },
-    () => {
-      onChange(DEFAULT_MCHART_GROUP_SETTINGS);
-    }
-  );
+  const cacheKey = 'site_settings/mchart_group';
+  const cached = readCachedSettingEntry<MchartGroupSettings>(cacheKey);
+  if (cached) {
+    onChange(cached);
+    return () => {};
+  }
+  if (isFirestoreQuotaCooldownActive()) {
+    onChange(DEFAULT_MCHART_GROUP_SETTINGS);
+    return () => {};
+  }
+  let cancelled = false;
+  void getDoc(doc(db, 'site_settings', 'mchart_group'))
+    .then((snap) => {
+      if (cancelled) return;
+      const val = snap.exists() ? parseGroupSettingsDoc(snap.data()) : DEFAULT_MCHART_GROUP_SETTINGS;
+      writeCachedSettingEntry(cacheKey, val);
+      onChange(val);
+    })
+    .catch((err) => {
+      if (isQuotaExceededError(err)) markFirestoreQuotaExceeded(err);
+      if (!cancelled) onChange(DEFAULT_MCHART_GROUP_SETTINGS);
+    });
+  return () => {
+    cancelled = true;
+  };
 }
 
 export async function fetchMchartGroupSettings(): Promise<MchartGroupSettings> {
@@ -2388,10 +2428,21 @@ export async function pruneExpiredGroupMessages(disappearAfterSeconds: number): 
 export function subscribeMchartGroupReadCursors(
   onChange: (cursors: MchartGroupReadCursor[]) => void
 ): () => void {
-  const q = query(collection(db, 'mchart_group_reads'), limit(200));
-  return onSnapshot(
-    q,
-    (snap) => {
+  const cacheKey = 'mchart_group_reads';
+  const cached = readCachedSettingEntry<MchartGroupReadCursor[]>(cacheKey);
+  if (cached) {
+    onChange(cached);
+    return () => {};
+  }
+  if (isFirestoreQuotaCooldownActive()) {
+    onChange([]);
+    return () => {};
+  }
+  let cancelled = false;
+  const q = query(collection(db, 'mchart_group_reads'), limit(40));
+  void getDocs(q)
+    .then((snap) => {
+      if (cancelled) return;
       const list: MchartGroupReadCursor[] = snap.docs.map((d) => {
         const data = d.data();
         return {
@@ -2401,12 +2452,16 @@ export function subscribeMchartGroupReadCursors(
           lastReadAt: (data.lastReadAt as Timestamp | null) || null,
         };
       });
+      writeCachedSettingEntry(cacheKey, list);
       onChange(list);
-    },
-    () => {
-      onChange([]);
-    }
-  );
+    })
+    .catch((err) => {
+      if (isQuotaExceededError(err)) markFirestoreQuotaExceeded(err);
+      if (!cancelled) onChange([]);
+    });
+  return () => {
+    cancelled = true;
+  };
 }
 
 export async function markGroupChatRead(
@@ -6167,33 +6222,46 @@ export function subscribeSiteNavSettings(
     hideGoogleSignInForUsers: boolean;
   }) => void
 ): () => void {
-  const settingsRef = doc(db, 'site_settings', 'navigation');
-  return onSnapshot(
-    settingsRef,
-    (snap) => {
+  const cacheKey = 'site_settings/navigation';
+  const def = {
+    hideVideoTabForUsers: false,
+    hideMpollTabForUsers: false,
+    hideGoogleSignInForUsers: false,
+  };
+  const cached = readCachedSettingEntry<typeof def>(cacheKey);
+  if (cached) {
+    onUpdate(cached);
+    return () => {};
+  }
+  if (isFirestoreQuotaCooldownActive()) {
+    onUpdate(def);
+    return () => {};
+  }
+  let cancelled = false;
+  void getDoc(doc(db, 'site_settings', 'navigation'))
+    .then((snap) => {
+      if (cancelled) return;
       if (!snap.exists()) {
-        onUpdate({
-          hideVideoTabForUsers: false,
-          hideMpollTabForUsers: false,
-          hideGoogleSignInForUsers: false,
-        });
+        writeCachedSettingEntry(cacheKey, def);
+        onUpdate(def);
         return;
       }
       const data = snap.data();
-      onUpdate({
+      const val = {
         hideVideoTabForUsers: Boolean(data?.hideVideoTabForUsers),
         hideMpollTabForUsers: Boolean(data?.hideMpollTabForUsers),
         hideGoogleSignInForUsers: Boolean(data?.hideGoogleSignInForUsers),
-      });
-    },
-    () => {
-      onUpdate({
-        hideVideoTabForUsers: false,
-        hideMpollTabForUsers: false,
-        hideGoogleSignInForUsers: false,
-      });
-    }
-  );
+      };
+      writeCachedSettingEntry(cacheKey, val);
+      onUpdate(val);
+    })
+    .catch((err) => {
+      if (isQuotaExceededError(err)) markFirestoreQuotaExceeded(err);
+      if (!cancelled) onUpdate(def);
+    });
+  return () => {
+    cancelled = true;
+  };
 }
 
 export async function updateSiteNavSettings(
@@ -6245,29 +6313,45 @@ export const DEFAULT_NOTIFICATION_SOUND_SETTINGS: NotificationSoundSettings = {
 export function subscribeNotificationSoundSettings(
   onUpdate: (settings: NotificationSoundSettings) => void
 ): () => void {
-  const ref = doc(db, 'site_settings', 'notification_sound');
-  return onSnapshot(
-    ref,
-    (snap) => {
+  const cacheKey = 'site_settings/notification_sound';
+  const cached = readCachedSettingEntry<NotificationSoundSettings>(cacheKey);
+  if (cached) {
+    onUpdate(cached);
+    return () => {};
+  }
+  if (isFirestoreQuotaCooldownActive()) {
+    onUpdate(DEFAULT_NOTIFICATION_SOUND_SETTINGS);
+    return () => {};
+  }
+  let cancelled = false;
+  void getDoc(doc(db, 'site_settings', 'notification_sound'))
+    .then((snap) => {
+      if (cancelled) return;
       if (!snap.exists()) {
+        writeCachedSettingEntry(cacheKey, DEFAULT_NOTIFICATION_SOUND_SETTINGS);
         onUpdate(DEFAULT_NOTIFICATION_SOUND_SETTINGS);
         return;
       }
       const data = snap.data();
       const rawUrl = typeof data?.soundUrl === 'string' ? data.soundUrl.trim() : '';
       const validUrl = rawUrl.startsWith('https://') ? rawUrl.slice(0, 500) : '';
-      onUpdate({
+      const val: NotificationSoundSettings = {
         soundUrl: validUrl,
         soundName: typeof data?.soundName === 'string' ? data.soundName.slice(0, 140) : '',
         durationSec: Math.max(0, Number(data?.durationSec || 0)),
         updatedBy: typeof data?.updatedBy === 'string' ? data.updatedBy : '',
         updatedAt: (data?.updatedAt as Timestamp | null) || null,
-      });
-    },
-    () => {
-      onUpdate(DEFAULT_NOTIFICATION_SOUND_SETTINGS);
-    }
-  );
+      };
+      writeCachedSettingEntry(cacheKey, val);
+      onUpdate(val);
+    })
+    .catch((err) => {
+      if (isQuotaExceededError(err)) markFirestoreQuotaExceeded(err);
+      if (!cancelled) onUpdate(DEFAULT_NOTIFICATION_SOUND_SETTINGS);
+    });
+  return () => {
+    cancelled = true;
+  };
 }
 
 export async function updateNotificationSoundSettings(
@@ -6398,34 +6482,42 @@ export function writeCachedAiAutopilotSettings(settings: AiAutopilotSettings): v
 export function subscribeAiAutopilotSettings(
   onUpdate: (settings: AiAutopilotSettings) => void
 ): () => void {
-  const cached = readCachedAiAutopilotSettings();
-  if (isFirestoreQuotaCooldownActive()) {
+  const cacheKey = 'site_settings/ai_autopilot';
+  const cached = readCachedSettingEntry<AiAutopilotSettings>(cacheKey);
+  if (cached) {
     onUpdate(cached);
     return () => {};
   }
-  const ref = doc(db, 'site_settings', 'ai_autopilot');
-  return onSnapshot(
-    ref,
-    (snap) => {
+  const localCached = readCachedAiAutopilotSettings();
+  if (isFirestoreQuotaCooldownActive()) {
+    onUpdate(localCached);
+    return () => {};
+  }
+  let cancelled = false;
+  void getDoc(doc(db, 'site_settings', 'ai_autopilot'))
+    .then((snap) => {
+      if (cancelled) return;
       if (!snap.exists()) {
-        if (snap.metadata.fromCache) return;
         const def = { ...DEFAULT_AI_AUTOPILOT_SETTINGS };
         writeCachedAiAutopilotSettings(def);
+        writeCachedSettingEntry(cacheKey, def);
         onUpdate(def);
         return;
       }
       const next = sanitizeAiAutopilotSettings(snap.data());
       writeCachedAiAutopilotSettings(next);
+      writeCachedSettingEntry(cacheKey, next);
       onUpdate(next);
-    },
-    (error) => {
+    })
+    .catch((error) => {
       if (isQuotaExceededError(error)) {
         markFirestoreQuotaExceeded(error);
       }
-      // Keep cached/default autopilot state intact instead of forcibly disabling
-      onUpdate(readCachedAiAutopilotSettings());
-    }
-  );
+      if (!cancelled) onUpdate(readCachedAiAutopilotSettings());
+    });
+  return () => {
+    cancelled = true;
+  };
 }
 
 export async function updateAiAutopilotSettings(
@@ -6729,20 +6821,33 @@ export async function purgeExpiredAiNewsAtMidnight30(
 export function subscribeHeaderThemeSettings(
   onUpdate: (settings: HeaderThemeSettings) => void
 ): () => void {
-  const ref = doc(db, 'site_settings', 'header_theme');
-  return onSnapshot(
-    ref,
-    (snap) => {
-      if (!snap.exists()) {
-        onUpdate({ ...DEFAULT_HEADER_THEME_SETTINGS });
-        return;
-      }
-      onUpdate(sanitizeHeaderThemeSettings(snap.data()));
-    },
-    () => {
-      onUpdate({ ...DEFAULT_HEADER_THEME_SETTINGS });
-    }
-  );
+  const cacheKey = 'site_settings/header_theme';
+  const cached = readCachedSettingEntry<HeaderThemeSettings>(cacheKey);
+  if (cached) {
+    onUpdate(cached);
+    return () => {};
+  }
+  if (isFirestoreQuotaCooldownActive()) {
+    onUpdate({ ...DEFAULT_HEADER_THEME_SETTINGS });
+    return () => {};
+  }
+  let cancelled = false;
+  void getDoc(doc(db, 'site_settings', 'header_theme'))
+    .then((snap) => {
+      if (cancelled) return;
+      const val = snap.exists()
+        ? sanitizeHeaderThemeSettings(snap.data())
+        : { ...DEFAULT_HEADER_THEME_SETTINGS };
+      writeCachedSettingEntry(cacheKey, val);
+      onUpdate(val);
+    })
+    .catch((err) => {
+      if (isQuotaExceededError(err)) markFirestoreQuotaExceeded(err);
+      if (!cancelled) onUpdate({ ...DEFAULT_HEADER_THEME_SETTINGS });
+    });
+  return () => {
+    cancelled = true;
+  };
 }
 
 export async function saveHeaderThemeSettings(
@@ -6850,16 +6955,27 @@ function generatePlatformUnlockToken(): string {
 export function subscribePlatformLockSettings(
   onUpdate: (settings: PlatformLockSettings) => void
 ): () => void {
-  const lockRef = doc(db, 'site_settings', 'platform_lock');
-  return onSnapshot(
-    lockRef,
-    (snap) => {
+  const cacheKey = 'site_settings/platform_lock';
+  const cached = readCachedSettingEntry<PlatformLockSettings>(cacheKey);
+  if (cached) {
+    onUpdate(cached);
+    return () => {};
+  }
+  if (isFirestoreQuotaCooldownActive()) {
+    onUpdate(DEFAULT_PLATFORM_LOCK_SETTINGS);
+    return () => {};
+  }
+  let cancelled = false;
+  void getDoc(doc(db, 'site_settings', 'platform_lock'))
+    .then((snap) => {
+      if (cancelled) return;
       if (!snap.exists()) {
+        writeCachedSettingEntry(cacheKey, DEFAULT_PLATFORM_LOCK_SETTINGS);
         onUpdate(DEFAULT_PLATFORM_LOCK_SETTINGS);
         return;
       }
       const data = snap.data();
-      onUpdate({
+      const val: PlatformLockSettings = {
         isLocked: Boolean(data?.isLocked),
         reason: typeof data?.reason === 'string' ? data.reason : '',
         lockedByUid: typeof data?.lockedByUid === 'string' ? data.lockedByUid : '',
@@ -6868,12 +6984,17 @@ export function subscribePlatformLockSettings(
         lockedAt: (data?.lockedAt as Timestamp | null) || null,
         unlockedAt: (data?.unlockedAt as Timestamp | null) || null,
         updatedAt: (data?.updatedAt as Timestamp | null) || null,
-      });
-    },
-    () => {
-      onUpdate(DEFAULT_PLATFORM_LOCK_SETTINGS);
-    }
-  );
+      };
+      writeCachedSettingEntry(cacheKey, val);
+      onUpdate(val);
+    })
+    .catch((err) => {
+      if (isQuotaExceededError(err)) markFirestoreQuotaExceeded(err);
+      if (!cancelled) onUpdate(DEFAULT_PLATFORM_LOCK_SETTINGS);
+    });
+  return () => {
+    cancelled = true;
+  };
 }
 
 export async function lockEntirePlatform(
@@ -7791,28 +7912,45 @@ export function normalizeRetentionPeriod(raw: unknown): ContentRetentionPeriod {
 export function subscribeContentRetentionSettings(
   onUpdate: (settings: ContentRetentionSettings) => void
 ): () => void {
-  const settingsRef = doc(db, 'site_settings', 'retention');
-  return onSnapshot(
-    settingsRef,
-    (snap) => {
+  const cacheKey = 'site_settings/retention';
+  const cached = readCachedSettingEntry<ContentRetentionSettings>(cacheKey);
+  if (cached) {
+    onUpdate(cached);
+    return () => {};
+  }
+  if (isFirestoreQuotaCooldownActive()) {
+    onUpdate({ ...DEFAULT_CONTENT_RETENTION_SETTINGS });
+    return () => {};
+  }
+  let cancelled = false;
+  void getDoc(doc(db, 'site_settings', 'retention'))
+    .then((snap) => {
+      if (cancelled) return;
       if (!snap.exists()) {
-        onUpdate({ ...DEFAULT_CONTENT_RETENTION_SETTINGS });
+        const def = { ...DEFAULT_CONTENT_RETENTION_SETTINGS };
+        writeCachedSettingEntry(cacheKey, def);
+        onUpdate(def);
         return;
       }
       const data = snap.data();
-      onUpdate({
+      const val: ContentRetentionSettings = {
         kijiweniEnabled: Boolean(data?.kijiweniEnabled),
         kijiweniPeriod: normalizeRetentionPeriod(data?.kijiweniPeriod),
         videoEnabled: Boolean(data?.videoEnabled),
         videoPeriod: normalizeRetentionPeriod(data?.videoPeriod),
         updatedBy: String(data?.updatedBy || ''),
         updatedAt: (data?.updatedAt as Timestamp | null) || null,
-      });
-    },
-    () => {
-      onUpdate({ ...DEFAULT_CONTENT_RETENTION_SETTINGS });
-    }
-  );
+      };
+      writeCachedSettingEntry(cacheKey, val);
+      onUpdate(val);
+    })
+    .catch((err) => {
+      if (isQuotaExceededError(err)) markFirestoreQuotaExceeded(err);
+      if (!cancelled) onUpdate({ ...DEFAULT_CONTENT_RETENTION_SETTINGS });
+    });
+  return () => {
+    cancelled = true;
+  };
 }
 
 export async function updateContentRetentionSettings(
@@ -8180,14 +8318,24 @@ export function writeCachedBusinessShowcaseSettings(
 export function subscribeBusinessShowcaseSettings(
   onUpdate: (settings: BusinessShowcaseSettings) => void
 ): () => void {
-  const ref = doc(db, 'site_settings', 'business_showcase');
-  return onSnapshot(
-    ref,
-    (snap) => {
+  const cacheKey = 'site_settings/business_showcase';
+  const cached = readCachedSettingEntry<BusinessShowcaseSettings>(cacheKey);
+  if (cached) {
+    onUpdate(cached);
+    return () => {};
+  }
+  if (isFirestoreQuotaCooldownActive()) {
+    onUpdate(readCachedBusinessShowcaseSettings());
+    return () => {};
+  }
+  let cancelled = false;
+  void getDoc(doc(db, 'site_settings', 'business_showcase'))
+    .then((snap) => {
+      if (cancelled) return;
       if (!snap.exists()) {
-        if (snap.metadata.fromCache) return;
         const def = { ...DEFAULT_BUSINESS_SHOWCASE_SETTINGS };
         writeCachedBusinessShowcaseSettings(def);
+        writeCachedSettingEntry(cacheKey, def);
         onUpdate(def);
         return;
       }
@@ -8199,15 +8347,17 @@ export function subscribeBusinessShowcaseSettings(
         updatedAt: (data?.updatedAt as Timestamp | null) || null,
       };
       writeCachedBusinessShowcaseSettings(next);
+      writeCachedSettingEntry(cacheKey, next);
       onUpdate(next);
-    },
-    (error) => {
+    })
+    .catch((error) => {
       if (isQuotaExceededError(error)) {
         markFirestoreQuotaExceeded(error);
       }
-      // Keep cached visibility state intact on transient/quota errors instead of resetting to visible!
-    }
-  );
+    });
+  return () => {
+    cancelled = true;
+  };
 }
 
 export async function updateBusinessShowcaseSettings(
@@ -8243,14 +8393,25 @@ export function subscribeBusinessAds(
   isAdmin: boolean,
   onUpdate: (ads: BusinessAd[]) => void
 ): () => void {
+  const cacheKey = isAdmin ? 'business_ads/admin' : 'business_ads/active';
+  const cached = readCachedSettingEntry<BusinessAd[]>(cacheKey);
+  if (cached) {
+    onUpdate(cached);
+    return () => {};
+  }
+  if (isFirestoreQuotaCooldownActive()) {
+    onUpdate([]);
+    return () => {};
+  }
+  let cancelled = false;
   const colRef = collection(db, 'business_ads');
   const q = isAdmin
-    ? query(colRef, limit(40))
-    : query(colRef, where('isActive', '==', true), limit(40));
+    ? query(colRef, limit(20))
+    : query(colRef, where('isActive', '==', true), limit(15));
 
-  return onSnapshot(
-    q,
-    (snap) => {
+  void getDocs(q)
+    .then((snap) => {
+      if (cancelled) return;
       const items: BusinessAd[] = snap.docs
         .map((d) => {
           const data = d.data() as Record<string, unknown>;
@@ -8300,13 +8461,18 @@ export function subscribeBusinessAds(
           const aMs = a.createdAt ? a.createdAt.toMillis() : 0;
           return bMs - aMs;
         });
+      writeCachedSettingEntry(cacheKey, items);
       onUpdate(items);
-    },
-    (error) => {
-      console.warn('[BusinessAds] subscription error:', error);
-      onUpdate([]);
-    }
-  );
+    })
+    .catch((error) => {
+      if (isQuotaExceededError(error)) markFirestoreQuotaExceeded(error);
+      console.warn('[BusinessAds] fetch error:', error);
+      if (!cancelled) onUpdate([]);
+    });
+
+  return () => {
+    cancelled = true;
+  };
 }
 
 export interface BusinessAdInput {
@@ -8478,36 +8644,37 @@ export async function deleteBusinessAd(adId: string): Promise<void> {
 export function subscribeKijiweniAppearanceSettings(
   onUpdate: (settings: KijiweniAppearanceSettings) => void
 ): () => void {
-  const ref = doc(db, 'site_settings', 'kijiweni_appearance');
-  let unsubscribed = false;
-
-  const unsub = onSnapshot(
-    ref,
-    (snap) => {
-      if (unsubscribed) return;
+  const cacheKey = 'site_settings/kijiweni_appearance';
+  const cached = readCachedSettingEntry<KijiweniAppearanceSettings>(cacheKey);
+  if (cached) {
+    onUpdate(cached);
+    return () => {};
+  }
+  if (isFirestoreQuotaCooldownActive()) {
+    return () => {};
+  }
+  let cancelled = false;
+  void getDoc(doc(db, 'site_settings', 'kijiweni_appearance'))
+    .then((snap) => {
+      if (cancelled) return;
       if (!snap.exists()) {
-        // Never overwrite locally cached settings on cold IndexedDB cache miss before server responds;
-        // onSnapshot will deliver the server snapshot once connected.
-        if (snap.metadata.fromCache) {
-          return;
-        }
         const def = { ...DEFAULT_KIJIWENI_APPEARANCE };
         writeCachedKijiweniAppearance(def);
+        writeCachedSettingEntry(cacheKey, def);
         onUpdate(def);
         return;
       }
       const sanitized = sanitizeKijiweniAppearance(snap.data());
       writeCachedKijiweniAppearance(sanitized);
+      writeCachedSettingEntry(cacheKey, sanitized);
       onUpdate(sanitized);
-    },
-    () => {
-      // Keep the user's existing / cached Kijiweni settings intact on transient errors instead of reverting to defaults
-    }
-  );
+    })
+    .catch((err) => {
+      if (isQuotaExceededError(err)) markFirestoreQuotaExceeded(err);
+    });
 
   return () => {
-    unsubscribed = true;
-    unsub();
+    cancelled = true;
   };
 }
 

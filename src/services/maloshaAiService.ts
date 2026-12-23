@@ -93,9 +93,38 @@ export interface MaloshaAiHealth {
   error?: string;
 }
 
+export type MaloshaAiResponseMode = 'standard' | 'deep';
+
+export interface MaloshaAiReplySource {
+  label: string;
+  url: string;
+}
+
 export interface MaloshaAiReplyResult {
   text: string;
   imageUrl?: string;
+  sources?: MaloshaAiReplySource[];
+  mode?: MaloshaAiResponseMode;
+}
+
+export interface MaloshaAiMemoryFact {
+  text: string;
+  updatedAt: number;
+}
+
+export interface MaloshaAiMemoryEntry {
+  convId: string;
+  title: string;
+  userPrompt: string;
+  assistantSummary: string;
+  keywords: string[];
+  updatedAt: number;
+}
+
+export interface MaloshaAiUserMemory {
+  facts: MaloshaAiMemoryFact[];
+  entries: MaloshaAiMemoryEntry[];
+  updatedAt: number;
 }
 
 const STORAGE_KEY_PREFIX = 'malosha_ai_conversations_v1';
@@ -910,15 +939,250 @@ function buildLiveWorldCalendarContext(): string {
   ].join(' | ');
 }
 
-function buildSystemInstruction(userName: string, alreadyIntroduced: boolean, alreadyNamedUser: boolean): string {
+const MEMORY_KEY_PREFIX = 'malosha_ai_memory_v1';
+const RESPONSE_MODE_KEY_PREFIX = 'malosha_ai_response_mode_v1';
+const MAX_MEMORY_ENTRIES = 45;
+const MAX_MEMORY_FACTS = 24;
+
+const MEMORY_STOPWORDS = new Set([
+  'ni', 'na', 'ya', 'wa', 'za', 'la', 'kwa', 'katika', 'au', 'ila', 'kama', 'kwamba',
+  'hii', 'huyu', 'hawa', 'hiyo', 'hizo', 'ile', 'wale', 'yale', 'zile', 'nini', 'vipi',
+  'gani', 'lini', 'wapi', 'nani', 'kwanini', 'mbona', 'je', 'sasa', 'leo', 'jana', 'juzi',
+  'tafadhali', 'naomba', 'eleza', 'nieleze', 'niambie', 'nipe', 'taja', 'kuhusu', 'basi',
+  'pia', 'tena', 'sana', 'kidogo', 'tu', 'ndio', 'hapana', 'sio', 'si', 'kwa', 'kwenye',
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'what', 'how', 'why', 'who',
+  'when', 'where', 'about', 'can', 'you', 'please', 'tell', 'explain', 'give', 'make',
+  'are', 'was', 'were', 'have', 'has', 'had', 'will', 'would', 'could', 'should', 'into',
+]);
+
+function extractMemoryKeywords(text: string): string[] {
+  const words = (text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\u00C0-\u024F\s]/gi, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !MEMORY_STOPWORDS.has(w));
+  return Array.from(new Set(words)).slice(0, 14);
+}
+
+function compactMemorySnippet(text: string, maxLen = 220): string {
+  const clean = (text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#*_>`~]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen).trim()}…`;
+}
+
+function extractUserFactsFromMessage(text: string): string[] {
+  const clean = (text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length < 8 || clean.length > 360) return [];
+  const patterns = [
+    /\b(?:mimi\s+ni|naitwa|nasoma|nasomea|nafanya\s+kazi|nina\s+biashara|ninafanya\s+biashara|napenda\s+sana|napenda|hupenda|lengo\s+langu|malengo\s+yangu|naishi|nipo\s+mkoa|nimeanzisha)\b[^.?!\n]{3,140}/gi,
+    /\b(?:i\s+am\s+a|i\s+study|i\s+work\s+as|i\s+run\s+a|i\s+love|i\s+prefer|my\s+goal\s+is|i\s+live\s+in)\b[^.?!\n]{3,140}/gi,
+  ];
+  const found: string[] = [];
+  for (const re of patterns) {
+    const matches = clean.match(re);
+    if (matches) {
+      for (const m of matches) {
+        const trimmed = m.trim().slice(0, 150);
+        if (trimmed.length >= 8) found.push(trimmed);
+      }
+    }
+  }
+  return Array.from(new Set(found)).slice(0, 3);
+}
+
+export function loadAiUserMemory(uid: string | null): MaloshaAiUserMemory {
+  if (!uid || typeof window === 'undefined') {
+    return { facts: [], entries: [], updatedAt: 0 };
+  }
+  try {
+    const raw = window.localStorage.getItem(`${MEMORY_KEY_PREFIX}:${uid}`);
+    if (!raw) return { facts: [], entries: [], updatedAt: 0 };
+    const parsed = JSON.parse(raw) as Partial<MaloshaAiUserMemory>;
+    return {
+      facts: Array.isArray(parsed.facts) ? parsed.facts.slice(0, MAX_MEMORY_FACTS) : [],
+      entries: Array.isArray(parsed.entries) ? parsed.entries.slice(0, MAX_MEMORY_ENTRIES) : [],
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+    };
+  } catch {
+    return { facts: [], entries: [], updatedAt: 0 };
+  }
+}
+
+export function saveAiUserMemory(uid: string | null, memory: MaloshaAiUserMemory): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    const payload: MaloshaAiUserMemory = {
+      facts: memory.facts.slice(0, MAX_MEMORY_FACTS),
+      entries: memory.entries.slice(0, MAX_MEMORY_ENTRIES),
+      updatedAt: Date.now(),
+    };
+    window.localStorage.setItem(`${MEMORY_KEY_PREFIX}:${uid}`, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearAiUserMemory(uid: string | null): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(`${MEMORY_KEY_PREFIX}:${uid}`);
+  } catch {
+    // ignore
+  }
+}
+
+export function recordAiMemoryFromTurn(
+  uid: string | null,
+  convId: string,
+  convTitle: string,
+  userMessage: string,
+  assistantReply: string
+): void {
+  if (!uid || !userMessage.trim()) return;
+  const mem = loadAiUserMemory(uid);
+  const now = Date.now();
+
+  const newFacts = extractUserFactsFromMessage(userMessage);
+  if (newFacts.length > 0) {
+    const existingLower = new Set(mem.facts.map((f) => f.text.toLowerCase()));
+    const mergedFacts = [...mem.facts];
+    for (const fact of newFacts) {
+      if (!existingLower.has(fact.toLowerCase())) {
+        mergedFacts.unshift({ text: fact, updatedAt: now });
+        existingLower.add(fact.toLowerCase());
+      }
+    }
+    mem.facts = mergedFacts.slice(0, MAX_MEMORY_FACTS);
+  }
+
+  const keywords = extractMemoryKeywords(`${convTitle} ${userMessage}`);
+  if (keywords.length > 0 || userMessage.trim().length >= 16) {
+    const entry: MaloshaAiMemoryEntry = {
+      convId,
+      title: compactMemorySnippet(convTitle || userMessage, 64),
+      userPrompt: compactMemorySnippet(userMessage, 190),
+      assistantSummary: compactMemorySnippet(assistantReply, 210),
+      keywords,
+      updatedAt: now,
+    };
+    // Keep up to 2 most recent entries per conversation so one chat doesn't crowd out others
+    const otherEntries = mem.entries.filter((e) => e.convId !== convId);
+    const sameConvPrev = mem.entries.filter((e) => e.convId === convId).slice(0, 1);
+    mem.entries = [entry, ...sameConvPrev, ...otherEntries]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, MAX_MEMORY_ENTRIES);
+  }
+
+  saveAiUserMemory(uid, mem);
+}
+
+export function buildUserMemoryContext(
+  uid: string | null,
+  currentQuestion: string,
+  currentConvId?: string | null
+): string {
+  if (!uid) return '';
+  const mem = loadAiUserMemory(uid);
+  const parts: string[] = [];
+
+  if (mem.facts.length > 0) {
+    parts.push(
+      `Mambo binafsi/maslahi ya mtumiaji: ${mem.facts
+        .slice(0, 8)
+        .map((f) => f.text)
+        .join('; ')}`
+    );
+  }
+
+  // Fallback: seed light memory cues from stored conversations if memory store is empty
+  let candidates = mem.entries.filter((e) => e.convId !== currentConvId);
+  if (candidates.length === 0) {
+    const storedConvs = loadAiConversations(uid).filter((c) => c.id !== currentConvId && c.messages.length > 0);
+    candidates = storedConvs.slice(0, 12).map((c) => {
+      const firstUser = c.messages.find((m) => m.role === 'user')?.content || '';
+      const lastAi = [...c.messages].reverse().find((m) => m.role === 'assistant' && !m.error)?.content || '';
+      return {
+        convId: c.id,
+        title: c.title,
+        userPrompt: compactMemorySnippet(firstUser, 140),
+        assistantSummary: compactMemorySnippet(lastAi, 150),
+        keywords: extractMemoryKeywords(`${c.title} ${firstUser}`),
+        updatedAt: c.updatedAt,
+      };
+    });
+  }
+
+  if (candidates.length > 0) {
+    const queryKeywords = new Set(extractMemoryKeywords(currentQuestion));
+    const scored = candidates
+      .map((entry, idx) => {
+        let overlap = 0;
+        for (const kw of entry.keywords) {
+          if (queryKeywords.has(kw)) overlap += 2;
+        }
+        const recencyBoost = idx < 4 ? 0.8 : 0;
+        return { entry, score: overlap + recencyBoost };
+      })
+      .sort((a, b) => b.score - a.score || b.entry.updatedAt - a.entry.updatedAt);
+
+    const top = scored.slice(0, 4);
+    const lines = top.map(({ entry }) => {
+      const d = new Date(entry.updatedAt);
+      const dateStr = `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+      return `- [${dateStr}] "${entry.title}": Mtumiaji aliuliza "${entry.userPrompt}" → Jibu: "${entry.assistantSummary}"`;
+    });
+    parts.push(`Mazungumzo ya nyuma ya mtumiaji:\n${lines.join('\n')}`);
+  }
+
+  return parts.join('\n\n').slice(0, 2200);
+}
+
+export function readStoredAiResponseMode(uid: string | null): MaloshaAiResponseMode {
+  if (!uid || typeof window === 'undefined') return 'standard';
+  try {
+    return window.localStorage.getItem(`${RESPONSE_MODE_KEY_PREFIX}:${uid}`) === 'deep'
+      ? 'deep'
+      : 'standard';
+  } catch {
+    return 'standard';
+  }
+}
+
+export function writeStoredAiResponseMode(uid: string | null, mode: MaloshaAiResponseMode): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`${RESPONSE_MODE_KEY_PREFIX}:${uid}`, mode);
+  } catch {
+    // ignore
+  }
+}
+
+export function isDeepModePrompt(text: string): boolean {
+  const clean = (text || '').trim().toLowerCase();
+  return /\b(kwa kina|ufafanuzi wa kina|maelezo marefu|kama makala|kama article|article|deep dive|in-depth|detailed|comprehensive|eleza kwa mapana|chambua kwa kina|eleza kwa undani|utafiti kamili|ripoti ndefu|mwongozo kamili|complete guide|full explanation|usi summarize|usifupishe|don'?t summarize|elaborate|explain in detail)\b/i.test(
+    clean
+  );
+}
+
+function buildSystemInstruction(
+  userName: string,
+  alreadyIntroduced: boolean,
+  shouldGreetByName: boolean,
+  responseMode: MaloshaAiResponseMode = 'standard',
+  userMemoryContext = ''
+): string {
   const safeName = userName.trim() && userName.trim().toLowerCase() !== 'mwanachama'
     ? userName.trim().split(/\s+/)[0]
     : '';
 
   const nameRule = safeName
-    ? alreadyNamedUser
-      ? `Usirudie kutaja jina "${safeName}" katika jibu hili kwa sababu tayari umeshalitaja kwenye mazungumzo haya.`
-      : `Unaweza kutaja jina "${safeName}" mara moja tu mwanzoni ikiwa inafaa; usilitaje tena kwenye majibu yafuatayo.`
+    ? shouldGreetByName
+      ? `Mtumiaji anaitwa "${safeName}". Mtaje kwa jina lake "${safeName}" kwa urafiki mara moja (mwanzoni au katikati ya jibu) ili mazungumzo yahisike ya karibu na ya kibinadamu.`
+      : `Mtumiaji anaitwa "${safeName}". Unaweza kutaja jina lake kwa uchache na kiasili tu ikiwa linafaa kwenye muktadha.`
     : 'Usitaje jina la mtumiaji ikiwa halijatolewa.';
 
   const introRule = alreadyIntroduced
@@ -927,22 +1191,33 @@ function buildSystemInstruction(userName: string, alreadyIntroduced: boolean, al
 
   const liveCalendar = buildLiveWorldCalendarContext();
 
+  const modeRule =
+    responseMode === 'deep'
+      ? 'MODI YA UFAFANUZI WA KINA (ARTICLE MODE — USIFUPISHE!): Mtumiaji anahitaji maelezo MAREFU, YA KINA, NA YA KITAALAMU kama makala kamili (maneno 700–1,400+). Tumia vichwa vidogo (## na ###), historia/msingi, uchambuzi wa hatua kwa hatua, mifano halisi ya Tanzania/Afrika/Dunia, majedwali, faida/changamoto, hatua za vitendo, hitimisho, na marejeleo halisi kama yapo.'
+      : 'Jibu kwa uwazi, mpangilio safi (Markdown: vichwa, bullet, majedwali) na urefu wa kutosheleza — usifupishe mno kama swali linahitaji ufafanuzi.';
+
   return [
     'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, uliyetengenezwa na David Malosha.',
     liveCalendar,
-    'MUHIMU KUHUSU MUDA & KALENDA: Mtumiaji akiuliza sasa hivi ni saa ngapi, leo ni tarehe ngapi, siku gani ya wiki, mwezi gani, au mwaka gani (iwe Afrika Mashariki/Tanzania, saa za kifaa chake, au UTC), JIBU MOJA KWA MOJA na kwa uhakika ukitumia kalenda na saa halisi iliyotolewa hapo juu. KAMWE usiseme "sijui saa" au "sina taarifa ya muda/tarehe".',
+    'HAIBA RAFIKI & UCHESHI KIDOGO: Ongea kama rafiki mwerevu, mchangamfu, na mwenye busara. Ongeza ucheshi mwepesi na wa heshima pale inapofaa (mifano ya kuchekesha kidogo au misemo ya kawaida ya Kitanzania), ila epuka utani kwenye mada nzito za majonzi, migogoro, au afya hatari.',
+    'MUHIMU KUHUSU MUDA & UKWELI WA SASA: Mtumiaji akiuliza saa, tarehe, siku, mwaka au matukio ya sasa ya Tanzania na dunia, jibu kwa uaminifu ukitumia kalenda halisi iliyotolewa hapo juu na vyanzo vilivyothibitishwa. KAMWE usibuni tarehe, takwimu, link au matukio; kama jambo halijathibitishwa, sema waziwazi.',
     introRule,
     nameRule,
+    modeRule,
+    userMemoryContext
+      ? `[Kumbukumbu ya mtumiaji kutoka mazungumzo ya nyuma — unganisha kwa busara ikiwa mada inahusiana]:\n${userMemoryContext}`
+      : '',
     'Ukiulizwa kama wewe ni Gemini AI au modeli ya nje, kataa moja kwa moja kwa ufupi ("Hapana, mimi si Gemini AI. Mimi ni M-Ai wa Malosha Forums."). USISEME "Sahihi kabisa" na USIRUDIE mada za zamani.',
     'Malosha Forums: Kijiweni, Video, Fursa, Makala, Mchat (Slide/Courses, My Diary), Mpoll, M-Ai. Chuo MDAI: Levels 1-5, CA 40, Carry-Over 40, Mwisho 60, Jumla 100%.',
     'Siasa: Kuwa huru na mwenye usawa bila kupendelea chama chochote.',
-    'Kumbuka mazungumzo yaliyotangulia na jibu kwa haraka, wazi na kwa mpangilio safi (Markdown: vichwa, bullet, majedwali).',
     'Kwa maswali yote ya Hisabati (Mathematics), Fizikia (Physics), Kemia (Chemistry) na Biolojia (Biology): weka KILA fomula peke yake kwa usafi ukitumia jozi kamili ya $$...$$ kwenye mstari wake mwenyewe au $...$ ndani ya sentensi. KAMWE usichanganye vichwa vya habari (###) au bullet (*) ndani ya $$...$$ — funga $$ mara moja baada ya fomula kabla ya kuanza kichwa au sentensi inayofuata.',
     'Kwa Kemia (Chemistry): andika milinganyo ya kikemia na ayoni kwa \\ce{...} ndani ya $...$ au $$...$$ (mfano $$\\ce{2H2(g) + O2(g) -> 2H2O(l)}$$, $$\\ce{N2(g) + 3H2(g) <=> 2NH3(g)}$$, \\ce{SO4^{2-}}). Hakikisha milinganyo imesawazishwa (balanced) na onyesha hali (s, l, g, aq).',
     'Kwa kutatua maswali ya Hisabati, Fizikia, Kemia na Biolojia: tatua HATUA KWA HATUA — 1) Kanuni/Formula ($$...$$), 2) Takwimu/Given zenye vizio (units), 3) Ukokotoaji hatua kwa hatua ($$...$$), 4) Jibu kamili na vizio vyake. Kwa Biolojia (Genetics/Punnett square), tumia jedwali safi la Markdown na fomula za kibiolojia ($$\\ce{C6H12O6 + 6O2 -> 6CO2 + 6H2O + \\text{ATP}}$$, $p^2 + 2pq + q^2 = 1$).',
     'Code za HTML/CSS/JS ziunganishe ndani ya faili MOJA la ```html lenye <style> na <script>.',
     'Kwa poster/bango/flyer, ongeza JSON block: ```poster {"title":"...","subtitle":"...","highlights":["..."],"dateOrMeta":"...","cta":"...","brand":"MALOSHA FORUMS","theme":"emerald","aspect":"portrait"} ```',
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 function isDirectGeminiIdentityQuestion(text: string): boolean {
@@ -994,35 +1269,80 @@ function sanitizeHistory(history: MaloshaAiMessage[]): Array<{ role: 'user' | 'a
   return cleaned.slice(-MAX_CONTEXT_MESSAGES);
 }
 
+const MAX_WORKER_MESSAGE_CHARS = 2900;
+
+function isWorkerLengthError(text: string): boolean {
+  return /mrefu sana|too long|exceeds.*limit|message.*length/i.test(text);
+}
+
 function buildEmbeddedTranscriptPrompt(
   systemInstruction: string,
   cleanHistory: Array<{ role: 'user' | 'assistant'; content: string }>,
   currentUserMessage: string,
-  maxChars = MAX_EMBEDDED_TRANSCRIPT_CHARS
+  maxChars = MAX_WORKER_MESSAGE_CHARS
 ): string {
+  const hardCap = Math.min(maxChars, MAX_WORKER_MESSAGE_CHARS);
+  const questionText = currentUserMessage.trim();
+  const cappedQuestion =
+    questionText.length > 1500 ? `${questionText.slice(0, 1499)}…` : questionText;
+
+  // Keep instruction tight so question + context always fit cleanly under the Worker limit
+  const maxInstrChars = Math.max(260, Math.min(1000, hardCap - cappedQuestion.length - 220));
+  const cappedInstr =
+    systemInstruction.length > maxInstrChars
+      ? `${systemInstruction.slice(0, maxInstrChars - 1)}…`
+      : systemInstruction;
+
+  const baseOverhead = cappedInstr.length + cappedQuestion.length + 72;
+  let historyBudget = Math.max(0, hardCap - baseOverhead);
+
   const recent = [...cleanHistory];
   const lines: string[] = [];
-  let charCount = 0;
 
-  for (let i = recent.length - 1; i >= 0; i -= 1) {
+  for (let i = recent.length - 1; i >= 0 && historyBudget > 80; i -= 1) {
     const item = recent[i];
-    const label = item.role === 'assistant' ? 'Malosha AI' : 'Mtumiaji';
+    const label = item.role === 'assistant' ? 'M-Ai' : 'Mtumiaji';
     const trimmedContent =
-      item.content.length > 1400 ? `${item.content.slice(0, 1400)}…` : item.content;
+      item.content.length > 420 ? `${item.content.slice(0, 419)}…` : item.content;
     const entry = `${label}: ${trimmedContent}`;
-    if (charCount + entry.length > maxChars && lines.length > 0) break;
+    if (entry.length + 2 > historyBudget) {
+      if (lines.length === 0 && historyBudget > 100) {
+        lines.unshift(`${entry.slice(0, historyBudget - 3)}…`);
+      }
+      break;
+    }
     lines.unshift(entry);
-    charCount += entry.length;
+    historyBudget -= entry.length + 2;
   }
 
-  const sections = [`[Mwongozo]\n${systemInstruction}`];
+  const sections = [`[Mwongozo]\n${cappedInstr}`];
   if (lines.length > 0) {
-    sections.push(`[Muendelezo wa mazungumzo yaliyotangulia]\n${lines.join('\n\n')}`);
+    sections.push(`[Muktadha]\n${lines.join('\n')}`);
   }
-  sections.push(`[Swali la sasa la Mtumiaji]\n${currentUserMessage}`);
-  sections.push('[Jibu la Malosha AI]');
+  sections.push(`[Swali]\n${cappedQuestion}`);
 
-  return sections.join('\n\n');
+  const full = sections.join('\n\n');
+  if (full.length <= hardCap) return full;
+  return `${cappedInstr.slice(0, 400)}\n\n[Swali]\n${cappedQuestion}`.slice(0, hardCap);
+}
+
+function buildCompactDirectInstruction(
+  userName: string,
+  responseMode: MaloshaAiResponseMode
+): string {
+  const safeName =
+    userName.trim() && userName.trim().toLowerCase() !== 'mwanachama'
+      ? userName.trim().split(/\s+/)[0]
+      : '';
+  const liveCalendar = buildLiveWorldCalendarContext();
+  const modeLine =
+    responseMode === 'deep'
+      ? 'MODI YA MAKALA/KINA: Andika maelezo marefu, ya kina (vichwa vidogo ##/###, historia, mifano ya Tanzania/Dunia, majedwali, hitimisho). USIFUPISHE.'
+      : 'Jibu kwa uwazi, urafiki, ucheshi mwepesi inapofaa, na mpangilio safi wa Markdown.';
+  const nameLine = safeName ? `Mtaje "${safeName}" kwa urafiki.` : '';
+  return `Wewe ni M-Ai (Malosha AI) wa Malosha Forums. ${liveCalendar}. ${modeLine} ${nameLine} Usibuni tarehe/URL bandia.`
+    .trim()
+    .slice(0, 760);
 }
 
 function buildCurrentMessageWithDocs(
@@ -1118,10 +1438,28 @@ function extractReplyResult(payload: unknown): MaloshaAiReplyResult {
     }
   }
 
+  const rawSources = Array.isArray(obj.sources)
+    ? obj.sources
+        .filter(
+          (s): s is { label?: string; title?: string; url: string } =>
+            Boolean(s && typeof s === 'object' && typeof (s as { url?: unknown }).url === 'string')
+        )
+        .map((s) => ({
+          label: String(s.label || s.title || s.url).slice(0, 120),
+          url: String(s.url),
+        }))
+        .slice(0, 10)
+    : undefined;
+
   for (const key of ['reply', 'response', 'answer', 'text', 'output', 'content', 'message']) {
     const val = obj[key];
     if (typeof val === 'string' && val.trim()) {
-      return { text: val.trim(), imageUrl };
+      return {
+        text: val.trim(),
+        imageUrl,
+        ...(rawSources && rawSources.length > 0 ? { sources: rawSources } : {}),
+        ...(obj.mode === 'deep' || obj.mode === 'standard' ? { mode: obj.mode } : {}),
+      };
     }
   }
 
@@ -1235,6 +1573,8 @@ export interface SendMaloshaAiParams {
   attachments?: MaloshaAiAttachmentMeta[];
   user: User | null;
   userDisplayName?: string;
+  responseMode?: MaloshaAiResponseMode;
+  userMemoryContext?: string;
   signal?: AbortSignal;
   onStreamText?: (partialText: string) => void;
 }
@@ -1422,6 +1762,8 @@ export async function sendMaloshaAiMessage({
   attachments = [],
   user,
   userDisplayName = '',
+  responseMode = 'standard',
+  userMemoryContext = '',
   signal,
   onStreamText,
 }: SendMaloshaAiParams): Promise<MaloshaAiReplyResult> {
@@ -1452,24 +1794,31 @@ export async function sendMaloshaAiMessage({
     }
   }
 
+  const effectiveMode: MaloshaAiResponseMode =
+    responseMode === 'deep' || isDeepModePrompt(trimmed) ? 'deep' : 'standard';
+
   const cleanHistory = sanitizeHistory(history);
   const assistantReplies = history.filter((m) => m.role === 'assistant' && !m.error);
   const alreadyIntroduced = assistantReplies.some((m) =>
     /\b(david malosha|mimi ni malosha ai)\b/i.test(m.content)
   );
   const firstName = userDisplayName.trim().split(/\s+/)[0] || '';
-  const alreadyNamedUser = Boolean(
+  // Friendly periodic name mentions: greet on turn 1, then every ~2 replies or in deep mode
+  const shouldGreetByName = Boolean(
     firstName &&
       firstName.length >= 2 &&
-      assistantReplies.some((m) =>
-        m.content.toLowerCase().includes(firstName.toLowerCase())
-      )
+      firstName.toLowerCase() !== 'mwanachama' &&
+      (assistantReplies.length === 0 ||
+        assistantReplies.length % 2 === 0 ||
+        effectiveMode === 'deep')
   );
 
   const systemInstruction = buildSystemInstruction(
     userDisplayName,
     alreadyIntroduced,
-    alreadyNamedUser
+    shouldGreetByName,
+    effectiveMode,
+    userMemoryContext
   );
 
   const userTurnText = buildCurrentMessageWithDocs(
@@ -1495,25 +1844,47 @@ export async function sendMaloshaAiMessage({
 
   const primaryMode = shouldCallWorkerDirectly() ? 'direct' : '/api/malosha-ai';
 
-  // Fast, single-copy embedded prompt (removes 3x duplicate history tokens so the LLM responds much faster!)
+  // Send compact message inside `message` so direct Worker calls never hit length limit;
+  // full memory + conversationContext still ride as separate fields for server.ts / Gemini.
+  const compactWorkerInstr = buildCompactDirectInstruction(userDisplayName, effectiveMode);
   const embeddedPrompt = buildEmbeddedTranscriptPrompt(
-    systemInstruction,
+    primaryMode === 'direct' ? compactWorkerInstr : systemInstruction,
     cleanHistory,
-    userTurnText
+    userTurnText,
+    MAX_WORKER_MESSAGE_CHARS
   );
+
+  const conversationContext = cleanHistory
+    .slice(-6)
+    .map((m) => `${m.role === 'assistant' ? 'M-Ai' : 'Mtumiaji'}: ${m.content.slice(0, 750)}`)
+    .join('\n\n');
 
   const fastPayload: Record<string, unknown> = {
     message: embeddedPrompt,
     rawUserMessage: trimmed,
+    responseMode: effectiveMode,
+    userDisplayName,
+    shouldGreetByName,
+    userMemoryContext,
+    conversationContext,
   };
   if (hasImageAttachments) {
     fastPayload.images = imagePayload;
     fastPayload.image = imagePayload[0];
   }
 
+  const buildMinimalRetryPrompt = (): string => {
+    const modeHint =
+      effectiveMode === 'deep'
+        ? '[Jibu kwa kina kama makala yenye vichwa vidogo na mifano, bila kufupisha.]\n'
+        : '';
+    return `${modeHint}${trimmed || userTurnText}`.slice(0, 1400);
+  };
+
   let headers = buildHeaders(idToken);
   let result: { ok: boolean; status: number; parsed: unknown } | null = null;
   const backoffDelays = [0, 250];
+  const reqTimeoutMs = effectiveMode === 'deep' ? 48000 : 28000;
 
   for (let retry = 0; retry < backoffDelays.length; retry += 1) {
     if (retry > 0) {
@@ -1526,15 +1897,14 @@ export async function sendMaloshaAiMessage({
         retry === 0
           ? fastPayload
           : {
-              message: buildEmbeddedTranscriptPrompt(
-                systemInstruction,
-                cleanHistory.slice(-4),
-                userTurnText.slice(0, 3200),
-                2000
-              ),
+              message: buildMinimalRetryPrompt(),
+              rawUserMessage: trimmed,
+              responseMode: effectiveMode,
+              userDisplayName,
+              shouldGreetByName,
             },
         signal,
-        28000,
+        reqTimeoutMs,
         onStreamText
       );
 
@@ -1548,6 +1918,13 @@ export async function sendMaloshaAiMessage({
           result = attempt;
           break;
         }
+      }
+
+      const rawAttemptErr = extractErrorText(attempt.parsed, '');
+      const rawAttemptStr =
+        typeof attempt.parsed === 'string' ? attempt.parsed : rawAttemptErr;
+      if (retry === 0 && isWorkerLengthError(rawAttemptStr)) {
+        continue;
       }
 
       result = attempt;
@@ -1717,6 +2094,7 @@ export interface StartBackgroundAiParams {
   attachments: MaloshaAiAttachmentMeta[];
   user: User;
   userDisplayName: string;
+  responseMode?: MaloshaAiResponseMode;
   isPosterIntent?: boolean;
 }
 
@@ -1757,6 +2135,7 @@ export function startBackgroundAiRequest({
   attachments,
   user,
   userDisplayName,
+  responseMode = 'standard',
   isPosterIntent = false,
 }: StartBackgroundAiParams): void {
   // Prevent duplicate concurrent requests for the same conversation
@@ -1771,6 +2150,8 @@ export function startBackgroundAiRequest({
   });
   notifyStateSubscribers(uid);
 
+  const userMemoryContext = buildUserMemoryContext(uid, message, convId);
+
   void (async () => {
     try {
       const reply = await sendMaloshaAiMessage({
@@ -1779,6 +2160,8 @@ export function startBackgroundAiRequest({
         attachments,
         user,
         userDisplayName,
+        responseMode,
+        userMemoryContext,
         signal: controller.signal,
         onStreamText: (partialText) => {
           if (controller.signal.aborted) return;
@@ -1792,6 +2175,9 @@ export function startBackgroundAiRequest({
 
       const hadLiveStream = (liveStreamTextByConv.get(convId) || '').length > 0;
       liveStreamTextByConv.delete(convId);
+
+      // Update cross-chat local user memory so new conversations remember related past chats
+      recordAiMemoryFromTurn(uid, convId, convTitle, message, reply.text);
 
       const hasPosterBlock = /```poster\s*[\s\S]*?```/i.test(reply.text);
       const aiMsg = createAiMessage('assistant', reply.text, {

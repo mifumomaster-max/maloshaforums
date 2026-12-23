@@ -1195,9 +1195,45 @@ async function startServer() {
   const isLiveOrRecentQuery = (text: string): boolean => {
     const clean = text.trim().toLowerCase();
     if (!clean) return false;
-    return /\b(habari|taarifa|matukio|matokeo|jana|leo|juzi|wiki hii|mwezi huu|mwaka huu|sasa hivi|hivi karibuni|hivi sasa|kinachoendelea|kinaendelea|kilichotokea|imetokea|limetokea|yametokea|mpya|latest|news|today|yesterday|right now|current|recent|breaking|update|updates|trending|score|scores|match|standing|price|bei ya|dola|exchange rate|hali ya hewa|weather|uchaguzi|election|michezo|siasa|ugunduzi|2025|2026|2027|tarehe ngapi|saa ngapi|mwaka gani|siku gani|nani kashinda|who won|what happened)\b/i.test(
+    return /\b(habari|taarifa|matukio|matokeo|jana|leo|juzi|wiki hii|mwezi huu|mwaka huu|sasa hivi|hivi karibuni|hivi sasa|kinachoendelea|kinaendelea|kilichotokea|imetokea|limetokea|yametokea|mpya|latest|news|today|yesterday|right now|current|recent|breaking|update|updates|trending|score|scores|match|standing|price|bei ya|dola|exchange rate|hali ya hewa|weather|uchaguzi|election|michezo|siasa|ugunduzi|2025|2026|2027|tarehe ngapi|saa ngapi|mwaka gani|siku gani|nani kashinda|who won|what happened|rais wa|waziri mkuu|kiongozi wa|ceo wa|mmiliki wa|mkuu wa|vita ya|war in|uchumi wa|economy|mfumuko|inflation|fedha|sarafu|shilingi|bitcoin|crypto|stock|hisa|dunia|global|world|tanzania|kenya|uganda|afrika|africa|marekani|usa|china|urusi|russia|iran|israel|ukraine|utafiti|research|ripoti|report|takwimu|statistics|teknolojia|ai|openai|google|apple|microsoft|tesla|meta)\b/i.test(
       clean
     );
+  };
+
+  const isDeepExplanationQuery = (text: string): boolean => {
+    const clean = text.trim().toLowerCase();
+    if (!clean) return false;
+    return /\b(kwa kina|ufafanuzi wa kina|maelezo marefu|kama makala|kama article|article|deep dive|in-depth|detailed|comprehensive|eleza kwa mapana|chambua kwa kina|nijifunze kwa undani|eleza kwa undani|utafiti kamili|ripoti ndefu|essay|insha ndefu|step by step guide|mwongozo kamili|complete guide|full explanation|long answer|usi summarize|usifupishe|don'?t summarize|without summarizing|elaborate|thoroughly|explain in detail|machambuzi marefu|taarifa kamili)\b/i.test(
+      clean
+    );
+  };
+
+  const extractGroundedSources = (interaction: unknown): Array<{ url: string; label: string }> => {
+    const seenSrc = new Set<string>();
+    const sources: Array<{ url: string; label: string }> = [];
+    const steps = (interaction as { steps?: Array<Record<string, unknown>> })?.steps;
+    if (!Array.isArray(steps)) return sources;
+    for (const step of steps) {
+      if (step?.type !== 'model_output') continue;
+      const content = step.content;
+      if (!Array.isArray(content)) continue;
+      for (const block of content as Array<Record<string, unknown>>) {
+        if (block?.type !== 'text') continue;
+        const annotations = block.annotations;
+        if (!Array.isArray(annotations)) continue;
+        for (const ann of annotations as Array<Record<string, unknown>>) {
+          if (ann?.type === 'url_citation' && typeof ann.url === 'string' && ann.url.startsWith('http')) {
+            const url = ann.url.trim();
+            if (seenSrc.has(url)) continue;
+            seenSrc.add(url);
+            const rawTitle = typeof ann.title === 'string' ? ann.title.trim() : '';
+            const label = (rawTitle || url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 64)).slice(0, 120);
+            sources.push({ url, label });
+          }
+        }
+      }
+    }
+    return sources;
   };
 
   const extractRawUserMessageFromBody = (body: Record<string, unknown>): string => {
@@ -1280,12 +1316,25 @@ async function startServer() {
     const bodyObj = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const rawUserMsg = extractRawUserMessageFromBody(bodyObj);
     const hasImages = Array.isArray(bodyObj.images) && bodyObj.images.length > 0;
+    const requestedMode = bodyObj.responseMode === 'deep' ? 'deep' : 'standard';
+    const isDeepMode = requestedMode === 'deep' || isDeepExplanationQuery(rawUserMsg);
     const isLiveQuery = !hasImages && isLiveOrRecentQuery(rawUserMsg);
+    const shouldUseGeminiGrounded = !hasImages && (isLiveQuery || isDeepMode) && Boolean(geminiAi);
+
+    const rawUserName = typeof bodyObj.userDisplayName === 'string' ? bodyObj.userDisplayName.trim() : '';
+    const firstName =
+      rawUserName && rawUserName.toLowerCase() !== 'mwanachama'
+        ? rawUserName.split(/\s+/)[0].slice(0, 32)
+        : '';
+    const userMemoryContext =
+      typeof bodyObj.userMemoryContext === 'string' ? bodyObj.userMemoryContext.trim().slice(0, 2600) : '';
+    const conversationContext =
+      typeof bodyObj.conversationContext === 'string' ? bodyObj.conversationContext.trim().slice(0, 4200) : '';
+    const shouldGreetByName = Boolean(firstName && bodyObj.shouldGreetByName !== false);
 
     let liveDigestText = '';
-    let liveCalendar = '';
-    if (isLiveQuery) {
-      liveCalendar = buildLiveEatCalendarText();
+    let liveCalendar = buildLiveEatCalendarText();
+    if (isLiveQuery || isDeepMode) {
       try {
         const snap = await ensureDailyBriefCache(false);
         liveDigestText = formatLiveDigestForAi(snap);
@@ -1294,24 +1343,57 @@ async function startServer() {
       }
     }
 
-    // 1. Try Gemini live Google Search grounding when key is available & not on 429 cooldown
-    if (isLiveQuery && geminiAi && Date.now() >= geminiSearchCooldownUntil) {
+    const personaLines = [
+      'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, uliyetengenezwa na David Malosha.',
+      liveCalendar,
+      'HAIBA & MTINDO WA MAZUNGUMZO: Kuwa rafiki, mchangamfu, mwelewa, na ongeza ucheshi mwepesi wa heshima/akili (kama rafiki mwenye busara na mtaalamu — mifano ya kuchekesha kidogo au kauli za kawaida za Kitanzania pale inapofaa). Usifanye utani kwenye mada nzito za majonzi, afya hatari, au migogoro.',
+      shouldGreetByName
+        ? `Mtumiaji unayechat naye anaitwa "${firstName}". Mtaje kwa jina lake "${firstName}" kwa urafiki mara moja au mbili katika jibu hili (mfano mwanzoni au katikati ya maelezo) ili mazungumzo yawe ya karibu na ya kibinadamu.`
+        : firstName
+          ? `Mtumiaji unayechat naye anaitwa "${firstName}". Unaweza kutaja jina lake kwa uchache na kiasili tu ikiwa inafaa.`
+          : '',
+      'UAMINIFU & KUENDANA NA NYAKATI: Tumia zana ya utafutaji wa moja kwa moja (google_search) na kalenda halisi ya leo ili kujibu matukio ya sasa ya dunia na Tanzania kwa usahihi. KAMWE usibuni tarehe, takwimu, nukuu, link, au matukio yasiyo na uhakika. Kama jambo halina uthibitisho wa sasa, sema waziwazi bila kudanganya.',
+      'Ikiwa mtumiaji anauliza kuhusu habari za Tanzania au za dunia, changanya vyanzo vya ndani (ITV, TBC, HabariLeo, Mwananchi, EATV, BBC Swahili, michezo) na vyanzo vya kimataifa vilivyothibitishwa.',
+      'Jibu kwa lugha aliyotumia mtumiaji (Kiswahili fasaha na cha kuvutia ikiwa ameuliza kwa Kiswahili).',
+      'Kwa fomula za hisabati/fizikia/kemia/biolojia tumia jozi safi ya $$...$$ kwenye mstari wake mwenyewe au $...$ ndani ya sentensi bila kuchanganya vichwa (###) ndani ya $$.',
+    ];
+
+    const depthLines = isDeepMode
+      ? [
+          'MODI YA UFAFANUZI WA KINA (ARTICLE MODE):',
+          'Mtumiaji anahitaji maelezo MAREFU, YA KINA, na ya KITAALAMU kama makala kamili (USIFUPISHE wala ku-summarize!).',
+          'Andika kwa upana mkubwa (lengo: maneno 700–1,400+ inapowezekana) kwa muundo mzuri wa makala yenye:',
+          '1. Kichwa cha kuvutia na utangulizi mpana unaovuta msomaji.',
+          '2. Vichwa vidogo (## na ###) vinavyochambua mada hatua kwa hatua (msingi/historia, jinsi inavyofanya kazi, data/takwimu za sasa).',
+          '3. Mifano halisi ya Tanzania, Afrika Mashariki, na dunia.',
+          '4. Majedwali au orodha (bullet points) safi zinazorahisisha kuelewa.',
+          '5. Faida, changamoto, na hatua za vitendo / masomo ya kujifunza.',
+          '6. Hitimisho lenye uzito na hamasa ya kujifunza zaidi.',
+          'Usikate maelezo kwa haraka — eleza kila dhana vizuri mpaka msomaji ahisi amesoma makala ya kujitosheleza.',
+        ]
+      : [
+          'Andika kwa mpangilio safi wa Markdown (vichwa vifupi, aya safi, bullet points) — jibu la kutosheleza bila kufupisha kupita kiasi.',
+        ];
+
+    // 1. Run Gemini with live Google Search grounding for live queries and deep article mode
+    if (shouldUseGeminiGrounded && geminiAi && Date.now() >= geminiSearchCooldownUntil) {
       try {
         const systemInstruction = [
-          'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, uliyetengenezwa na David Malosha.',
-          liveCalendar,
-          'MUHIMU SANA: Mtumiaji anauliza kuhusu habari mpya, matukio ya sasa, muda, tarehe, mwaka, matokeo, Tanzania au dunia ya leo. Tumia zana ya utafutaji wa moja kwa moja (google_search) na taarifa za RSS zilizopo hapa chini ili kujibu habari za SASA (tarehe na mwaka halisi wa leo). KAMWE usijibu kwa habari za zamani za 2024 au kusema hujui tarehe/mwaka wa leo.',
-          'Jibu kwa lugha aliyotumia mtumiaji (Kiswahili fasaha ikiwa ameuliza kwa Kiswahili). Andika kwa mpangilio safi wa Markdown (vichwa vifupi, bullet points safi, na tarehe ya kila tukio).',
-          'Ikiwa mtumiaji anauliza habari za Tanzania au za leo, changanya taarifa za ndani ya Tanzania (ITV, TBC, HabariLeo, Mwananchi, EATV, BBC Swahili, Michezo/Simba/Yanga/Taifa Stars) pamoja na za dunia (teknolojia, siasa, michezo, ugunduzi/sayansi).',
-          'Kwa fomula za hisabati/sayansi tumia jozi safi ya $$...$$ kwenye mstari wake mwenyewe bila kuchanganya vichwa (###) ndani yake.',
+          ...personaLines,
+          ...depthLines,
+          userMemoryContext
+            ? `[KUMBUKUMBU YA MTUMIAJI KUTOKA MAZUNGUMZO YA NYUMA — tumia kwa busara kuunganisha mada ikiwa inahusiana]:\n${userMemoryContext}`
+            : '',
           liveDigestText
-            ? `Vichwa vya habari halisi vilivyokusanywa sasa hivi:\n${liveDigestText}`
+            ? `Vichwa vya habari halisi vilivyokusanywa sasa hivi (${new Date().getFullYear()}):\n${liveDigestText}`
             : '',
         ]
           .filter(Boolean)
           .join('\n\n');
 
-        const promptInput = rawUserMsg || 'Habari za leo Tanzania na dunia ni zipi?';
+        const promptInput = conversationContext
+          ? `[Muktadha wa mazungumzo haya ya sasa]\n${conversationContext}\n\n[Swali la sasa la mtumiaji]\n${rawUserMsg || 'Habari za leo Tanzania na dunia ni zipi?'}`
+          : rawUserMsg || 'Habari za leo Tanzania na dunia ni zipi?';
 
         const interaction = await runWithTimeout(
           geminiAi.interactions.create({
@@ -1319,52 +1401,33 @@ async function startServer() {
             input: promptInput,
             system_instruction: systemInstruction,
             tools: [{ type: 'google_search' }],
+            generation_config: { thinking_level: isDeepMode ? 'high' : 'low' },
             store: false,
           }),
-          6500
+          isDeepMode ? 45000 : 18000
         );
 
         let answer = (interaction.output_text || '').trim();
         if (answer) {
-          const seenSrc = new Set<string>();
-          const sources: Array<{ url: string; title: string }> = [];
-          for (const step of interaction.steps ?? []) {
-            if (step.type === 'model_output') {
-              for (const block of step.content ?? []) {
-                if (block.type === 'text') {
-                  for (const ann of block.annotations ?? []) {
-                    if (ann.type === 'url_citation' && ann.url && !seenSrc.has(ann.url)) {
-                      seenSrc.add(ann.url);
-                      sources.push({
-                        url: ann.url,
-                        title:
-                          ann.title?.trim() ||
-                          ann.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 48),
-                      });
-                    }
-                  }
-                }
-              }
-            }
-          }
-          if (sources.length > 0) {
+          const sources = extractGroundedSources(interaction);
+          if (sources.length > 0 && !/###\s*(vyanzo|marejeleo|references)/i.test(answer)) {
             const linksMd = sources
-              .slice(0, 6)
-              .map((s) => `- [${s.title}](${s.url})`)
+              .slice(0, isDeepMode ? 10 : 6)
+              .map((s) => `- [${s.label}](${s.url})`)
               .join('\n');
-            answer = `${answer}\n\n### Vyanzo vya Habari\n${linksMd}`;
+            answer = `${answer}\n\n### Marejeleo & Vyanzo\n${linksMd}`;
           }
-          res.status(200).json({ reply: answer });
+          res.status(200).json({ reply: answer, sources: sources.slice(0, 10), mode: isDeepMode ? 'deep' : 'standard' });
           return;
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (/429|quota|RESOURCE_EXHAUSTED|rate/i.test(msg)) {
-          geminiSearchCooldownUntil = Date.now() + 10 * 60 * 1000;
+          geminiSearchCooldownUntil = Date.now() + 8 * 60 * 1000;
         } else {
-          geminiSearchCooldownUntil = Date.now() + 2 * 60 * 1000;
+          geminiSearchCooldownUntil = Date.now() + 90 * 1000;
         }
-        console.warn('Gemini google_search skipped/cooldown:', msg.slice(0, 140));
+        console.warn('Gemini google_search skipped/cooldown:', msg.slice(0, 160));
       }
     }
 
@@ -1378,39 +1441,125 @@ async function startServer() {
       headers.Authorization = authHeader.trim();
     }
 
-    // 2. Always inject real live EAT calendar + verified 2026 RSS news digest for live queries
-    let forwardBody = bodyObj;
-    if (isLiveQuery && typeof bodyObj.message === 'string') {
-      const injectedContext = [
-        `[${liveCalendar || buildLiveEatCalendarText()}]`,
-        liveDigestText
-          ? `[TAARIFA HALISI ZA LEO (${new Date().getFullYear()}) — TUMIA HIZI KUJIBU BADALA YA DATA ZA ZAMANI ZA 2024]:\n${liveDigestText.slice(0, 4200)}\n[MWISHO WA TAARIFA ZA LEO — taja tarehe na vyanzo halisi vya taarifa hizi]`
-          : '',
-      ]
-        .filter(Boolean)
-        .join('\n');
-      forwardBody = {
-        ...bodyObj,
-        message: `${injectedContext}\n\n${bodyObj.message}`,
-      };
-    }
+    // 2. Always keep Cloudflare Worker body.message strictly under its length limit (~2,900 chars)
+    const MAX_WORKER_MESSAGE_CHARS = 2900;
+    const isLengthErrorText = (value: string): boolean =>
+      /mrefu sana|too long|exceeds.*limit|message.*length/i.test(value);
 
+    const buildCompactWorkerMessage = (ultraCompact = false): string => {
+      const safeRawQuestion = (
+        rawUserMsg ||
+        (typeof bodyObj.message === 'string' ? bodyObj.message : '') ||
+        'Habari za leo Tanzania na dunia ni zipi?'
+      ).trim();
+
+      if (ultraCompact) {
+        const hint = isDeepMode
+          ? '[Jibu kwa kina kama makala yenye vichwa vidogo na mifano, bila kufupisha.]\n'
+          : '';
+        return `${hint}${safeRawQuestion}`.slice(0, 1400);
+      }
+
+      const modeHint = isDeepMode
+        ? 'Jibu kwa kina kama makala (vichwa vidogo, mifano ya Tanzania/Dunia, majedwali, hitimisho). Usifupishe.'
+        : 'Jibu kwa uwazi, urafiki, na mpangilio safi wa Markdown.';
+      const nameHint =
+        firstName && shouldGreetByName ? ` Mtaje mtumiaji "${firstName}" kwa urafiki.` : '';
+      const shortHeader = `[M-Ai | ${liveCalendar}] ${modeHint}${nameHint}`.slice(0, 320);
+
+      // Reserve room for the user's question first so it is never cut off
+      const questionBudget = Math.min(safeRawQuestion.length, 1500);
+      const questionPart =
+        safeRawQuestion.length > questionBudget
+          ? `${safeRawQuestion.slice(0, questionBudget - 1)}…`
+          : safeRawQuestion;
+
+      const sections: string[] = [shortHeader];
+      let remaining = MAX_WORKER_MESSAGE_CHARS - shortHeader.length - questionPart.length - 40;
+
+      if (conversationContext && remaining > 220) {
+        const ctxBudget = Math.min(remaining - 40, isDeepMode ? 500 : 750);
+        const ctxSlice = conversationContext.slice(-ctxBudget);
+        sections.push(`[Muktadha]\n${ctxSlice}`);
+        remaining -= ctxSlice.length + 14;
+      }
+
+      if (userMemoryContext && remaining > 160) {
+        const memBudget = Math.min(remaining - 30, 320);
+        const memSlice = userMemoryContext.slice(0, memBudget);
+        sections.push(`[Kumbukumbu]\n${memSlice}`);
+        remaining -= memSlice.length + 16;
+      }
+
+      if (liveDigestText && isLiveQuery && remaining > 220) {
+        const newsBudget = Math.min(remaining - 30, 680);
+        const newsSlice = liveDigestText.slice(0, newsBudget);
+        sections.push(`[Habari za Leo]\n${newsSlice}`);
+      }
+
+      sections.push(`[Swali]\n${questionPart}`);
+      const joined = sections.join('\n\n');
+      return joined.length <= MAX_WORKER_MESSAGE_CHARS
+        ? joined
+        : `${shortHeader}\n\n${questionPart}`.slice(0, MAX_WORKER_MESSAGE_CHARS);
+    };
+
+    const runGeminiFallback = async (): Promise<string | null> => {
+      if (!geminiAi) return null;
+      try {
+        const fallbackInteraction = await runWithTimeout(
+          geminiAi.interactions.create({
+            model: 'gemini-helium',
+            input: conversationContext
+              ? `[Muktadha]\n${conversationContext}\n\n[Swali]\n${rawUserMsg}`
+              : rawUserMsg || 'Habari za leo Tanzania na dunia ni zipi?',
+            system_instruction: [
+              ...personaLines,
+              ...depthLines,
+              userMemoryContext ? `[Kumbukumbu ya mtumiaji]\n${userMemoryContext}` : '',
+              liveDigestText ? `[Taarifa halisi za leo]\n${liveDigestText.slice(0, 4800)}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
+            generation_config: { thinking_level: isDeepMode ? 'high' : 'low' },
+            store: false,
+          }),
+          isDeepMode ? 40000 : 18000
+        );
+        const fallbackText = (fallbackInteraction.output_text || '').trim();
+        return fallbackText || null;
+      } catch {
+        return null;
+      }
+    };
+
+    const forwardBody: Record<string, unknown> = {
+      ...bodyObj,
+      message: buildCompactWorkerMessage(false),
+    };
     const serializedBody = JSON.stringify(forwardBody);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
+        const bodyToSend =
+          attempt === 0
+            ? serializedBody
+            : JSON.stringify({
+                ...bodyObj,
+                message: buildCompactWorkerMessage(true),
+              });
         const upstream = await fetch(`${MALOSHA_AI_WORKER_URL}/`, {
           method: 'POST',
           headers,
-          body: serializedBody,
-          signal: AbortSignal.timeout(24000),
+          body: bodyToSend,
+          signal: AbortSignal.timeout(isDeepMode ? 42000 : 26000),
         });
         const ct = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
         if ((upstream.status === 502 || upstream.status === 503 || upstream.status === 504) && attempt === 0) {
           await new Promise((resolve) => setTimeout(resolve, 200));
           continue;
         }
-        if (ct.toLowerCase().includes('text/event-stream') && upstream.body) {
+        if (upstream.ok && ct.toLowerCase().includes('text/event-stream') && upstream.body) {
           res.status(upstream.status);
           res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
           res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -1425,6 +1574,17 @@ async function startServer() {
           return;
         }
         const text = await upstream.text();
+        const hitLengthError = isLengthErrorText(text);
+        if (hitLengthError || !upstream.ok) {
+          const fallbackText = await runGeminiFallback();
+          if (fallbackText) {
+            res.status(200).json({ reply: fallbackText, mode: isDeepMode ? 'deep' : 'standard' });
+            return;
+          }
+          if (hitLengthError && attempt === 0) {
+            continue;
+          }
+        }
         res.status(upstream.status).set('Content-Type', ct).send(text);
         return;
       } catch (err) {
@@ -1432,32 +1592,10 @@ async function startServer() {
           await new Promise((resolve) => setTimeout(resolve, 200));
           continue;
         }
-        // Final fallback for live queries when Worker is unreachable: answer directly via gemini-helium (low thinking) with live RSS digest
-        if (isLiveQuery && geminiAi && liveDigestText) {
-          try {
-            const fallbackInteraction = await runWithTimeout(
-              geminiAi.interactions.create({
-                model: 'gemini-helium',
-                input: rawUserMsg || 'Habari za leo Tanzania na dunia ni zipi?',
-                system_instruction: [
-                  'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, uliyetengenezwa na David Malosha.',
-                  liveCalendar,
-                  'Jibu kwa Kiswahili (au lugha ya mtumiaji) ukitumia TU taarifa hizi halisi za leo zilizokusanywa kutoka vyanzo vya Tanzania na dunia. Usitumie habari za zamani za 2024.',
-                  liveDigestText.slice(0, 4800),
-                ].join('\n\n'),
-                generation_config: { thinking_level: 'low' },
-                store: false,
-              }),
-              12000
-            );
-            const fallbackText = (fallbackInteraction.output_text || '').trim();
-            if (fallbackText) {
-              res.status(200).json({ reply: fallbackText });
-              return;
-            }
-          } catch {
-            // Fall through to error response
-          }
+        const fallbackText = await runGeminiFallback();
+        if (fallbackText) {
+          res.status(200).json({ reply: fallbackText, mode: isDeepMode ? 'deep' : 'standard' });
+          return;
         }
         const isTimeout = err instanceof Error && err.name === 'TimeoutError';
         res.status(isTimeout ? 504 : 502).json({
