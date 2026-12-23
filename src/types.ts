@@ -1023,6 +1023,31 @@ export function getKijiweniFontMeta(value: unknown): KijiweniFontOption {
   return KIJIWENI_FONT_STYLES.find((opt) => opt.id === id) || KIJIWENI_FONT_STYLES[0];
 }
 
+export const AI_NEWS_ASSISTANT_EMAIL = 'maloshadavid92@gmail.com';
+
+export function isAiNewsAssistantEmail(email?: string | null): boolean {
+  return (email || '').trim().toLowerCase() === AI_NEWS_ASSISTANT_EMAIL;
+}
+
+export const KIJIWENI_NEWS_CATEGORIES = [
+  'Tanzania',
+  'Teknolojia',
+  'Siasa',
+  'Uchumi',
+  'Money Psychology',
+  'Michezo',
+  'Ugunduzi',
+  'Dunia',
+  'Jamii',
+] as const;
+
+export type KijiweniNewsCategory = (typeof KIJIWENI_NEWS_CATEGORIES)[number];
+
+export interface TopicReference {
+  label: string;
+  url: string;
+}
+
 export interface Topic {
   id: string;
   title: string;
@@ -1047,6 +1072,15 @@ export interface Topic {
   coverImage?: string;
   images?: string[];
   bodyFontStyle?: KijiweniFontStyle;
+  isAiNews?: boolean;
+  newsCategory?: string;
+  newsSource?: string;
+  newsAuthor?: string;
+  newsPublishedAtMs?: number;
+  newsOriginalTitle?: string;
+  newsOriginalBody?: string;
+  aiCycleDayKey?: string;
+  references?: TopicReference[];
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
   lastActivityAt: Timestamp | null;
@@ -2458,13 +2492,13 @@ export interface AiAutopilotSettings {
 }
 
 export const DEFAULT_AI_AUTOPILOT_SETTINGS: AiAutopilotSettings = {
-  enabled: false,
-  kijiweniEnabled: false,
+  enabled: true,
+  kijiweniEnabled: true,
   makalaEnabled: false,
-  intervalMinutes: 90,
+  intervalMinutes: 45,
   makalaIntervalMinutes: 360,
-  maxKijiweniPerDay: 8,
-  maxMakalaPerDay: 3,
+  maxKijiweniPerDay: 24,
+  maxMakalaPerDay: 4,
   allowedUids: [],
   blockedUids: [],
   updatedBy: '',

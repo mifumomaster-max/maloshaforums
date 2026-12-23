@@ -1,33 +1,48 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   ChevronDown,
   ChevronUp,
+  Code2,
   Edit3,
   ExternalLink,
   Eye,
   EyeOff,
   Flag,
+  FlaskConical,
+  Globe,
   Heart,
+  Landmark,
+  Loader2,
   Lock,
+  MapPin,
   MessageCircle,
   MoreVertical,
   Pin,
   PinOff,
   Share2,
+  Sparkles,
   Store,
   Trash2,
+  TrendingUp,
+  Trophy,
   Unlock,
+  Wallet,
 } from 'lucide-react';
 import {
   AuthPromptReason,
   BusinessAd,
   KijiweniAppearanceSettings,
   Topic,
+  TopicReference,
   formatMemberCode,
   getDisplayTopicTags,
   isPosterCardTopic,
 } from '../types';
-import { incrementTopicViewCount } from '../services/forumService';
+import {
+  isLikelyEnglishNewsItem,
+  translateNewsItemToSwahili,
+} from '../services/maloshaAiService';
 import { useLanguage } from '../context/LanguageContext';
 import { useUserPresence } from '../context/UserPresenceContext';
 import { buildKijiweniExcerpt, hasScholarlyFormatting } from '../utils/editorialFormatter';
@@ -35,6 +50,13 @@ import {
   DEFAULT_KIJIWENI_APPEARANCE,
   getKijiweniCardChromeClasses,
 } from '../utils/kijiweniAppearance';
+import {
+  CachedSwahiliNewsTranslation,
+  readCachedKijiweniNewsTranslation,
+  recordKijiweniEngagement,
+  resolveTopicNewsCategory,
+  writeCachedKijiweniNewsTranslation,
+} from '../utils/kijiweniNewsPrefs';
 import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { RichText } from './RichText';
 import { FacebookCommentsThread } from './FacebookCommentsThread';
@@ -78,6 +100,139 @@ interface KijiweniPostCardProps {
   onMarkBusinessAdsSeen?: () => void;
   onPostSeenInViewport?: (postId: string) => void;
   appearance?: KijiweniAppearanceSettings;
+  onNewsCategoryClick?: (category: string) => void;
+}
+
+function getNewsCategoryVisual(category: string) {
+  switch (category) {
+    case 'Tanzania':
+      return {
+        Icon: MapPin,
+        badgeClass: 'border-emerald-200 bg-emerald-50 text-[#075E54]',
+      };
+    case 'Teknolojia':
+      return {
+        Icon: Code2,
+        badgeClass: 'border-cyan-200 bg-cyan-50 text-[#0E7490]',
+      };
+    case 'Siasa':
+      return {
+        Icon: Landmark,
+        badgeClass: 'border-rose-200 bg-rose-50 text-[#9F1239]',
+      };
+    case 'Uchumi':
+      return {
+        Icon: TrendingUp,
+        badgeClass: 'border-amber-200 bg-amber-50 text-[#92400E]',
+      };
+    case 'Money Psychology':
+      return {
+        Icon: Wallet,
+        badgeClass: 'border-purple-200 bg-purple-50 text-[#6B21A8]',
+      };
+    case 'Michezo':
+      return {
+        Icon: Trophy,
+        badgeClass: 'border-orange-200 bg-orange-50 text-[#B45309]',
+      };
+    case 'Ugunduzi':
+      return {
+        Icon: FlaskConical,
+        badgeClass: 'border-violet-200 bg-violet-50 text-[#6D28D9]',
+      };
+    case 'Jamii':
+      return {
+        Icon: Sparkles,
+        badgeClass: 'border-teal-200 bg-teal-50 text-[#0F766E]',
+      };
+    case 'Dunia':
+    default:
+      return {
+        Icon: Globe,
+        badgeClass: 'border-sky-200 bg-sky-50 text-[#0E2640]',
+      };
+  }
+}
+
+function extractFallbackReferences(post: Topic): TopicReference[] {
+  if (Array.isArray(post.references) && post.references.length > 0) {
+    return post.references.filter((r) => r && r.url && /^https?:\/\//i.test(r.url));
+  }
+  if (!post.isAiNews && !post.newsSource) return [];
+  const urls = (post.body || '').match(/https?:\/\/[^\s)>\]]+/gi) || [];
+  const seen = new Set<string>();
+  const refs: TopicReference[] = [];
+  for (const raw of urls) {
+    const clean = raw.replace(/[.,;!?]+$/, '');
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    let label = post.newsSource || '';
+    if (!label) {
+      try {
+        label = new URL(clean).hostname.replace(/^www\./, '');
+      } catch {
+        label = 'Chanzo';
+      }
+    }
+    refs.push({ label, url: clean });
+    if (refs.length >= 4) break;
+  }
+  return refs;
+}
+
+const SW_MONTHS_SHORT = [
+  'Jan',
+  'Feb',
+  'Mac',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+];
+
+function formatNewsBriefTimestamp(
+  createdAt: Topic['createdAt'],
+  newsPublishedAtMs?: number,
+  isSw = true
+): string {
+  const ms =
+    typeof newsPublishedAtMs === 'number' && newsPublishedAtMs > 0
+      ? newsPublishedAtMs
+      : createdAt
+        ? createdAt.toMillis()
+        : Date.now();
+  const eatOffsetMs = 3 * 60 * 60 * 1000;
+  const d = new Date(ms + eatOffsetMs);
+  const now = new Date(Date.now() + eatOffsetMs);
+
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  const timePart = `${hh}:${mm}`;
+
+  const dDay = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const todayDay = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const diffDays = Math.round((todayDay - dDay) / 86400000);
+
+  if (diffDays === 0) {
+    return `${isSw ? 'Leo' : 'Today'} · ${timePart}`;
+  }
+  if (diffDays === 1) {
+    return `${isSw ? 'Jana' : 'Yesterday'} · ${timePart}`;
+  }
+  const monthLabel = SW_MONTHS_SHORT[d.getUTCMonth()] || 'Des';
+  return `${d.getUTCDate()} ${monthLabel} ${d.getUTCFullYear()}, ${timePart}`;
+}
+
+function stripTrailingSourceLineForCard(body: string): string {
+  if (!body) return '';
+  return body
+    .replace(/\n{1,2}(?:Chanzo|Source)\s*:[^\n]*https?:\/\/[^\n]+\s*$/i, '')
+    .trim();
 }
 
 export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
@@ -110,19 +265,41 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   onMarkBusinessAdsSeen,
   onPostSeenInViewport,
   appearance,
+  onNewsCategoryClick,
 }) => {
   const activeAppearance = appearance || DEFAULT_KIJIWENI_APPEARANCE;
-  const { tr, formatTime, getBoardLabel } = useLanguage();
+  const { tr, formatTime, getBoardLabel, lang } = useLanguage();
   const { getTopicCommentTypingUsers } = useUserPresence();
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [autoFocusComment, setAutoFocusComment] = useState(false);
   const [expandedText, setExpandedText] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [businessShowcaseOpen, setBusinessShowcaseOpen] = useState(false);
+  const [translatingNews, setTranslatingNews] = useState(false);
+  const [savedTranslation, setSavedTranslation] = useState<CachedSwahiliNewsTranslation | null>(
+    () => readCachedKijiweniNewsTranslation(userUid, post.id)
+  );
+  const [showingOriginalEn, setShowingOriginalEn] = useState(false);
+  const autoTranslatedIdsRef = useRef<Set<string>>(new Set());
   const menuRef = useRef<HTMLDivElement>(null);
   const cardArticleRef = useRef<HTMLElement>(null);
-  const [optimisticMinViews, setOptimisticMinViews] = useState(0);
+  const localViewTrackedRef = useRef(false);
   const typingUsers = getTopicCommentTypingUsers(post.id);
+
+  const isLiveSyndicatedPost = post.id.startsWith('live_news_');
+  const isNewsPost = Boolean(post.isAiNews || post.newsSource || post.newsCategory);
+  const resolvedNewsCategory = useMemo(() => resolveTopicNewsCategory(post), [post]);
+  const newsReferences = useMemo(() => extractFallbackReferences(post), [post]);
+  const isFreshNewsPost = useMemo(() => {
+    if (!isNewsPost) return false;
+    const ms =
+      typeof post.newsPublishedAtMs === 'number' && post.newsPublishedAtMs > 0
+        ? post.newsPublishedAtMs
+        : post.createdAt
+          ? post.createdAt.toMillis()
+          : 0;
+    return ms > 0 && Date.now() - ms <= 3 * 60 * 60 * 1000;
+  }, [isNewsPost, post.newsPublishedAtMs, post.createdAt]);
 
   const activeBusinessAds = useMemo(
     () => businessAds.filter((ad) => ad.isActive),
@@ -131,19 +308,20 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   const showBusinessIcon = !hideBusinessIcon;
 
   useEffect(() => {
-    setOptimisticMinViews(0);
     setBusinessShowcaseOpen(false);
-  }, [post.id]);
+    setShowingOriginalEn(false);
+    localViewTrackedRef.current = false;
+    setSavedTranslation(readCachedKijiweniNewsTranslation(userUid, post.id));
+  }, [post.id, userUid]);
 
+  // 100% local engagement tracking on scroll — zero Firestore writes/reads while browsing feed
   const recordPostView = React.useCallback(() => {
     onPostSeenInViewport?.(post.id);
-    if (!userUid) return;
-    void incrementTopicViewCount(post.id).then((counted) => {
-      if (counted) {
-        setOptimisticMinViews((prev) => Math.max(prev, Number(post.viewsCount || 0) + 1));
-      }
-    });
-  }, [post.id, post.viewsCount, userUid, onPostSeenInViewport]);
+    if (!localViewTrackedRef.current) {
+      localViewTrackedRef.current = true;
+      recordKijiweniEngagement(userUid, post, 'view');
+    }
+  }, [post, userUid, onPostSeenInViewport]);
 
   // Record Kijiweni post view once per account after visible for ~650ms (count only, no names)
   useEffect(() => {
@@ -177,7 +355,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
     };
   }, [post.id, recordPostView]);
 
-  const displayViews = Math.max(0, Number(post.viewsCount || 0), optimisticMinViews);
+  const displayViews = Math.max(0, Number(post.viewsCount || 0));
 
   // Close three dots menu on click outside
   useEffect(() => {
@@ -199,6 +377,12 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   const effectiveScholarly = isScholarlyPost || isGlobalScholarly;
   const typographyScale = activeAppearance.postTypographyScale || 'scholarly';
   const excerptLimits = useMemo(() => {
+    if (isNewsPost) {
+      return {
+        maxChars: 440,
+        maxLines: 6,
+      };
+    }
     if (activeAppearance.postDensity === 'compact') {
       return {
         maxChars: isScholarlyPost ? 150 : 95,
@@ -215,25 +399,149 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
       maxChars: isScholarlyPost ? 200 : 140,
       maxLines: isScholarlyPost ? 3 : 2,
     };
-  }, [activeAppearance.postDensity, isScholarlyPost]);
+  }, [activeAppearance.postDensity, isScholarlyPost, isNewsPost]);
+
+  const hasStoredOriginalEn = Boolean(
+    isNewsPost &&
+      ((post.newsOriginalTitle && post.newsOriginalTitle.trim()) ||
+        (post.newsOriginalBody && post.newsOriginalBody.trim()))
+  );
+  const postLooksEnglish = useMemo(
+    () =>
+      Boolean(
+        isNewsPost &&
+          !hasStoredOriginalEn &&
+          isLikelyEnglishNewsItem({
+            id: post.id,
+            title: post.title,
+            summary: post.body,
+            link: '',
+            source: post.newsSource || '',
+            publishedAt: '',
+            category: 'world',
+          })
+      ),
+    [isNewsPost, hasStoredOriginalEn, post.id, post.title, post.body, post.newsSource]
+  );
+
+  // Auto-translate any older English AI news post to Swahili first on mount (cached in localStorage)
+  useEffect(() => {
+    if (!postLooksEnglish || savedTranslation || autoTranslatedIdsRef.current.has(post.id)) return;
+    autoTranslatedIdsRef.current.add(post.id);
+    let cancelled = false;
+    setTranslatingNews(true);
+    void translateNewsItemToSwahili({ title: post.title, summary: post.body })
+      .then((translated) => {
+        if (cancelled) return;
+        const entry: CachedSwahiliNewsTranslation = {
+          title: translated.title || post.title,
+          summary: translated.summary || post.body,
+          showingSw: true,
+          translatedAt: Date.now(),
+        };
+        setSavedTranslation(entry);
+        writeCachedKijiweniNewsTranslation(userUid, post.id, entry);
+      })
+      .catch(() => {
+        // Fallback gently to manual button if network failed
+      })
+      .finally(() => {
+        if (!cancelled) setTranslatingNews(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [postLooksEnglish, savedTranslation, post.id, post.title, post.body, userUid]);
+
+  const showingSw = hasStoredOriginalEn
+    ? !showingOriginalEn
+    : Boolean(savedTranslation?.showingSw && savedTranslation.summary);
+
+  const activeTitle = hasStoredOriginalEn
+    ? showingOriginalEn
+      ? post.newsOriginalTitle || post.title
+      : post.title
+    : showingSw && savedTranslation?.title
+      ? savedTranslation.title
+      : post.title;
+
+  const activeBody = hasStoredOriginalEn
+    ? showingOriginalEn
+      ? post.newsOriginalBody || post.body
+      : post.body
+    : showingSw && savedTranslation?.summary
+      ? savedTranslation.summary
+      : post.body;
+
+  const canTranslateNews = Boolean(
+    isNewsPost && (hasStoredOriginalEn || savedTranslation || postLooksEnglish)
+  );
+
+  const handleToggleTranslatePost = async () => {
+    if (hasStoredOriginalEn) {
+      setShowingOriginalEn((prev) => !prev);
+      return;
+    }
+    if (savedTranslation) {
+      const toggled: CachedSwahiliNewsTranslation = {
+        ...savedTranslation,
+        showingSw: !savedTranslation.showingSw,
+      };
+      setSavedTranslation(toggled);
+      writeCachedKijiweniNewsTranslation(userUid, post.id, toggled);
+      return;
+    }
+    if (translatingNews) return;
+    setTranslatingNews(true);
+    try {
+      const translated = await translateNewsItemToSwahili({
+        title: post.title,
+        summary: post.body,
+      });
+      const entry: CachedSwahiliNewsTranslation = {
+        title: translated.title || post.title,
+        summary: translated.summary || post.body,
+        showingSw: true,
+        translatedAt: Date.now(),
+      };
+      setSavedTranslation(entry);
+      writeCachedKijiweniNewsTranslation(userUid, post.id, entry);
+      onToast(tr('Habari imetafsiriwa kwenda Kiswahili!', 'Translated to Swahili!'));
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : tr('Imeshindikana kutafsiri habari hii kwa sasa.', 'Translation failed right now.'),
+        'error'
+      );
+    } finally {
+      setTranslatingNews(false);
+    }
+  };
+
+  const cleanNewsProseBody = useMemo(
+    () => (isNewsPost ? stripTrailingSourceLineForCard(activeBody) : activeBody),
+    [isNewsPost, activeBody]
+  );
 
   const excerpt = useMemo(
     () =>
       buildKijiweniExcerpt(
-        post.body,
-        excerptLimits.maxChars,
-        excerptLimits.maxLines
+        cleanNewsProseBody,
+        isNewsPost ? 420 : excerptLimits.maxChars,
+        isNewsPost ? 7 : excerptLimits.maxLines
       ),
-    [post.body, excerptLimits.maxChars, excerptLimits.maxLines]
+    [cleanNewsProseBody, isNewsPost, excerptLimits.maxChars, excerptLimits.maxLines]
   );
   const displayedBody =
-    excerpt.isTruncated && !expandedText ? excerpt.previewText : post.body;
+    excerpt.isTruncated && !expandedText ? excerpt.previewText : cleanNewsProseBody;
   const readingMinutes = Math.max(1, Math.ceil(excerpt.visibleLength / 900));
 
-  const isAuthor = userUid !== null && post.authorId === userUid;
-  const canManage = isAuthor || isAdmin;
+  const isAuthor = !isLiveSyndicatedPost && userUid !== null && post.authorId === userUid;
+  const canManage = !isLiveSyndicatedPost && (isAuthor || isAdmin);
   const isPrivate = post.status === 'private';
   const canTogglePin =
+    !isLiveSyndicatedPost &&
     canManage &&
     Boolean(onTogglePin) &&
     !isPrivate &&
@@ -251,6 +559,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
 
   const handleToggleComments = (focusInput: boolean) => {
     recordPostView();
+    recordKijiweniEngagement(userUid, post, 'comment');
     if (commentsOpen && focusInput) {
       setCommentsOpen(false);
       setAutoFocusComment(false);
@@ -295,15 +604,438 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
         ? 'mt-3.5'
         : 'mt-2.5';
 
+  const renderRightControls = () => (
+    <div className="flex items-center gap-1 shrink-0">
+      {showBusinessIcon && (
+        <button
+          type="button"
+          onClick={handleToggleBusinessShowcase}
+          aria-expanded={businessShowcaseOpen}
+          title={tr('Tazama Biashara Rasmi', 'View Featured Business')}
+          aria-label={tr('Biashara Rasmi', 'Featured Business')}
+          className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+            businessShowcaseOpen
+              ? 'border-[#0E2640] bg-[#0E2640] text-amber-300 shadow-sm'
+              : 'animate-malosha-business-btn border-amber-300 bg-gradient-to-br from-amber-50 via-amber-100 to-yellow-50 text-amber-800 hover:border-amber-500 hover:from-amber-100 hover:to-amber-200'
+          }`}
+        >
+          <Store
+            className={`h-4 w-4 ${businessShowcaseOpen ? '' : 'animate-malosha-business-icon'}`}
+            aria-hidden="true"
+          />
+          {hasUnseenBusinessAds && activeBusinessAds.length > 0 && !businessShowcaseOpen && (
+            <span
+              aria-label={tr(
+                `${unseenBusinessAdsCount || activeBusinessAds.length} matangazo mapya`,
+                `${unseenBusinessAdsCount || activeBusinessAds.length} new business ads`
+              )}
+              className="animate-malosha-business-notify absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-white bg-rose-600 px-1 font-mono text-[9px] font-extrabold leading-none text-white shadow-xs"
+            >
+              {(unseenBusinessAdsCount || activeBusinessAds.length) > 9
+                ? '9+'
+                : unseenBusinessAdsCount || activeBusinessAds.length}
+            </span>
+          )}
+        </button>
+      )}
+
+      {/* Three Dots Menu Button */}
+      <div ref={menuRef} className="relative shrink-0">
+        <button
+          type="button"
+          onClick={() => setMenuOpen((prev) => !prev)}
+          aria-label={tr('Chaguo zaidi (Menu)', 'More options')}
+          className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
+        >
+          <MoreVertical className="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        {menuOpen && (
+          <div className="absolute right-0 top-9 z-40 w-56 rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl">
+            <div className="border-b border-slate-100 px-3 py-1.5 text-[11px] text-slate-500">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onAuthorClick?.({
+                    uid: post.authorId,
+                    displayName: post.authorName,
+                    photoURL: post.authorPhoto,
+                  });
+                }}
+                className="block max-w-full truncate text-left font-extrabold text-[#0E2640] hover:text-[#1D4E89] hover:underline"
+              >
+                @{formatMemberCode(post.authorId).toLowerCase()} · {formatTime(post.createdAt)}
+              </button>
+              <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px]">
+                <span>{getBoardLabel('Kijiweni')}</span>
+                {post.isPinned && (
+                  <span className="rounded bg-amber-100 px-1 font-bold text-amber-800">
+                    {tr('Maalum (Pinned)', 'Pinned')}
+                  </span>
+                )}
+                {post.status === 'locked' && (
+                  <span className="rounded bg-slate-100 px-1 font-bold text-slate-700">
+                    {tr('Maoni Yamefungwa', 'Comments Locked')}
+                  </span>
+                )}
+                {isPrivate && (
+                  <span className="rounded bg-amber-100 px-1 font-bold text-amber-800">
+                    {tr('Yangu Tu (Private)', 'Private')}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {canTogglePin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onTogglePin?.(post);
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-amber-800 hover:bg-amber-50"
+              >
+                {post.isPinned ? (
+                  <>
+                    <PinOff className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                    <span>{tr('Ondoa Bandiko (Unpin)', 'Unpin Post')}</span>
+                  </>
+                ) : (
+                  <>
+                    <Pin className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                    <span>{tr('Bandika Juu (Pin)', 'Pin to Top')}</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {canManage && onToggleLock && post.status !== 'archived' && (!isSuspended || isAdmin) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onToggleLock(post);
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-100"
+              >
+                {post.status === 'locked' ? (
+                  <>
+                    <Unlock className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                    <span>{tr('Fungua Maoni (Unlock)', 'Unlock Comments')}</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="h-4 w-4 text-slate-700" aria-hidden="true" />
+                    <span>{tr('Funga Maoni (Lock)', 'Lock Comments')}</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {isAuthor && onTogglePrivate && post.status !== 'archived' && (!isSuspended || isAdmin) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onTogglePrivate(post);
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-100"
+              >
+                {isPrivate ? (
+                  <>
+                    <Eye className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                    <span>{tr('Fungua kwa Wote (Public)', 'Make Public')}</span>
+                  </>
+                ) : (
+                  <>
+                    <EyeOff className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                    <span>{tr('Funga (Akaunti Yako Tu)', 'Make Private (Only Me)')}</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {canManage && (post.status === 'open' || post.status === 'private') && (!isSuspended || isAdmin) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onEditTopic(post);
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-100"
+              >
+                <Edit3 className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
+                <span>{tr('Hariri Chapisho', 'Edit Post')}</span>
+              </button>
+            )}
+
+            {canManage && (!isSuspended || isAdmin) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onDeleteTopic(post);
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-red-600 hover:bg-red-50"
+              >
+                <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
+                <span>{tr('Futa Chapisho', 'Delete Post')}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onShareTopic(post);
+              }}
+              className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-100"
+            >
+              <Share2 className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+              <span>{tr('Shiriki (Share)', 'Share Post')}</span>
+            </button>
+
+            {!isLiveSyndicatedPost && userUid && !isAuthor && !isSuspended && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenReport('topic', post.id, post.id);
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-red-700 hover:bg-red-50"
+              >
+                <Flag className="h-4 w-4 text-red-600" aria-hidden="true" />
+                <span>{tr('Ripoti Taarifa (Report)', 'Report Post')}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenFullTopic(post.id);
+              }}
+              className="flex w-full items-center gap-2.5 border-t border-slate-100 px-3.5 py-2 text-left text-xs font-bold text-[#1D4E89] hover:bg-slate-100"
+            >
+              <ExternalLink className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
+              <span>{tr('Fungua Ukurasa Kamili', 'Open Full Page')}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const newsTimeLabel = isNewsPost
+    ? formatNewsBriefTimestamp(post.createdAt, post.newsPublishedAtMs, lang !== 'en')
+    : '';
+  const newsCatVisual = getNewsCategoryVisual(resolvedNewsCategory || 'Dunia');
+  const NewsCatIcon = newsCatVisual.Icon;
+  const primaryRef = newsReferences[0];
+
   return (
     <article
       ref={cardArticleRef}
-      className={`w-full overflow-visible transition-colors ${menuOpen ? 'relative z-20' : 'relative'} ${cardChromeClass}`}
+      className={`w-full overflow-visible transition-colors ${menuOpen ? 'relative z-20' : 'relative'} ${
+        isNewsPost
+          ? 'rounded-2xl border border-slate-200/90 bg-white shadow-xs'
+          : cardChromeClass
+      }`}
     >
-      {/* Post Header — Studio Configurable Author Line */}
-      <div className={densityPaddingClass}>
-        <div className={`border-b border-[#DFE5ED] ${headerBottomPadClass}`}>
-          <div className="flex items-start gap-2.5">
+      {isNewsPost ? (
+        <>
+          {/* Exact M-Ai Habari za Leo Hero Photo on Top of Card */}
+          {albumImages.length > 0 && (
+            <OrderedPhotoAlbum
+              images={albumImages}
+              altBase={activeTitle.trim() || tr('Picha ya habari', 'News photo')}
+              initialPreviewLimit={6}
+              priorityLoad
+              eagerLoad
+              eagerImageCount={Math.max(1, eagerImageCount ?? 1)}
+              hdCleanMode
+              flushTop
+              kijiweniAppearance={activeAppearance}
+              enableDoubleTapLike={!(isSuspended && !isAdmin)}
+              enableWatermarkedDownload={false}
+              onToast={onToast}
+              onDoubleTapLike={() => {
+                if (isSuspended && !isAdmin) return;
+                if (!hasVoted) {
+                  recordKijiweniEngagement(userUid, post, 'like');
+                  onToggleVote(post);
+                }
+              }}
+            />
+          )}
+
+          {/* Editorial Content Area */}
+          <div className="px-4 pt-3.5 pb-1 sm:px-5">
+            {/* Unboxed Metadata Row Matching Attached Screenshot + Preserved Menu Controls */}
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 pt-0.5 text-[12px]">
+                {resolvedNewsCategory && (
+                  <button
+                    type="button"
+                    onClick={() => onNewsCategoryClick?.(resolvedNewsCategory)}
+                    className="inline-flex items-center gap-1 font-semibold text-[#075E54] hover:underline"
+                  >
+                    <NewsCatIcon className="h-3.5 w-3.5 shrink-0 text-[#075E54]" aria-hidden="true" />
+                    <span>{resolvedNewsCategory}</span>
+                  </button>
+                )}
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="font-medium text-slate-700">
+                  {post.newsSource || post.authorName}
+                </span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span className="text-slate-400">{newsTimeLabel}</span>
+                {isFreshNewsPost && (
+                  <>
+                    <span className="text-slate-300" aria-hidden="true">·</span>
+                    <span className="font-semibold text-[#B45309]">
+                      {tr('Mpya', 'New')}
+                    </span>
+                  </>
+                )}
+                {post.isPinned && (
+                  <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                    <Pin className="h-2.5 w-2.5 text-amber-700" aria-hidden="true" />
+                    <span>{tr('Pinned', 'Pinned')}</span>
+                  </span>
+                )}
+              </div>
+              {renderRightControls()}
+            </div>
+
+            {businessShowcaseOpen && showBusinessIcon && (
+              <InlineBusinessShowcase
+                ads={activeBusinessAds}
+                isAdmin={isAdmin}
+                onClose={() => setBusinessShowcaseOpen(false)}
+              />
+            )}
+
+            {/* Editorial Serif Headline Matching Attached Screenshot */}
+            {activeTitle.trim() && (
+              <button
+                type="button"
+                onClick={() => setExpandedText((prev) => !prev)}
+                className="mt-2 block w-full text-left font-display text-[19.5px] font-bold leading-[1.24] tracking-[-0.018em] text-[#0F172A] transition-colors hover:text-[#075E54] sm:text-[21px]"
+              >
+                {activeTitle}
+              </button>
+            )}
+
+            {/* Clean Airy Sans-Serif Paragraphs & Structured Lists */}
+            {cleanNewsProseBody.trim() && (
+              <div className="mt-2.5 text-[#334155]">
+                <RichText
+                  content={displayedBody}
+                  fontStyle="sans"
+                  scholarly={false}
+                  autoStructureParagraphs
+                  className="text-[14.5px] leading-[1.64] text-[#334155]"
+                />
+              </div>
+            )}
+
+            {expandedText && post.newsAuthor && post.newsAuthor !== post.newsSource && (
+              <p className="mt-2 text-[11.5px] font-medium text-slate-500">
+                {tr('Mwandishi', 'Author')}: {post.newsAuthor}
+              </p>
+            )}
+
+            {expandedText && newsReferences.length > 1 && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11.5px]">
+                {newsReferences.slice(1).map((ref, idx) => (
+                  <a
+                    key={`${ref.url}-${idx}`}
+                    href={ref.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-[#1D4E89] hover:underline"
+                  >
+                    <span>{ref.label || tr('Chanzo', 'Source')}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            )}
+
+            {/* Screenshot Editorial Footer: Soma Yote + EN/SW Language Switch | Chanzo ↗ */}
+            {(excerpt.isTruncated || canTranslateNews || primaryRef) && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[12.5px]">
+                <div className="flex flex-wrap items-center gap-3.5">
+                  {excerpt.isTruncated && (
+                    <button
+                      type="button"
+                      aria-expanded={expandedText}
+                      onClick={() => {
+                        setExpandedText((prev) => {
+                          const next = !prev;
+                          if (next) {
+                            recordKijiweniEngagement(userUid, post, 'expand');
+                          }
+                          return next;
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 font-semibold text-slate-800 transition-colors hover:text-[#075E54]"
+                    >
+                      <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {expandedText
+                          ? tr('Fupisha', 'Show less')
+                          : tr('Soma Yote', 'Read Full')}
+                      </span>
+                    </button>
+                  )}
+
+                  {canTranslateNews && (
+                    <button
+                      type="button"
+                      disabled={translatingNews}
+                      onClick={() => void handleToggleTranslatePost()}
+                      className="inline-flex items-center gap-1 font-semibold text-[#075E54] transition-colors hover:underline disabled:opacity-60"
+                    >
+                      {translatingNews && (
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      )}
+                      <span>
+                        {translatingNews
+                          ? tr('Inatafsiri…', 'Translating…')
+                          : showingSw
+                            ? tr('Badili English (EN)', 'Switch to English (EN)')
+                            : hasStoredOriginalEn || savedTranslation
+                              ? tr('Rudi Kiswahili (SW)', 'Back to Swahili (SW)')
+                              : tr('Tafsiri Kiswahili', 'Translate to Swahili')}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {primaryRef && (
+                  <a
+                    href={primaryRef.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-slate-600 transition-colors hover:text-[#1D4E89]"
+                  >
+                    <span>{tr('Chanzo', 'Source')}</span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Member Post Header — Studio Configurable Author Line */}
+          <div className={densityPaddingClass}>
+            <div className={`border-b border-[#DFE5ED] ${headerBottomPadClass}`}>
+              <div className="flex items-start gap-2.5">
             <button
               type="button"
               onClick={() =>
@@ -401,224 +1133,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                 </div>
 
                 {/* Animated Owner Business Icon + Three Dots Menu */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {showBusinessIcon && (
-                    <button
-                      type="button"
-                      onClick={handleToggleBusinessShowcase}
-                      aria-expanded={businessShowcaseOpen}
-                      title={tr('Tazama Biashara Rasmi', 'View Featured Business')}
-                      aria-label={tr('Biashara Rasmi', 'Featured Business')}
-                      className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
-                        businessShowcaseOpen
-                          ? 'border-[#0E2640] bg-[#0E2640] text-amber-300 shadow-sm'
-                          : 'animate-malosha-business-btn border-amber-300 bg-gradient-to-br from-amber-50 via-amber-100 to-yellow-50 text-amber-800 hover:border-amber-500 hover:from-amber-100 hover:to-amber-200'
-                      }`}
-                    >
-                      <Store
-                        className={`h-4 w-4 ${businessShowcaseOpen ? '' : 'animate-malosha-business-icon'}`}
-                        aria-hidden="true"
-                      />
-                      {hasUnseenBusinessAds && activeBusinessAds.length > 0 && !businessShowcaseOpen && (
-                        <span
-                          aria-label={tr(
-                            `${unseenBusinessAdsCount || activeBusinessAds.length} matangazo mapya`,
-                            `${unseenBusinessAdsCount || activeBusinessAds.length} new business ads`
-                          )}
-                          className="animate-malosha-business-notify absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full border border-white bg-rose-600 px-1 font-mono text-[9px] font-extrabold leading-none text-white shadow-xs"
-                        >
-                          {(unseenBusinessAdsCount || activeBusinessAds.length) > 9
-                            ? '9+'
-                            : unseenBusinessAdsCount || activeBusinessAds.length}
-                        </span>
-                      )}
-                    </button>
-                  )}
-
-                  {/* Three Dots Menu Button */}
-                  <div ref={menuRef} className="relative shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setMenuOpen((prev) => !prev)}
-                      aria-label={tr('Chaguo zaidi (Menu)', 'More options')}
-                      className="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
-                    >
-                      <MoreVertical className="h-4 w-4" aria-hidden="true" />
-                    </button>
-
-                  {menuOpen && (
-                    <div className="absolute right-0 top-9 z-40 w-56 rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl">
-                      {/* Post Info & Timestamp Header */}
-                      <div className="border-b border-slate-100 px-3 py-1.5 text-[11px] text-slate-500">
-                        <div className="font-extrabold text-[#0E2640] truncate">
-                          @{formatMemberCode(post.authorId).toLowerCase()} · {formatTime(post.createdAt)}
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px]">
-                          <span>{getBoardLabel('Kijiweni')}</span>
-                          {post.isPinned && (
-                            <span className="rounded bg-amber-100 px-1 font-bold text-amber-800">
-                              {tr('Maalum (Pinned)', 'Pinned')}
-                            </span>
-                          )}
-                          {post.status === 'locked' && (
-                            <span className="rounded bg-slate-100 px-1 font-bold text-slate-700">
-                              {tr('Maoni Yamefungwa', 'Comments Locked')}
-                            </span>
-                          )}
-                          {isPrivate && (
-                            <span className="rounded bg-amber-100 px-1 font-bold text-amber-800">
-                              {tr('Yangu Tu (Private)', 'Private')}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Pin / Unpin Post (Owner or Admin) */}
-                      {canTogglePin && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onTogglePin?.(post);
-                          }}
-                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-amber-800 hover:bg-amber-50"
-                        >
-                          {post.isPinned ? (
-                            <>
-                              <PinOff className="h-4 w-4 text-amber-700" aria-hidden="true" />
-                              <span>{tr('Ondoa Bandiko (Unpin)', 'Unpin Post')}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Pin className="h-4 w-4 text-amber-700" aria-hidden="true" />
-                              <span>{tr('Bandika Juu (Pin)', 'Pin to Top')}</span>
-                            </>
-                          )}
-                        </button>
-                      )}
-
-                      {/* Lock / Unlock Comments Action */}
-                      {canManage && onToggleLock && post.status !== 'archived' && (!isSuspended || isAdmin) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onToggleLock(post);
-                          }}
-                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-100"
-                        >
-                          {post.status === 'locked' ? (
-                            <>
-                              <Unlock className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-                              <span>{tr('Fungua Maoni (Unlock)', 'Unlock Comments')}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Lock className="h-4 w-4 text-slate-700" aria-hidden="true" />
-                              <span>{tr('Funga Maoni (Lock)', 'Lock Comments')}</span>
-                            </>
-                          )}
-                        </button>
-                      )}
-
-                      {/* Make Private / Public */}
-                      {isAuthor && onTogglePrivate && post.status !== 'archived' && (!isSuspended || isAdmin) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onTogglePrivate(post);
-                          }}
-                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-100"
-                        >
-                          {isPrivate ? (
-                            <>
-                              <Eye className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-                              <span>{tr('Fungua kwa Wote (Public)', 'Make Public')}</span>
-                            </>
-                          ) : (
-                            <>
-                              <EyeOff className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                              <span>{tr('Funga (Akaunti Yako Tu)', 'Make Private (Only Me)')}</span>
-                            </>
-                          )}
-                        </button>
-                      )}
-
-                      {/* Edit Post */}
-                      {canManage && (post.status === 'open' || post.status === 'private') && (!isSuspended || isAdmin) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onEditTopic(post);
-                          }}
-                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-100"
-                        >
-                          <Edit3 className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
-                          <span>{tr('Hariri Chapisho', 'Edit Post')}</span>
-                        </button>
-                      )}
-
-                      {/* Delete Post */}
-                      {canManage && (!isSuspended || isAdmin) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onDeleteTopic(post);
-                          }}
-                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-red-600 hover:bg-red-50"
-                        >
-                          <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
-                          <span>{tr('Futa Chapisho', 'Delete Post')}</span>
-                        </button>
-                      )}
-
-                      {/* Share */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onShareTopic(post);
-                        }}
-                        className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-100"
-                      >
-                        <Share2 className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
-                        <span>{tr('Shiriki (Share)', 'Share Post')}</span>
-                      </button>
-
-                      {/* Report */}
-                      {userUid && !isAuthor && !isSuspended && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onOpenReport('topic', post.id, post.id);
-                          }}
-                          className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-red-700 hover:bg-red-50"
-                        >
-                          <Flag className="h-4 w-4 text-red-600" aria-hidden="true" />
-                          <span>{tr('Ripoti Taarifa (Report)', 'Report Post')}</span>
-                        </button>
-                      )}
-
-                      {/* Full Page Link */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onOpenFullTopic(post.id);
-                        }}
-                        className="flex w-full items-center gap-2.5 border-t border-slate-100 px-3.5 py-2 text-left text-xs font-bold text-[#1D4E89] hover:bg-slate-100"
-                      >
-                        <ExternalLink className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
-                        <span>{tr('Fungua Ukurasa Kamili', 'Open Full Page')}</span>
-                      </button>
-                    </div>
-                  )}
-                  </div>
-                </div>
+                {renderRightControls()}
               </div>
             </div>
           </div>
@@ -633,9 +1148,9 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           />
         )}
 
-        {/* Scholarly Title & Crisp Ink Description */}
+        {/* Headline & Body for Member Posts */}
         <div className={bodyTopMarginClass}>
-          {post.title.trim() && (
+          {activeTitle.trim() && (
             <button
               type="button"
               onClick={() => handleToggleComments(false)}
@@ -645,22 +1160,23 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                   : 'font-sans text-[#0F1419]'
               } ${
                 typographyScale === 'compact' || activeAppearance.postDensity === 'compact'
-                  ? 'text-[15px] leading-[1.32] sm:text-[16.5px] line-clamp-2'
+                  ? 'text-[15.5px] leading-[1.32] sm:text-[17px]'
                   : typographyScale === 'scholarly'
-                    ? 'text-[17px] leading-[1.3] sm:text-[19.5px]'
-                    : 'text-[16px] leading-[1.34] sm:text-[17.5px]'
+                    ? 'text-[17.5px] leading-[1.3] sm:text-[20px]'
+                    : 'text-[16.5px] leading-[1.34] sm:text-[18px]'
               }`}
             >
-              {post.title}
+              {activeTitle}
             </button>
           )}
 
-          {post.body.trim() && (
-            <div className={`${post.title.trim() ? 'mt-2' : ''} text-[#0B0F14]`}>
+          {activeBody.trim() && (
+            <div className={`${activeTitle.trim() ? 'mt-2' : ''} text-[#0B0F14]`}>
               <RichText
                 content={displayedBody}
                 fontStyle={post.bodyFontStyle || 'sans'}
                 scholarly={effectiveScholarly}
+                autoStructureParagraphs={!post.bodyFontStyle || post.bodyFontStyle === 'sans'}
                 posterCardFrame={isPosterCard}
                 className={
                   !post.bodyFontStyle || post.bodyFontStyle === 'sans'
@@ -673,11 +1189,19 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                 }
               />
               {excerpt.isTruncated && (
-                <div className="mt-2.5">
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     aria-expanded={expandedText}
-                    onClick={() => setExpandedText((prev) => !prev)}
+                    onClick={() => {
+                      setExpandedText((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          recordKijiweniEngagement(userUid, post, 'expand');
+                        }
+                        return next;
+                      });
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-md border border-[#C6D1DE] bg-[#E5EBF2] px-3 py-1.5 text-xs font-semibold text-[#0F1419] transition-colors hover:border-[#1D4E89] hover:bg-[#1D4E89] hover:text-white"
                   >
                     {expandedText ? (
@@ -687,6 +1211,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                       </>
                     ) : (
                       <>
+                        <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Soma zaidi', 'Read more')}</span>
                         <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                       </>
@@ -696,7 +1221,6 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
               )}
             </div>
           )}
-
         </div>
       </div>
 
@@ -704,14 +1228,14 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
       {albumImages.length > 0 && (
         <OrderedPhotoAlbum
           images={albumImages}
-          altBase={post.title.trim() || tr('Picha iliyochapishwa Kijiweni', 'Kijiweni photo post')}
+          altBase={activeTitle.trim() || tr('Picha iliyochapishwa Kijiweni', 'Kijiweni photo post')}
           initialPreviewLimit={6}
           priorityLoad={priorityLoad}
           eagerImageCount={eagerImageCount}
           variant={isPosterCard ? 'poster_card' : 'default'}
           kijiweniAppearance={activeAppearance}
           className={
-            post.title.trim() || post.body.trim()
+            activeTitle.trim() || activeBody.trim()
               ? activeAppearance.postDensity === 'compact'
                 ? 'mt-2'
                 : 'mt-3'
@@ -723,10 +1247,13 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           onDoubleTapLike={() => {
             if (isSuspended && !isAdmin) return;
             if (!hasVoted) {
+              recordKijiweniEngagement(userUid, post, 'like');
               onToggleVote(post);
             }
           }}
         />
+      )}
+        </>
       )}
 
       {/* Live Typing Preview When Comments Thread is Collapsed */}
@@ -762,8 +1289,8 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
         </div>
       )}
 
-      {/* Hashtags / Labels at Bottom Near Action Bar */}
-      {visibleTags.length > 0 && (
+      {/* Hashtags / Labels for non-news member posts */}
+      {!isNewsPost && visibleTags.length > 0 && (
         <div className="px-3.5 pt-2.5 sm:px-6">
           <p className="text-xs font-medium tracking-wide text-[#1D4E89]/80">
             {visibleTags.map((t) => `#${t}`).join('  ·  ')}
@@ -787,6 +1314,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           onClick={() => {
             if (isSuspended && !isAdmin) return;
             recordPostView();
+            recordKijiweniEngagement(userUid, post, hasVoted ? 'unlike' : 'like');
             onToggleVote(post);
           }}
           aria-pressed={hasVoted}
@@ -871,22 +1399,39 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
       {/* Inline Facebook-Style Threadlike Comments Drawer */}
       {commentsOpen && (
         <div className="border-t border-[#D5DCE4] bg-[#EAEFF4] px-4 pt-3.5 pb-4 sm:px-5">
-          <FacebookCommentsThread
-            topic={post}
-            userUid={userUid}
-            userDisplayName={userDisplayName}
-            userPhoto={userPhoto}
-            isAdmin={isAdmin}
-            isSuspended={isSuspended}
-            compact
-            autoFocus={autoFocusComment}
-            onSignIn={onSignIn}
-            onOpenReport={(targetType, targetId) =>
-              onOpenReport(targetType, targetId, post.id)
-            }
-            onToast={onToast}
-            onRequestConfirm={onRequestConfirm}
-          />
+          {isLiveSyndicatedPost ? (
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
+              <p className="font-semibold text-slate-800">
+                {tr(
+                  'Habari hii ya moja kwa moja imesambazwa hivi punde.',
+                  'This live news item was just syndicated.'
+                )}
+              </p>
+              <p className="mt-1">
+                {tr(
+                  'Unaweza kuisoma yote, kubadili lugha (Kiswahili/English), kuipenda au kuishiriki. Maoni yanafunguliwa mara chapisho linapohifadhiwa kwenye mjadala wa jukwaa.',
+                  'You can read it in full, switch language (Swahili/English), like, or share it.'
+                )}
+              </p>
+            </div>
+          ) : (
+            <FacebookCommentsThread
+              topic={post}
+              userUid={userUid}
+              userDisplayName={userDisplayName}
+              userPhoto={userPhoto}
+              isAdmin={isAdmin}
+              isSuspended={isSuspended}
+              compact
+              autoFocus={autoFocusComment}
+              onSignIn={onSignIn}
+              onOpenReport={(targetType, targetId) =>
+                onOpenReport(targetType, targetId, post.id)
+              }
+              onToast={onToast}
+              onRequestConfirm={onRequestConfirm}
+            />
+          )}
         </div>
       )}
     </article>

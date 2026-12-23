@@ -6,8 +6,10 @@ import {
   Heart,
   Lock,
   MessageCircle,
+  Newspaper,
   Pin,
   Plus,
+  RefreshCw,
   Search,
   Share2,
   Sparkles,
@@ -18,6 +20,7 @@ import {
   BusinessAd,
   FORUM_BOARDS,
   JOB_TYPES,
+  KIJIWENI_NEWS_CATEGORIES,
   KijiweniAppearanceSettings,
   KijiweniFontStyle,
   NavTab,
@@ -43,6 +46,11 @@ import {
   DEFAULT_KIJIWENI_APPEARANCE,
   getKijiweniFeedContainerClasses,
 } from '../utils/kijiweniAppearance';
+import {
+  hasKijiweniPersonalization,
+  isTopicExpiredAtMidnight30,
+  resolveTopicNewsCategory,
+} from '../utils/kijiweniNewsPrefs';
 import { sortTopicsList } from '../utils/topicSort';
 import { enqueueBackgroundImagePreload } from '../utils/imagePreloader';
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
@@ -157,6 +165,8 @@ interface TopicListProps {
   hideVideoTab?: boolean;
   userSignedIn?: boolean;
   onOpenProfile?: () => void;
+  onRefreshKijiweniNews?: () => Promise<void> | void;
+  refreshingKijiweniNews?: boolean;
 }
 
 function getBoardIconSection(board: PrimaryBoard): NavIconSection {
@@ -229,6 +239,8 @@ export const TopicList: React.FC<TopicListProps> = ({
   hideVideoTab = false,
   userSignedIn = false,
   onOpenProfile,
+  onRefreshKijiweniNews,
+  refreshingKijiweniNews = false,
 }) => {
   const activeAppearance = kijiweniAppearance || DEFAULT_KIJIWENI_APPEARANCE;
   const getBoardUnread = (board: PrimaryBoard): number => {
@@ -243,6 +255,7 @@ export const TopicList: React.FC<TopicListProps> = ({
   const fursaComposerAnchorRef = useRef<HTMLDivElement>(null);
   const scrollSentinelRef = useRef<HTMLDivElement>(null);
   const [selectedJobType, setSelectedJobType] = useState<string>('all');
+  const [selectedNewsCategory, setSelectedNewsCategory] = useState<string>('all');
   const [onlyPrivate, setOnlyPrivate] = useState(false);
   const [inlineComposerOpen, setInlineComposerOpen] = useState(false);
   const [fursaInlineOpen, setFursaInlineOpen] = useState(false);
@@ -372,8 +385,13 @@ export const TopicList: React.FC<TopicListProps> = ({
 
   const filteredTopics = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const nowMs = Date.now();
 
     const list = topics.filter((topic) => {
+      // Auto-clear prior-day AI news at 00:30 AM EAT immediately in the UI
+      if (isTopicExpiredAtMidnight30(topic, nowMs)) {
+        return false;
+      }
       const normalizedCat = normalizeBoardCategory(topic.category);
       if (onlyMine && userUid && topic.authorId !== userUid) {
         return false;
@@ -383,6 +401,12 @@ export const TopicList: React.FC<TopicListProps> = ({
       }
       if (effectiveCategory !== 'all' && normalizedCat !== effectiveCategory) {
         return false;
+      }
+      if (effectiveCategory === 'Kijiweni' && selectedNewsCategory !== 'all') {
+        const topicNewsCat = resolveTopicNewsCategory(topic);
+        if (topicNewsCat.toLowerCase() !== selectedNewsCategory.toLowerCase()) {
+          return false;
+        }
       }
       if (effectiveCategory === 'Fursa' && selectedJobType !== 'all') {
         if ((topic.jobType || '') !== selectedJobType) {
@@ -394,6 +418,9 @@ export const TopicList: React.FC<TopicListProps> = ({
           topic.title,
           topic.body,
           topic.authorName,
+          topic.newsSource || '',
+          topic.newsAuthor || '',
+          topic.newsCategory || '',
           normalizedCat,
           topic.company || '',
           topic.location || '',
@@ -409,37 +436,22 @@ export const TopicList: React.FC<TopicListProps> = ({
 
     return sortTopicsList(
       list,
-      sortMode,
+      effectiveCategory === 'Kijiweni' && sortMode === 'mixed' ? 'newest' : sortMode,
       mixSeed,
-      effectiveCategory === 'Kijiweni' && sortMode === 'newest'
-        ? previousTopIdRef.current
-        : undefined,
-      effectiveCategory === 'Kijiweni',
       undefined,
       effectiveCategory === 'Kijiweni'
-        ? {
-            customEnabled: Boolean(activeAppearance.customFeedMixingEnabled),
-            freshWindowMinutes: activeAppearance.freshPostPinMinutes ?? 30,
-            strategy: activeAppearance.feedMixStrategy || 'default_zigzag',
-            batchSize: activeAppearance.feedMixBatchSize ?? 3,
-          }
-        : undefined
     );
   }, [
     topics,
-    activeTab,
     effectiveCategory,
     selectedJobType,
+    selectedNewsCategory,
     sortMode,
     mixSeed,
     searchQuery,
     onlyMine,
     onlyPrivate,
     userUid,
-    activeAppearance.customFeedMixingEnabled,
-    activeAppearance.freshPostPinMinutes,
-    activeAppearance.feedMixStrategy,
-    activeAppearance.feedMixBatchSize,
   ]);
 
   useEffect(() => {
@@ -453,12 +465,34 @@ export const TopicList: React.FC<TopicListProps> = ({
     activeTab,
     effectiveCategory,
     selectedJobType,
+    selectedNewsCategory,
     sortMode,
     searchQuery,
     onlyMine,
     onlyPrivate,
     kijiweniEntryToken,
   ]);
+
+  const kijiweniNewsCategoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: 0 };
+    for (const c of KIJIWENI_NEWS_CATEGORIES) counts[c] = 0;
+    const nowMs = Date.now();
+    for (const t of topics) {
+      if (normalizeBoardCategory(t.category) !== 'Kijiweni') continue;
+      if (isTopicExpiredAtMidnight30(t, nowMs)) continue;
+      counts.all += 1;
+      const cat = resolveTopicNewsCategory(t);
+      if (cat) {
+        counts[cat] = (counts[cat] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [topics]);
+
+  const personalizedKijiweniActive = useMemo(
+    () => hasKijiweniPersonalization(userUid),
+    [userUid, topics]
+  );
 
   const paginatedTopics = useMemo(
     () => filteredTopics.slice(0, Math.min(visibleCount, scrollCap)),
@@ -476,10 +510,18 @@ export const TopicList: React.FC<TopicListProps> = ({
   }, [effectiveCategory, sortMode, paginatedTopics]);
 
   useEffect(() => {
+    if (effectiveCategory === 'Kijiweni' && sortMode === 'mixed') {
+      onChangeSort('newest');
+    }
+  }, [effectiveCategory, sortMode, onChangeSort]);
+
+  useEffect(() => {
     if (effectiveCategory !== 'Kijiweni' || filteredTopics.length === 0) return;
+    const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+    const canProxy = !(host.endsWith('.web.app') || host.endsWith('.firebaseapp.com'));
     const urlsToWarm: string[] = [];
     for (const post of filteredTopics) {
-      if (urlsToWarm.length >= 100) break;
+      if (urlsToWarm.length >= 48) break;
       const postImages =
         Array.isArray(post.images) && post.images.length > 0
           ? post.images
@@ -487,9 +529,13 @@ export const TopicList: React.FC<TopicListProps> = ({
             ? [post.coverImage]
             : [];
       for (const rawUrl of postImages) {
-        if (urlsToWarm.length >= 100) break;
-        const optimized = optimizeCloudinaryUrl(rawUrl, 720, { quality: 'good' });
-        if (optimized) urlsToWarm.push(optimized);
+        if (urlsToWarm.length >= 48) break;
+        if (canProxy && rawUrl && /^https?:\/\//i.test(rawUrl) && !rawUrl.includes('res.cloudinary.com')) {
+          urlsToWarm.push(`/api/news-image-proxy?url=${encodeURIComponent(rawUrl)}`);
+        } else {
+          const optimized = optimizeCloudinaryUrl(rawUrl, 1200, { quality: 'ultra' });
+          if (optimized) urlsToWarm.push(optimized);
+        }
       }
     }
     if (urlsToWarm.length > 0) {
@@ -986,7 +1032,7 @@ export const TopicList: React.FC<TopicListProps> = ({
               </div>
             )}
 
-            {/* Kijiweni Compact Top Action: Read-only notice for suspended accounts, otherwise "+ Chapisha Kijiweni" */}
+            {/* Kijiweni Compact Top Action: Read-only notice for suspended accounts, otherwise "+ Chapisha Kijiweni" + Habari za Leo Refresh & Category Pills */}
             {effectiveCategory === 'Kijiweni' && (
               <div
                 ref={inlineComposerAnchorRef}
@@ -1006,34 +1052,57 @@ export const TopicList: React.FC<TopicListProps> = ({
               ) : (
                 <>
                   {!inlineComposerOpen && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!userUid) {
-                          onToast(
-                            tr(
-                              'Tengeneza akaunti au ingia ili kuchapisha Kijiweni.',
-                              'Create an account or sign in to post.'
-                            ),
-                            'error'
-                          );
-                          onSignIn('post');
-                          return;
-                        }
-                        if (isSuspended) {
-                          onToast(
-                            tr('Akaunti yako imefungwa na msimamizi.', 'Your account is suspended.'),
-                            'error'
-                          );
-                          return;
-                        }
-                        setInlineComposerOpen(true);
-                      }}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#1D4E89] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#163A5F] sm:w-auto sm:rounded-lg"
-                    >
-                      <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>{tr('Chapisha Kijiweni', 'Post to Kijiweni')}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!userUid) {
+                            onToast(
+                              tr(
+                                'Tengeneza akaunti au ingia ili kuchapisha Kijiweni.',
+                                'Create an account or sign in to post.'
+                              ),
+                              'error'
+                            );
+                            onSignIn('post');
+                            return;
+                          }
+                          if (isSuspended) {
+                            onToast(
+                              tr('Akaunti yako imefungwa na msimamizi.', 'Your account is suspended.'),
+                              'error'
+                            );
+                            return;
+                          }
+                          setInlineComposerOpen(true);
+                        }}
+                        className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#1D4E89] px-4 py-2 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#163A5F] sm:flex-initial sm:rounded-lg"
+                      >
+                        <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>{tr('Chapisha Kijiweni', 'Post to Kijiweni')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={refreshingKijiweniNews}
+                        onClick={() => {
+                          setMixSeed(createRandomFeedSeed());
+                          void onRefreshKijiweniNews?.();
+                        }}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#075E54]/30 bg-emerald-50/80 px-3.5 py-2 text-xs font-bold text-[#075E54] transition-colors hover:bg-[#075E54] hover:text-white disabled:opacity-60 sm:rounded-lg"
+                        title={tr('Sasisha ili kupata habari mpya za leo', 'Refresh to fetch latest news')}
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 shrink-0 ${refreshingKijiweniNews ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {refreshingKijiweniNews
+                            ? tr('Inasasisha…', 'Refreshing…')
+                            : tr('Sasisha Habari', 'Refresh News')}
+                        </span>
+                      </button>
+                    </div>
                   )}
 
                   <KijiweniInlineComposer
@@ -1051,6 +1120,60 @@ export const TopicList: React.FC<TopicListProps> = ({
                   />
                 </>
               )}
+
+              {/* Habari za Leo Category Strip inside Kijiweni */}
+              <div className="mt-2.5 flex items-center justify-between gap-2">
+                <div
+                  className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 text-[11.5px] font-semibold"
+                  style={{ scrollbarWidth: 'none' }}
+                  role="group"
+                  aria-label={tr('Chuja habari na machapisho', 'Filter news and posts')}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedNewsCategory('all')}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 whitespace-nowrap transition-colors ${
+                      selectedNewsCategory === 'all'
+                        ? 'border-[#075E54] bg-[#075E54] text-white shadow-2xs'
+                        : 'border-slate-200 bg-slate-100/80 text-slate-700 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    <Newspaper className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{tr('Zote', 'All')}</span>
+                    <span className="tabular-nums opacity-75">({kijiweniNewsCategoryCounts.all || 0})</span>
+                  </button>
+                  {KIJIWENI_NEWS_CATEGORIES.map((cat) => {
+                    const count = kijiweniNewsCategoryCounts[cat] || 0;
+                    const active = selectedNewsCategory === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSelectedNewsCategory(cat)}
+                        className={`shrink-0 rounded-lg border px-2.5 py-1.5 whitespace-nowrap transition-colors ${
+                          active
+                            ? 'border-[#075E54] bg-[#075E54] text-white shadow-2xs'
+                            : 'border-slate-200 bg-slate-100/80 text-slate-700 hover:bg-slate-200/70'
+                        }`}
+                      >
+                        <span>{cat}</span>
+                        {count > 0 && (
+                          <span className="ml-1 tabular-nums opacity-75">({count})</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                {personalizedKijiweniActive && (
+                  <span
+                    title={tr('Habari unazopenda kuangalia na kulike zimepewa kipaumbele', 'Stories matching your views and likes are prioritized')}
+                    className="hidden shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10.5px] font-bold text-[#075E54] sm:inline-flex"
+                  >
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
+                    <span>{tr('Kwa Ajili Yako', 'For You')}</span>
+                  </span>
+                )}
+              </div>
             </div>
           )}
 
@@ -1079,35 +1202,37 @@ export const TopicList: React.FC<TopicListProps> = ({
             <div
               role="group"
               aria-label={tr('Mpangilio wa mada', 'Topic sorting')}
-              className={`grid grid-cols-2 rounded-lg border p-1 sm:inline-flex shrink-0 ${
+              className={`inline-flex flex-wrap rounded-lg border p-1 shrink-0 ${
                 effectiveCategory === 'Kijiweni'
                   ? 'border-[#CFD7E1] bg-[#F3F5F8]'
                   : 'border-slate-300 bg-white'
               }`}
             >
               {(
-                [
-                  { id: 'newest', label: tr('Mpya Zaidi', 'Newest') },
-                  { id: 'votes', label: tr('Pendwa Zaidi', 'Most Liked') },
-                  { id: 'oldest', label: tr('Zilizotangulia', 'Earlier') },
-                  { id: 'mixed', label: tr('Mchanganyiko', 'Mixed') },
-                ] as { id: SortMode; label: string }[]
+                effectiveCategory === 'Kijiweni'
+                  ? [
+                      { id: 'newest', label: tr('Mpya Zaidi', 'Newest') },
+                      { id: 'votes', label: tr('Pendwa Zaidi', 'Most Liked') },
+                      { id: 'oldest', label: tr('Zilizotangulia', 'Earlier') },
+                    ]
+                  : [
+                      { id: 'newest', label: tr('Mpya Zaidi', 'Newest') },
+                      { id: 'votes', label: tr('Pendwa Zaidi', 'Most Liked') },
+                      { id: 'oldest', label: tr('Zilizotangulia', 'Earlier') },
+                      { id: 'mixed', label: tr('Mchanganyiko', 'Mixed') },
+                    ]
               ).map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => {
-                    if (opt.id === 'mixed' || opt.id === 'newest') {
-                      previousTopIdRef.current = paginatedTopics[0]?.id || readStoredKijiweniTopId();
-                      setMixSeed(createRandomFeedSeed());
-                    }
-                    onChangeSort(opt.id);
+                    onChangeSort(opt.id as SortMode);
                     if (typeof window !== 'undefined') {
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }
                   }}
                   className={`min-h-[36px] rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 sm:px-3 ${
-                    sortMode === opt.id
+                    (effectiveCategory === 'Kijiweni' && sortMode === 'mixed' ? 'newest' : sortMode) === opt.id
                       ? 'bg-[#1D4E89] text-white'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
@@ -1512,6 +1637,12 @@ export const TopicList: React.FC<TopicListProps> = ({
                       unseenBusinessAdsCount={unseenBusinessAdsCount}
                       onMarkBusinessAdsSeen={onMarkBusinessAdsSeen}
                       appearance={activeAppearance}
+                      onNewsCategoryClick={(cat) => {
+                        setSelectedNewsCategory(cat);
+                        if (typeof window !== 'undefined') {
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }
+                      }}
                     />
                   );
                 });

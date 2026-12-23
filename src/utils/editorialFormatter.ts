@@ -846,26 +846,47 @@ export function buildKijiweniExcerpt(
     return { isTruncated: false, previewText: '', visibleLength: 0 };
   }
 
-  const lines = normalized
+  const rawEntries = normalized
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !/^(?:-{3,}|\*{3,}|_{3,})$/.test(l) && !parseStandaloneMediaToken(l));
+    .filter((l) => !/^(?:-{3,}|\*{3,}|_{3,})$/.test(l) && !parseStandaloneMediaToken(l));
 
+  // Collapse consecutive blanks while keeping single blank line between paragraphs
+  const lines: string[] = [];
+  for (const entry of rawEntries) {
+    if (!entry) {
+      if (lines.length > 0 && lines[lines.length - 1] !== '') lines.push('');
+    } else {
+      lines.push(entry);
+    }
+  }
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+
+  const contentLineCount = lines.filter(Boolean).length;
   const fullVisible = stripInlineFormattingForMeasure(normalized);
   const visibleLength = fullVisible.length;
 
-  if (visibleLength <= maxChars && lines.length <= maxLines) {
+  if (visibleLength <= maxChars && contentLineCount <= maxLines) {
     return { isTruncated: false, previewText: rawBody, visibleLength };
   }
 
   const previewLines: string[] = [];
   let remaining = maxChars;
   let clipped = false;
+  let nonEmptySeen = 0;
 
-  for (let i = 0; i < Math.min(lines.length, maxLines); i++) {
-    const res = sliceTaggedLineSafely(lines[i], remaining);
+  for (let i = 0; i < lines.length && nonEmptySeen < maxLines; i++) {
+    const line = lines[i];
+    if (!line) {
+      if (previewLines.length > 0 && previewLines[previewLines.length - 1] !== '') {
+        previewLines.push('');
+      }
+      continue;
+    }
+    const res = sliceTaggedLineSafely(line, remaining);
     if (res.text) {
       previewLines.push(res.text);
+      nonEmptySeen += 1;
       remaining = Math.max(0, remaining - res.consumed - 1);
     }
     if (res.hitLimit) {
@@ -874,7 +895,11 @@ export function buildKijiweniExcerpt(
     }
   }
 
-  const hasMoreLines = lines.length > maxLines;
+  while (previewLines.length > 0 && previewLines[previewLines.length - 1] === '') {
+    previewLines.pop();
+  }
+
+  const hasMoreLines = contentLineCount > maxLines;
   const isTruncated = clipped || hasMoreLines || visibleLength > maxChars;
 
   if (previewLines.length === 0) {

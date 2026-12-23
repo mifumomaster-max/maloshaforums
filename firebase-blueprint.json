@@ -117,6 +117,15 @@
           "enum": ["sans", "scholarly", "classic", "editorial", "handwriting", "mono"],
           "description": "Optional author-selected typography style for Kijiweni post descriptions."
         },
+        "isAiNews": { "type": "boolean" },
+        "newsCategory": { "type": "string", "maxLength": 60 },
+        "newsSource": { "type": "string", "maxLength": 120 },
+        "newsAuthor": { "type": "string", "maxLength": 120 },
+        "newsPublishedAtMs": { "type": "integer" },
+        "newsOriginalTitle": { "type": "string", "maxLength": 140 },
+        "newsOriginalBody": { "type": "string", "maxLength": 5000 },
+        "aiCycleDayKey": { "type": "string", "maxLength": 20 },
+        "references": { "type": "array", "description": "Up to 10 verified source reference links." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "lastActivityAt": { "type": "string", "format": "date-time" }

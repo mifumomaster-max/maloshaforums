@@ -34,13 +34,13 @@ export function formatElapsedMinutesLabel(
   nowMs = Date.now(),
   lang: 'sw' | 'en' = 'sw'
 ): string {
-  if (!ts) return lang === 'en' ? 'Just now (0 min)' : 'Sasa hivi (Dakika 0)';
+  if (!ts) return lang === 'en' ? 'Just now' : 'Sasa hivi';
   const date = ts.toDate();
   const diffMs = Math.max(0, nowMs - date.getTime());
   const diffMin = Math.floor(diffMs / 60000);
 
   if (diffMin < 1) {
-    return lang === 'en' ? 'Just now · <1 min' : 'Sasa hivi · <Dakika 1';
+    return lang === 'en' ? 'Just now' : 'Dakika 0 zilizopita';
   }
   if (diffMin < 60) {
     if (lang === 'en') {
@@ -50,15 +50,10 @@ export function formatElapsedMinutesLabel(
   }
   const diffHours = Math.floor(diffMin / 60);
   if (diffHours < 24) {
-    const remMins = diffMin % 60;
     if (lang === 'en') {
-      return remMins > 0 ? `${diffHours}h ${remMins}m ago` : `${diffHours} hours ago`;
+      return diffHours === 1 ? '1 hour ago' : `${diffHours} hours ago`;
     }
-    return remMins > 0
-      ? `Saa ${diffHours} na dak ${remMins} zilizopita`
-      : diffHours === 1
-        ? 'Saa 1 iliyopita'
-        : `Saa ${diffHours} zilizopita`;
+    return diffHours === 1 ? 'Saa 1 iliyopita' : `Saa ${diffHours} zilizopita`;
   }
   const diffDays = Math.floor(diffHours / 24);
   if (diffDays < 30) {

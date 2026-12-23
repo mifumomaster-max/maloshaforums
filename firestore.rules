@@ -47,6 +47,16 @@ service cloud.firestore {
       );
     }
 
+    function isAiNewsAssistant() {
+      return isSignedIn() && (
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'maloshadavid92@gmail.com' &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true
+      );
+    }
+
     function isAccountActiveData(userData) {
       return !('accountStatus' in userData) || (userData.accountStatus != 'suspended' && userData.accountStatus != 'banned');
     }
@@ -379,6 +389,16 @@ service cloud.firestore {
     }
 
     // 5. Forum Topics (Kijiweni, Fursa, Makala) & Subcollections
+    function isPurgeableKijiweniTopic(topicId) {
+      return exists(/databases/$(database)/documents/topics/$(topicId)) && (
+        get(/databases/$(database)/documents/topics/$(topicId)).data.category == 'Kijiweni' ||
+        (
+          'isAiNews' in get(/databases/$(database)/documents/topics/$(topicId)).data &&
+          get(/databases/$(database)/documents/topics/$(topicId)).data.isAiNews == true
+        )
+      );
+    }
+
     match /topics/{topicId} {
       allow get: if isValidId(topicId)
         && (!isSignedIn() || isNotBanned())
@@ -401,7 +421,15 @@ service cloud.firestore {
         && isNotSuspended()
         && isValidId(topicId)
         && (isAdmin() || incoming().authorId == request.auth.uid)
-        && (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 900000));
+        && (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 900000))
+        && (!('newsCategory' in incoming()) || (incoming().newsCategory is string && incoming().newsCategory.size() <= 60))
+        && (!('newsSource' in incoming()) || (incoming().newsSource is string && incoming().newsSource.size() <= 120))
+        && (!('newsAuthor' in incoming()) || (incoming().newsAuthor is string && incoming().newsAuthor.size() <= 120))
+        && (!('newsOriginalTitle' in incoming()) || (incoming().newsOriginalTitle is string && incoming().newsOriginalTitle.size() <= 140))
+        && (!('newsOriginalBody' in incoming()) || (incoming().newsOriginalBody is string && incoming().newsOriginalBody.size() <= 5000))
+        && (!('aiCycleDayKey' in incoming()) || (incoming().aiCycleDayKey is string && incoming().aiCycleDayKey.size() <= 20))
+        && (!('references' in incoming()) || (incoming().references is list && incoming().references.size() <= 10))
+        && (!('isAiNews' in incoming()) || incoming().isAiNews != true || isAiNewsAssistant() || isAdmin());
 
       allow update: if isSignedIn()
         && isValidId(topicId)
@@ -415,13 +443,31 @@ service cloud.firestore {
 
       allow delete: if isSignedIn()
         && isValidId(topicId)
-        && (isAdmin() || existing().authorId == request.auth.uid);
+        && (
+          isAdmin() ||
+          existing().authorId == request.auth.uid ||
+          (
+            isAiNewsAssistant() &&
+            (
+              existing().category == 'Kijiweni' ||
+              ('isAiNews' in existing() && existing().isAiNews == true)
+            )
+          )
+        );
 
       match /votes/{userId} {
         allow get: if isSignedIn() && isValidId(topicId) && isValidId(userId);
-        allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() && (
+          resource.data.userId == request.auth.uid ||
+          isAdmin() ||
+          (isAiNewsAssistant() && isPurgeableKijiweniTopic(topicId))
+        );
         allow create, update: if isSignedIn() && isValidId(topicId) && isValidId(userId) && (userId == request.auth.uid || isAdmin());
-        allow delete: if isSignedIn() && isValidId(topicId) && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+        allow delete: if isSignedIn() && isValidId(topicId) && isValidId(userId) && (
+          userId == request.auth.uid ||
+          isAdmin() ||
+          (isAiNewsAssistant() && isPurgeableKijiweniTopic(topicId))
+        );
       }
 
       match /replies/{replyId} {
@@ -432,7 +478,8 @@ service cloud.firestore {
         allow list: if !('isDeleted' in resource.data)
           || resource.data.isDeleted != true
           || isAdmin()
-          || (isSignedIn() && resource.data.authorId == request.auth.uid);
+          || (isSignedIn() && resource.data.authorId == request.auth.uid)
+          || (isAiNewsAssistant() && isPurgeableKijiweniTopic(topicId));
 
         allow create: if isSignedIn()
           && isNotSuspended()
@@ -452,13 +499,25 @@ service cloud.firestore {
         allow delete: if isSignedIn()
           && isValidId(topicId)
           && isValidId(replyId)
-          && (isAdmin() || existing().authorId == request.auth.uid);
+          && (
+            isAdmin() ||
+            existing().authorId == request.auth.uid ||
+            (isAiNewsAssistant() && isPurgeableKijiweniTopic(topicId))
+          );
 
         match /votes/{userId} {
           allow get: if isSignedIn() && isValidId(topicId) && isValidId(replyId) && isValidId(userId);
-          allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+          allow list: if isSignedIn() && (
+            resource.data.userId == request.auth.uid ||
+            isAdmin() ||
+            (isAiNewsAssistant() && isPurgeableKijiweniTopic(topicId))
+          );
           allow create, update: if isSignedIn() && isValidId(topicId) && isValidId(replyId) && isValidId(userId) && (userId == request.auth.uid || isAdmin());
-          allow delete: if isSignedIn() && isValidId(topicId) && isValidId(replyId) && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+          allow delete: if isSignedIn() && isValidId(topicId) && isValidId(replyId) && isValidId(userId) && (
+            userId == request.auth.uid ||
+            isAdmin() ||
+            (isAiNewsAssistant() && isPurgeableKijiweniTopic(topicId))
+          );
         }
       }
     }

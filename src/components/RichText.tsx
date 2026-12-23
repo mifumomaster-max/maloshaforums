@@ -5,7 +5,7 @@ import {
   optimizeCloudinaryVideoPlaybackUrl,
 } from '../services/cloudinaryService';
 import { KijiweniFontStyle, getKijiweniFontMeta } from '../types';
-import { parseStandaloneMediaToken } from '../utils/editorialFormatter';
+import { parseEditorialBlocks, parseStandaloneMediaToken } from '../utils/editorialFormatter';
 
 interface RichTextProps {
   content: string;
@@ -13,6 +13,7 @@ interface RichTextProps {
   fontStyle?: KijiweniFontStyle;
   scholarly?: boolean;
   posterCardFrame?: boolean;
+  autoStructureParagraphs?: boolean;
   onMentionClick?: (username: string) => void;
   onGroupInviteClick?: (inviteCode: string) => void;
 }
@@ -335,9 +336,145 @@ export const RichText: React.FC<RichTextProps> = ({
   fontStyle,
   scholarly = false,
   posterCardFrame = false,
+  autoStructureParagraphs = false,
   onMentionClick,
 }) => {
   const fontMeta = getKijiweniFontMeta(fontStyle);
+
+  if (autoStructureParagraphs) {
+    const parsedBlocks = parseEditorialBlocks(content, {
+      compactThreshold: 230,
+      minSplitSentences: 3,
+      promoteKeyValues: true,
+      promoteStandaloneQuotes: true,
+    });
+    const renderedBlocks = parsedBlocks.map((block, idx) => {
+      if (block.type === 'divider') {
+        return <hr key={`ed-hr-${idx}`} className="my-4 border-slate-200" />;
+      }
+      if (block.type === 'h2') {
+        return (
+          <h3
+            key={`ed-h2-${idx}`}
+            className="mt-4 mb-1.5 font-display text-[17.5px] font-bold leading-[1.3] tracking-[-0.015em] text-[#0F172A]"
+          >
+            {renderLinkedInline(block.text, onMentionClick)}
+          </h3>
+        );
+      }
+      if (block.type === 'h3') {
+        return (
+          <h4
+            key={`ed-h3-${idx}`}
+            className="mt-3.5 mb-1 font-sans text-[15px] font-bold leading-[1.35] text-[#0F172A]"
+          >
+            {renderLinkedInline(block.text, onMentionClick)}
+          </h4>
+        );
+      }
+      if (block.type === 'bullets') {
+        return (
+          <ul
+            key={`ed-ul-${idx}`}
+            className="my-3 list-disc space-y-1.5 pl-5 font-normal leading-[1.62] text-[#334155]"
+          >
+            {block.items.map((item, i) => (
+              <li key={i}>{renderLinkedInline(item, onMentionClick)}</li>
+            ))}
+          </ul>
+        );
+      }
+      if (block.type === 'numbered') {
+        return (
+          <ol
+            key={`ed-ol-${idx}`}
+            className="my-3 list-decimal space-y-1.5 pl-5 font-normal leading-[1.62] text-[#334155]"
+          >
+            {block.items.map((item, i) => (
+              <li key={i}>{renderLinkedInline(item.text, onMentionClick)}</li>
+            ))}
+          </ol>
+        );
+      }
+      if (block.type === 'quote') {
+        return (
+          <blockquote
+            key={`ed-q-${idx}`}
+            className="my-3.5 border-l-3 border-[#075E54] bg-slate-50/90 px-4 py-2.5 italic leading-[1.62] text-slate-700"
+          >
+            {block.lines.map((q, i) => (
+              <p key={i} className={i > 0 ? 'mt-1.5' : ''}>
+                {renderLinkedInline(q, onMentionClick)}
+              </p>
+            ))}
+          </blockquote>
+        );
+      }
+      if (block.type === 'image') {
+        const showCaption = Boolean(block.caption && block.caption.toLowerCase() !== 'picha');
+        return (
+          <figure
+            key={`ed-img-${idx}`}
+            className="my-3.5 -mx-3.5 overflow-hidden border-y border-slate-200 bg-slate-100 sm:-mx-6"
+          >
+            <img
+              src={optimizeCloudinaryPhotoUrl(block.url)}
+              alt={block.caption || 'Picha'}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              className="block max-h-[540px] w-full bg-slate-100 object-contain"
+            />
+            {showCaption && (
+              <figcaption className="border-t border-[#D5DCE4] bg-[#EAEEF3] px-3.5 py-1.5 text-xs font-medium text-[#3B4A59] sm:px-6">
+                {block.caption}
+              </figcaption>
+            )}
+          </figure>
+        );
+      }
+      if (block.type === 'video') {
+        const poster = deriveCloudinaryVideoThumbnail(block.url);
+        return (
+          <figure
+            key={`ed-vid-${idx}`}
+            className="my-3.5 -mx-3.5 overflow-hidden border-y border-slate-200 bg-black sm:-mx-6"
+          >
+            <video
+              src={optimizeCloudinaryVideoPlaybackUrl(block.url)}
+              poster={poster || undefined}
+              controls
+              playsInline
+              preload="metadata"
+              className="block max-h-[540px] w-full bg-black object-contain"
+            />
+            {block.caption && !posterCardFrame && (
+              <figcaption className="border-t border-[#D5DCE4] bg-[#EAEEF3] px-3.5 py-1.5 text-xs font-medium text-[#3B4A59] sm:px-6">
+                {block.caption}
+              </figcaption>
+            )}
+          </figure>
+        );
+      }
+      return (
+        <p
+          key={`ed-p-${idx}`}
+          className="my-3 font-normal leading-[1.64] text-[#334155] first:mt-0 last:mb-0"
+        >
+          {renderLinkedInline(block.text, onMentionClick)}
+        </p>
+      );
+    });
+
+    return (
+      <div
+        style={fontStyle ? { fontFamily: fontMeta.fontFamilyCss } : undefined}
+        className={`${fontStyle ? fontMeta.bodySizeClass : 'text-[14.5px]'} w-full ${className}`}
+      >
+        {renderedBlocks}
+      </div>
+    );
+  }
+
   const lines = content.split('\n');
   const blocks: React.ReactNode[] = [];
   let listItems: string[] = [];
@@ -350,7 +487,7 @@ export const RichText: React.FC<RichTextProps> = ({
     blocks.push(
       <ul
         key={`list-${keyPrefix}`}
-        className={`${scholarly ? 'my-3 space-y-2 leading-[1.72]' : 'my-2.5 space-y-1.5'} list-disc pl-5 font-medium text-[#0B0F14]`}
+        className={`${scholarly ? 'my-3 space-y-2 leading-[1.72]' : 'my-2.5 space-y-1.5'} list-disc pl-5 font-normal text-[#1E242B]`}
       >
         {listItems.map((item, idx) => (
           <li key={idx}>{renderLinkedInline(item)}</li>
@@ -365,7 +502,7 @@ export const RichText: React.FC<RichTextProps> = ({
     blocks.push(
       <ol
         key={`num-${keyPrefix}`}
-        className={`${scholarly ? 'my-3 space-y-2 leading-[1.72]' : 'my-2.5 space-y-1.5'} list-decimal pl-5 font-medium text-[#0B0F14]`}
+        className={`${scholarly ? 'my-3 space-y-2 leading-[1.72]' : 'my-2.5 space-y-1.5'} list-decimal pl-5 font-normal text-[#1E242B]`}
       >
         {numberedItems.map((item, idx) => (
           <li key={idx}>{renderLinkedInline(item.text)}</li>
@@ -396,7 +533,8 @@ export const RichText: React.FC<RichTextProps> = ({
     quoteLines = [];
   };
 
-  const keepAuthorFontOnHeadings = fontStyle === 'handwriting' || fontStyle === 'mono';
+  const keepSansHeadings =
+    !fontStyle || fontStyle === 'sans' || fontStyle === 'handwriting' || fontStyle === 'mono' || !scholarly;
 
   lines.forEach((line, index) => {
     const trimmed = line.trim();
@@ -422,9 +560,9 @@ export const RichText: React.FC<RichTextProps> = ({
             key={`h2-${index}`}
             className={`${
               scholarly
-                ? 'mt-5 mb-2 border-b border-slate-200 pb-1 text-[19px] tracking-[-0.015em] text-[#0E2640]'
-                : 'mt-4 mb-1.5 text-lg text-slate-900'
-            } ${keepAuthorFontOnHeadings ? '' : 'font-display'} font-bold`}
+                ? 'mt-5 mb-2 border-b border-slate-200 pb-1 text-[18px] tracking-[-0.015em] text-[#141414]'
+                : 'mt-4 mb-1.5 text-[17px] text-[#141414]'
+            } ${keepSansHeadings ? 'font-sans' : 'font-display'} font-bold`}
           >
             {renderLinkedInline(text)}
           </h3>
@@ -432,8 +570,8 @@ export const RichText: React.FC<RichTextProps> = ({
           <h4
             key={`h3-${index}`}
             className={`${
-              scholarly ? 'mt-4 mb-1.5 text-[16px] text-[#0E2640]' : 'mt-3 mb-1 text-[15px] text-[#0E2640]'
-            } ${keepAuthorFontOnHeadings ? '' : 'font-sans'} font-bold`}
+              scholarly ? 'mt-4 mb-1.5 text-[16px] text-[#141414]' : 'mt-3 mb-1 text-[15px] text-[#141414]'
+            } font-sans font-bold`}
           >
             {renderLinkedInline(text)}
           </h4>
@@ -541,8 +679,8 @@ export const RichText: React.FC<RichTextProps> = ({
       <p
         key={`p-${index}`}
         className={`${
-          scholarly ? 'my-3 leading-[1.75]' : 'my-2 leading-relaxed'
-        } font-medium text-[#0B0F14] ${
+          scholarly ? 'my-3 leading-[1.72]' : 'my-2.5 leading-[1.66]'
+        } font-normal text-[#1E242B] ${
           useDropCap
             ? 'first-letter:float-left first-letter:mr-2.5 first-letter:mt-1 first-letter:font-display first-letter:text-[2.45rem] first-letter:font-bold first-letter:leading-[0.82] first-letter:text-[#0E2640]'
             : ''

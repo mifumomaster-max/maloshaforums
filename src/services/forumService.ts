@@ -83,7 +83,9 @@ import {
   SlideCreationAccessMode,
   SlideProgressSummary,
   StatusPrivacyMode,
+  Topic,
   TopicCategory,
+  TopicReference,
   TopicStatus,
   TrainingCertificateData,
   UserNotification,
@@ -93,11 +95,19 @@ import {
   computeMemberControlSerial,
   findCommunityRule,
   formatMemberCode,
+  isAiNewsAssistantEmail,
   normalizeAccountStatus,
   normalizeBoardCategory,
   normalizeKijiweniFontStyle,
   normalizeVerificationBadge,
 } from '../types';
+import {
+  extractCloudinaryUrlsFromTopic,
+  getAiNewsCycleDayKey,
+  getLastPurgedAiNewsCycle,
+  isTopicExpiredAtMidnight30,
+  markAiNewsCyclePurged,
+} from '../utils/kijiweniNewsPrefs';
 import { sanitizeNoteQuizConfig, sanitizeNoteTitleAlign } from '../utils/noteQuizEngine';
 import { sanitizeNotePptxTheme } from '../utils/pptxThemes';
 import {
@@ -1195,6 +1205,15 @@ export interface CreateTopicInput {
   images?: string[];
   bodyFontStyle?: KijiweniFontStyle;
   status?: 'open' | 'private';
+  isAiNews?: boolean;
+  newsCategory?: string;
+  newsSource?: string;
+  newsAuthor?: string;
+  newsPublishedAtMs?: number;
+  newsOriginalTitle?: string;
+  newsOriginalBody?: string;
+  aiCycleDayKey?: string;
+  references?: TopicReference[];
 }
 
 export async function createTopic(
@@ -6502,6 +6521,16 @@ export async function publishAutopilotTopicAtomic(params: {
   }
 
   const senderLabel = sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama';
+  const cleanRefs = Array.isArray(input.references)
+    ? input.references
+        .filter((r) => r && typeof r.url === 'string' && r.url.startsWith('http'))
+        .map((r) => ({
+          label: sanitizeTextInput(r.label || 'Chanzo', 80) || 'Chanzo',
+          url: sanitizeTextInput(r.url, 1500),
+        }))
+        .slice(0, 6)
+    : [];
+
   const topicPayload: Record<string, unknown> = {
     title,
     body,
@@ -6523,6 +6552,21 @@ export async function publishAutopilotTopicAtomic(params: {
   };
   if (coverImage) topicPayload.coverImage = coverImage;
   if (cleanImages.length > 0) topicPayload.images = cleanImages;
+  if (input.isAiNews) topicPayload.isAiNews = true;
+  if (input.newsCategory) topicPayload.newsCategory = sanitizeTextInput(input.newsCategory, 48);
+  if (input.newsSource) topicPayload.newsSource = sanitizeTextInput(input.newsSource, 80);
+  if (input.newsAuthor) topicPayload.newsAuthor = sanitizeTextInput(input.newsAuthor, 80);
+  if (typeof input.newsPublishedAtMs === 'number' && input.newsPublishedAtMs > 0) {
+    topicPayload.newsPublishedAtMs = Math.round(input.newsPublishedAtMs);
+  }
+  if (input.newsOriginalTitle) {
+    topicPayload.newsOriginalTitle = sanitizeTextInput(input.newsOriginalTitle, 140);
+  }
+  if (input.newsOriginalBody) {
+    topicPayload.newsOriginalBody = sanitizeTextInput(input.newsOriginalBody, 5000);
+  }
+  if (input.aiCycleDayKey) topicPayload.aiCycleDayKey = sanitizeTextInput(input.aiCycleDayKey, 20);
+  if (cleanRefs.length > 0) topicPayload.references = cleanRefs;
 
   let createdTopicId = '';
   try {
@@ -6554,6 +6598,132 @@ export async function publishAutopilotTopicAtomic(params: {
   });
 
   return createdTopicId;
+}
+
+async function requestCloudinaryCleanup(user: User, urls: string[]): Promise<void> {
+  if (typeof window === 'undefined' || urls.length === 0) return;
+  const host = window.location.hostname.toLowerCase();
+  if (host.endsWith('.web.app') || host.endsWith('.firebaseapp.com')) return;
+  try {
+    const token = await user.getIdToken();
+    if (!token) return;
+    await fetch('/api/cloudinary/cleanup', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ urls: Array.from(new Set(urls)).slice(0, 120) }),
+    });
+  } catch {
+    // Best-effort Cloudinary cleanup; Firestore deletion must still succeed
+  }
+}
+
+/**
+ * Clears ALL expired Kijiweni posts (both member posts and AI Habari za Leo) plus any AI cycle news
+ * whose cycle day key has passed 00:30 AM EAT ("saa sita na nusu usiku") from Firestore & Cloudinary
+ * to save Spark Plan reads/writes and Cloudinary storage.
+ * Non-AI Makala articles and Fursa listings are never touched.
+ */
+export async function purgeExpiredAiNewsAtMidnight30(
+  topicsInMemory: Topic[],
+  user: User | null,
+  isAdmin: boolean
+): Promise<number> {
+  if (!user || (!isAdmin && !isAiNewsAssistantEmail(user.email))) return 0;
+  if (isFirestoreQuotaCooldownActive()) return 0;
+
+  const currentCycle = getAiNewsCycleDayKey();
+  const expiredInMemory = topicsInMemory.filter((t) => isTopicExpiredAtMidnight30(t));
+  const alreadyPurgedCycle = getLastPurgedAiNewsCycle() === currentCycle;
+  if (alreadyPurgedCycle && expiredInMemory.length === 0) {
+    return 0;
+  }
+
+  const targets = new Map<string, { hasSubcollections: boolean }>();
+  const cloudinaryUrls = new Set<string>();
+  for (const t of expiredInMemory) {
+    targets.set(t.id, {
+      hasSubcollections: (t.repliesCount || 0) > 0 || (t.upvotesCount || 0) > 0,
+    });
+    for (const url of extractCloudinaryUrlsFromTopic(t)) {
+      cloudinaryUrls.add(url);
+    }
+  }
+
+  // Only perform 1 bounded query on the first check of the new 00:30 AM EAT cycle
+  if (!alreadyPurgedCycle) {
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'topics'), where('category', '==', 'Kijiweni'), limit(80))
+      );
+      for (const docSnap of snap.docs) {
+        const data = docSnap.data();
+        const createdTs = data.createdAt as Timestamp | null | undefined;
+        const cycleKey =
+          typeof data.aiCycleDayKey === 'string' && data.aiCycleDayKey
+            ? data.aiCycleDayKey
+            : createdTs
+              ? getAiNewsCycleDayKey(createdTs.toMillis())
+              : currentCycle;
+        if (cycleKey < currentCycle) {
+          targets.set(docSnap.id, {
+            hasSubcollections:
+              Number(data.repliesCount || 0) > 0 || Number(data.upvotesCount || 0) > 0,
+          });
+          for (const url of extractCloudinaryUrlsFromTopic({
+            coverImage: typeof data.coverImage === 'string' ? data.coverImage : '',
+            images: Array.isArray(data.images) ? data.images.map(String) : [],
+            body: typeof data.body === 'string' ? data.body : '',
+          })) {
+            cloudinaryUrls.add(url);
+          }
+        }
+      }
+    } catch {
+      // Ignore query errors if offline/cooldown; still clean what is already in memory
+    }
+  }
+
+  if (targets.size === 0) {
+    markAiNewsCyclePurged(currentCycle);
+    return 0;
+  }
+
+  if (cloudinaryUrls.size > 0) {
+    void requestCloudinaryCleanup(user, Array.from(cloudinaryUrls));
+  }
+
+  let deletedCount = 0;
+  const directBatchRefs: ReturnType<typeof doc>[] = [];
+  const cascadeIds: string[] = [];
+
+  for (const [topicId, info] of targets.entries()) {
+    if (info.hasSubcollections) {
+      cascadeIds.push(topicId);
+    } else {
+      directBatchRefs.push(doc(db, 'topics', topicId));
+    }
+  }
+
+  try {
+    if (directBatchRefs.length > 0) {
+      await deleteDocRefsInBatches(directBatchRefs);
+      deletedCount += directBatchRefs.length;
+    }
+    for (const id of cascadeIds) {
+      await deleteTopic(id, { isAdmin: true });
+      deletedCount += 1;
+    }
+    markAiNewsCyclePurged(currentCycle);
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded(err);
+    }
+  }
+
+  return deletedCount;
 }
 
 export function subscribeHeaderThemeSettings(

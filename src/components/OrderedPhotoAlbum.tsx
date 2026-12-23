@@ -37,6 +37,8 @@ interface OrderedPhotoAlbumProps {
   eagerImageCount?: number;
   priorityLoad?: boolean;
   variant?: 'default' | 'poster_card';
+  hdCleanMode?: boolean;
+  flushTop?: boolean;
   kijiweniAppearance?: KijiweniAppearanceSettings;
   onToast?: (message: string, kind?: 'success' | 'error') => void;
 }
@@ -65,6 +67,8 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   eagerImageCount,
   priorityLoad = false,
   variant = 'default',
+  hdCleanMode = false,
+  flushTop = false,
   kijiweniAppearance,
   onToast,
 }) => {
@@ -72,7 +76,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   const effectiveEagerCount =
     typeof eagerImageCount === 'number'
       ? Math.max(0, Math.min(images.length, eagerImageCount))
-      : eagerLoad
+      : eagerLoad || flushTop || hdCleanMode
         ? images.length
         : priorityLoad
           ? Math.min(images.length, 1)
@@ -83,6 +87,8 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [downloadingIdx, setDownloadingIdx] = useState<number | null>(null);
   const [failedUrls, setFailedUrls] = useState<Set<number>>(() => new Set());
+  const [proxiedUrls, setProxiedUrls] = useState<Set<number>>(() => new Set());
+  const [directFallbackUrls, setDirectFallbackUrls] = useState<Set<number>>(() => new Set());
   const [naturalRatioByIdx, setNaturalRatioByIdx] = useState<Record<number, number>>({});
   const [viewMode, setViewMode] = useState<'slide' | 'grid'>('slide');
   const [activeSlide, setActiveSlide] = useState(0);
@@ -93,9 +99,16 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     return true;
   });
   const [isPausedByPointer, setIsPausedByPointer] = useState(false);
-  const firstFeedUrl = optimizeCloudinaryUrl(images[0] || '', 720, { quality: 'good' });
+  const firstFeedUrl = optimizeCloudinaryUrl(images[0] || '', hdCleanMode || flushTop ? 1400 : 720, {
+    quality: hdCleanMode || flushTop ? 'ultra' : 'good',
+  });
   const [hasEnteredViewport, setHasEnteredViewport] = useState(
-    () => hasEagerImages || isImagePreloaded(firstFeedUrl) || typeof IntersectionObserver === 'undefined'
+    () =>
+      hdCleanMode ||
+      flushTop ||
+      hasEagerImages ||
+      isImagePreloaded(firstFeedUrl) ||
+      typeof IntersectionObserver === 'undefined'
   );
   const [isInView, setIsInView] = useState(true);
   const [floatingHearts, setFloatingHearts] = useState<FloatingHeart[]>([]);
@@ -112,10 +125,10 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   const imagesSignature = images.join('|');
 
   useEffect(() => {
-    if (hasEagerImages || isImagePreloaded(firstFeedUrl)) {
+    if (hdCleanMode || flushTop || hasEagerImages || isImagePreloaded(firstFeedUrl)) {
       setHasEnteredViewport(true);
     }
-  }, [hasEagerImages, firstFeedUrl]);
+  }, [hdCleanMode, flushTop, hasEagerImages, firstFeedUrl]);
 
   useEffect(() => {
     const el = albumRootRef.current;
@@ -127,7 +140,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
           nearObserver.disconnect();
         }
       },
-      { rootMargin: '24px 0px' }
+      { rootMargin: '240px 0px' }
     );
     nearObserver.observe(el);
 
@@ -163,6 +176,8 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     setExpandedLimit(30);
     setLightboxIdx(null);
     setFailedUrls(new Set());
+    setProxiedUrls(new Set());
+    setDirectFallbackUrls(new Set());
     setNaturalRatioByIdx({});
     setActiveSlide(0);
   }, [imagesSignature]);
@@ -391,6 +406,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     kijiweniAppearance?.imageBackdropStyle === 'blur_ambience';
 
   const shouldRenderAmbienceCanvas = (idx: number): boolean => {
+    if (hdCleanMode) return false;
     if (!isExplicitContainMode) return false;
     if (kijiweniAppearance?.imageBackdropStyle === 'clean_white') return false;
     if (useStudioBlurAmbience) return true;
@@ -406,7 +422,50 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     );
   };
 
+  const canUseNewsImageProxy = (rawUrl: string): boolean => {
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return false;
+    if (rawUrl.includes('res.cloudinary.com')) return false;
+    if (typeof window !== 'undefined') {
+      const host = window.location.hostname.toLowerCase();
+      if (host.endsWith('.web.app') || host.endsWith('.firebaseapp.com')) return false;
+    }
+    return true;
+  };
+
+  const resolveDisplaySrc = (
+    origUrl: string,
+    idx: number,
+    width: number,
+    quality: 'ultra' | 'good' | 'eco'
+  ): string => {
+    if (
+      canUseNewsImageProxy(origUrl) &&
+      ((hdCleanMode || flushTop) ? !directFallbackUrls.has(idx) : proxiedUrls.has(idx))
+    ) {
+      return `/api/news-image-proxy?url=${encodeURIComponent(origUrl)}`;
+    }
+    return optimizeCloudinaryUrl(origUrl, width, { quality });
+  };
+
+  const handleImageLoadError = (origUrl: string, idx: number) => {
+    if ((hdCleanMode || flushTop) && canUseNewsImageProxy(origUrl) && !directFallbackUrls.has(idx)) {
+      setDirectFallbackUrls((prev) => new Set(prev).add(idx));
+      return;
+    }
+    if (!proxiedUrls.has(idx) && canUseNewsImageProxy(origUrl)) {
+      setProxiedUrls((prev) => new Set(prev).add(idx));
+      return;
+    }
+    setFailedUrls((prev) => new Set(prev).add(idx));
+  };
+
   const getStageImgClass = (idx: number, isMultiSlide = false): string => {
+    if (flushTop && !isMultiSlide) {
+      return 'block aspect-[16/10] sm:aspect-[16/9] max-h-[380px] w-full object-cover select-none';
+    }
+    if (hdCleanMode && !isMultiSlide) {
+      return 'block max-h-[380px] sm:max-h-[430px] w-full object-cover select-none';
+    }
     if (fitPresentation === 'full_width_natural') {
       return 'block h-auto w-full object-contain select-none';
     }
@@ -429,26 +488,43 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     }`;
   };
 
-  // Single photo preserves uncropped aspect ratio while spanning full screen width edge-to-edge
+  // Single photo: flushTop matches M-Ai Habari za Leo hero image on top of card; hdCleanMode uses clean card-inset; member posts preserve Studio framing
   if (total === 1) {
     if (failedUrls.has(0)) return null;
-    const singleImgSrc = optimizeCloudinaryUrl(images[0], 720, { quality: 'good' });
-    const showSingleBlur = shouldRenderAmbienceCanvas(0);
+    const singleImgSrc = resolveDisplaySrc(
+      images[0],
+      0,
+      hdCleanMode || flushTop ? 1400 : 720,
+      hdCleanMode || flushTop ? 'ultra' : 'good'
+    );
+    const showSingleBlur = !flushTop && shouldRenderAmbienceCanvas(0);
     return (
       <>
         <div
           ref={albumRootRef}
-          className={`${className} relative w-full ${studioFrame ? studioFrame.outerWrapClass : ''}`}
+          className={`${className} relative w-full ${
+            flushTop
+              ? 'px-0'
+              : hdCleanMode
+                ? 'px-3.5 sm:px-5'
+                : studioFrame
+                  ? studioFrame.outerWrapClass
+                  : ''
+          }`}
         >
           <div
             className={`relative w-full overflow-hidden ${
-              studioFrame
-                ? `${studioFrame.innerCornerClass} ${
-                    isGalleryPadded
-                      ? 'border border-slate-200/80 shadow-xs'
-                      : 'border-y border-slate-200/80'
-                  } ${studioBackdropCls}`
-                : 'border-y border-slate-200 bg-slate-100'
+              flushTop
+                ? 'rounded-t-2xl bg-slate-100'
+                : hdCleanMode
+                  ? 'rounded-xl border border-slate-200 bg-slate-50 shadow-xs'
+                  : studioFrame
+                    ? `${studioFrame.innerCornerClass} ${
+                        isGalleryPadded
+                          ? 'border border-slate-200/80 shadow-xs'
+                          : 'border-y border-slate-200/80'
+                      } ${studioBackdropCls}`
+                    : 'border-y border-slate-200 bg-slate-100'
             }`}
           >
             {showSingleBlur && hasEnteredViewport && (
@@ -467,26 +543,26 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                 <img
                   src={singleImgSrc}
                   alt={altBase}
-                  loading={effectiveEagerCount > 0 ? 'eager' : 'lazy'}
-                  fetchPriority={priorityLoad ? 'high' : 'auto'}
+                  loading={hdCleanMode || flushTop || effectiveEagerCount > 0 ? 'eager' : 'lazy'}
+                  fetchPriority={priorityLoad || hdCleanMode || flushTop ? 'high' : 'auto'}
                   decoding="async"
                   referrerPolicy="no-referrer"
                   onLoad={(e) => recordNaturalRatio(0, e.currentTarget)}
-                  onError={() => setFailedUrls((prev) => new Set(prev).add(0))}
+                  onError={() => handleImageLoadError(images[0], 0)}
                   className={getStageImgClass(0, false)}
                 />
               ) : (
-                <div className="aspect-[4/3] w-full bg-slate-100" />
+                <div className={hdCleanMode ? 'aspect-[16/9] w-full bg-slate-100' : 'aspect-[4/3] w-full bg-slate-100'} />
               )}
             </button>
             {renderFloatingHeartsOverlay()}
-            {enableWatermarkedDownload && (
+            {enableWatermarkedDownload && !flushTop && (
               <button
                 type="button"
                 disabled={downloadingIdx !== null}
                 onClick={(e) => {
                   e.stopPropagation();
-                  void handleDownloadWatermarked(images[0], 0);
+                  void handleDownloadWatermarked(singleImgSrc, 0);
                 }}
                 aria-label={tr('Pakua picha yenye nembo ya @maloshadavid', 'Download watermarked photo')}
                 title={tr('Pakua picha', 'Download photo')}
@@ -514,7 +590,12 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
             onSelectIndex={setLightboxIdx}
             enableWatermarkedDownload={enableWatermarkedDownload}
             downloading={downloadingIdx === lightboxIdx}
-            onDownloadActive={() => void handleDownloadWatermarked(images[lightboxIdx] || '', lightboxIdx)}
+            onDownloadActive={() =>
+              void handleDownloadWatermarked(
+                resolveDisplaySrc(images[lightboxIdx] || '', lightboxIdx, 2048, 'ultra'),
+                lightboxIdx
+              )
+            }
           />
         )}
       </>
@@ -651,16 +732,14 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                 >
                   {hasEnteredViewport ? (
                     <img
-                      src={optimizeCloudinaryUrl(currentSlideUrl, 720, {
-                        quality: 'good',
-                      })}
+                      src={resolveDisplaySrc(currentSlideUrl, safeSlideIndex, 720, 'good')}
                       alt={`${altBase} #${safeSlideIndex + 1}`}
                       loading={safeSlideIndex < effectiveEagerCount ? 'eager' : 'lazy'}
                       fetchPriority={priorityLoad ? 'high' : 'auto'}
                       decoding="async"
                       referrerPolicy="no-referrer"
                       onLoad={(e) => recordNaturalRatio(safeSlideIndex, e.currentTarget)}
-                      onError={() => setFailedUrls((prev) => new Set(prev).add(safeSlideIndex))}
+                      onError={() => handleImageLoadError(currentSlideUrl, safeSlideIndex)}
                       className={`${getStageImgClass(safeSlideIndex, true)}`}
                     />
                   ) : (
@@ -916,7 +995,12 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
           onSelectIndex={setLightboxIdx}
           enableWatermarkedDownload={enableWatermarkedDownload}
           downloading={downloadingIdx === lightboxIdx}
-          onDownloadActive={() => void handleDownloadWatermarked(images[lightboxIdx] || '', lightboxIdx)}
+          onDownloadActive={() =>
+            void handleDownloadWatermarked(
+              resolveDisplaySrc(images[lightboxIdx] || '', lightboxIdx, 2048, 'ultra'),
+              lightboxIdx
+            )
+          }
         />
       )}
     </>
@@ -952,6 +1036,17 @@ const LightboxModal: React.FC<LightboxModalProps> = ({
   const total = images.length;
   const activeUrl = images[activeIndex] || '';
   const [lightboxAutoSlide, setLightboxAutoSlide] = useState(false);
+  const [lightboxProxied, setLightboxProxied] = useState<Set<number>>(() => new Set());
+
+  const canProxyLightboxUrl = (rawUrl: string): boolean => {
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return false;
+    if (rawUrl.includes('res.cloudinary.com')) return false;
+    if (typeof window !== 'undefined') {
+      const host = window.location.hostname.toLowerCase();
+      if (host.endsWith('.web.app') || host.endsWith('.firebaseapp.com')) return false;
+    }
+    return true;
+  };
 
   useEffect(() => {
     if (!lightboxAutoSlide || total <= 1) return;
@@ -1047,9 +1142,18 @@ const LightboxModal: React.FC<LightboxModalProps> = ({
         )}
 
         <img
-          src={optimizeCloudinaryUrl(activeUrl, 2048, { quality: 'ultra' })}
+          src={
+            canProxyLightboxUrl(activeUrl) && lightboxProxied.has(activeIndex)
+              ? `/api/news-image-proxy?url=${encodeURIComponent(activeUrl)}`
+              : optimizeCloudinaryUrl(activeUrl, 2048, { quality: 'ultra' })
+          }
           alt={`${altBase} #${activeIndex + 1}`}
           referrerPolicy="no-referrer"
+          onError={() => {
+            if (canProxyLightboxUrl(activeUrl) && !lightboxProxied.has(activeIndex)) {
+              setLightboxProxied((prev) => new Set(prev).add(activeIndex));
+            }
+          }}
           className="max-h-full max-w-full rounded-lg object-contain select-none"
         />
 

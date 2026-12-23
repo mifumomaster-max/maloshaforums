@@ -66,11 +66,27 @@ export function resetKijiweniSeenIdsKeepingRecent(
 }
 
 function getCreatedMillis(topic: Topic): number {
-  return topic.createdAt ? topic.createdAt.toMillis() : Date.now();
+  return topic.createdAt ? topic.createdAt.toMillis() : topic.newsPublishedAtMs || Date.now();
 }
 
 function getActivityMillis(topic: Topic): number {
   return topic.lastActivityAt ? topic.lastActivityAt.toMillis() : getCreatedMillis(topic);
+}
+
+function sortNewestFirst(
+  list: Topic[],
+  _affinityScorer?: (topic: Topic) => number
+): Topic[] {
+  return [...list].sort((a, b) => {
+    const ca = getCreatedMillis(a);
+    const cb = getCreatedMillis(b);
+    const diff = cb - ca;
+    if (diff !== 0) return diff;
+    const pubDiff = (b.newsPublishedAtMs || 0) - (a.newsPublishedAtMs || 0);
+    if (pubDiff !== 0) return pubDiff;
+    const actDiff = getActivityMillis(b) - getActivityMillis(a);
+    return actDiff !== 0 ? actDiff : b.id.localeCompare(a.id);
+  });
 }
 
 function stableHash(input: string): number {
@@ -310,7 +326,8 @@ function sortTopicsCore(
   previousTopId?: string,
   isKijiweni = false,
   seenIds?: Set<string>,
-  mixOptions?: KijiweniSortMixOptions
+  mixOptions?: KijiweniSortMixOptions,
+  affinityScorer?: (topic: Topic) => number
 ): Topic[] {
   if (sortMode === 'votes') {
     return [...list].sort((a, b) => {
@@ -335,72 +352,13 @@ function sortTopicsCore(
     });
   }
 
-  if (isKijiweni) {
-    const now = Date.now();
-    const useCustomMix = Boolean(mixOptions?.customEnabled);
-    const configuredMinutes =
-      typeof mixOptions?.freshWindowMinutes === 'number'
-        ? Math.max(0, Math.min(1440, Math.round(mixOptions.freshWindowMinutes)))
-        : 30;
-    const freshWindowMs =
-      useCustomMix || configuredMinutes !== 30
-        ? configuredMinutes * 60 * 1000
-        : THIRTY_MINUTES_MS;
-
-    const freshUnderWindow: Topic[] = [];
-    const unseenOlder: Topic[] = [];
-    const seenOlder: Topic[] = [];
-
-    for (const t of list) {
-      const created = getCreatedMillis(t);
-      if (freshWindowMs > 0 && now - created <= freshWindowMs) {
-        freshUnderWindow.push(t);
-      } else if (seenIds && seenIds.has(t.id)) {
-        seenOlder.push(t);
-      } else {
-        unseenOlder.push(t);
-      }
-    }
-
-    // Fresh posts within the top window stay pinned at top newest-first
-    freshUnderWindow.sort((a, b) => {
-      const diff = getCreatedMillis(b) - getCreatedMillis(a);
-      return diff !== 0 ? diff : b.id.localeCompare(a.id);
-    });
-
-    if (!useCustomMix) {
-      const arrangedUnseen = zigzagArrangeBandPool(unseenOlder, mixSeed, previousTopId);
-      const arrangedSeen = zigzagArrangeBandPool(seenOlder, mixSeed + 17, previousTopId);
-      return [...freshUnderWindow, ...arrangedUnseen, ...arrangedSeen];
-    }
-
-    const strategy = mixOptions?.strategy || 'default_zigzag';
-    const batchSize = Math.max(1, Math.min(100, Math.round(mixOptions?.batchSize ?? 3)));
-    const arrangedUnseen = arrangeCustomKijiweniPool(
-      unseenOlder,
-      mixSeed,
-      strategy,
-      batchSize,
-      previousTopId
-    );
-    const arrangedSeen = arrangeCustomKijiweniPool(
-      seenOlder,
-      mixSeed + 17,
-      strategy,
-      batchSize,
-      previousTopId
-    );
-    return [...freshUnderWindow, ...arrangedUnseen, ...arrangedSeen];
+  // Strict chronological newest-first (latest published on top -> earlier below, zero mixing)
+  if (sortMode === 'newest' || isKijiweni) {
+    return sortNewestFirst(list);
   }
 
-  const newestFirst = [...list].sort((a, b) => {
-    const diff = getCreatedMillis(b) - getCreatedMillis(a);
-    if (diff !== 0) return diff;
-    const actDiff = getActivityMillis(b) - getActivityMillis(a);
-    return actDiff !== 0 ? actDiff : b.id.localeCompare(a.id);
-  });
-
-  if (sortMode !== 'mixed' || newestFirst.length <= 3) {
+  const newestFirst = sortNewestFirst(list);
+  if (sortMode !== 'mixed' || newestFirst.length <= 1) {
     return newestFirst;
   }
 
@@ -414,8 +372,22 @@ export function sortTopicsList(
   previousTopId?: string,
   isKijiweni = false,
   seenIds?: Set<string>,
-  mixOptions?: KijiweniSortMixOptions
+  mixOptions?: KijiweniSortMixOptions,
+  affinityScorer?: (topic: Topic) => number
 ): Topic[] {
+  // Only pin items at the top on default newest-first mode; explicit sort buttons reorder the full list
+  if (sortMode !== 'newest') {
+    return sortTopicsCore(
+      list,
+      sortMode,
+      mixSeed,
+      previousTopId,
+      isKijiweni,
+      seenIds,
+      mixOptions,
+      affinityScorer
+    );
+  }
   const pinned: Topic[] = [];
   const regular: Topic[] = [];
   for (const t of list) {
@@ -433,13 +405,11 @@ export function sortTopicsList(
       previousTopId,
       isKijiweni,
       seenIds,
-      mixOptions
+      mixOptions,
+      affinityScorer
     );
   }
-  const sortedPinned = [...pinned].sort((a, b) => {
-    const diff = getCreatedMillis(b) - getCreatedMillis(a);
-    return diff !== 0 ? diff : b.id.localeCompare(a.id);
-  });
+  const sortedPinned = sortNewestFirst(pinned);
   const sortedRegular = sortTopicsCore(
     regular,
     sortMode,
@@ -447,7 +417,8 @@ export function sortTopicsList(
     previousTopId,
     isKijiweni,
     seenIds,
-    mixOptions
+    mixOptions,
+    affinityScorer
   );
   return [...sortedPinned, ...sortedRegular];
 }

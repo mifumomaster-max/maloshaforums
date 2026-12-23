@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Briefcase,
@@ -14,6 +14,7 @@ import {
   EyeOff,
   Flag,
   Heart,
+  Languages,
   Loader2,
   Lock,
   MapPin,
@@ -31,6 +32,7 @@ import {
   AuthPromptReason,
   BusinessAd,
   Topic,
+  TopicReference,
   getDisplayTopicTags,
   getMakalaSection,
   isPosterCardTopic,
@@ -39,8 +41,19 @@ import {
 } from '../types';
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import { incrementTopicViewCount } from '../services/forumService';
+import {
+  isLikelyEnglishNewsItem,
+  translateNewsItemToSwahili,
+} from '../services/maloshaAiService';
 import { estimateReadMinutes, formatElapsedMinutesLabel } from '../utils/formatters';
 import { hasScholarlyFormatting } from '../utils/editorialFormatter';
+import {
+  CachedSwahiliNewsTranslation,
+  readCachedKijiweniNewsTranslation,
+  recordKijiweniEngagement,
+  resolveTopicNewsCategory,
+  writeCachedKijiweniNewsTranslation,
+} from '../utils/kijiweniNewsPrefs';
 import {
   MakalaReadProgressEntry,
   clearMakalaReadProgress,
@@ -138,6 +151,12 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
   const [businessShowcaseOpen, setBusinessShowcaseOpen] = useState(false);
   const [newspaperGenerating, setNewspaperGenerating] = useState(false);
   const [newspaperResult, setNewspaperResult] = useState<GeneratedNewspaperResult | null>(null);
+  const [showingOriginalEn, setShowingOriginalEn] = useState(false);
+  const [translatingNews, setTranslatingNews] = useState(false);
+  const [savedTranslation, setSavedTranslation] = useState<CachedSwahiliNewsTranslation | null>(
+    () => readCachedKijiweniNewsTranslation(userUid, topic.id)
+  );
+  const autoTranslatedTopicIdsRef = useRef<Set<string>>(new Set());
 
   const activeBusinessAds = React.useMemo(
     () => businessAds.filter((ad) => ad.isActive),
@@ -161,7 +180,9 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
     setBusinessShowcaseOpen(false);
     setNewspaperGenerating(false);
     setNewspaperResult(null);
-  }, [topic.id, topic.coverImage]);
+    setShowingOriginalEn(false);
+    setSavedTranslation(readCachedKijiweniNewsTranslation(userUid, topic.id));
+  }, [topic.id, topic.coverImage, userUid]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
@@ -232,15 +253,135 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
     );
   };
 
+  const isNewsTopic = Boolean(topic.isAiNews || topic.newsSource || topic.newsCategory);
+  const hasStoredOriginalEn = Boolean(
+    isNewsTopic &&
+      ((topic.newsOriginalTitle && topic.newsOriginalTitle.trim()) ||
+        (topic.newsOriginalBody && topic.newsOriginalBody.trim()))
+  );
+  const detailLooksEnglish = React.useMemo(
+    () =>
+      Boolean(
+        isNewsTopic &&
+          !hasStoredOriginalEn &&
+          isLikelyEnglishNewsItem({
+            id: topic.id,
+            title: topic.title,
+            summary: topic.body,
+            link: '',
+            source: topic.newsSource || '',
+            publishedAt: '',
+            category: 'world',
+          })
+      ),
+    [isNewsTopic, hasStoredOriginalEn, topic.id, topic.title, topic.body, topic.newsSource]
+  );
+
+  useEffect(() => {
+    if (!detailLooksEnglish || savedTranslation || autoTranslatedTopicIdsRef.current.has(topic.id)) {
+      return;
+    }
+    autoTranslatedTopicIdsRef.current.add(topic.id);
+    let cancelled = false;
+    setTranslatingNews(true);
+    void translateNewsItemToSwahili({ title: topic.title, summary: topic.body })
+      .then((translated) => {
+        if (cancelled) return;
+        const entry: CachedSwahiliNewsTranslation = {
+          title: translated.title || topic.title,
+          summary: translated.summary || topic.body,
+          showingSw: true,
+          translatedAt: Date.now(),
+        };
+        setSavedTranslation(entry);
+        writeCachedKijiweniNewsTranslation(userUid, topic.id, entry);
+      })
+      .catch(() => {
+        // ignore transient translation network errors
+      })
+      .finally(() => {
+        if (!cancelled) setTranslatingNews(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detailLooksEnglish, savedTranslation, topic.id, topic.title, topic.body, userUid]);
+
+  const detailShowingSw = hasStoredOriginalEn
+    ? !showingOriginalEn
+    : Boolean(savedTranslation?.showingSw && savedTranslation.summary);
+  const detailActiveTitle = hasStoredOriginalEn
+    ? showingOriginalEn
+      ? topic.newsOriginalTitle || topic.title
+      : topic.title
+    : detailShowingSw && savedTranslation?.title
+      ? savedTranslation.title
+      : topic.title;
+  const detailActiveBody = hasStoredOriginalEn
+    ? showingOriginalEn
+      ? topic.newsOriginalBody || topic.body
+      : topic.body
+    : detailShowingSw && savedTranslation?.summary
+      ? savedTranslation.summary
+      : topic.body;
+  const canToggleDetailLanguage = Boolean(
+    isNewsTopic && (hasStoredOriginalEn || savedTranslation || detailLooksEnglish)
+  );
+
+  const handleToggleDetailLanguage = async () => {
+    if (hasStoredOriginalEn) {
+      setShowingOriginalEn((prev) => !prev);
+      return;
+    }
+    if (savedTranslation) {
+      const toggled: CachedSwahiliNewsTranslation = {
+        ...savedTranslation,
+        showingSw: !savedTranslation.showingSw,
+      };
+      setSavedTranslation(toggled);
+      writeCachedKijiweniNewsTranslation(userUid, topic.id, toggled);
+      return;
+    }
+    if (translatingNews) return;
+    setTranslatingNews(true);
+    try {
+      const translated = await translateNewsItemToSwahili({
+        title: topic.title,
+        summary: topic.body,
+      });
+      const entry: CachedSwahiliNewsTranslation = {
+        title: translated.title || topic.title,
+        summary: translated.summary || topic.body,
+        showingSw: true,
+        translatedAt: Date.now(),
+      };
+      setSavedTranslation(entry);
+      writeCachedKijiweniNewsTranslation(userUid, topic.id, entry);
+      onToast(tr('Habari imetafsiriwa kwenda Kiswahili!', 'Translated to Swahili!'));
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : tr('Imeshindikana kutafsiri habari hii kwa sasa.', 'Translation failed right now.'),
+        'error'
+      );
+    } finally {
+      setTranslatingNews(false);
+    }
+  };
+
   useEffect(() => {
     setOptimisticMinViews(0);
-    if (!isKijiweni || !userUid) return;
+    if (!isKijiweni) return;
+    recordKijiweniEngagement(userUid, topic, 'expand');
+    // Skip Firestore view write on AI news to conserve Spark Plan writes & snapshot reads
+    if (!userUid || isNewsTopic) return;
     void incrementTopicViewCount(topic.id).then((counted) => {
       if (counted) {
         setOptimisticMinViews((prev) => Math.max(prev, Number(topic.viewsCount || 0) + 1));
       }
     });
-  }, [isKijiweni, topic.id, topic.viewsCount, userUid]);
+  }, [isKijiweni, isNewsTopic, topic, userUid]);
 
   const kijiweniViews = Math.max(0, Number(topic.viewsCount || 0), optimisticMinViews);
 
@@ -500,25 +641,24 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
           <div className="grid grid-cols-1 gap-2 lg:grid-cols-12 lg:items-start lg:gap-0">
             {/* Main Essay Column (8 cols) */}
             <div className="min-w-0 space-y-2 lg:col-span-8 lg:border-r lg:border-slate-200">
-              <article className="w-full overflow-hidden border-y border-slate-200 bg-white">
+              <article className="w-full overflow-hidden border-t-[2px] border-[#B80000] border-b border-slate-200 bg-white">
                 {/* Top Elapsed-Time Ribbon */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-100 bg-gradient-to-r from-[#FFF5F5] via-rose-50/75 to-white px-3.5 py-2.5 sm:px-6">
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-white pr-3.5 sm:pr-6">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => setShowExactTime((prev) => !prev)}
                       aria-pressed={showExactTime}
-                      className="inline-flex min-h-[30px] items-center gap-1.5 border border-[#B80000]/25 bg-white px-3 py-1 text-xs font-extrabold text-[#B80000] shadow-2xs transition-colors hover:bg-[#B80000] hover:text-white"
+                      className="inline-flex min-h-[28px] items-center gap-1.5 bg-[#B80000] px-3 py-1 text-xs font-bold text-white transition-colors hover:bg-[#8C0000]"
                       title={tr('Bonyeza kuona saa na tarehe kamili', 'Tap to toggle exact timestamp')}
                     >
-                      <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span className="tabular-nums">
                         {showExactTime
                           ? formatTime(topic.createdAt)
                           : formatElapsedMinutesLabel(topic.createdAt, nowMs, lang)}
                       </span>
                     </button>
-                    <span className="text-[11px] font-black tracking-wide text-[#B80000] uppercase sm:text-xs">
+                    <span className="text-[11.5px] font-bold tracking-wide text-slate-600 uppercase">
                       {getMakalaSectionLabel(makalaSection)}
                     </span>
                   </div>
@@ -527,8 +667,8 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                   </span>
                 </div>
 
-                <div className="min-w-0 px-3.5 py-4 sm:px-8 sm:py-8">
-                  <h1 className="break-words font-display text-[22px] font-bold leading-[1.24] text-slate-950 sm:text-4xl sm:leading-tight [text-wrap:balance]">
+                <div className="min-w-0 px-3.5 py-4 sm:px-8 sm:py-6">
+                  <h1 className="break-words font-sans text-[21px] font-bold leading-[1.28] tracking-[-0.015em] text-[#141414] sm:text-3xl sm:leading-tight">
                     {topic.title}
                   </h1>
 
@@ -1200,40 +1340,161 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
               />
             )}
 
-            {topic.title.trim() && (
-              <h1 className="mt-4 w-full font-sans text-[18px] font-bold leading-[1.32] tracking-[-0.015em] text-[#0F1419] sm:text-[20px]">
-                {topic.title}
-              </h1>
-            )}
+            {isNewsTopic && (() => {
+              const newsCat = resolveTopicNewsCategory(topic);
+              const refs: TopicReference[] = Array.isArray(topic.references) && topic.references.length > 0
+                ? topic.references.filter((r) => r && r.url && /^https?:\/\//i.test(r.url))
+                : ((topic.body || '').match(/https?:\/\/[^\s)>\]]+/gi) || []).slice(0, 4).map((url) => ({
+                    label: topic.newsSource || 'Chanzo Rasmi',
+                    url: url.replace(/[.,;!?]+$/, ''),
+                  }));
+              const cleanedDetailBody = detailActiveBody
+                .replace(/\n{1,2}(?:Chanzo|Source)\s*:[^\n]*https?:\/\/[^\n]+\s*$/i, '')
+                .trim();
+              return (
+                <>
+                  {albumImages.length > 0 && (
+                    <div className="mt-3.5">
+                      <OrderedPhotoAlbum
+                        images={albumImages}
+                        altBase={detailActiveTitle.trim() || tr('Picha ya habari', 'News photo')}
+                        variant={isPosterCard ? 'poster_card' : 'default'}
+                        hdCleanMode
+                        eagerLoad
+                        priorityLoad
+                        eagerImageCount={Math.max(1, albumImages.length)}
+                        enableDoubleTapLike={!isReadOnlySuspended}
+                        enableWatermarkedDownload={false}
+                        onToast={onToast}
+                        onDoubleTapLike={() => {
+                          if (!isReadOnlySuspended && !hasVotedTopic) {
+                            onToggleTopicVote(topic);
+                          }
+                        }}
+                      />
+                    </div>
+                  )}
+                  <div className="mt-3.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
+                    {newsCat && (
+                      <span className="font-semibold text-[#075E54]">
+                        {newsCat}
+                      </span>
+                    )}
+                    {topic.newsSource && (
+                      <>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span className="font-medium text-slate-700">{topic.newsSource}</span>
+                      </>
+                    )}
+                    {topic.newsAuthor && topic.newsAuthor !== topic.newsSource && (
+                      <>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span className="text-slate-500">{topic.newsAuthor}</span>
+                      </>
+                    )}
+                  </div>
+                  {detailActiveTitle.trim() && (
+                    <h1 className="mt-2 w-full font-display text-[21px] font-bold leading-[1.24] tracking-[-0.02em] text-[#0F172A] sm:text-[24px]">
+                      {detailActiveTitle}
+                    </h1>
+                  )}
+                  {cleanedDetailBody && (
+                    <div className={`${detailActiveTitle.trim() ? 'mt-3' : 'mt-4'} text-[#334155]`}>
+                      <RichText
+                        content={cleanedDetailBody}
+                        fontStyle="sans"
+                        scholarly={false}
+                        autoStructureParagraphs
+                        posterCardFrame={isPosterCard}
+                        className="text-[15px] leading-[1.68]"
+                      />
+                    </div>
+                  )}
+                  {(canToggleDetailLanguage || refs.length > 0) && (
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
+                      <div>
+                        {canToggleDetailLanguage && (
+                          <button
+                            type="button"
+                            disabled={translatingNews}
+                            onClick={() => void handleToggleDetailLanguage()}
+                            className="inline-flex items-center gap-1.5 font-semibold text-[#075E54] hover:underline disabled:opacity-60"
+                          >
+                            {translatingNews ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Languages className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            <span>
+                              {translatingNews
+                                ? tr('Inatafsiri…', 'Translating…')
+                                : detailShowingSw
+                                  ? tr('Badili English (EN)', 'Switch to English (EN)')
+                                  : hasStoredOriginalEn || savedTranslation
+                                    ? tr('Rudi Kiswahili (SW)', 'Back to Swahili (SW)')
+                                    : tr('Tafsiri Kiswahili (SW)', 'Translate to Swahili (SW)')}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {refs.map((ref, idx) => (
+                          <a
+                            key={`${ref.url}-${idx}`}
+                            href={ref.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-[#1D4E89]"
+                          >
+                            <span>{idx === 0 ? tr('Chanzo', 'Source') : ref.label || tr('Chanzo', 'Source')}</span>
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
 
-            {topic.body.trim() && (
-              <div className={`${topic.title.trim() ? 'mt-3' : 'mt-4'} text-[#0B0F14]`}>
-                <RichText
-                  content={topic.body}
-                  fontStyle={topic.bodyFontStyle || 'sans'}
-                  scholarly={!isKijiweni || hasScholarlyFormatting(topic.body, topic.bodyFontStyle)}
-                  posterCardFrame={isPosterCard}
-                />
-              </div>
-            )}
+            {!isNewsTopic && (
+              <>
+                {topic.title.trim() && (
+                  <h1 className="mt-4 w-full font-sans text-[18px] font-bold leading-[1.32] tracking-[-0.015em] text-[#0F1419] sm:text-[20px]">
+                    {topic.title}
+                  </h1>
+                )}
 
-            {albumImages.length > 0 && (
-              <div className="-mx-3.5 mt-4 sm:-mx-6">
-                <OrderedPhotoAlbum
-                  images={albumImages}
-                  altBase={topic.title.trim() || tr('Picha iliyochapishwa Kijiweni', 'Kijiweni photo post')}
-                  variant={isPosterCard ? 'poster_card' : 'default'}
-                  eagerImageCount={isKijiweni ? Math.min(100, albumImages.length) : undefined}
-                  enableDoubleTapLike={!isReadOnlySuspended}
-                  enableWatermarkedDownload={isKijiweni}
-                  onToast={onToast}
-                  onDoubleTapLike={() => {
-                    if (!isReadOnlySuspended && !hasVotedTopic) {
-                      onToggleTopicVote(topic);
-                    }
-                  }}
-                />
-              </div>
+                {topic.body.trim() && (
+                  <div className={`${topic.title.trim() ? 'mt-3' : 'mt-4'} text-[#0B0F14]`}>
+                    <RichText
+                      content={topic.body}
+                      fontStyle={topic.bodyFontStyle || 'sans'}
+                      scholarly={!isKijiweni || hasScholarlyFormatting(topic.body, topic.bodyFontStyle)}
+                      posterCardFrame={isPosterCard}
+                    />
+                  </div>
+                )}
+
+                {albumImages.length > 0 && (
+                  <div className="-mx-3.5 mt-4 sm:-mx-6">
+                    <OrderedPhotoAlbum
+                      images={albumImages}
+                      altBase={detailActiveTitle.trim() || tr('Picha iliyochapishwa Kijiweni', 'Kijiweni photo post')}
+                      variant={isPosterCard ? 'poster_card' : 'default'}
+                      eagerImageCount={isKijiweni ? Math.min(100, albumImages.length) : undefined}
+                      enableDoubleTapLike={!isReadOnlySuspended}
+                      enableWatermarkedDownload={isKijiweni}
+                      onToast={onToast}
+                      onDoubleTapLike={() => {
+                        if (!isReadOnlySuspended && !hasVotedTopic) {
+                          onToggleTopicVote(topic);
+                        }
+                      }}
+                    />
+                  </div>
+                )}
+              </>
             )}
 
             {visibleTags.length > 0 && (
@@ -1705,19 +1966,36 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
             {tr('Maoni', 'Comments')} ({topic.repliesCount})
           </h2>
 
-          <FacebookCommentsThread
-            topic={topic}
-            userUid={userUid}
-            userDisplayName={userDisplayName}
-            userPhoto={userPhoto}
-            isAdmin={isAdmin}
-            isSuspended={isSuspended}
-            allowAcceptAnswer={!isKijiweni}
-            onSignIn={onSignIn}
-            onOpenReport={onOpenReport}
-            onToast={onToast}
-            onRequestConfirm={onRequestConfirm}
-          />
+          {topic.id.startsWith('live_news_') ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
+              <p className="font-semibold text-slate-800">
+                {tr(
+                  'Habari hii ya moja kwa moja imesambazwa hivi punde.',
+                  'This live news item was just syndicated.'
+                )}
+              </p>
+              <p className="mt-1">
+                {tr(
+                  'Unaweza kuisoma yote, kubadili lugha (Kiswahili/English), kuipenda au kuishiriki. Maoni yanafunguliwa mara chapisho linapohifadhiwa kwenye mjadala wa jukwaa.',
+                  'You can read it in full, switch language (Swahili/English), like, or share it.'
+                )}
+              </p>
+            </div>
+          ) : (
+            <FacebookCommentsThread
+              topic={topic}
+              userUid={userUid}
+              userDisplayName={userDisplayName}
+              userPhoto={userPhoto}
+              isAdmin={isAdmin}
+              isSuspended={isSuspended}
+              allowAcceptAnswer={!isKijiweni}
+              onSignIn={onSignIn}
+              onOpenReport={onOpenReport}
+              onToast={onToast}
+              onRequestConfirm={onRequestConfirm}
+            />
+          )}
         </section>
       )}
     </div>

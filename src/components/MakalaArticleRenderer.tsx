@@ -14,6 +14,7 @@ type ReaderScale = 'compact' | 'normal' | 'large';
 interface MakalaArticleRendererProps {
   body: string;
   previewMode?: boolean;
+  inlineFeedMode?: boolean;
 }
 
 function renderBulletOrNumberContent(raw: string): React.ReactNode {
@@ -43,6 +44,7 @@ function renderBulletOrNumberContent(raw: string): React.ReactNode {
 export const MakalaArticleRenderer: React.FC<MakalaArticleRendererProps> = ({
   body,
   previewMode = false,
+  inlineFeedMode = false,
 }) => {
   const { tr } = useLanguage();
   const [scale, setScale] = useState<ReaderScale>('normal');
@@ -60,22 +62,20 @@ export const MakalaArticleRenderer: React.FC<MakalaArticleRendererProps> = ({
 
   const proseSizeClass =
     scale === 'compact'
-      ? 'text-[14.5px] leading-[1.72] sm:text-[15px] sm:leading-[1.78]'
+      ? 'text-[14.5px] leading-[1.68] sm:text-[15px] sm:leading-[1.72]'
       : scale === 'large'
-        ? 'text-[17.5px] leading-[1.82] sm:text-[19px] sm:leading-[1.88]'
-        : 'text-[15.5px] leading-[1.76] sm:text-[17px] sm:leading-[1.85]';
+        ? 'text-[17.5px] leading-[1.78] sm:text-[18.5px] sm:leading-[1.82]'
+        : 'text-[15.5px] leading-[1.68] sm:text-[16.5px] sm:leading-[1.74]';
 
   // Detect opening BBC Standfirst (Lead Summary) when article has multiple blocks starting with a paragraph
   const hasStandfirst =
-    blocks.length >= 2 && blocks[0].type === 'paragraph' && blocks[0].text.length <= 360;
+    !inlineFeedMode &&
+    blocks.length >= 2 &&
+    blocks[0].type === 'paragraph' &&
+    blocks[0].text.length <= 360;
 
-  // Choose the first substantial narrative paragraph (after standfirst if present) for Drop Cap
-  const dropCapIndex = useMemo(() => {
-    const startIdx = hasStandfirst ? 1 : 0;
-    return blocks.findIndex(
-      (b, idx) => idx >= startIdx && b.type === 'paragraph' && b.text.length >= 85
-    );
-  }, [blocks, hasStandfirst]);
+  // Clean BBC Swahili sans-serif flow without heavy drop-cap blocks
+  const dropCapIndex = -1;
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -93,9 +93,9 @@ export const MakalaArticleRenderer: React.FC<MakalaArticleRendererProps> = ({
   }
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[68ch] break-words">
+    <div className="mx-auto w-full min-w-0 max-w-[68ch] break-words font-sans">
       {/* Scholarly Reader Comfort Bar */}
-      {!previewMode && (
+      {!previewMode && !inlineFeedMode && (
         <div className="mb-4 flex items-center justify-between gap-2 border-b border-stone-200 pb-2.5 text-xs text-slate-600 sm:mb-5 sm:pb-3">
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             <BookOpen className="h-3.5 w-3.5 shrink-0 text-[#B80000]" aria-hidden="true" />
@@ -144,8 +144,8 @@ export const MakalaArticleRenderer: React.FC<MakalaArticleRendererProps> = ({
         </div>
       )}
 
-      {/* BBC-Style Table of Sections ("Katika Makala Hii") when 2+ subtitles exist */}
-      {!previewMode && headings.length >= 2 && (
+      {/* BBC-Style Table of Sections ("Katika Makala Hii") when 2+ subtitles exist in standalone page */}
+      {!previewMode && !inlineFeedMode && headings.length >= 2 && (
         <nav
           aria-label={tr('Katika makala hii', 'In this article')}
           className="mb-5 border-y border-stone-300 bg-[#FAF9F5] px-3.5 py-3.5 sm:mb-6 sm:px-5 sm:py-4"
@@ -185,7 +185,7 @@ export const MakalaArticleRenderer: React.FC<MakalaArticleRendererProps> = ({
               <h2
                 key={block.id}
                 id={block.id}
-                className="scroll-mt-36 break-words border-b border-stone-200 pt-5 pb-2 font-display text-[19px] font-bold leading-snug tracking-tight text-slate-950 sm:scroll-mt-32 sm:text-[25px] [text-wrap:balance]"
+                className="scroll-mt-36 break-words border-b border-stone-200 pt-5 pb-2 font-sans text-[18px] font-bold leading-snug tracking-tight text-[#141414] sm:scroll-mt-32 sm:text-[22px] [text-wrap:balance]"
               >
                 <span
                   aria-hidden="true"
@@ -266,15 +266,9 @@ export const MakalaArticleRenderer: React.FC<MakalaArticleRendererProps> = ({
             return (
               <blockquote
                 key={`quote-${idx}`}
-                className="my-5 border-y border-stone-300 bg-[#FAF9F5] px-4 py-4 text-center sm:my-6 sm:px-8 sm:py-6"
+                className="my-4 border-l-4 border-[#B80000] bg-[#FAF9F5] px-4 py-3.5 sm:my-5 sm:px-5 sm:py-4"
               >
-                <span
-                  aria-hidden="true"
-                  className="block font-display text-3xl leading-none font-bold text-[#B80000] sm:text-4xl"
-                >
-                  “
-                </span>
-                <div className="mt-1 space-y-2 break-words font-display text-[16.5px] leading-relaxed font-medium italic text-stone-900 sm:text-xl">
+                <div className="space-y-2 break-words font-sans text-[15px] leading-[1.65] font-medium italic text-[#1F2937] sm:text-[16px]">
                   {block.lines.map((line, i) => (
                     <p key={i} className="break-words">
                       {renderLinkedInline(line)}
@@ -363,9 +357,9 @@ export const MakalaArticleRenderer: React.FC<MakalaArticleRendererProps> = ({
           return (
             <p
               key={`p-${idx}`}
-              className={`my-3.5 break-words text-slate-800 sm:my-4 [overflow-wrap:anywhere] ${proseSizeClass} ${
+              className={`my-3.5 break-words font-sans font-normal text-[#1E242B] sm:my-4 [overflow-wrap:anywhere] ${proseSizeClass} ${
                 isDropCap
-                  ? 'sm:first-letter:float-left sm:first-letter:mr-3 sm:first-letter:mt-1 sm:first-letter:font-display sm:first-letter:text-5xl sm:first-letter:font-bold sm:first-letter:leading-[0.82] sm:first-letter:text-[#B80000]'
+                  ? 'sm:first-letter:float-left sm:first-letter:mr-3 sm:first-letter:mt-1 sm:first-letter:font-sans sm:first-letter:text-5xl sm:first-letter:font-bold sm:first-letter:leading-[0.82] sm:first-letter:text-[#B80000]'
                   : ''
               }`}
             >

@@ -54,6 +54,8 @@ export type DailyNewsCategory =
   | 'tanzania'
   | 'sports'
   | 'politics'
+  | 'economy'
+  | 'money_psychology'
   | 'tech'
   | 'science'
   | 'world';
@@ -64,6 +66,7 @@ export interface DailyNewsItem {
   summary: string;
   link: string;
   source: string;
+  author?: string;
   category: DailyNewsCategory;
   publishedAt: string;
   imageUrl?: string;
@@ -74,6 +77,8 @@ export interface DailyBriefResponse {
   tanzania?: DailyNewsItem[];
   sports?: DailyNewsItem[];
   politics?: DailyNewsItem[];
+  economy?: DailyNewsItem[];
+  money_psychology?: DailyNewsItem[];
   tech: DailyNewsItem[];
   science?: DailyNewsItem[];
   world: DailyNewsItem[];
@@ -221,8 +226,12 @@ function normalizeNewsDate(raw?: string | null): string {
   return ms > 0 ? new Date(ms).toISOString() : '';
 }
 
-function isUsableNewsImageUrl(url?: string | null): string | undefined {
-  const clean = (url || '').trim().replace(/&amp;/g, '&');
+export function upgradeNewsImageToHd(rawUrl?: string | null): string | undefined {
+  let clean = (rawUrl || '')
+    .trim()
+    .replace(/&amp;/g, '&')
+    .replace(/^http:\/\/(ichef\.bbci\.co\.uk|www\.bbc\.co\.uk|media\.cnn\.com|cdn\.|blogger\.googleusercontent\.com)/i, 'https://$1');
+  if (clean.startsWith('//')) clean = `https:${clean}`;
   if (!clean || !/^https?:\/\//i.test(clean)) return undefined;
   const lower = clean.toLowerCase();
   if (
@@ -232,15 +241,58 @@ function isUsableNewsImageUrl(url?: string | null): string | undefined {
     lower.includes('pixel') ||
     lower.includes('1x1') ||
     lower.endsWith('.svg') ||
-    lower.includes('favicon')
+    lower.endsWith('.ico') ||
+    lower.includes('favicon') ||
+    lower.includes('apple-touch-icon') ||
+    lower.includes('default-thumb') ||
+    lower.includes('default_thumb') ||
+    lower.includes('placeholder')
   ) {
     return undefined;
   }
-  // Upgrade BBC small thumbnail URLs to higher clarity
-  if (lower.includes('ichef.bbci.co.uk/news/')) {
-    return clean.replace(/\/news\/\d+\//i, '/news/800/');
+  // BBC News & Sport thumbnails -> 1024px HD
+  if (lower.includes('ichef.bbci.co.uk/')) {
+    clean = clean
+      .replace(/\/news\/\d+\//i, '/news/1024/')
+      .replace(/\/ace\/standard\/\d+\//i, '/ace/standard/1024/')
+      .replace(/\/cpsprodpb\/\d+\//i, '/cpsprodpb/1024/');
+  }
+  // Blogger / Michuzi thumbnails -> s1600 HD
+  if (lower.includes('bp.blogspot.com/') || lower.includes('blogger.googleusercontent.com/')) {
+    clean = clean
+      .replace(/\/s\d+(?:-c|-h\d+|-rw)?\//i, '/s1600/')
+      .replace(/\/w\d+-h\d+(?:-[a-z-]+)?\//i, '/s1600/')
+      .replace(/=s\d+(?:-[a-z-]+)?$/i, '=s1600')
+      .replace(/=w\d+-h\d+(?:-[a-z-]+)?$/i, '=s1600');
+  }
+  // WordPress cropped thumbnails (-150x150.jpg, -300x200.webp) -> full original HD
+  clean = clean.replace(/-\d{2,4}x\d{2,4}(\.(?:jpe?g|png|webp))(?=$|\?)/i, '$1');
+  // Upgrade small CDN query params (?w=300, ?width=480, ?resize=...)
+  try {
+    const u = new URL(clean);
+    let mutated = false;
+    for (const key of ['w', 'width']) {
+      const val = u.searchParams.get(key);
+      if (val && /^\d+$/.test(val) && Number(val) < 1000) {
+        u.searchParams.set(key, '1400');
+        mutated = true;
+      }
+    }
+    if (u.searchParams.has('resize') || u.searchParams.has('fit')) {
+      u.searchParams.delete('resize');
+      u.searchParams.delete('fit');
+      u.searchParams.delete('h');
+      mutated = true;
+    }
+    if (mutated) clean = u.toString();
+  } catch {
+    // Keep clean string as-is
   }
   return clean;
+}
+
+function isUsableNewsImageUrl(url?: string | null): string | undefined {
+  return upgradeNewsImageToHd(url);
 }
 
 function extractImageFromHtmlSnippet(html?: string): string | undefined {
@@ -255,6 +307,7 @@ interface Rss2JsonItem {
   content?: string;
   link?: string;
   guid?: string;
+  author?: string;
   pubDate?: string | null;
   thumbnail?: string;
   enclosure?: {
@@ -323,12 +376,14 @@ async function fetchRssViaJson(
         (item.content || '').length > (item.description || '').length
           ? item.content || ''
           : item.description || '';
+      const cleanAuthor = stripHtmlSummary(item.author || '', 80);
       return {
         id: `${category}-${source.toLowerCase().replace(/\s+/g, '-')}-${idx}-${(item.link || item.title || '').slice(-16)}`,
         title: stripHtmlSummary(item.title || '', 260),
-        summary: stripHtmlSummary(rawDesc, 1400),
+        summary: stripHtmlSummary(rawDesc, 2200),
         link: (item.link || item.guid || '').trim(),
         source,
+        ...(cleanAuthor ? { author: cleanAuthor } : {}),
         category,
         publishedAt: normalizeNewsDate(item.pubDate),
         ...(imageUrl ? { imageUrl } : {}),
@@ -380,6 +435,10 @@ async function fetchDailyBriefClientSide(): Promise<DailyBriefResponse> {
     eatvSettled,
     bbcSportSettled,
     dwSwSettled,
+    bbcBusinessSettled,
+    cnbcEconomySettled,
+    moneyPsychSettled,
+    collabFundSettled,
     tcSettled,
     vergeSettled,
     scienceDailySettled,
@@ -393,6 +452,10 @@ async function fetchDailyBriefClientSide(): Promise<DailyBriefResponse> {
     fetchRssViaJson('https://www.eatv.tv/rss.xml', 'EATV Tanzania', 'tanzania', 5),
     fetchRssViaJson('https://feeds.bbci.co.uk/sport/rss.xml', 'BBC Sport', 'sports', 6),
     fetchRssViaJson('https://rss.dw.com/xml/rss-swa-all', 'DW Kiswahili', 'politics', 5),
+    fetchRssViaJson('https://feeds.bbci.co.uk/news/business/rss.xml', 'BBC Business', 'economy', 5),
+    fetchRssViaJson('https://www.cnbc.com/id/100003114/device/rss/rss.html', 'CNBC Economy', 'economy', 4),
+    fetchRssViaJson('https://news.google.com/rss/search?q=money+psychology+behavioral+finance+wealth+mindset&hl=en-US&gl=US&ceid=US:en', 'Money Psychology', 'money_psychology', 5),
+    fetchRssViaJson('https://collabfund.com/blog/feed/', 'Collaborative Fund', 'money_psychology', 4),
     fetchRssViaJson('https://techcrunch.com/feed/', 'TechCrunch', 'tech', 5),
     fetchRssViaJson('https://www.theverge.com/rss/index.xml', 'The Verge', 'tech', 5),
     fetchRssViaJson('https://www.sciencedaily.com/rss/all.xml', 'ScienceDaily', 'science', 5),
@@ -410,17 +473,30 @@ async function fetchDailyBriefClientSide(): Promise<DailyBriefResponse> {
   const tanzania = sortByTime([...pick(bbcSwSettled), ...pick(habariLeoSettled), ...pick(itvSettled), ...pick(eatvSettled)]).slice(0, 14);
   const sports = sortByTime(pick(bbcSportSettled)).slice(0, 10);
   const politics = sortByTime(pick(dwSwSettled)).slice(0, 10);
+  const economy = sortByTime([...pick(bbcBusinessSettled), ...pick(cnbcEconomySettled)]).slice(0, 10);
+  const money_psychology = sortByTime([...pick(collabFundSettled), ...pick(moneyPsychSettled)]).slice(0, 8);
   const techRaw = [...pick(vergeSettled), ...pick(tcSettled)];
   const tech = sortByTime(techRaw.length > 0 ? techRaw : pick(hnSettled)).slice(0, 10);
   const science = sortByTime(pick(scienceDailySettled)).slice(0, 10);
   const world = sortByTime([...pick(bbcWorldSettled), ...pick(ajSettled)]).slice(0, 10);
-  const items = sortByTime([...tanzania, ...sports, ...politics, ...tech, ...science, ...world]);
+  const items = sortByTime([
+    ...tanzania,
+    ...sports,
+    ...politics,
+    ...economy,
+    ...money_psychology,
+    ...tech,
+    ...science,
+    ...world,
+  ]);
 
   return {
     updatedAt: new Date().toISOString(),
     tanzania,
     sports,
     politics,
+    economy,
+    money_psychology,
     tech,
     science,
     world,
@@ -451,6 +527,8 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
         const totalCached =
           (cached.items?.length || 0) +
           (cached.tanzania?.length || 0) +
+          (cached.economy?.length || 0) +
+          (cached.money_psychology?.length || 0) +
           (cached.tech?.length || 0) +
           (cached.world?.length || 0);
         if (age >= 0 && age < DAILY_BRIEF_TTL_MS && totalCached > 0) {
@@ -483,25 +561,40 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
           const totalCount =
             (parsed.items?.length || 0) +
             (parsed.tanzania?.length || 0) +
+            (parsed.economy?.length || 0) +
+            (parsed.money_psychology?.length || 0) +
             (parsed.tech?.length || 0) +
             (parsed.world?.length || 0);
           if (totalCount > 0) {
             const tanzania = normalizeBriefArray(parsed.tanzania);
             const sports = normalizeBriefArray(parsed.sports);
             const politics = normalizeBriefArray(parsed.politics);
+            const economy = normalizeBriefArray(parsed.economy);
+            const money_psychology = normalizeBriefArray(parsed.money_psychology);
             const tech = normalizeBriefArray(parsed.tech);
             const science = normalizeBriefArray(parsed.science);
             const world = normalizeBriefArray(parsed.world);
             const items = normalizeBriefArray(
               parsed.items && parsed.items.length > 0
                 ? parsed.items
-                : [...tanzania, ...sports, ...politics, ...tech, ...science, ...world]
+                : [
+                    ...tanzania,
+                    ...sports,
+                    ...politics,
+                    ...economy,
+                    ...money_psychology,
+                    ...tech,
+                    ...science,
+                    ...world,
+                  ]
             );
             data = {
               updatedAt: normalizeNewsDate(parsed.updatedAt) || new Date().toISOString(),
               tanzania,
               sports,
               politics,
+              economy,
+              money_psychology,
               tech,
               science,
               world,
