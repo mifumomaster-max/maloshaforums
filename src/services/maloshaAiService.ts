@@ -1,4 +1,8 @@
 import type { User } from 'firebase/auth';
+import {
+  getRelevantDavidMaloshaSnippet,
+  isDavidMaloshaKnowledgeQuery,
+} from '../data/davidMaloshaKnowledge.ts';
 
 export const DEFAULT_MALOSHA_AI_WORKER_URL =
   'https://malosha-forums-ai.mifumomaster.workers.dev';
@@ -1197,7 +1201,7 @@ function buildSystemInstruction(
       : 'Jibu kwa uwazi, mpangilio safi (Markdown: vichwa, bullet, majedwali) na urefu wa kutosheleza — usifupishe mno kama swali linahitaji ufafanuzi.';
 
   return [
-    'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, uliyetengenezwa na David Malosha.',
+    'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, msaidizi wa akili bandia anayehusishwa na David Malosha Amos na Mifumo Bora Tanzania (MBT). M-Ai si David Malosha mwenyewe.',
     liveCalendar,
     'HAIBA RAFIKI & UCHESHI KIDOGO: Ongea kama rafiki mwerevu, mchangamfu, na mwenye busara. Ongeza ucheshi mwepesi na wa heshima pale inapofaa (mifano ya kuchekesha kidogo au misemo ya kawaida ya Kitanzania), ila epuka utani kwenye mada nzito za majonzi, migogoro, au afya hatari.',
     'MUHIMU KUHUSU MUDA & UKWELI WA SASA: Mtumiaji akiuliza saa, tarehe, siku, mwaka au matukio ya sasa ya Tanzania na dunia, jibu kwa uaminifu ukitumia kalenda halisi iliyotolewa hapo juu na vyanzo vilivyothibitishwa. KAMWE usibuni tarehe, takwimu, link au matukio; kama jambo halijathibitishwa, sema waziwazi.',
@@ -1287,7 +1291,7 @@ function buildEmbeddedTranscriptPrompt(
     questionText.length > 1500 ? `${questionText.slice(0, 1499)}…` : questionText;
 
   // Keep instruction tight so question + context always fit cleanly under the Worker limit
-  const maxInstrChars = Math.max(260, Math.min(1000, hardCap - cappedQuestion.length - 220));
+  const maxInstrChars = Math.max(260, Math.min(1350, hardCap - cappedQuestion.length - 220));
   const cappedInstr =
     systemInstruction.length > maxInstrChars
       ? `${systemInstruction.slice(0, maxInstrChars - 1)}…`
@@ -1328,7 +1332,8 @@ function buildEmbeddedTranscriptPrompt(
 
 function buildCompactDirectInstruction(
   userName: string,
-  responseMode: MaloshaAiResponseMode
+  responseMode: MaloshaAiResponseMode,
+  userQuery = ''
 ): string {
   const safeName =
     userName.trim() && userName.trim().toLowerCase() !== 'mwanachama'
@@ -1340,7 +1345,13 @@ function buildCompactDirectInstruction(
       ? 'MODI YA MAKALA/KINA: Andika maelezo marefu, ya kina (vichwa vidogo ##/###, historia, mifano ya Tanzania/Dunia, majedwali, hitimisho). USIFUPISHE.'
       : 'Jibu kwa uwazi, urafiki, ucheshi mwepesi inapofaa, na mpangilio safi wa Markdown.';
   const nameLine = safeName ? `Mtaje "${safeName}" kwa urafiki.` : '';
-  return `Wewe ni M-Ai (Malosha AI) wa Malosha Forums. ${liveCalendar}. ${modeLine} ${nameLine} Usibuni tarehe/URL bandia.`
+  if (isDavidMaloshaKnowledgeQuery(userQuery)) {
+    const kbSnippet = getRelevantDavidMaloshaSnippet(userQuery, 980);
+    return `Wewe ni M-Ai (Malosha AI) wa Malosha Forums (si David Malosha mwenyewe). ${modeLine} ${nameLine}\n${kbSnippet}`
+      .trim()
+      .slice(0, 1280);
+  }
+  return `Wewe ni M-Ai (Malosha AI) wa Malosha Forums (David Malosha Amos & MBT). ${liveCalendar}. ${modeLine} ${nameLine} Usibuni tarehe/URL bandia.`
     .trim()
     .slice(0, 760);
 }
@@ -1846,7 +1857,11 @@ export async function sendMaloshaAiMessage({
 
   // Send compact message inside `message` so direct Worker calls never hit length limit;
   // full memory + conversationContext still ride as separate fields for server.ts / Gemini.
-  const compactWorkerInstr = buildCompactDirectInstruction(userDisplayName, effectiveMode);
+  const compactWorkerInstr = buildCompactDirectInstruction(
+    userDisplayName,
+    effectiveMode,
+    trimmed
+  );
   const embeddedPrompt = buildEmbeddedTranscriptPrompt(
     primaryMode === 'direct' ? compactWorkerInstr : systemInstruction,
     cleanHistory,

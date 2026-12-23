@@ -9,6 +9,11 @@ import type { ViteDevServer } from 'vite';
 import nodemailer from 'nodemailer';
 import * as webpush from 'web-push';
 import { GoogleGenAI } from '@google/genai';
+import {
+  DAVID_MALOSHA_MASTER_KNOWLEDGE,
+  getRelevantDavidMaloshaSnippet,
+  isDavidMaloshaKnowledgeQuery,
+} from './src/data/davidMaloshaKnowledge.ts';
 
 const OWNER_ADMIN_EMAIL = 'mifumomaster@gmail.com';
 const AI_NEWS_ASSISTANT_EMAIL = 'maloshadavid92@gmail.com';
@@ -1319,7 +1324,9 @@ async function startServer() {
     const requestedMode = bodyObj.responseMode === 'deep' ? 'deep' : 'standard';
     const isDeepMode = requestedMode === 'deep' || isDeepExplanationQuery(rawUserMsg);
     const isLiveQuery = !hasImages && isLiveOrRecentQuery(rawUserMsg);
-    const shouldUseGeminiGrounded = !hasImages && (isLiveQuery || isDeepMode) && Boolean(geminiAi);
+    const isFounderKnowledgeQuery = isDavidMaloshaKnowledgeQuery(rawUserMsg);
+    const shouldUseGeminiGrounded =
+      !hasImages && (isLiveQuery || isDeepMode || isFounderKnowledgeQuery) && Boolean(geminiAi);
 
     const rawUserName = typeof bodyObj.userDisplayName === 'string' ? bodyObj.userDisplayName.trim() : '';
     const firstName =
@@ -1344,7 +1351,7 @@ async function startServer() {
     }
 
     const personaLines = [
-      'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, uliyetengenezwa na David Malosha.',
+      'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, msaidizi wa akili bandia anayehusishwa na David Malosha Amos na Mifumo Bora Tanzania (MBT). M-Ai si David Malosha mwenyewe.',
       liveCalendar,
       'HAIBA & MTINDO WA MAZUNGUMZO: Kuwa rafiki, mchangamfu, mwelewa, na ongeza ucheshi mwepesi wa heshima/akili (kama rafiki mwenye busara na mtaalamu — mifano ya kuchekesha kidogo au kauli za kawaida za Kitanzania pale inapofaa). Usifanye utani kwenye mada nzito za majonzi, afya hatari, au migogoro.',
       shouldGreetByName
@@ -1381,6 +1388,7 @@ async function startServer() {
         const systemInstruction = [
           ...personaLines,
           ...depthLines,
+          isFounderKnowledgeQuery ? DAVID_MALOSHA_MASTER_KNOWLEDGE : '',
           userMemoryContext
             ? `[KUMBUKUMBU YA MTUMIAJI KUTOKA MAZUNGUMZO YA NYUMA — tumia kwa busara kuunganisha mada ikiwa inahusiana]:\n${userMemoryContext}`
             : '',
@@ -1477,6 +1485,13 @@ async function startServer() {
       const sections: string[] = [shortHeader];
       let remaining = MAX_WORKER_MESSAGE_CHARS - shortHeader.length - questionPart.length - 40;
 
+      if (isFounderKnowledgeQuery && remaining > 220) {
+        const kbBudget = Math.min(remaining - 30, 1150);
+        const kbSlice = getRelevantDavidMaloshaSnippet(safeRawQuestion, kbBudget);
+        sections.push(`[Maarifa Rasmi — David Malosha]\n${kbSlice}`);
+        remaining -= kbSlice.length + 34;
+      }
+
       if (conversationContext && remaining > 220) {
         const ctxBudget = Math.min(remaining - 40, isDeepMode ? 500 : 750);
         const ctxSlice = conversationContext.slice(-ctxBudget);
@@ -1516,6 +1531,7 @@ async function startServer() {
             system_instruction: [
               ...personaLines,
               ...depthLines,
+              DAVID_MALOSHA_MASTER_KNOWLEDGE,
               userMemoryContext ? `[Kumbukumbu ya mtumiaji]\n${userMemoryContext}` : '',
               liveDigestText ? `[Taarifa halisi za leo]\n${liveDigestText.slice(0, 4800)}` : '',
             ]
