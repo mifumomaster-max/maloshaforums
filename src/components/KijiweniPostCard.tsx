@@ -971,7 +971,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   return (
     <article
       ref={cardArticleRef}
-      className={`w-full overflow-visible transition-colors ${menuOpen ? 'relative z-20' : 'relative'} ${
+      className={`w-full max-w-full overflow-x-clip transition-colors ${menuOpen ? 'relative z-20' : 'relative'} ${
         isNewsPost
           ? 'rounded-2xl border border-slate-200/90 bg-white shadow-xs'
           : cardChromeClass

@@ -818,10 +818,10 @@ export const TopicList: React.FC<TopicListProps> = ({
   );
 
   return (
-    <div className="w-full px-0 py-0">
+    <div className="w-full max-w-full overflow-x-clip px-0 py-0">
       {/* Compact Mchat-Style Headerless Top Bar when Kijiweni Full-Screen Mode is Enabled */}
       {isKijiweniFullScreen && (
-        <header className="sticky top-0 z-30 border-b border-white/15 bg-gradient-to-r from-[#0A1E33] via-[#0E2640] to-[#123050] text-white shadow-md">
+        <header className="sticky top-0 z-30 w-full max-w-full overflow-x-clip border-b border-white/15 bg-gradient-to-r from-[#0A1E33] via-[#0E2640] to-[#123050] text-white shadow-md">
           <div className="mx-auto flex h-[50px] max-w-6xl items-center justify-between gap-2 px-3 sm:px-5">
             <div className="flex items-center gap-2 min-w-0 shrink-0">
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white shadow-sm ring-1 ring-white/20 shrink-0">
@@ -1000,9 +1000,9 @@ export const TopicList: React.FC<TopicListProps> = ({
       )}
 
       {/* Main Full-Page Split Layout */}
-      <div className="flex w-full flex-col lg:flex-row lg:items-start">
+      <div className="flex w-full min-w-0 max-w-full flex-col lg:flex-row lg:items-start">
         {/* Left/Primary Full-Width Feed */}
-        <div className="min-w-0 flex-1">
+        <div className="w-full min-w-0 flex-1">
           {/* Top Full-Width Header & Toolbar Band */}
           <div
             className={`border-b border-[#DFE5ED] bg-white ${
@@ -1352,7 +1352,7 @@ export const TopicList: React.FC<TopicListProps> = ({
 
           {/* Toolbar: Search + Sort */}
           <div className="mb-3 flex flex-col gap-2.5 sm:mb-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-            <div className="relative flex-1">
+            <div className="relative min-w-0 flex-1">
               <Search
                 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
                 aria-hidden="true"
@@ -1779,7 +1779,7 @@ export const TopicList: React.FC<TopicListProps> = ({
           ) : effectiveCategory === 'Kijiweni' ? (
             /* ── KIJIWENI: Studio-Configured Modern Feed ────────── */
             <div
-              className={`${kijiweniFeedClasses.feedBgClass} ${kijiweniFeedClasses.outerMarginClass} ${kijiweniFeedClasses.gapClass} py-2 pb-4`}
+              className={`w-full min-w-0 max-w-full ${kijiweniFeedClasses.feedBgClass} ${kijiweniFeedClasses.outerMarginClass} ${kijiweniFeedClasses.gapClass} py-2 pb-4`}
             >
               {(() => {
                 let remainingEagerBudget = 100;

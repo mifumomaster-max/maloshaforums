@@ -211,7 +211,7 @@ export function renderLinkedInline(
       tokens.push(
         <code
           key={keyIdx++}
-          className="rounded bg-[#E5EBF2] px-1.5 py-0.5 font-mono text-[0.85em] text-[#0F1419]"
+          className="rounded bg-[#E5EBF2] px-1.5 py-0.5 font-mono text-[0.85em] text-[#0F1419] break-words [overflow-wrap:anywhere]"
         >
           {token.slice(1, -1)}
         </code>
@@ -468,7 +468,7 @@ export const RichText: React.FC<RichTextProps> = ({
     return (
       <div
         style={fontStyle ? { fontFamily: fontMeta.fontFamilyCss } : undefined}
-        className={`${fontStyle ? fontMeta.bodySizeClass : 'text-[14.5px]'} w-full ${className}`}
+        className={`${fontStyle ? fontMeta.bodySizeClass : 'text-[14.5px]'} w-full min-w-0 max-w-full break-words [overflow-wrap:anywhere] ${className}`}
       >
         {renderedBlocks}
       </div>
@@ -698,7 +698,7 @@ export const RichText: React.FC<RichTextProps> = ({
   return (
     <div
       style={fontStyle ? { fontFamily: fontMeta.fontFamilyCss } : undefined}
-      className={`${fontStyle ? fontMeta.bodySizeClass : 'text-[15px]'} w-full ${className}`}
+      className={`${fontStyle ? fontMeta.bodySizeClass : 'text-[15px]'} w-full min-w-0 max-w-full break-words [overflow-wrap:anywhere] ${className}`}
     >
       {blocks}
     </div>

@@ -8902,7 +8902,7 @@ function ForumShell() {
       isSuspended={isSuspended}
     >
     <div
-      className={`min-h-screen flex flex-col text-slate-900 transition-colors duration-300 ${
+      className={`min-h-screen w-full max-w-full overflow-x-clip flex flex-col text-slate-900 transition-colors duration-300 ${
         isMpollDarkBlue
           ? 'bg-gradient-to-b from-[#041024] via-[#081D3A] to-[#0D2B54]'
           : isKijiweniView
@@ -9031,7 +9031,7 @@ function ForumShell() {
             ? { paddingBottom: `${keyboardHeight + 24}px` }
             : undefined
         }
-        className={`flex-1 ${
+        className={`w-full min-w-0 max-w-full flex-1 overflow-x-clip ${
           isAuthView
             ? 'min-h-[100dvh]'
             : isAiView
@@ -9617,7 +9617,7 @@ function ForumShell() {
 
       {!isFullStageView && !isAuthView && !isKijiweniFullScreen && !mobileKeyboardOpen && (
         <footer
-          className={`border-t py-6 ${moveMobileNavUnderHeader ? 'pb-6' : 'pb-20'} md:pb-6 transition-colors duration-300 ${
+          className={`w-full max-w-full overflow-x-clip border-t py-6 ${moveMobileNavUnderHeader ? 'pb-6' : 'pb-20'} md:pb-6 transition-colors duration-300 ${
             isMpollDarkBlue
               ? 'border-[#1D4E89]/40 bg-[#041226] text-slate-300'
               : isKijiweniView

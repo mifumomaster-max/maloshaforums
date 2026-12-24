@@ -9,15 +9,29 @@
 
 @layer base {
   html {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
+    overscroll-behavior-x: none;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
     scroll-padding-top: var(--malosha-header-h, 120px);
   }
 
   body {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
+    overscroll-behavior-x: none;
     font-family: var(--font-sans);
     background-color: #F1F4F8;
     color: #0F172A;
+  }
+
+  #root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
   }
 
   .font-display {

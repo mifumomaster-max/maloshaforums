@@ -783,13 +783,13 @@ export const Header: React.FC<HeaderProps> = ({
     <header
       ref={fixedHeaderRef}
       style={customHeaderStyle}
-      className={`fixed inset-x-0 top-0 z-40 transform-gpu border-b border-white/10 ${
+      className={`fixed inset-x-0 top-0 z-40 w-full max-w-full overflow-x-clip border-b border-white/10 ${
         isCustomHeaderActive
           ? activeTheme.surfaceStyle === 'glass'
             ? 'backdrop-blur-md'
             : ''
           : 'bg-gradient-to-b from-[#0A1E33] via-[#0E2640] to-[#123050]'
-      } text-white shadow-[0_4px_20px_rgba(10,25,47,0.22)] will-change-transform ${headerFontClass}`}
+      } text-white shadow-[0_4px_20px_rgba(10,25,47,0.22)] ${headerFontClass}`}
     >
       {/* Background Image, Ambient Seasonal Decorations & Positioned Stickers */}
       {isCustomHeaderActive && (
@@ -2293,7 +2293,7 @@ export const Header: React.FC<HeaderProps> = ({
       {moveMobileNavUnderHeader && (
         <nav
           aria-label={tr('Urambazaji wa simu juu', 'Mobile top navigation')}
-          className="relative z-10 border-t border-white/15 bg-black/25 backdrop-blur-xs md:hidden"
+          className="relative z-10 w-full max-w-full overflow-hidden border-t border-white/15 bg-black/25 backdrop-blur-xs md:hidden"
         >
           <div
             className={`grid h-[50px] items-center ${
