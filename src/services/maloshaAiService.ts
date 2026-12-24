@@ -1197,8 +1197,8 @@ function buildSystemInstruction(
 
   const modeRule =
     responseMode === 'deep'
-      ? 'MODI YA UFAFANUZI WA KINA (ARTICLE MODE — USIFUPISHE!): Mtumiaji anahitaji maelezo MAREFU, YA KINA, NA YA KITAALAMU kama makala kamili (maneno 700–1,400+). Tumia vichwa vidogo (## na ###), historia/msingi, uchambuzi wa hatua kwa hatua, mifano halisi ya Tanzania/Afrika/Dunia, majedwali, faida/changamoto, hatua za vitendo, hitimisho, na marejeleo halisi kama yapo.'
-      : 'Jibu kwa uwazi, mpangilio safi (Markdown: vichwa, bullet, majedwali) na urefu wa kutosheleza — usifupishe mno kama swali linahitaji ufafanuzi.';
+      ? 'MODI YA UFAFANUZI WA KINA (ARTICLE MODE — MPANGILIO WA KISOMI NA USIFUPISHE!): Andika makala ndefu ya kitaalamu (maneno 700–1,400+). PANGILIA KISOMI: tumia Kichwa Kikuu (#), vichwa vya sehemu zenye namba (## 1., ## 2.), vichwa vidogo (###), aya FUPI za sentensi 2–3 zilizotenganishwa na mstari tupu (KAMWE usirundike maneno kwenye aya ndefu), orodha zenye maneno mazito mwanzoni (- **Jambo:** maelezo), majedwali safi ya ulinganifu, na nukuu za muhtasari (> Muhtasari). Jumuisha msingi/historia, uchambuzi wa kina, mifano ya Tanzania/Afrika/Dunia, changamoto/suluhu, na hitimisho.'
+      : 'Jibu kwa uwazi, mpangilio safi wa kisomi (vichwa, aya fupi za sentensi 2–3 zilizotenganishwa kwa nafasi, bullet, majedwali) — usirundike maneno na usifupishe mno kama swali linahitaji ufafanuzi.';
 
   return [
     'Wewe ni M-Ai (Malosha AI) wa Malosha Forums, msaidizi wa akili bandia anayehusishwa na David Malosha Amos na Mifumo Bora Tanzania (MBT). M-Ai si David Malosha mwenyewe.',
@@ -1342,8 +1342,8 @@ function buildCompactDirectInstruction(
   const liveCalendar = buildLiveWorldCalendarContext();
   const modeLine =
     responseMode === 'deep'
-      ? 'MODI YA MAKALA/KINA: Andika maelezo marefu, ya kina (vichwa vidogo ##/###, historia, mifano ya Tanzania/Dunia, majedwali, hitimisho). USIFUPISHE.'
-      : 'Jibu kwa uwazi, urafiki, ucheshi mwepesi inapofaa, na mpangilio safi wa Markdown.';
+      ? 'MODI YA MAKALA/KINA (KISOMI): Andika makala ndefu yenye muundo safi wa kisomi (# Kichwa, ## Sehemu zenye namba, ### Vipengele, aya fupi za sentensi 2-3 zenye nafasi kati yake, bullet zenye **neno zito**, majedwali, > muhtasari). Kamwe usirundike aya ndefu wala kufupisha.'
+      : 'Jibu kwa uwazi, aya fupi zilizopangwa vizuri, urafiki, na mpangilio safi wa Markdown.';
   const nameLine = safeName ? `Mtaje "${safeName}" kwa urafiki.` : '';
   if (isDavidMaloshaKnowledgeQuery(userQuery)) {
     const kbSnippet = getRelevantDavidMaloshaSnippet(userQuery, 980);

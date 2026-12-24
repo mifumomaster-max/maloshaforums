@@ -73,6 +73,11 @@ import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { NavIconSection, NavSectionIcon } from './NavIcons';
 import { AuthorVerificationBadge, VerificationBadge } from './VerificationBadge';
 import { isChatSoundMuted, playIncomingMessageSound, setChatSoundMuted } from '../utils/chatSound';
+import {
+  AppModuleId,
+  isModuleEnabled,
+  isNavTabAllowedForModules,
+} from '../utils/userModules';
 
 interface HeaderProps {
   activeTab: NavTab;
@@ -120,6 +125,8 @@ interface HeaderProps {
   onRefreshTotalUsersCount?: () => void;
   headerTheme?: HeaderThemeSettings;
   moveMobileNavUnderHeader?: boolean;
+  enabledModules?: AppModuleId[] | null;
+  onPreloadTab?: (tab: NavTab) => void;
 }
 
 const NOTIF_READ_IDS_KEY = 'malosha_notif_read_ids_v1';
@@ -196,6 +203,8 @@ export const Header: React.FC<HeaderProps> = ({
   onRefreshTotalUsersCount,
   headerTheme,
   moveMobileNavUnderHeader = false,
+  enabledModules = null,
+  onPreloadTab,
 }) => {
   const { lang, setLang, tr, formatTime, getMakalaSectionLabel, getBoardLabel } = useLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -424,6 +433,12 @@ export const Header: React.FC<HeaderProps> = ({
 
   const isRestrictedSuspended = Boolean(isSuspended && !isAdmin);
 
+  const isBoardAllowed = (board: PrimaryBoard): boolean => {
+    if (board === 'Kijiweni') return isModuleEnabled(enabledModules, 'kijiweni');
+    if (board === 'Fursa') return isModuleEnabled(enabledModules, 'fursa');
+    return isModuleEnabled(enabledModules, 'makala');
+  };
+
   const newsNotifications = useMemo(() => {
     if (isRestrictedSuspended) return [];
     return topics
@@ -431,6 +446,7 @@ export const Header: React.FC<HeaderProps> = ({
         (t) =>
           t.status !== 'private' &&
           t.status !== 'archived' &&
+          isBoardAllowed(normalizeBoardCategory(t.category)) &&
           !isExpiredReadTopic(t)
       )
       .sort((a, b) => {
@@ -440,13 +456,15 @@ export const Header: React.FC<HeaderProps> = ({
       })
       .slice(0, 24);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topics, readTimestamps, clearedAtMs, nowMs, todayStartMs, isRestrictedSuspended, readTopicIds, boardLastSeen, userUid]);
+  }, [topics, readTimestamps, clearedAtMs, nowMs, todayStartMs, isRestrictedSuspended, readTopicIds, boardLastSeen, userUid, enabledModules]);
 
   const allNotifications = useMemo(() => {
     return topics
       .filter((t) => {
         if (t.status === 'private' || t.status === 'archived' || isExpiredReadTopic(t)) return false;
-        if (isRestrictedSuspended && normalizeBoardCategory(t.category) !== 'Kijiweni') {
+        const board = normalizeBoardCategory(t.category);
+        if (!isBoardAllowed(board)) return false;
+        if (isRestrictedSuspended && board !== 'Kijiweni') {
           return false;
         }
         return true;
@@ -458,10 +476,10 @@ export const Header: React.FC<HeaderProps> = ({
       })
       .slice(0, 24);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topics, readTimestamps, clearedAtMs, nowMs, todayStartMs, isRestrictedSuspended, readTopicIds, boardLastSeen, userUid]);
+  }, [topics, readTimestamps, clearedAtMs, nowMs, todayStartMs, isRestrictedSuspended, readTopicIds, boardLastSeen, userUid, enabledModules]);
 
   const recentOpenPolls = useMemo(() => {
-    if (isRestrictedSuspended) return [];
+    if (isRestrictedSuspended || !isModuleEnabled(enabledModules, 'votes')) return [];
     return polls
       .filter((p) => {
         if (p.status !== 'open') return false;
@@ -474,7 +492,7 @@ export const Header: React.FC<HeaderProps> = ({
         return bm - am;
       })
       .slice(0, 10);
-  }, [polls, isRestrictedSuspended, todayStartMs]);
+  }, [polls, isRestrictedSuspended, todayStartMs, enabledModules]);
 
   const isPollUnreadInBell = (poll: Poll): boolean => {
     if (userUid && poll.createdBy === userUid) return false;
@@ -486,14 +504,17 @@ export const Header: React.FC<HeaderProps> = ({
 
   const visibleUserNotifications = useMemo(() => {
     return userNotifications.filter((n) => {
+      const isModeration =
+        n.type === 'account_moderation' ||
+        n.type === 'video_moderation' ||
+        n.type === 'post_moderation';
       if (isRestrictedSuspended) {
-        const isModeration =
-          n.type === 'account_moderation' ||
-          n.type === 'video_moderation' ||
-          n.type === 'post_moderation';
         if (!isModeration && normalizeBoardCategory(n.topicCategory) !== 'Kijiweni') {
           return false;
         }
+      }
+      if (!isModeration && !isBoardAllowed(normalizeBoardCategory(n.topicCategory))) {
+        return false;
       }
       const createdMs = n.createdAt ? n.createdAt.toMillis() : nowMs;
       if (createdMs < todayStartMs) return false;
@@ -501,7 +522,8 @@ export const Header: React.FC<HeaderProps> = ({
       const readMs = n.readAt ? n.readAt.toMillis() : createdMs;
       return readMs === 0 || nowMs - readMs < NOTIF_READ_TTL_MS;
     });
-  }, [userNotifications, nowMs, todayStartMs, isRestrictedSuspended]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userNotifications, nowMs, todayStartMs, isRestrictedSuspended, enabledModules]);
 
   const unreadNewsCount = useMemo(() => {
     const unreadTopics = allNotifications.filter((t) => isUnread(t)).length;
@@ -510,9 +532,10 @@ export const Header: React.FC<HeaderProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allNotifications, recentOpenPolls, readTimestamps, clearedAtMs, todayStartMs, readTopicIds, readPollIds, boardLastSeen, votesLastSeenMs, userUid]);
 
-  const unreadMchartBellCount = isRestrictedSuspended
-    ? 0
-    : groupUnreadCount + unreadDirectCount + unreadNotesCount;
+  const unreadMchartBellCount =
+    isRestrictedSuspended || !isModuleEnabled(enabledModules, 'chat')
+      ? 0
+      : groupUnreadCount + unreadDirectCount + unreadNotesCount;
 
   const unreadReplyIds = useMemo(
     () => visibleUserNotifications.filter((n) => !n.isRead).map((n) => n.id),
@@ -712,12 +735,13 @@ export const Header: React.FC<HeaderProps> = ({
     },
   ];
 
-  const navItems = allNavItems.filter((item) => {
-    if (isRestrictedSuspended) return item.id === 'kijiweni';
-    if (hideVideoTab && item.id === 'video') return false;
-    if (hideMpollTab && item.id === 'votes') return false;
-    return true;
-  });
+  const navItems = allNavItems.filter((item) =>
+    isNavTabAllowedForModules(item.id, enabledModules, {
+      hideVideo: hideVideoTab,
+      hideMpoll: hideMpollTab,
+      isSuspended: isRestrictedSuspended,
+    })
+  );
 
   const activeTheme = headerTheme && headerTheme.enabled ? headerTheme : DEFAULT_HEADER_THEME_SETTINGS;
   const isCustomHeaderActive = Boolean(headerTheme?.enabled);
@@ -968,6 +992,9 @@ export const Header: React.FC<HeaderProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
+                onPointerEnter={() => onPreloadTab?.(item.id)}
+                onPointerDown={() => onPreloadTab?.(item.id)}
+                onFocus={() => onPreloadTab?.(item.id)}
                 style={
                   isCustomHeaderActive
                     ? { color: activeTheme.textColor || '#FFFFFF', opacity: active ? 1 : 0.88 }
@@ -2293,6 +2320,9 @@ export const Header: React.FC<HeaderProps> = ({
                   key={`top-mobile-${item.id}`}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
+                  onPointerEnter={() => onPreloadTab?.(item.id)}
+                  onPointerDown={() => onPreloadTab?.(item.id)}
+                  onFocus={() => onPreloadTab?.(item.id)}
                   aria-current={active ? 'page' : undefined}
                   style={
                     isCustomHeaderActive

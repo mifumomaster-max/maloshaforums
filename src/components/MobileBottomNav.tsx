@@ -2,6 +2,7 @@ import React from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { NavTab, NavUnreadCounts } from '../types';
 import { NavIconSection, NavSectionIcon } from './NavIcons';
+import { AppModuleId, isNavTabAllowedForModules } from '../utils/userModules';
 
 interface MobileBottomNavProps {
   activeTab: NavTab;
@@ -14,6 +15,7 @@ interface MobileBottomNavProps {
   hideMpollTab?: boolean;
   isSuspended?: boolean;
   isAdmin?: boolean;
+  enabledModules?: AppModuleId[] | null;
 }
 
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
@@ -27,6 +29,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   hideMpollTab = false,
   isSuspended = false,
   isAdmin = false,
+  enabledModules = null,
 }) => {
   const { tr } = useLanguage();
 
@@ -100,12 +103,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     },
   ];
 
-  const items = allItems.filter((item) => {
-    if (isRestrictedSuspended) return item.id === 'kijiweni';
-    if (hideVideoTab && item.id === 'video') return false;
-    if (hideMpollTab && item.id === 'votes') return false;
-    return true;
-  });
+  const items = allItems.filter((item) =>
+    isNavTabAllowedForModules(item.id, enabledModules, {
+      hideVideo: hideVideoTab,
+      hideMpoll: hideMpollTab,
+      isSuspended: isRestrictedSuspended,
+    })
+  );
 
   const gridColsClass =
     items.length <= 1

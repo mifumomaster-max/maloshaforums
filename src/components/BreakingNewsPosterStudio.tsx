@@ -82,6 +82,14 @@ import {
   setPendingStudioMakalaImportId,
 } from '../utils/studioMakalaBridge';
 import {
+  LikedKijiweniStudioPost,
+  consumePendingStudioKijiweniImport,
+  fetchImageBlobForCanvas,
+  listLikedKijiweniPostsForStudio,
+  removeLikedKijiweniPostForStudio,
+  subscribeKijiweniStudioChange,
+} from '../utils/kijiweniStudioBridge';
+import {
   exportPosterVideoWithAudio,
   formatVideoClock,
 } from './posterStudioVideoExport';
@@ -1560,6 +1568,28 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     topicId: string;
     board: PrimaryBoard;
   } | null>(null);
+  const [likedKijiweniPosts, setLikedKijiweniPosts] = useState<LikedKijiweniStudioPost[]>(() =>
+    listLikedKijiweniPostsForStudio(userUid)
+  );
+  const [importingKijiweniId, setImportingKijiweniId] = useState<string | null>(null);
+  const [shareModalData, setShareModalData] = useState<{
+    open: boolean;
+    previewUrl: string;
+    blob: Blob | null;
+    fileName: string;
+    caption: string;
+    shareUrl: string;
+  }>({
+    open: false,
+    previewUrl: '',
+    blob: null,
+    fileName: 'malosha-poster.png',
+    caption: '',
+    shareUrl: 'https://maloshaforums.web.app',
+  });
+  const pendingKijiweniImportRef = useRef<LikedKijiweniStudioPost | null>(
+    consumePendingStudioKijiweniImport(userUid)
+  );
 
   // Independent Per-Template Persistent Vault & Blob Refs
   const templateVaultRef = useRef<Record<PosterTemplateId, TemplateSnapshotState>>(
@@ -2086,6 +2116,12 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       } finally {
         if (!cancelled) {
           draftHydratedRef.current = true;
+          const queued =
+            pendingKijiweniImportRef.current || consumePendingStudioKijiweniImport(userUid);
+          pendingKijiweniImportRef.current = null;
+          if (queued) {
+            void applyKijiweniPostToPosterRef.current(queued);
+          }
         }
       }
     })();
@@ -2094,6 +2130,75 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       cancelled = true;
     };
   }, [posterDraftKey, posterVideoBlobKey, savedPresetsKey, userUid, hydrateTemplateState]);
+
+  const applyKijiweniPostToPoster = useCallback(
+    async (item: LikedKijiweniStudioPost) => {
+      const cleanTitle = (item.title || '').trim().replace(/\s*\n+\s*/g, ' ');
+      setImportingKijiweniId(item.id);
+      try {
+        if (cleanTitle) {
+          setHeadline(cleanTitle);
+          setPostTitle((prev) =>
+            hasCustomPostTitle && prev.trim() ? prev : cleanTitle.slice(0, 140)
+          );
+        }
+        setMediaMode('image');
+
+        if (item.imageUrl) {
+          const blob = await fetchImageBlobForCanvas(item.imageUrl);
+          if (blob) {
+            mainPhotoBlobRef.current = blob;
+            setPhotoObjectUrl(URL.createObjectURL(blob));
+            setPhotoOffsetX(0);
+            setPhotoOffsetY(0);
+          } else {
+            onToast(
+              tr(
+                'Kichwa kimewekwa! Picha ya nje haikupakuliwa moja kwa moja — unaweza kuipakia kutoka kifaa chako.',
+                'Headline applied! External photo was blocked by source — please upload image manually.'
+              ),
+              'error'
+            );
+            return;
+          }
+        }
+        onToast(
+          tr(
+            'Kichwa na picha kutoka Kijiweni vimewekwa bila kubadili mpangilio wako wa Poster!',
+            'Kijiweni headline & photo applied with all your poster settings preserved!'
+          )
+        );
+      } finally {
+        setImportingKijiweniId((curr) => (curr === item.id ? null : curr));
+      }
+    },
+    [hasCustomPostTitle, onToast, tr]
+  );
+  const applyKijiweniPostToPosterRef = useRef(applyKijiweniPostToPoster);
+  applyKijiweniPostToPosterRef.current = applyKijiweniPostToPoster;
+
+  useEffect(() => {
+    setLikedKijiweniPosts(listLikedKijiweniPostsForStudio(userUid));
+    return subscribeKijiweniStudioChange(() => {
+      setLikedKijiweniPosts(listLikedKijiweniPostsForStudio(userUid));
+      const pending = consumePendingStudioKijiweniImport(userUid);
+      if (pending) {
+        if (draftHydratedRef.current) {
+          void applyKijiweniPostToPosterRef.current(pending);
+        } else {
+          pendingKijiweniImportRef.current = pending;
+        }
+      }
+    });
+  }, [userUid]);
+
+  useEffect(() => {
+    return () => {
+      if (shareModalData.previewUrl) {
+        URL.revokeObjectURL(shareModalData.previewUrl);
+      }
+    };
+  }, [shareModalData.previewUrl]);
 
   // Fast Auto-Save on every edit & uploaded photo/media change (survives phone shutdown across weeks)
   useEffect(() => {
@@ -2970,7 +3075,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         const ribGap = ribLabel && cleanHead ? 8 : 0;
 
         const textW = Math.max(140, cardW - innerPadX * 2);
-        const maxCardH = Math.max(88, Math.min(Math.round(H * 0.27), maxBottomY - cardY));
+        const maxCardH = Math.max(88, Math.min(Math.round(H * 0.44), maxBottomY - cardY));
         const availTextH = Math.max(54, maxCardH - innerPadY * 2 - ribH - ribGap);
 
         let fitSize =
@@ -2992,25 +3097,25 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         let sLines: string[] = [];
         const gapSub = cleanHead && cleanSub ? 6 : 0;
 
-        while (fitSize >= 18) {
+        while (fitSize >= 13) {
           hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
           hLineH = Math.round(fitSize * headlineLineFactor);
           hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
           ctx.font = hFont;
           hLines = cleanHead ? wrapCanvasTextTracked(ctx, cleanHead, textW, hTrackingPx) : [];
 
-          subFontSize = Math.max(13, Math.min(isCompactH ? 15 : 17, Math.round(fitSize * 0.5)));
+          subFontSize = Math.max(12, Math.min(isCompactH ? 15 : 17, Math.round(fitSize * 0.5)));
           subLineH = Math.round(subFontSize * 1.24);
           ctx.font = `500 ${subFontSize}px ${sansFont}`;
-          sLines = cleanSub ? wrapCanvasText(ctx, cleanSub, textW).slice(0, 1) : [];
+          sLines = cleanSub ? wrapCanvasText(ctx, cleanSub, textW).slice(0, 2) : [];
 
           const neededH =
             hLines.length * hLineH + (sLines.length > 0 ? gapSub + sLines.length * subLineH : 0);
-          if ((hLines.length <= 3 && neededH <= availTextH) || fitSize <= 18) break;
+          if (neededH <= availTextH || fitSize <= 13) break;
           fitSize -= 2;
         }
 
-        const maxRows = Math.max(1, Math.min(3, Math.floor(availTextH / hLineH)));
+        const maxRows = Math.max(1, Math.floor(availTextH / hLineH));
         if (hLines.length > maxRows) {
           hLines = hLines.slice(0, maxRows);
           const last = hLines[maxRows - 1];
@@ -4018,8 +4123,89 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         const cardX = Math.round(W * 0.042);
         const cardW = W - cardX * 2;
         const metaRowH = isCompactH ? 40 : 58;
-        const cardY = lowerZoneTop - overlapPx;
-        const cardH = Math.max(isCompactH ? 116 : 172, footerY - metaRowH - 4 - cardY);
+        const baseCardY = lowerZoneTop - overlapPx;
+        const baseCardH = Math.max(isCompactH ? 116 : 172, footerY - metaRowH - 4 - baseCardY);
+
+        const rawHeadline = headline.trim().replace(/\s*\n+\s*/g, ' ');
+        const cleanHeadline = headlineUppercase ? rawHeadline.toUpperCase() : rawHeadline;
+        const cleanSub = subheadline.trim().replace(/\s*\n+\s*/g, ' ');
+        const cleanByline = bylineText.trim();
+
+        const leftBarW = isCompactH ? 9 : 11;
+        const p2SolidCardBg =
+          headlineStyle === 'solid_accent' ? colors.ribbonBg : colors.cardSurfaceBg;
+        const p2Radius = headlineStyle === 'pill_badge' ? 28 : 0;
+
+        const isQuoteStyle = headlineStyle === 'quote_accent';
+        const isRuleStyle = headlineStyle === 'double_rule';
+        const isStripStyle = headlineStyle === 'highlight_strips';
+        const isDividerStyle = headlineStyle === 'split_divider';
+        const extraQuoteIndent = isQuoteStyle ? 34 : 0;
+        const leftStripePad =
+          (effectiveTransparent || p2Radius > 0 ? 22 : leftBarW + 18) +
+          (headlineAlign !== 'right' ? extraQuoteIndent : 0);
+        const rightPad = 24 + (isQuoteStyle && headlineAlign === 'right' ? extraQuoteIndent : 0);
+        const innerTextW = Math.max(120, cardW - leftStripePad - rightPad);
+        const rulePad = isRuleStyle ? 10 : 0;
+        const stripPadY = isStripStyle ? 4 : 0;
+        const dividerReserve = isDividerStyle && (cleanSub || cleanByline) ? 14 : 0;
+        const ribH = showRibbon ? (isCompactH ? 38 : 48) : 0;
+        const textTopPad = (showRibbon ? Math.round(ribH * 0.34) + 12 : 18) + rulePad;
+        const textBotPad = 14 + rulePad;
+        const maxPossibleCardH = Math.max(baseCardH, Math.round(H * 0.44));
+        const baseAvailTextH = Math.max(64, baseCardH - textTopPad - textBotPad - dividerReserve);
+        const expandedAvailTextH = Math.max(64, maxPossibleCardH - textTopPad - textBotPad - dividerReserve);
+
+        let fitSize =
+          headlineSize === 'xlarge'
+            ? 60
+            : headlineSize === 'large'
+              ? 54
+              : headlineSize === 'normal'
+                ? 48
+                : 38;
+        if (isCompactH) fitSize = Math.round(fitSize * 0.84);
+        if (isStripStyle) fitSize = Math.round(fitSize * 0.92);
+
+        let hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
+        let hLineH = Math.round(fitSize * headlineLineFactor) + stripPadY * 2;
+        let hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
+        let hLines: string[] = [];
+        let subSize = isCompactH ? 17 : 20;
+        let subLineH = Math.round(subSize * 1.24);
+        let sLines: string[] = [];
+        const gapHeadSub = cleanHeadline && cleanSub ? 8 : 0;
+        const bylineH = cleanByline ? 24 : 0;
+        let neededTextH = 0;
+
+        while (fitSize >= 14) {
+          hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
+          hLineH = Math.round(fitSize * headlineLineFactor) + stripPadY * 2;
+          hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
+          ctx.font = hFont;
+          const wrapW = isStripStyle ? Math.max(100, innerTextW - 28) : innerTextW;
+          hLines = cleanHeadline ? wrapCanvasTextTracked(ctx, cleanHeadline, wrapW, hTrackingPx) : [];
+
+          subSize = Math.max(12, Math.min(isCompactH ? 18 : 21, Math.round(fitSize * 0.44)));
+          subLineH = Math.round(subSize * 1.24);
+          ctx.font = `500 ${subSize}px ${sansFont}`;
+          sLines = cleanSub ? wrapCanvasText(ctx, cleanSub, innerTextW).slice(0, 2) : [];
+
+          neededTextH =
+            hLines.length * hLineH +
+            (sLines.length > 0 ? gapHeadSub + sLines.length * subLineH : 0) +
+            bylineH;
+          if (neededTextH <= baseAvailTextH) break;
+          // Allow shrinking cleanly down to 22px in base box, then grow box smoothly up to expandedAvailTextH if needed
+          if (fitSize <= 22 && neededTextH <= expandedAvailTextH) break;
+          if (fitSize <= 14) break;
+          fitSize -= 2;
+        }
+
+        const extraNeededH = Math.max(0, neededTextH - baseAvailTextH);
+        const cardH = Math.min(maxPossibleCardH, baseCardH + extraNeededH);
+        const cardY = Math.max(stageTop + 28, footerY - metaRowH - 4 - cardH);
+        const availTextH = Math.max(64, cardH - textTopPad - textBotPad - dividerReserve);
 
         if (circlesBehindText) {
           drawCircleCutoutsLayer(stageTop, footerY);
@@ -4030,12 +4216,6 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             ctx.fillStyle = colors.footerBg;
             ctx.fillRect(0, lowerZoneTop, W, footerY - lowerZoneTop);
           }
-
-          // Card background + Left Vertical Gold Bar / Style-aware card frame
-          const leftBarW = isCompactH ? 9 : 11;
-          const p2SolidCardBg =
-            headlineStyle === 'solid_accent' ? colors.ribbonBg : colors.cardSurfaceBg;
-          const p2Radius = headlineStyle === 'pill_badge' ? 28 : 0;
 
           if (!effectiveTransparent) {
             ctx.save();
@@ -4072,7 +4252,6 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           }
 
           // Overlapping top-left gold category badge (e.g. "HABARI")
-          const ribH = showRibbon ? (isCompactH ? 38 : 48) : 0;
           if (showRibbon) {
             const cleanRibbon = (ribbonText.trim() || 'HABARI').toUpperCase();
             ctx.font = `800 ${isCompactH ? 19 : 23}px ${sansFont}`;
@@ -4092,71 +4271,6 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(cleanRibbon, ribX + ribW / 2, ribY + ribH / 2 + 1);
-          }
-
-          // Headline, Subheadline & Optional Byline neatly fitted inside white/styled card
-          const rawHeadline = headline.trim().replace(/\s*\n+\s*/g, ' ');
-          const cleanHeadline = headlineUppercase ? rawHeadline.toUpperCase() : rawHeadline;
-          const cleanSub = subheadline.trim().replace(/\s*\n+\s*/g, ' ');
-          const cleanByline = bylineText.trim();
-
-          const isQuoteStyle = headlineStyle === 'quote_accent';
-          const isRuleStyle = headlineStyle === 'double_rule';
-          const isStripStyle = headlineStyle === 'highlight_strips';
-          const isDividerStyle = headlineStyle === 'split_divider';
-          const extraQuoteIndent = isQuoteStyle ? 34 : 0;
-          const leftStripePad =
-            (effectiveTransparent || p2Radius > 0 ? 22 : leftBarW + 18) +
-            (headlineAlign !== 'right' ? extraQuoteIndent : 0);
-          const rightPad = 24 + (isQuoteStyle && headlineAlign === 'right' ? extraQuoteIndent : 0);
-          const innerTextW = Math.max(120, cardW - leftStripePad - rightPad);
-          const rulePad = isRuleStyle ? 10 : 0;
-          const stripPadY = isStripStyle ? 4 : 0;
-          const dividerReserve = isDividerStyle && (cleanSub || cleanByline) ? 14 : 0;
-          const textTopPad = (showRibbon ? Math.round(ribH * 0.34) + 12 : 18) + rulePad;
-          const textBotPad = 14 + rulePad;
-          const availTextH = Math.max(64, cardH - textTopPad - textBotPad - dividerReserve);
-
-          let fitSize =
-            headlineSize === 'xlarge'
-              ? 60
-              : headlineSize === 'large'
-                ? 54
-                : headlineSize === 'normal'
-                  ? 48
-                  : 38;
-          if (isCompactH) fitSize = Math.round(fitSize * 0.84);
-          if (isStripStyle) fitSize = Math.round(fitSize * 0.92);
-
-          let hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
-          let hLineH = Math.round(fitSize * headlineLineFactor) + stripPadY * 2;
-          let hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
-          let hLines: string[] = [];
-          let subSize = isCompactH ? 17 : 20;
-          let subLineH = Math.round(subSize * 1.24);
-          let sLines: string[] = [];
-          const gapHeadSub = cleanHeadline && cleanSub ? 8 : 0;
-          const bylineH = cleanByline ? 24 : 0;
-
-          while (fitSize >= 20) {
-            hFont = `${displayFontStylePrefix}${displayFontWeight} ${fitSize}px ${displayFont}`;
-            hLineH = Math.round(fitSize * headlineLineFactor) + stripPadY * 2;
-            hTrackingPx = getTrackingPx(headlineLetterSpacing, fitSize);
-            ctx.font = hFont;
-            const wrapW = isStripStyle ? Math.max(100, innerTextW - 28) : innerTextW;
-            hLines = cleanHeadline ? wrapCanvasTextTracked(ctx, cleanHeadline, wrapW, hTrackingPx) : [];
-
-            subSize = Math.max(14, Math.min(isCompactH ? 18 : 21, Math.round(fitSize * 0.44)));
-            subLineH = Math.round(subSize * 1.24);
-            ctx.font = `500 ${subSize}px ${sansFont}`;
-            sLines = cleanSub ? wrapCanvasText(ctx, cleanSub, innerTextW).slice(0, 2) : [];
-
-            const needed =
-              hLines.length * hLineH +
-              (sLines.length > 0 ? gapHeadSub + sLines.length * subLineH : 0) +
-              bylineH;
-            if (needed <= availTextH || fitSize <= 20) break;
-            fitSize -= 2;
           }
 
           const reserveSub = (sLines.length > 0 ? gapHeadSub + sLines.length * subLineH : 0) + bylineH;
@@ -4596,13 +4710,60 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         stageBoundsRef.current = { top: stageTop, bottom: stageBottom, width: W, height: H };
       }
 
-      const fixedZoneH = Math.round(stageH * (isCompactH ? 0.35 : 0.31));
-      const headlineZoneBottom = stageBottom;
-      const headlineZoneTop = headlineZoneBottom - fixedZoneH;
+      const baseFixedZoneH = Math.round(stageH * (isCompactH ? 0.35 : 0.31));
+      const maxFixedZoneH = Math.max(baseFixedZoneH, Math.round(stageH * 0.44));
       const cardMarginX = Math.max(26, Math.round(padX * 0.68));
       const cardMarginBottom = 16;
       const headlineCardX = cardMarginX;
       const headlineCardW = W - cardMarginX * 2;
+      let fixedZoneH = baseFixedZoneH;
+      if (!hideBottomHeadline) {
+        const preRawHead = headline.trim().replace(/\s*\n+\s*/g, ' ');
+        const preCleanHead = headlineUppercase ? preRawHead.toUpperCase() : preRawHead;
+        if (preCleanHead.length > 0) {
+          const preIsQuote = headlineStyle === 'quote_accent';
+          const preIsRule = headlineStyle === 'double_rule';
+          const preIsStrip = headlineStyle === 'highlight_strips';
+          const preIsDiv = headlineStyle === 'split_divider';
+          const preWrapW = Math.max(120, headlineCardW - 52 - (preIsQuote ? 30 : 0) - (preIsStrip ? 28 : 0));
+          const preRibbonH = showRibbon ? (isCompactH ? 38 : 42) : 0;
+          const preSubClean = subheadline.trim().replace(/\s*\n+\s*/g, ' ');
+          const preReserve =
+            32 +
+            preRibbonH +
+            (showRibbon ? 12 : 0) +
+            (bylineText.trim() ? 24 : 0) +
+            (preIsRule ? 16 : 0) +
+            (preIsDiv && (preSubClean || bylineText.trim()) ? 14 : 0);
+          const preBaseAvailH = Math.max(72, baseFixedZoneH - cardMarginBottom - 4 - preReserve);
+          const preMaxAvailH = Math.max(preBaseAvailH, maxFixedZoneH - cardMarginBottom - 4 - preReserve);
+          const preStripPadY = preIsStrip ? 4 : 0;
+          let preFontSize =
+            headlineSize === 'xlarge' ? 56 : headlineSize === 'large' ? 48 : headlineSize === 'normal' ? 40 : 32;
+          if (isCompactH) preFontSize = Math.round(preFontSize * 0.84);
+          if (preIsStrip) preFontSize = Math.round(preFontSize * 0.92);
+          let neededH = 0;
+          while (preFontSize >= 14) {
+            const pLineH = Math.round(preFontSize * headlineLineFactor) + preStripPadY * 2;
+            const pTrack = getTrackingPx(headlineLetterSpacing, preFontSize);
+            ctx.font = `${displayFontStylePrefix}${displayFontWeight} ${preFontSize}px ${displayFont}`;
+            const pLines = wrapCanvasTextTracked(ctx, preCleanHead, preWrapW, pTrack);
+            const pSubSize = Math.max(12, Math.min(isCompactH ? 19 : 22, Math.round(preFontSize * 0.56)));
+            const pSubLineH = Math.round(pSubSize * 1.28);
+            ctx.font = `500 ${pSubSize}px ${sansFont}`;
+            const pSubLines = preSubClean ? wrapCanvasText(ctx, preSubClean, headlineCardW - 52).slice(0, 2) : [];
+            neededH = pLines.length * pLineH + (pSubLines.length > 0 ? 10 + pSubLines.length * pSubLineH : 0);
+            if (neededH <= preBaseAvailH) break;
+            if (preFontSize <= 22 && neededH <= preMaxAvailH) break;
+            if (preFontSize <= 14) break;
+            preFontSize -= 2;
+          }
+          const extraH = Math.max(0, neededH - preBaseAvailH);
+          fixedZoneH = Math.min(maxFixedZoneH, baseFixedZoneH + extraH);
+        }
+      }
+      const headlineZoneBottom = stageBottom;
+      const headlineZoneTop = headlineZoneBottom - fixedZoneH;
       const headlineCardY = headlineZoneTop + 4;
       const headlineCardH = Math.max(120, fixedZoneH - cardMarginBottom - 4);
       const headlineCardRadius = 20;
@@ -4929,7 +5090,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       let subLineHeight = Math.round(subFontSize * 1.28);
       let subLines: string[] = [];
 
-      while (fitFontSize >= 20) {
+      while (fitFontSize >= 14) {
         headlineFont = `${displayFontStylePrefix}${displayFontWeight} ${fitFontSize}px ${displayFont}`;
         lineHeight = Math.round(fitFontSize * headlineLineFactor) + stripPadY * 2;
         hTrackingPx = getTrackingPx(headlineLetterSpacing, fitFontSize);
@@ -4939,7 +5100,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           ? wrapCanvasTextTracked(ctx, cleanHeadline, wrapW, hTrackingPx)
           : [];
 
-        subFontSize = Math.max(15, Math.min(isCompactH ? 19 : 22, Math.round(fitFontSize * 0.56)));
+        subFontSize = Math.max(12, Math.min(isCompactH ? 19 : 22, Math.round(fitFontSize * 0.56)));
         subLineHeight = Math.round(subFontSize * 1.28);
         ctx.font = `500 ${subFontSize}px ${sansFont}`;
         subLines = cleanSub ? wrapCanvasText(ctx, cleanSub, textWrapWidth).slice(0, 2) : [];
@@ -4947,7 +5108,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         const neededH =
           headlineLines.length * lineHeight +
           (subLines.length > 0 ? gapHeadToSub + subLines.length * subLineHeight : 0);
-        if (neededH <= availTextH || fitFontSize <= 20) break;
+        if (neededH <= availTextH || fitFontSize <= 14) break;
         fitFontSize -= 2;
       }
 
@@ -6189,35 +6350,30 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     }
   };
 
-  const handleShareToPlatformIntent = async (platform: 'whatsapp' | 'x' | 'facebook') => {
-    const caption = buildSocialShareCaption(true);
-    const captionNoUrl = buildSocialShareCaption(false);
-    const linkUrl = footerLink.trim() || 'https://maloshaforums.web.app';
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(caption).catch(() => {});
+  const buildShareModalHref = (
+    platform: 'facebook' | 'whatsapp' | 'x',
+    captionText: string,
+    shareUrl: string
+  ): string => {
+    const cleanUrl = (shareUrl || 'https://maloshaforums.web.app').trim();
+    const cleanCaption = captionText.trim();
+    if (platform === 'facebook') {
+      return `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(cleanUrl)}&quote=${encodeURIComponent(cleanCaption)}`;
     }
-    const targetUrl =
-      platform === 'whatsapp'
-        ? `https://wa.me/?text=${encodeURIComponent(caption)}`
-        : platform === 'x'
-          ? `https://twitter.com/intent/tweet?text=${encodeURIComponent(captionNoUrl.slice(0, 240))}&url=${encodeURIComponent(linkUrl)}`
-          : `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(linkUrl)}&quote=${encodeURIComponent(captionNoUrl)}`;
-    window.open(targetUrl, '_blank', 'noopener,noreferrer');
-    onToast(
-      tr(
-        'Maelezo yamenakiliwa — pakia poster au tuma moja kwa moja!',
-        'Caption ready — share directly!'
-      )
-    );
+    if (platform === 'whatsapp') {
+      return `https://wa.me/?text=${encodeURIComponent(cleanCaption)}`;
+    }
+    return `https://twitter.com/intent/tweet?text=${encodeURIComponent(cleanCaption.slice(0, 230))}&url=${encodeURIComponent(cleanUrl)}`;
   };
 
-  const handleShareToSocial = async () => {
+  const handleOpenSocialShareModal = async () => {
     setSharing(true);
     try {
       const blob = await exportPosterBlob(exportScale);
       const fileName = makeSafeFileName('png');
-      const posterFile = new File([blob], fileName, { type: 'image/png' });
+      const previewUrl = URL.createObjectURL(blob);
       const caption = buildSocialShareCaption(true);
+      const shareUrl = footerLink.trim() || 'https://maloshaforums.web.app';
 
       await saveStudioMakalaSnapshot(
         {
@@ -6236,47 +6392,74 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         { saveHistory: true }
       );
 
-      if (
-        typeof navigator !== 'undefined' &&
-        typeof navigator.share === 'function' &&
-        (!navigator.canShare || navigator.canShare({ files: [posterFile] }))
-      ) {
-        await navigator.share({
-          files: [posterFile],
-          text: caption,
-        });
-        onToast(tr('Poster imeshirikiwa kikamilifu!', 'Poster shared successfully!'));
-        return;
-      }
-
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(caption).catch(() => {});
-      }
-
-      onToast(
-        tr(
-          'Poster imepakuliwa na maelezo kunakiliwa — tuma moja kwa moja WhatsApp, Facebook, Instagram au X.',
-          'Poster downloaded and caption copied — upload directly to WhatsApp, Facebook, Instagram, or X.'
-        )
-      );
+      setShareModalData((prev) => {
+        if (prev.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+        return {
+          open: true,
+          previewUrl,
+          blob,
+          fileName,
+          caption,
+          shareUrl,
+        };
+      });
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
       onToast(
-        err instanceof Error ? err.message : tr('Imeshindwa kushare poster.', 'Failed to share poster.'),
+        err instanceof Error ? err.message : tr('Imeshindwa kuandaa poster ya kushare.', 'Failed to prepare poster share.'),
         'error'
       );
     } finally {
       setSharing(false);
     }
+  };
+
+  const handleNativeShareWithImage = async () => {
+    if (!shareModalData.blob) return;
+    const posterFile = new File([shareModalData.blob], shareModalData.fileName, {
+      type: 'image/png',
+    });
+    const cleanCaption = shareModalData.caption.trim();
+
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(cleanCaption).catch(() => {});
+    }
+
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      (!navigator.canShare || navigator.canShare({ files: [posterFile] }))
+    ) {
+      try {
+        await navigator.share({
+          files: [posterFile],
+          title: postTitle.trim() || headline.trim() || 'Malosha Studio',
+          text: cleanCaption,
+        });
+        onToast(tr('Picha, maneno na link zimeshirikiwa!', 'Image, text and link shared!'));
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      }
+    }
+
+    const url = URL.createObjectURL(shareModalData.blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = shareModalData.fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    onToast(
+      tr(
+        'Picha imepakuliwa na maneno + link yamenakiliwa! Bonyeza kitufe cha Facebook hapa chini.',
+        'Poster downloaded and text + link copied! Tap Facebook below.'
+      )
+    );
+  };
+
+  const handleShareToSocial = async () => {
+    await handleOpenSocialShareModal();
   };
 
   const handleSendToMakalaEditor = async () => {
@@ -6991,6 +7174,102 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                   })}
                 </div>
               </div>
+            </StudioAccordion>
+
+            {/* LIKED KIJWENI POSTS PICKER — Imports ONLY Title & Photo, preserves all Poster settings */}
+            <StudioAccordion
+              title={tr('Kutoka Kijiweni (Habari Ulizopenda)', 'From Kijiweni (Liked Posts)')}
+              subtitle={
+                likedKijiweniPosts.length > 0
+                  ? tr(
+                      `Machapisho ${likedKijiweniPosts.length} · Bonyeza kuweka kichwa & picha tu`,
+                      `${likedKijiweniPosts.length} liked posts · Tap to apply title & photo only`
+                    )
+                  : tr(
+                      'Penda (Like) habari yoyote Kijiweni au chagua "Andaa Poster" itaonekana hapa',
+                      'Like any post in Kijiweni or tap "Create Poster" to see it here'
+                    )
+              }
+              icon={<Newspaper className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />}
+              tone="slate"
+              defaultOpen={false}
+              headerRight={
+                likedKijiweniPosts.length > 0 ? (
+                  <span className="rounded-md bg-[#1D4E89] px-2 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                    {likedKijiweniPosts.length}
+                  </span>
+                ) : undefined
+              }
+            >
+              {likedKijiweniPosts.length === 0 ? (
+                <p className="text-xs leading-relaxed text-slate-600">
+                  {tr(
+                    'Ukibonyeza Penda (Like) kwenye habari yoyote ya Kijiweni, picha na kichwa chake vitakuja hapa moja kwa moja. Ukitumia, mipangilio yako ya sasa ya Poster (rangi, mwandiko, muundo) haitabadilika.',
+                    'Whenever you Like a Kijiweni post, its title and photo appear here automatically. Applying it preserves all your current Studio settings.'
+                  )}
+                </p>
+              ) : (
+                <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                  {likedKijiweniPosts.map((item) => {
+                    const busy = importingKijiweniId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white p-2 shadow-2xs"
+                      >
+                        {item.imageUrl ? (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.title || item.sourceName}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            className="h-12 w-12 shrink-0 rounded-lg border border-slate-200 object-cover bg-slate-100"
+                          />
+                        ) : (
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-slate-400">
+                            <Newspaper className="h-5 w-5" aria-hidden="true" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="line-clamp-2 text-xs font-bold text-slate-900">
+                            {item.title || tr('(Chapisho la Picha)', '(Photo Post)')}
+                          </p>
+                          <p className="mt-0.5 truncate text-[10px] font-semibold text-slate-500">
+                            {item.sourceName}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void applyKijiweniPostToPoster(item)}
+                            className="inline-flex min-h-[38px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#0E2640] px-2.5 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#1D4E89] disabled:opacity-60"
+                          >
+                            {busy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Sparkles className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                            )}
+                            <span>{tr('Tumia', 'Use')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              removeLikedKijiweniPostForStudio(userUid, item.id);
+                              setLikedKijiweniPosts(listLikedKijiweniPostsForStudio(userUid));
+                            }}
+                            title={tr('Ondoa kwenye orodha', 'Remove from list')}
+                            aria-label={tr('Ondoa kwenye orodha', 'Remove from list')}
+                            className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </StudioAccordion>
 
             {/* CONTEXT-AWARE CONTENT EDITOR ACCORDION (Letters vs Editorial Quote vs News Posters) */}
@@ -7724,7 +8003,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
                 <textarea
                   id="poster-headline"
-                  maxLength={190}
+                  maxLength={400}
                   value={headline}
                   onChange={(e) => setHeadline(e.target.value)}
                   placeholder={tr('Andika kichwa kikuu hapa...', 'Enter main headline here...')}
@@ -11115,34 +11394,51 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs">
               <span className="truncate text-slate-600">
-                {tr('Share moja kwa moja popote:', 'Quick share anywhere:')}
+                {tr('Shiriki Picha + Maneno + Link:', 'Share Image + Text + Link:')}
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => void handleShareToPlatformIntent('whatsapp')}
-                  className="inline-flex items-center rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
+                  disabled={sharing}
+                  onClick={() => void handleOpenSocialShareModal()}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#1877F2] px-3 py-1 text-[11px] font-bold text-white shadow-2xs hover:bg-[#166FE5] disabled:opacity-60"
+                >
+                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Facebook (Picha + Link)', 'Facebook (Image + Link)')}</span>
+                </button>
+                <a
+                  href={buildShareModalHref(
+                    'whatsapp',
+                    buildSocialShareCaption(true),
+                    footerLink.trim() || 'https://maloshaforums.web.app'
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    if (navigator.clipboard?.writeText) {
+                      void navigator.clipboard.writeText(buildSocialShareCaption(true)).catch(() => {});
+                    }
+                  }}
+                  className="inline-flex min-h-[36px] items-center rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
                 >
                   WhatsApp
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleShareToPlatformIntent('x')}
-                  className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
+                </a>
+                <a
+                  href={buildShareModalHref(
+                    'x',
+                    buildSocialShareCaption(false),
+                    footerLink.trim() || 'https://maloshaforums.web.app'
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[36px] items-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100"
                 >
                   X
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleShareToPlatformIntent('facebook')}
-                  className="inline-flex items-center rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100"
-                >
-                  Facebook
-                </button>
+                </a>
                 <button
                   type="button"
                   onClick={() => void handleCopyShareCaption()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
                 >
                   {copiedCaption ? (
                     <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
@@ -11150,6 +11446,140 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                     <Copy className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
                   )}
                   <span>{copiedCaption ? tr('Imenakiliwa', 'Copied') : tr('Nakili', 'Copy')}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {shareModalData.open && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={tr('Shiriki Poster Mitandaoni', 'Share Studio Poster')}
+          className="fixed inset-0 z-[95] flex items-end justify-center bg-slate-950/65 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+        >
+          <div className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+              <div className="min-w-0">
+                <h3 className="truncate font-display text-sm font-extrabold text-[#0E2640]">
+                  {tr('Shiriki Poster (Picha + Maneno + Link)', 'Share Poster (Image + Text + Link)')}
+                </h3>
+                <p className="truncate text-[11px] text-slate-500">
+                  {tr('Tuma Facebook, WhatsApp au X pamoja na maelezo na link.', 'Post image, caption and link to Facebook, WhatsApp or X.')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setShareModalData((prev) => {
+                    if (prev.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+                    return { ...prev, open: false, previewUrl: '', blob: null };
+                  })
+                }
+                className="inline-flex h-10 items-center rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                {tr('Funga', 'Close')}
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto p-4">
+              {shareModalData.previewUrl && (
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-900">
+                  <img
+                    src={shareModalData.previewUrl}
+                    alt={headline || 'Malosha Studio Poster'}
+                    className="mx-auto max-h-56 w-auto object-contain"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700">
+                  {tr('Maneno & Link ya Kushare (Hariri ukitaka)', 'Share Text & Link (Editable)')}
+                </label>
+                <textarea
+                  rows={4}
+                  value={shareModalData.caption}
+                  onChange={(e) =>
+                    setShareModalData((prev) => ({ ...prev, caption: e.target.value }))
+                  }
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 text-xs leading-relaxed text-slate-900 focus:border-[#1877F2] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleNativeShareWithImage()}
+                className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#0E2640] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition-colors hover:bg-[#163A5F]"
+              >
+                <Share2 className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                <span>
+                  {tr(
+                    'Shiriki Picha + Maneno + Link (Chagua Facebook / Simu)',
+                    'Share Poster File + Caption + Link'
+                  )}
+                </span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <a
+                  href={buildShareModalHref('facebook', shareModalData.caption, shareModalData.shareUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    if (navigator.clipboard?.writeText) {
+                      void navigator.clipboard.writeText(shareModalData.caption).catch(() => {});
+                    }
+                    onToast(
+                      tr(
+                        'Maneno + link vimenakiliwa! Paste kwenye Facebook.',
+                        'Caption + link copied! Paste into Facebook.'
+                      )
+                    );
+                  }}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#1877F2] px-3 py-2 text-xs font-bold text-white hover:bg-[#166FE5]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Facebook</span>
+                </a>
+                <a
+                  href={buildShareModalHref('whatsapp', shareModalData.caption, shareModalData.shareUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#075E54] px-3 py-2 text-xs font-bold text-white hover:bg-[#064E46]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>WhatsApp</span>
+                </a>
+                <a
+                  href={buildShareModalHref('x', shareModalData.caption, shareModalData.shareUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>X</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!shareModalData.blob) return;
+                    const url = URL.createObjectURL(shareModalData.blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = shareModalData.fileName;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+                    onToast(tr('Picha imepakuliwa!', 'Poster downloaded!'));
+                  }}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#1D4E89]" aria-hidden="true" />
+                  <span>{tr('Pakua PNG', 'Save PNG')}</span>
                 </button>
               </div>
             </div>

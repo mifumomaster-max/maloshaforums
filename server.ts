@@ -1367,19 +1367,22 @@ async function startServer() {
 
     const depthLines = isDeepMode
       ? [
-          'MODI YA UFAFANUZI WA KINA (ARTICLE MODE):',
-          'Mtumiaji anahitaji maelezo MAREFU, YA KINA, na ya KITAALAMU kama makala kamili (USIFUPISHE wala ku-summarize!).',
-          'Andika kwa upana mkubwa (lengo: maneno 700–1,400+ inapowezekana) kwa muundo mzuri wa makala yenye:',
-          '1. Kichwa cha kuvutia na utangulizi mpana unaovuta msomaji.',
-          '2. Vichwa vidogo (## na ###) vinavyochambua mada hatua kwa hatua (msingi/historia, jinsi inavyofanya kazi, data/takwimu za sasa).',
-          '3. Mifano halisi ya Tanzania, Afrika Mashariki, na dunia.',
-          '4. Majedwali au orodha (bullet points) safi zinazorahisisha kuelewa.',
-          '5. Faida, changamoto, na hatua za vitendo / masomo ya kujifunza.',
-          '6. Hitimisho lenye uzito na hamasa ya kujifunza zaidi.',
-          'Usikate maelezo kwa haraka — eleza kila dhana vizuri mpaka msomaji ahisi amesoma makala ya kujitosheleza.',
+          'MODI YA UFAFANUZI WA KINA (ARTICLE MODE — MPANGILIO WA KISOMI):',
+          'Mtumiaji anahitaji maelezo MAREFU, YA KINA, na ya KITAALAMU kama makala ya kitaaluma (USIFUPISHE wala ku-summarize!).',
+          'KANUNI KUU YA UANDISHI WA KISOMI (MUHIMU SANA):',
+          '- KAMWE usirundike maneno kwenye aya ndefu! Kila aya iwe fupi na safi (sentensi 2 hadi 3 pekee), na kila aya itenganishwe na mstari mmoja tupu.',
+          '- Tumia Kichwa Kikuu (#), vichwa vya sehemu zenye namba (## 1. Utangulizi, ## 2. Uchambuzi wa Kina, n.k.), na vichwa vidogo (###).',
+          '- Tumia orodha za nukta (bullet points) zenye neno kuu lililokolezwa mwanzoni (mfano: - **Msingi wa Kiuchumi:** maelezo mafupi na wazi).',
+          '- Tumia majedwali safi ya Markdown kulinganisha dhana, takwimu au faida/hasara, na tumia blockquotes (> **Dondoo Muhimu:** ...) kuangazia hoja kuu.',
+          'Maudhui ya makala (lengo: maneno 700–1,400+):',
+          '1. Utangulizi mpana wenye mvuto wa kitaaluma.',
+          '2. Msingi, historia au muktadha wa dhana husika.',
+          '3. Uchambuzi wa hatua kwa hatua, takwimu/vigezo, na mifano halisi ya Tanzania, Afrika Mashariki, na dunia.',
+          '4. Faida, changamoto, na hatua za vitendo / masomo ya kujifunza.',
+          '5. Hitimisho lenye uzito na marejeleo halisi kama yapo.',
         ]
       : [
-          'Andika kwa mpangilio safi wa Markdown (vichwa vifupi, aya safi, bullet points) — jibu la kutosheleza bila kufupisha kupita kiasi.',
+          'Andika kwa mpangilio safi wa kisomi wa Markdown (vichwa vifupi, aya fupi za sentensi 2–3 zilizotenganishwa kwa nafasi tupu, bullet points safi) — kamwe usirundike maandishi mengi bila nafasi.',
         ];
 
     // 1. Run Gemini with live Google Search grounding for live queries and deep article mode

@@ -97,6 +97,7 @@ interface MaloshaAiViewProps {
   user: User | null;
   userDisplayName: string;
   onBack: () => void;
+  onOpenAccountSettings?: () => void;
   onSignIn: () => void;
   onToast?: (message: string, kind?: 'success' | 'error') => void;
 }
@@ -289,9 +290,43 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({
     };
   }, [content]);
 
+function splitDenseProseLineForScholarlyReadability(rawLine: string): string[] {
+  const trimmed = rawLine.trim();
+  if (!trimmed || trimmed.length < 260) return [rawLine];
+  // Never break headings, lists, blockquotes, tables, horizontal rules, or URL-heavy single lines
+  if (
+    /^(#{1,6}|>|[-*•]\s|\d+[.)]\s|\||-{3,})/.test(trimmed) ||
+    /https?:\/\/\S{60,}/.test(trimmed)
+  ) {
+    return [rawLine];
+  }
+  const sentences = trimmed
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"“'‘(])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (sentences.length < 3) return [rawLine];
+
+  const grouped: string[] = [];
+  let current = '';
+  let countInGroup = 0;
+  for (const s of sentences) {
+    const candidate = current ? `${current} ${s}` : s;
+    if (current && (countInGroup >= 2 || candidate.length > 280)) {
+      grouped.push(current, '');
+      current = s;
+      countInGroup = 1;
+    } else {
+      current = candidate;
+      countInGroup += 1;
+    }
+  }
+  if (current) grouped.push(current);
+  return grouped;
+}
+
   return (
     <div
-      className={`space-y-2.5 text-[14.5px] leading-[1.68] break-words ${
+      className={`space-y-3 text-[15px] leading-[1.76] break-words ${
         darkMode ? 'text-slate-100' : 'text-slate-800'
       }`}
     >
@@ -345,7 +380,9 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({
                 );
               }
 
-              const lines = part.value.split(/\r?\n/);
+              const lines = part.value
+                .split(/\r?\n/)
+                .flatMap((raw) => splitDenseProseLineForScholarlyReadability(raw));
               const nodes: React.ReactNode[] = [];
               let listItems: string[] = [];
               let listOrdered = false;
@@ -357,7 +394,7 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({
                   nodes.push(
                     <ol
                       key={`${keyPrefix}-ol`}
-                      className={`my-1.5 list-decimal space-y-1.5 pl-5 ${
+                      className={`my-2 list-decimal space-y-2 pl-5 leading-[1.72] ${
                         darkMode ? 'text-slate-100' : 'text-slate-800'
                       }`}
                     >
@@ -372,7 +409,7 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({
                   nodes.push(
                     <ul
                       key={`${keyPrefix}-ul`}
-                      className={`my-1.5 list-disc space-y-1.5 pl-5 ${
+                      className={`my-2 list-disc space-y-2 pl-5 leading-[1.72] ${
                         darkMode ? 'text-slate-100' : 'text-slate-800'
                       }`}
                     >
@@ -485,10 +522,10 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({
                   nodes.push(
                     <blockquote
                       key={`${bIdx}-${pIdx}-q-${i}`}
-                      className={`rounded-lg border px-3.5 py-2 text-[14px] italic ${
+                      className={`my-2 rounded-xl border px-4 py-3 text-[14px] leading-[1.68] italic ${
                         darkMode
                           ? 'border-white/15 bg-white/5 text-slate-200'
-                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                          : 'border-emerald-900/15 bg-emerald-50/45 text-slate-700'
                       }`}
                     >
                       <InlineMarkdown text={quoteMatch[1]} darkMode={darkMode} />
@@ -531,15 +568,17 @@ const SafeAiMarkdown: React.FC<MessageContentProps> = ({
                       key={`${bIdx}-${pIdx}-h-${i}`}
                       className={
                         level === 1
-                          ? `border-b pt-1.5 pb-1 font-display text-[18px] font-bold ${
-                              darkMode ? 'border-white/15 text-white' : 'border-slate-100 text-[#0E2640]'
+                          ? `mt-1 border-b pb-2 font-display text-[19px] leading-snug font-bold tracking-tight ${
+                              darkMode ? 'border-white/15 text-white' : 'border-slate-200 text-[#0E2640]'
                             }`
                           : level === 2
-                            ? `pt-2 text-[15.5px] font-bold ${
-                                darkMode ? 'text-emerald-300' : 'text-[#075E54]'
+                            ? `mt-4 border-t pt-3 font-display text-[16.5px] leading-snug font-bold ${
+                                darkMode
+                                  ? 'border-white/10 text-emerald-300'
+                                  : 'border-slate-200/80 text-[#075E54]'
                               }`
-                            : `pt-1 text-[14.5px] font-semibold ${
-                                darkMode ? 'text-slate-100' : 'text-slate-900'
+                            : `mt-2.5 text-[15px] leading-snug font-bold ${
+                                darkMode ? 'text-slate-100' : 'text-[#0E2640]'
                               }`
                       }
                     >
@@ -604,6 +643,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   user,
   userDisplayName,
   onBack,
+  onOpenAccountSettings,
   onSignIn,
   onToast,
 }) => {
@@ -1281,9 +1321,9 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     }
   };
 
-  const handleExportPdf = (msg: MaloshaAiMessage) => {
+  const handleExportPdf = async (msg: MaloshaAiMessage) => {
     try {
-      exportAiResponseToPdf(msg.content);
+      await exportAiResponseToPdf(msg.content);
       onToast?.(tr('PDF imepakuliwa!', 'PDF downloaded!'));
     } catch {
       onToast?.(tr('Imeshindikana kutengeneza PDF.', 'Failed to export PDF.'), 'error');
@@ -1669,6 +1709,20 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                     <SlidersHorizontal className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
                     <span>{tr('M-Ai Studio (Picha/Katuni)', 'M-Ai Visual Studio')}</span>
                   </button>
+
+                  {onOpenAccountSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenAccountSettings();
+                      }}
+                      className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium hover:bg-slate-50"
+                    >
+                      <SlidersHorizontal className="h-4 w-4 text-[#1D4E89]" aria-hidden="true" />
+                      <span>{tr('Vipengele & Akaunti', 'Modules & Account')}</span>
+                    </button>
+                  )}
 
                   {activeConversation && (
                     <button

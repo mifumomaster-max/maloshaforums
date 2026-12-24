@@ -15,7 +15,7 @@ import {
 } from './maloshaAiService';
 import { Timestamp } from 'firebase/firestore';
 import { publishAutopilotTopicAtomic } from './forumService';
-import { getAiNewsCycleDayKey } from '../utils/kijiweniNewsPrefs';
+import { getAiNewsCycleDayKey, scoreRawNewsItemForUser } from '../utils/kijiweniNewsPrefs';
 
 export type NewsRegion = 'tanzania' | 'africa' | 'world';
 export type NewsBeat =
@@ -617,7 +617,7 @@ function buildFallbackKijiweniPost(item: AutopublishNewsItem): {
       : item.region === 'africa'
         ? 'Afrika'
         : 'Duniani';
-  const title = item.title.slice(0, 125);
+  const title = item.title.trim().slice(0, 260);
   const summaryText = (item.summary || item.title).trim();
   const promptQuestionByBeat: Record<NewsBeat, string> = {
     Tanzania: 'Je, una mtazamo gani juu ya tukio hili la ndani na hatua zinazofaa?',
@@ -660,7 +660,7 @@ function buildFallbackMakalaPost(item: AutopublishNewsItem): {
   tags: string[];
 } {
   const section = mapBeatToMakalaSection(item.beat);
-  const title = item.title.slice(0, 130);
+  const title = item.title.trim().slice(0, 260);
   const regionName =
     item.region === 'tanzania'
       ? 'Tanzania na Ukanda wa Afrika Mashariki'
@@ -714,7 +714,7 @@ async function composeKijiweniNewsDraft(
     category: 'world',
   });
 
-  const origTitle = item.title.slice(0, 130);
+  const origTitle = item.title.trim().slice(0, 260);
   const origSummary = (item.summary || item.title).trim();
   const origAuthorNote = item.author ? ` · Author: ${item.author}` : '';
   const origBody = [
@@ -1373,7 +1373,8 @@ export async function runAutopublishCycle(params: {
 export function buildLiveNewsTopicsFromFeed(
   items: AutopublishNewsItem[],
   existingFirestoreTopics: Topic[] = [],
-  maxItems = 80
+  maxItems = 150,
+  viewerUid?: string | null
 ): Topic[] {
   if (!Array.isArray(items) || items.length === 0) return [];
 
@@ -1406,16 +1407,19 @@ export function buildLiveNewsTopicsFromFeed(
 
   const nowMs = Date.now();
   const cycleDayKey = getAiNewsCycleDayKey(nowMs);
-  const maxAgeMs = 72 * 60 * 60 * 1000;
+  // Keep stories published within the current cycle or last 20 hours so totals reflect genuine today's news
+  const recentWindowMs = 20 * 60 * 60 * 1000;
   const seenUrls = new Set<string>();
   const seenTitles = new Set<string>();
   const result: Topic[] = [];
 
-  // Prioritize fresh items and user's core favorite beats while preserving chronological recency
+  const AFFINITY_BOOST_MS_PER_PT = 45 * 60 * 1000;
   const ranked = [...items].sort((a, b) => {
     const ta = Date.parse(a.publishedAt || '') || 0;
     const tb = Date.parse(b.publishedAt || '') || 0;
-    return tb - ta;
+    const sa = viewerUid ? scoreRawNewsItemForUser(viewerUid, a) * AFFINITY_BOOST_MS_PER_PT : 0;
+    const sb = viewerUid ? scoreRawNewsItemForUser(viewerUid, b) * AFFINITY_BOOST_MS_PER_PT : 0;
+    return tb + sb - (ta + sa);
   });
 
   for (const item of ranked) {
@@ -1432,7 +1436,8 @@ export function buildLiveNewsTopicsFromFeed(
       Number.isFinite(rawPubMs) && rawPubMs > 0
         ? Math.min(rawPubMs, nowMs)
         : nowMs;
-    if (nowMs - pubMs > maxAgeMs) continue;
+    const itemCycle = getAiNewsCycleDayKey(pubMs);
+    if (itemCycle !== cycleDayKey && nowMs - pubMs > recentWindowMs) continue;
 
     seenUrls.add(canonUrl);
     if (titleKey.length >= 12) seenTitles.add(titleKey);
@@ -1454,7 +1459,7 @@ export function buildLiveNewsTopicsFromFeed(
 
     result.push({
       id: topicId,
-      title: item.title.slice(0, 140),
+      title: item.title.trim().slice(0, 260),
       body: bodyParts.join('\n'),
       category: 'Kijiweni',
       tags: Array.from(new Set([tagSlug, item.region])).slice(0, 4),

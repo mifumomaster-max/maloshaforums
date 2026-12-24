@@ -352,8 +352,18 @@ function sortTopicsCore(
     });
   }
 
-  // Strict chronological newest-first (latest published on top -> earlier below, zero mixing)
+  // Newest-first with gentle affinity boost for followed sources & liked categories in Kijiweni
   if (sortMode === 'newest' || isKijiweni) {
+    if (isKijiweni && affinityScorer) {
+      const BOOST_MS_PER_POINT = 45 * 60 * 1000;
+      return [...list].sort((a, b) => {
+        const aBoost = Math.max(0, affinityScorer(a)) * BOOST_MS_PER_POINT;
+        const bBoost = Math.max(0, affinityScorer(b)) * BOOST_MS_PER_POINT;
+        const diff = getCreatedMillis(b) + bBoost - (getCreatedMillis(a) + aBoost);
+        if (diff !== 0) return diff;
+        return b.id.localeCompare(a.id);
+      });
+    }
     return sortNewestFirst(list);
   }
 

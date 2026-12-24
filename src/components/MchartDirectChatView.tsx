@@ -252,6 +252,7 @@ interface MchartDirectInboxProps {
     destructive: boolean;
     action: () => Promise<void>;
   }) => void;
+  onRequestMemberDirectory?: () => void;
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -292,6 +293,7 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
   statuses,
   loadingStatuses,
   memberCandidates,
+  onRequestMemberDirectory,
   groupSettings = DEFAULT_MCHART_GROUP_SETTINGS,
   latestGroupMessage = null,
   groupReadCursors = [],
@@ -588,7 +590,11 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
               <input
                 type="search"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onFocus={() => onRequestMemberDirectory?.()}
+                onChange={(e) => {
+                  onRequestMemberDirectory?.();
+                  setSearch(e.target.value);
+                }}
                 placeholder={tr('Tafuta jina, @username au kundi...', 'Search name, @username, or group...')}
                 className="min-h-[42px] w-full rounded-full bg-[#F0F2F5] py-2 pr-4 pl-10 text-xs text-[#111B21] placeholder:text-[#667781] focus:bg-[#E9EDEF] focus:outline-none sm:text-sm"
               />
@@ -943,7 +949,11 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
               <input
                 type="text"
                 value={memberSearch}
-                onChange={(e) => setMemberSearch(e.target.value)}
+                onFocus={() => onRequestMemberDirectory?.()}
+                onChange={(e) => {
+                  onRequestMemberDirectory?.();
+                  setMemberSearch(e.target.value);
+                }}
                 placeholder={tr(
                   'Tafuta jina, @username au namba ya MLF...',
                   'Search name, @username, or MLF card ID...'

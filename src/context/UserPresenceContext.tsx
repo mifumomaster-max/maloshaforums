@@ -23,7 +23,7 @@ import { PresenceArea, UserPresence } from '../types';
 
 const ONLINE_TTL_MS = 260_000;
 const TYPING_TTL_MS = 10_000;
-const HEARTBEAT_INTERVAL_MS = 120_000;
+const HEARTBEAT_INTERVAL_MS = 180_000;
 
 interface UserPresenceContextValue {
   onlineUsers: UserPresence[];
@@ -91,9 +91,9 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
     return () => window.clearInterval(timer);
   }, []);
 
-  // Single real-time subscription to currently online members (ONLY when signed in)
+  // Single real-time subscription to currently online members (ONLY when inside Mchat to preserve Spark reads)
   useEffect(() => {
-    if (!authReady || !userUid || isFirestoreQuotaCooldownActive()) {
+    if (!authReady || !userUid || activeArea !== 'mchart' || isFirestoreQuotaCooldownActive()) {
       setRawOnlineDocs([]);
       return;
     }
@@ -191,7 +191,7 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('online', handleResume);
     };
-  }, [authReady, userUid]);
+  }, [authReady, userUid, activeArea]);
 
   // Heartbeat + visibility presence writer for signed-in active user
   useEffect(() => {
@@ -201,7 +201,11 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
     const canWriteAsUser = () =>
       Boolean(auth.currentUser && auth.currentUser.uid === userUid && !auth.currentUser.isAnonymous);
 
-    const syncOnline = () => {
+    let resumeTimer: number | null = null;
+    let lastWrittenSig = '';
+    let lastWrittenAt = 0;
+
+    const syncOnline = (force = false) => {
       if (cancelled || !canWriteAsUser()) return;
       const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -214,36 +218,74 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
       }
 
       const keepTopicTyping = typingStateRef.current.typingChatId.startsWith('topic:');
+      const isTypingNow =
+        shouldBeOnline &&
+        typingStateRef.current.active &&
+        (activeArea === 'mchart' || keepTopicTyping);
+      const typingChatIdNow = shouldBeOnline ? typingStateRef.current.typingChatId : '';
+      const replyingNow = shouldBeOnline ? typingStateRef.current.replyingToName : '';
+      const nextSig = `${shouldBeOnline ? 1 : 0}|${isTypingNow ? 1 : 0}|${typingChatIdNow}|${replyingNow}|${activeArea}`;
+      const now = Date.now();
+      if (!force && nextSig === lastWrittenSig && now - lastWrittenAt < HEARTBEAT_INTERVAL_MS - 10_000) {
+        return;
+      }
+      lastWrittenSig = nextSig;
+      lastWrittenAt = now;
+
       void writeUserPresence(userUid, {
         displayName,
         isOnline: shouldBeOnline,
-        isTypingInMchart:
-          shouldBeOnline &&
-          typingStateRef.current.active &&
-          (activeArea === 'mchart' || keepTopicTyping),
-        typingChatId: shouldBeOnline ? typingStateRef.current.typingChatId : '',
-        replyingToName: shouldBeOnline ? typingStateRef.current.replyingToName : '',
+        isTypingInMchart: isTypingNow,
+        typingChatId: typingChatIdNow,
+        replyingToName: replyingNow,
         activeArea,
       }).catch(() => {});
     };
 
+    const scheduleSyncOnline = (delayMs = 700) => {
+      if (resumeTimer !== null) window.clearTimeout(resumeTimer);
+      resumeTimer = window.setTimeout(() => {
+        resumeTimer = null;
+        syncOnline(false);
+      }, delayMs);
+    };
+
     void whenFirestoreConnected.then(() => {
       if (!cancelled) {
-        syncOnline();
+        syncOnline(true);
       }
     });
 
     const heartbeat = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        syncOnline();
+      if (
+        lastParamsRef.current.activeArea === 'mchart' &&
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible'
+      ) {
+        syncOnline(true);
       }
     }, HEARTBEAT_INTERVAL_MS);
 
-    const handleVisibility = () => syncOnline();
-    const handleOnline = () => syncOnline();
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        if (resumeTimer !== null) {
+          window.clearTimeout(resumeTimer);
+          resumeTimer = null;
+        }
+        syncOnline(false);
+      } else {
+        scheduleSyncOnline(700);
+      }
+    };
+    const handleOnline = () => scheduleSyncOnline(1000);
     const handleOffline = () => {
+      if (resumeTimer !== null) {
+        window.clearTimeout(resumeTimer);
+        resumeTimer = null;
+      }
       typingStateRef.current.active = false;
       typingStateRef.current.typingChatId = '';
+      lastWrittenSig = '';
       if (!canWriteAsUser()) return;
       void writeUserPresence(userUid, {
         displayName,
@@ -261,6 +303,7 @@ export const UserPresenceProvider: React.FC<UserPresenceProviderProps> = ({
 
     return () => {
       cancelled = true;
+      if (resumeTimer !== null) window.clearTimeout(resumeTimer);
       window.clearInterval(heartbeat);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);

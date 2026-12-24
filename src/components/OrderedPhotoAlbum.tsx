@@ -39,6 +39,7 @@ interface OrderedPhotoAlbumProps {
   variant?: 'default' | 'poster_card';
   hdCleanMode?: boolean;
   flushTop?: boolean;
+  flushEdge?: boolean;
   kijiweniAppearance?: KijiweniAppearanceSettings;
   onToast?: (message: string, kind?: 'success' | 'error') => void;
 }
@@ -69,14 +70,16 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   variant = 'default',
   hdCleanMode = false,
   flushTop = false,
+  flushEdge = false,
   kijiweniAppearance,
   onToast,
 }) => {
   const { tr } = useLanguage();
+  const isEdgeHero = flushTop || flushEdge;
   const effectiveEagerCount =
     typeof eagerImageCount === 'number'
       ? Math.max(0, Math.min(images.length, eagerImageCount))
-      : eagerLoad || flushTop || hdCleanMode
+      : eagerLoad || isEdgeHero || hdCleanMode
         ? images.length
         : priorityLoad
           ? Math.min(images.length, 1)
@@ -99,13 +102,13 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     return true;
   });
   const [isPausedByPointer, setIsPausedByPointer] = useState(false);
-  const firstFeedUrl = optimizeCloudinaryUrl(images[0] || '', hdCleanMode || flushTop ? 1400 : 720, {
-    quality: hdCleanMode || flushTop ? 'ultra' : 'good',
+  const firstFeedUrl = optimizeCloudinaryUrl(images[0] || '', hdCleanMode || isEdgeHero ? 1400 : 720, {
+    quality: hdCleanMode || isEdgeHero ? 'ultra' : 'good',
   });
   const [hasEnteredViewport, setHasEnteredViewport] = useState(
     () =>
       hdCleanMode ||
-      flushTop ||
+      isEdgeHero ||
       hasEagerImages ||
       isImagePreloaded(firstFeedUrl) ||
       typeof IntersectionObserver === 'undefined'
@@ -125,10 +128,10 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   const imagesSignature = images.join('|');
 
   useEffect(() => {
-    if (hdCleanMode || flushTop || hasEagerImages || isImagePreloaded(firstFeedUrl)) {
+    if (hdCleanMode || isEdgeHero || hasEagerImages || isImagePreloaded(firstFeedUrl)) {
       setHasEnteredViewport(true);
     }
-  }, [hdCleanMode, flushTop, hasEagerImages, firstFeedUrl]);
+  }, [hdCleanMode, isEdgeHero, hasEagerImages, firstFeedUrl]);
 
   useEffect(() => {
     const el = albumRootRef.current;
@@ -460,7 +463,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   };
 
   const getStageImgClass = (idx: number, isMultiSlide = false): string => {
-    if (flushTop && !isMultiSlide) {
+    if (isEdgeHero && !isMultiSlide) {
       return 'block aspect-[16/10] sm:aspect-[16/9] max-h-[380px] w-full object-cover select-none';
     }
     if (hdCleanMode && !isMultiSlide) {
@@ -494,16 +497,16 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     const singleImgSrc = resolveDisplaySrc(
       images[0],
       0,
-      hdCleanMode || flushTop ? 1400 : 720,
-      hdCleanMode || flushTop ? 'ultra' : 'good'
+      hdCleanMode || isEdgeHero ? 1400 : 720,
+      hdCleanMode || isEdgeHero ? 'ultra' : 'good'
     );
-    const showSingleBlur = !flushTop && shouldRenderAmbienceCanvas(0);
+    const showSingleBlur = !isEdgeHero && shouldRenderAmbienceCanvas(0);
     return (
       <>
         <div
           ref={albumRootRef}
           className={`${className} relative w-full ${
-            flushTop
+            isEdgeHero
               ? 'px-0'
               : hdCleanMode
                 ? 'px-3.5 sm:px-5'
@@ -516,15 +519,17 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
             className={`relative w-full overflow-hidden ${
               flushTop
                 ? 'rounded-t-2xl bg-slate-100'
-                : hdCleanMode
-                  ? 'rounded-xl border border-slate-200 bg-slate-50 shadow-xs'
-                  : studioFrame
-                    ? `${studioFrame.innerCornerClass} ${
-                        isGalleryPadded
-                          ? 'border border-slate-200/80 shadow-xs'
-                          : 'border-y border-slate-200/80'
-                      } ${studioBackdropCls}`
-                    : 'border-y border-slate-200 bg-slate-100'
+                : flushEdge
+                  ? 'border-y border-slate-100 bg-slate-100'
+                  : hdCleanMode
+                    ? 'rounded-xl border border-slate-200 bg-slate-50 shadow-xs'
+                    : studioFrame
+                      ? `${studioFrame.innerCornerClass} ${
+                          isGalleryPadded
+                            ? 'border border-slate-200/80 shadow-xs'
+                            : 'border-y border-slate-200/80'
+                        } ${studioBackdropCls}`
+                      : 'border-y border-slate-200 bg-slate-100'
             }`}
           >
             {showSingleBlur && hasEnteredViewport && (
@@ -543,8 +548,8 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                 <img
                   src={singleImgSrc}
                   alt={altBase}
-                  loading={hdCleanMode || flushTop || effectiveEagerCount > 0 ? 'eager' : 'lazy'}
-                  fetchPriority={priorityLoad || hdCleanMode || flushTop ? 'high' : 'auto'}
+                  loading={hdCleanMode || isEdgeHero || effectiveEagerCount > 0 ? 'eager' : 'lazy'}
+                  fetchPriority={priorityLoad || hdCleanMode || isEdgeHero ? 'high' : 'auto'}
                   decoding="async"
                   referrerPolicy="no-referrer"
                   onLoad={(e) => recordNaturalRatio(0, e.currentTarget)}
@@ -556,7 +561,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
               )}
             </button>
             {renderFloatingHeartsOverlay()}
-            {enableWatermarkedDownload && !flushTop && (
+            {enableWatermarkedDownload && !isEdgeHero && (
               <button
                 type="button"
                 disabled={downloadingIdx !== null}

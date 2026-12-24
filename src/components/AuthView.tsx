@@ -50,14 +50,28 @@ import {
   validateFullNameSecurity,
   validatePhoneSecurity,
 } from '../utils/authSecurity';
+import {
+  AppModuleId,
+  getAvailableSelectableModules,
+  getDefaultRegistrationModules,
+  sanitizeEnabledModules,
+  writeCachedUserModules,
+} from '../utils/userModules';
 import { ImageResizeModal } from './ImageResizeModal';
 
 interface AuthViewProps {
   promptReason?: AuthPromptReason | null;
   hideGoogleSignIn?: boolean;
   hideBackButton?: boolean;
+  hideVideoTab?: boolean;
+  hideMpollTab?: boolean;
   onBack: () => void;
-  onSuccess: (user: User, isNewUser: boolean, phoneNumber?: string) => void | Promise<void>;
+  onSuccess: (
+    user: User,
+    isNewUser: boolean,
+    phoneNumber?: string,
+    enabledModules?: AppModuleId[]
+  ) => void | Promise<void>;
 }
 
 const GoogleGIcon: React.FC = () => (
@@ -188,10 +202,12 @@ export const AuthView: React.FC<AuthViewProps> = ({
   promptReason = null,
   hideGoogleSignIn = false,
   hideBackButton = false,
+  hideVideoTab = false,
+  hideMpollTab = false,
   onBack,
   onSuccess,
 }) => {
-  const { tr } = useLanguage();
+  const { lang, tr } = useLanguage();
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [fullName, setFullName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -202,10 +218,24 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [honeypot, setHoneypot] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [selectedModules, setSelectedModules] = useState<AppModuleId[]>(() =>
+    getDefaultRegistrationModules({ hideVideo: hideVideoTab, hideMpoll: hideMpollTab })
+  );
   const [challenge, setChallenge] = useState<AuthChallenge>(() => generateSecurityChallenge());
   const [challengeAnswer, setChallengeAnswer] = useState('');
   const [lockoutSec, setLockoutSec] = useState(0);
   const [generatedNote, setGeneratedNote] = useState('');
+
+  const availableRegistrationModules = useMemo(
+    () => getAvailableSelectableModules({ hideVideo: hideVideoTab, hideMpoll: hideMpollTab }),
+    [hideVideoTab, hideMpollTab]
+  );
+
+  const toggleRegistrationModule = (modId: AppModuleId) => {
+    setSelectedModules((prev) =>
+      prev.includes(modId) ? prev.filter((id) => id !== modId) : [...prev, modId]
+    );
+  };
 
   // Registration Profile Picture & Crop/Resize State
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -419,10 +449,18 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
     try {
       const cred = await signInWithGooglePopup();
-      void syncUserProfile(cred.user).catch((syncErr) => {
+      const chosenForRegister =
+        mode === 'register' ? sanitizeEnabledModules(selectedModules) || undefined : undefined;
+      if (chosenForRegister) {
+        writeCachedUserModules(cred.user.uid, chosenForRegister);
+      }
+      void syncUserProfile(
+        cred.user,
+        chosenForRegister ? { enabledModules: chosenForRegister } : undefined
+      ).catch((syncErr) => {
         console.warn('Background Google profile sync:', syncErr);
       });
-      await onSuccess(cred.user, false);
+      await onSuccess(cred.user, false, undefined, chosenForRegister);
     } catch (err) {
       const { code, message } = extractErrorDetails(err);
       if (
@@ -562,6 +600,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
         return;
       }
 
+      const cleanedModules = sanitizeEnabledModules(selectedModules);
+      if (!cleanedModules || cleanedModules.length === 0) {
+        setErrorMsg(
+          tr(
+            'Tafadhali chagua angalau kipengele kimoja utakachotumia (mfano Kijiweni, Mchat, M-Ai, Fursa au Makala).',
+            'Please select at least one module you want to use before signing up.'
+          )
+        );
+        return;
+      }
+
       if (!acceptedTerms) {
         setErrorMsg(
           tr(
@@ -598,6 +647,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
           displayName: cleanName,
           phoneNumber: cleanPhone,
           photoURL: uploadedPhotoUrl || undefined,
+          enabledModules: cleanedModules,
         });
 
         const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
@@ -621,6 +671,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
         clearAuthFailures('register');
         setRecentEmails(saveRecentLoginEmail(cleanEmail, cleanName));
+        writeCachedUserModules(cred.user.uid, cleanedModules);
         void storeBrowserPasswordCredential(cleanEmail, password, cleanName);
         void updateProfile(cred.user, {
           displayName: cleanName,
@@ -630,11 +681,12 @@ export const AuthView: React.FC<AuthViewProps> = ({
           displayName: cleanName,
           phoneNumber: cleanPhone,
           photoURL: uploadedPhotoUrl || undefined,
+          enabledModules: cleanedModules,
         }).catch((syncErr) => {
           console.warn('Background register profile sync:', syncErr);
         });
         void sendEmailVerification(cred.user).catch(() => {});
-        await onSuccess(cred.user, true, cleanPhone);
+        await onSuccess(cred.user, true, cleanPhone, cleanedModules);
       } catch (err) {
         clearPendingRegistrationMeta(cleanEmail);
         if (err instanceof UniqueIdentityConflictError) {
@@ -1435,6 +1487,71 @@ export const AuthView: React.FC<AuthViewProps> = ({
                             {tr('Nenosiri zimethibitishwa (zinafanana).', 'Passwords match.')}
                           </p>
                         )}
+
+                        {/* Selectable Platform Modules */}
+                        <div className="rounded-[4px] border border-slate-200 bg-slate-50/90 p-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5">
+                            <div>
+                              <p className="text-[11.5px] font-bold text-slate-900">
+                                {tr(
+                                  'Chagua Vipengele Utakavyotumia',
+                                  'Choose Modules to Use'
+                                )}
+                              </p>
+                              <p className="text-[10.5px] leading-snug text-slate-500">
+                                {tr(
+                                  'Weka tick vipengele unavyotaka tu (unaweza kubadilisha muda wowote kwenye Wasifu).',
+                                  'Tick only the modules you want (you can change this anytime in Profile).'
+                                )}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const allIds = availableRegistrationModules.map((m) => m.id);
+                                setSelectedModules((prev) =>
+                                  prev.length === allIds.length ? [allIds[0]] : allIds
+                                );
+                              }}
+                              className="shrink-0 rounded border border-sky-200 bg-white px-2 py-1 text-[10.5px] font-bold text-[#0369A1] hover:bg-sky-50"
+                            >
+                              {selectedModules.length === availableRegistrationModules.length
+                                ? tr('Punguza', 'Minimal')
+                                : tr('Chagua Zote', 'Select All')}
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                            {availableRegistrationModules.map((mod) => {
+                              const checked = selectedModules.includes(mod.id);
+                              return (
+                                <label
+                                  key={mod.id}
+                                  className={`flex min-h-[44px] cursor-pointer items-start gap-2 rounded-[4px] border px-2.5 py-2 transition-colors ${
+                                    checked
+                                      ? 'border-[#009CE6] bg-sky-50/80 text-slate-900'
+                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleRegistrationModule(mod.id)}
+                                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-[#009CE6] focus:ring-[#009CE6]"
+                                  />
+                                  <span className="min-w-0 leading-tight">
+                                    <span className="block text-[11.5px] font-bold">
+                                      {lang === 'en' ? mod.labelEn : mod.labelSw}
+                                    </span>
+                                    <span className="block text-[10px] text-slate-500">
+                                      {lang === 'en' ? mod.shortDescEn : mod.shortDescSw}
+                                    </span>
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
 
                         {/* Security Math Challenge */}
                         <div className="flex items-center gap-2 rounded-[4px] border border-slate-200 bg-slate-50 px-2.5 py-2">

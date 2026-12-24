@@ -234,6 +234,7 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(userId)
         && (isOwner(userId) || isAdmin())
+        && (!('enabledModules' in incoming()) || (incoming().enabledModules is list && incoming().enabledModules.size() >= 1 && incoming().enabledModules.size() <= 10))
         && (
           isAdmin() ||
           (
@@ -246,6 +247,7 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && isValidId(userId)
+        && (!('enabledModules' in incoming()) || (incoming().enabledModules is list && incoming().enabledModules.size() >= 1 && incoming().enabledModules.size() <= 10))
         && (
           isAdmin() ||
           (
@@ -422,16 +424,38 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isNotSuspended()
         && isValidId(topicId)
-        && (isAdmin() || incoming().authorId == request.auth.uid)
+        && (
+          isAdmin() ||
+          incoming().authorId == request.auth.uid ||
+          (
+            topicId.matches('^live_news_[a-z0-9]{1,64}$') &&
+            incoming().authorId == 'malosha_live_wire' &&
+            incoming().category == 'Kijiweni' &&
+            incoming().isAiNews == true &&
+            incoming().status == 'open' &&
+            incoming().repliesCount == 0 &&
+            incoming().title is string && incoming().title.size() <= 300
+          )
+        )
         && (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 900000))
         && (!('newsCategory' in incoming()) || (incoming().newsCategory is string && incoming().newsCategory.size() <= 60))
         && (!('newsSource' in incoming()) || (incoming().newsSource is string && incoming().newsSource.size() <= 120))
         && (!('newsAuthor' in incoming()) || (incoming().newsAuthor is string && incoming().newsAuthor.size() <= 120))
-        && (!('newsOriginalTitle' in incoming()) || (incoming().newsOriginalTitle is string && incoming().newsOriginalTitle.size() <= 140))
+        && (!('newsOriginalTitle' in incoming()) || (incoming().newsOriginalTitle is string && incoming().newsOriginalTitle.size() <= 300))
         && (!('newsOriginalBody' in incoming()) || (incoming().newsOriginalBody is string && incoming().newsOriginalBody.size() <= 5000))
         && (!('aiCycleDayKey' in incoming()) || (incoming().aiCycleDayKey is string && incoming().aiCycleDayKey.size() <= 20))
         && (!('references' in incoming()) || (incoming().references is list && incoming().references.size() <= 10))
-        && (!('isAiNews' in incoming()) || incoming().isAiNews != true || isAiNewsAssistant() || isAdmin());
+        && (
+          !('isAiNews' in incoming()) ||
+          incoming().isAiNews != true ||
+          isAiNewsAssistant() ||
+          isAdmin() ||
+          (
+            topicId.matches('^live_news_[a-z0-9]{1,64}$') &&
+            incoming().authorId == 'malosha_live_wire' &&
+            incoming().category == 'Kijiweni'
+          )
+        );
 
       allow update: if isSignedIn()
         && isValidId(topicId)

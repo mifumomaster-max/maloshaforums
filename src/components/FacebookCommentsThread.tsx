@@ -21,6 +21,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   createReply,
   editReply,
+  ensureLiveNewsTopicPersisted,
   softDeleteReply,
   toggleAcceptReply,
   toggleReplyVote,
@@ -32,6 +33,7 @@ import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { renderLinkedInline } from './RichText';
 import { AuthorVerificationBadge } from './VerificationBadge';
 import { scrollCommentInputAboveKeyboard } from '../utils/mobileKeyboard';
+import { recordKijiweniEngagement } from '../utils/kijiweniNewsPrefs';
 
 interface FacebookCommentsThreadProps {
   topic: Topic;
@@ -399,12 +401,16 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
         onSignIn('comment');
         return;
       }
+      if (topic.id.startsWith('live_news_')) {
+        await ensureLiveNewsTopicPersisted(topic);
+      }
       await createReply(auth.currentUser, userDisplayName, topic.id, clean, '', {
         topicTitle: topic.title,
         topicCategory: topic.category,
         topicAuthorId: topic.authorId,
         replyActorPhoto: userPhoto,
       });
+      recordKijiweniEngagement(userUid, topic, 'comment');
       clearTypingNow();
       setNewComment('');
       setLastSubmitAt(Date.now());
@@ -468,6 +474,9 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
         onSignIn('comment');
         return;
       }
+      if (topic.id.startsWith('live_news_')) {
+        await ensureLiveNewsTopicPersisted(topic);
+      }
       await createReply(
         auth.currentUser,
         userDisplayName,
@@ -483,6 +492,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
           replyActorPhoto: userPhoto,
         }
       );
+      recordKijiweniEngagement(userUid, topic, 'comment');
       setExpandedThreadIds((prev) => {
         const next = new Set(prev);
         next.add(activeReplyThreadId);

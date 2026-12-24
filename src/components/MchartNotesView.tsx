@@ -1273,9 +1273,9 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     if (!isAdmin || !composerOpen || !composerLockEnabled || composerLockMode !== 'selected') {
       return;
     }
-    if (isFirestoreQuotaCooldownActive()) return;
+    if (composerMembers.length > 0 || isFirestoreQuotaCooldownActive()) return;
     let cancelled = false;
-    void getDocs(query(collection(db, 'users'), limit(120)))
+    void getDocs(query(collection(db, 'users'), limit(40)))
       .then((snap) => {
         if (cancelled) return;
         const list: UserProfile[] = snap.docs

@@ -22,6 +22,7 @@ import {
   normalizeAccountStatus,
   normalizeVerificationBadge,
 } from '../types';
+import { isNewsSourceVirtualUid } from '../utils/kijiweniNewsPrefs';
 
 export interface UserIdentitySnapshot {
   displayName: string;
@@ -57,7 +58,7 @@ const UserBadgesContext = createContext<UserBadgesContextValue>({
 
 const VALID_UID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 const BADGES_CACHE_KEY = 'malosha_user_badges_cache_v1';
-const BADGES_CACHE_TTL_MS = 15 * 60 * 1000;
+const BADGES_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 interface CachedBadgeEntry {
   displayName: string;
@@ -136,7 +137,7 @@ export const UserBadgesProvider: React.FC<{ children: React.ReactNode }> = ({
   const fetchedRef = useRef<Set<string>>(new Set(Object.keys(initialCacheRef.current || {})));
 
   const fetchUserRecord = useCallback((uid: string) => {
-    if (!uid || !VALID_UID_PATTERN.test(uid)) return;
+    if (!uid || !VALID_UID_PATTERN.test(uid) || isNewsSourceVirtualUid(uid)) return;
     if (!auth.currentUser || isFirestoreQuotaCooldownActive()) {
       fetchedRef.current.delete(uid);
       return;
@@ -215,7 +216,7 @@ export const UserBadgesProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const subscribeUser = useCallback(
     (uid: string) => {
-      if (!uid || !VALID_UID_PATTERN.test(uid)) return;
+      if (!uid || !VALID_UID_PATTERN.test(uid) || isNewsSourceVirtualUid(uid)) return;
       if (!auth.currentUser) return;
       if (fetchedRef.current.has(uid)) return;
       fetchedRef.current.add(uid);
@@ -226,7 +227,7 @@ export const UserBadgesProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const refreshUser = useCallback(
     (uid: string) => {
-      if (!uid || !VALID_UID_PATTERN.test(uid)) return;
+      if (!uid || !VALID_UID_PATTERN.test(uid) || isNewsSourceVirtualUid(uid)) return;
       fetchedRef.current.add(uid);
       fetchUserRecord(uid);
     },

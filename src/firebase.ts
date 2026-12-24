@@ -16,6 +16,7 @@ import {
   Firestore,
   FirestoreSettings,
   doc,
+  enableNetwork,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
@@ -79,7 +80,6 @@ function createFirestoreInstance(): Firestore {
   const settings: FirestoreSettings = {
     localCache: memoryLocalCache(),
     experimentalAutoDetectLongPolling: true,
-    experimentalLongPollingOptions: { timeoutSeconds: 30 },
   };
 
   try {
@@ -404,14 +404,35 @@ export const whenFirestoreConnected: Promise<void> = new Promise((resolve) => {
 });
 
 let wasBrowserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+let networkReconnectTimer: number | null = null;
+
+function scheduleNetworkRecovery() {
+  if (typeof window === 'undefined' || !wasBrowserOffline) return;
+  if (networkReconnectTimer !== null) {
+    window.clearTimeout(networkReconnectTimer);
+  }
+  networkReconnectTimer = window.setTimeout(() => {
+    networkReconnectTimer = null;
+    if (navigator.onLine === false) return;
+    wasBrowserOffline = false;
+    void enableNetwork(db).catch(() => {});
+  }, 800);
+}
 
 if (typeof window !== 'undefined') {
   window.addEventListener('offline', () => {
     wasBrowserOffline = true;
+    if (networkReconnectTimer !== null) {
+      window.clearTimeout(networkReconnectTimer);
+      networkReconnectTimer = null;
+    }
   });
   window.addEventListener('online', () => {
-    if (wasBrowserOffline) {
-      wasBrowserOffline = false;
+    scheduleNetworkRecovery();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && wasBrowserOffline && navigator.onLine !== false) {
+      scheduleNetworkRecovery();
     }
   });
 }
@@ -454,6 +475,11 @@ async function testConnection() {
   }
 
   try {
+    const endpointOk = await verifyFirestoreEndpointReachable();
+    if (!endpointOk) {
+      resolveFirestoreConnected?.();
+      return;
+    }
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (isTransientFirestoreError(error)) {

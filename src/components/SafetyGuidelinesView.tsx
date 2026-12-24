@@ -114,6 +114,12 @@ import type { BusinessAdInput } from '../services/forumService';
 import { DEFAULT_HEADER_THEME_SETTINGS } from '../utils/headerThemePresets';
 import { DEFAULT_KIJIWENI_APPEARANCE } from '../utils/kijiweniAppearance';
 import {
+  AppModuleId,
+  getAvailableSelectableModules,
+  getDefaultRegistrationModules,
+  sanitizeEnabledModules,
+} from '../utils/userModules';
+import {
   isChatSoundMuted,
   playIncomingMessageSound,
   setChatSoundMuted,
@@ -240,6 +246,13 @@ interface SafetyGuidelinesViewProps {
   kijiweniAppearance?: KijiweniAppearanceSettings;
   onSaveKijiweniAppearance?: (settings: KijiweniAppearanceSettings) => Promise<void>;
   onResetKijiweniAppearance?: () => Promise<void>;
+  enabledModules?: AppModuleId[] | null;
+  hideVideoTab?: boolean;
+  hideMpollTab?: boolean;
+  onSaveEnabledModules?: (modules: AppModuleId[]) => Promise<void>;
+  onReturnToPlatform?: () => void;
+  openPosterStudioSignal?: number;
+  onRequestReports?: () => void;
 }
 
 const BADGE_LEGEND_ORDER: VerificationBadgeType[] = [
@@ -321,6 +334,13 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   kijiweniAppearance,
   onSaveKijiweniAppearance,
   onResetKijiweniAppearance,
+  enabledModules = null,
+  hideVideoTab = false,
+  hideMpollTab = false,
+  onSaveEnabledModules,
+  onReturnToPlatform,
+  openPosterStudioSignal = 0,
+  onRequestReports,
 }) => {
   const { lang, setLang, tr, formatTime, getReportReasonLabel, getBadgeLabel, getBadgeDescription } =
     useLanguage();
@@ -363,15 +383,10 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   const [passwordSuccess, setPasswordSuccess] = useState('');
   const [copiedUid, setCopiedUid] = useState(false);
   const [passwordLinkedNow, setPasswordLinkedNow] = useState(false);
-  const [profileTab, setProfileTab] = useState<'profile' | 'poster' | 'cartoon' | 'header'>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = window.localStorage.getItem('malosha_owner_profile_tab');
-      if (saved === 'poster' || saved === 'cartoon' || saved === 'header' || saved === 'profile') {
-        return saved;
-      }
-    }
-    return 'profile';
-  });
+  const [profileTab, setProfileTab] = useState<'profile' | 'poster' | 'cartoon' | 'header'>(() =>
+    openPosterStudioSignal > 0 ? 'poster' : 'profile'
+  );
+  const lastHandledPosterSignalRef = useRef<number>(openPosterStudioSignal > 0 ? openPosterStudioSignal : 0);
   const [headerStudioSubTab, setHeaderStudioSubTab] = useState<'header' | 'kijiweni'>('header');
   const [openAccordions, setOpenAccordions] = useState<Record<string, boolean>>({});
   const [openPayoutsSignal, setOpenPayoutsSignal] = useState(0);
@@ -384,9 +399,75 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   const [copiedUnlockUrl, setCopiedUnlockUrl] = useState(false);
 
   const isStudioTab = Boolean(profileTab !== 'profile');
+  const availablePlatformModules = useMemo(
+    () => getAvailableSelectableModules({ hideVideo: hideVideoTab, hideMpoll: hideMpollTab }),
+    [hideVideoTab, hideMpollTab]
+  );
+  const [moduleDraft, setModuleDraft] = useState<AppModuleId[]>(() =>
+    enabledModules && enabledModules.length > 0
+      ? enabledModules
+      : getDefaultRegistrationModules({ hideVideo: hideVideoTab, hideMpoll: hideMpollTab })
+  );
+  const [savingModules, setSavingModules] = useState(false);
+
+  useEffect(() => {
+    const next =
+      enabledModules && enabledModules.length > 0
+        ? enabledModules
+        : getDefaultRegistrationModules({ hideVideo: hideVideoTab, hideMpoll: hideMpollTab });
+    setModuleDraft(next);
+  }, [enabledModules, hideVideoTab, hideMpollTab]);
+
+  const handleToggleModuleDraft = (modId: AppModuleId) => {
+    setModuleDraft((prev) =>
+      prev.includes(modId) ? prev.filter((id) => id !== modId) : [...prev, modId]
+    );
+  };
+
+  const handleSaveModulesClick = async () => {
+    if (!onSaveEnabledModules || savingModules) return;
+    const cleaned = sanitizeEnabledModules(moduleDraft);
+    if (!cleaned || cleaned.length === 0) {
+      onToast(
+        tr(
+          'Chagua angalau kipengele kimoja kabla ya kuhifadhi.',
+          'Please tick at least one module before saving.'
+        ),
+        'error'
+      );
+      return;
+    }
+    setSavingModules(true);
+    try {
+      await onSaveEnabledModules(cleaned);
+    } finally {
+      setSavingModules(false);
+    }
+  };
+
+  const quickHeaderStats = useMemo(() => {
+    if (!userUid) return { totalPosts: 0, totalLikes: 0 };
+    let totalPosts = 0;
+    let totalLikes = 0;
+    for (let i = 0; i < topics.length; i += 1) {
+      const t = topics[i];
+      if (t.authorId === userUid) {
+        totalPosts += 1;
+        totalLikes += t.upvotesCount || 0;
+      }
+    }
+    for (let i = 0; i < videos.length; i += 1) {
+      const v = videos[i];
+      if (v.authorId === userUid) {
+        totalPosts += 1;
+        totalLikes += v.likesCount || 0;
+      }
+    }
+    return { totalPosts, totalLikes };
+  }, [topics, videos, userUid]);
 
   const ownMetrics = useMemo(() => {
-    if (!userUid || !userProfile) return null;
+    if (!userUid || !userProfile || !openAccordions.stats_monetization) return null;
     return computeAuthorMetrics(
       topics,
       userUid,
@@ -403,14 +484,11 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
         bioLength: (userProfile.bio || '').trim().length,
       }
     );
-  }, [topics, videos, userUid, userProfile, friendsCount, userEmailVerified]);
+  }, [topics, videos, userUid, userProfile, friendsCount, userEmailVerified, openAccordions.stats_monetization]);
 
   const selectProfileTab = (next: 'profile' | 'poster' | 'cartoon' | 'header') => {
     setProfileTab(next);
     setPrivacyDetailsOpen(false);
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem('malosha_owner_profile_tab', next);
-    }
   };
 
   const toggleAccordion = (key: string) => {
@@ -418,6 +496,9 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
       const nextOpen = !prev[key];
       if (key === 'profile_edit' && !nextOpen) {
         setPrivacyDetailsOpen(false);
+      }
+      if (nextOpen && (key === 'my_reports' || key === 'admin_moderation')) {
+        onRequestReports?.();
       }
       return {
         ...prev,
@@ -434,23 +515,27 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   useEffect(() => {
     if (!isAdmin && profileTab === 'header') {
       setProfileTab('profile');
-    } else if (typeof window !== 'undefined' && openAdminMembersSignal === 0) {
-      const saved = window.localStorage.getItem('malosha_owner_profile_tab');
-      if (saved === 'poster' || saved === 'cartoon' || (saved === 'header' && isAdmin) || saved === 'profile') {
-        setProfileTab(saved);
-      }
     }
-  }, [isAdmin, openAdminMembersSignal, profileTab]);
+  }, [isAdmin, profileTab]);
+
+  useEffect(() => {
+    if (openPosterStudioSignal > 0 && openPosterStudioSignal !== lastHandledPosterSignalRef.current) {
+      lastHandledPosterSignalRef.current = openPosterStudioSignal;
+      setProfileTab('poster');
+      setPrivacyDetailsOpen(false);
+    }
+  }, [openPosterStudioSignal]);
 
   useEffect(() => {
     if (openAdminMembersSignal > 0 && isAdmin) {
       setProfileTab('profile');
+      onRequestReports?.();
       setOpenAccordions((prev) => ({
         ...prev,
         admin_moderation: true,
       }));
     }
-  }, [openAdminMembersSignal, isAdmin]);
+  }, [openAdminMembersSignal, isAdmin, onRequestReports]);
 
   const hasPasswordProvider = useMemo(
     () => userProviders.includes('password') || passwordLinkedNow,
@@ -987,11 +1072,11 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                   <span>
                     {tr('Jumla ya Post', 'Total Posts')}{' '}
                     <strong className="font-semibold text-slate-800">
-                      {(ownMetrics ? ownMetrics.postsCount + ownMetrics.videosCount : 0).toLocaleString()}
+                      {quickHeaderStats.totalPosts.toLocaleString()}
                     </strong>{' '}
                     · {tr('Jumla ya Likes', 'Total Likes')}{' '}
                     <strong className="font-semibold text-slate-800">
-                      {(ownMetrics ? ownMetrics.totalLikesReceived : 0).toLocaleString()}
+                      {quickHeaderStats.totalLikes.toLocaleString()}
                     </strong>
                     {isAdmin && (
                       <span className="font-semibold text-[#1D4E89]">
@@ -1377,6 +1462,137 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                 {tr('Ingia / Jisajili', 'Sign in / Register')}
               </button>
             </div>
+          )}
+
+          {/* Post-login Selectable Platform Modules Accordion (Collapsed by default to save space) */}
+          {userUid && onSaveEnabledModules && (
+            <section className="overflow-hidden rounded-xl border border-sky-200 bg-white">
+              <button
+                type="button"
+                aria-expanded={Boolean(openAccordions.modules)}
+                onClick={() => toggleAccordion('modules')}
+                className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-slate-50 sm:px-5"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-[#1D4E89] ring-1 ring-sky-200">
+                    <LayoutTemplate className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="font-display text-sm font-bold text-slate-900 sm:text-base">
+                      {tr('Vipengele Vya Mfumo Unavyotumia', 'Your Active Platform Modules')}
+                    </h2>
+                    <p className="truncate text-xs text-slate-500">
+                      {tr(
+                        `Umechagua vipengele ${moduleDraft.length} kati ya ${availablePlatformModules.length} · Bonyeza kuweka tick`,
+                        `${moduleDraft.length} of ${availablePlatformModules.length} modules ticked · Tap to customize`
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-200 ${
+                    openAccordions.modules ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {Boolean(openAccordions.modules) && (
+                <div className="border-t border-slate-100 px-4 py-4 sm:px-5 sm:py-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-slate-500">
+                      {tr(
+                        'Weka tick vipengele unavyopenda kuvitumia tu. Vipengele visivyowekwa tick havitapakia data wala kuonekana.',
+                        'Tick only the modules you want to use. Unticked modules stay hidden and save reads.'
+                      )}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allIds = availablePlatformModules.map((m) => m.id);
+                          setModuleDraft((prev) =>
+                            prev.length === allIds.length ? [allIds[0]] : allIds
+                          );
+                        }}
+                        className="inline-flex min-h-[36px] items-center rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        {moduleDraft.length === availablePlatformModules.length
+                          ? tr('Punguza', 'Minimal')
+                          : tr('Chagua Zote', 'Select All')}
+                      </button>
+                      {onReturnToPlatform && (
+                        <button
+                          type="button"
+                          onClick={onReturnToPlatform}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-[#1D4E89] hover:bg-sky-100"
+                        >
+                          <span>{tr('Fungua Mfumo Wangu', 'Open My View')}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {availablePlatformModules.map((mod) => {
+                      const checked = moduleDraft.includes(mod.id);
+                      return (
+                        <label
+                          key={`settings-mod-${mod.id}`}
+                          className={`flex min-h-[48px] cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors ${
+                            checked
+                              ? 'border-[#1D4E89] bg-sky-50/70 text-slate-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={savingModules}
+                            onChange={() => handleToggleModuleDraft(mod.id)}
+                            className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-[#1D4E89] focus:ring-[#1D4E89]"
+                          />
+                          <span className="min-w-0 leading-tight">
+                            <span className="block text-xs font-bold">
+                              {lang === 'en' ? mod.labelEn : mod.labelSw}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] text-slate-500">
+                              {lang === 'en' ? mod.shortDescEn : mod.shortDescSw}
+                            </span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                    <p className="text-xs font-medium text-slate-600">
+                      {tr(
+                        `Umechagua vipengele ${moduleDraft.length} kati ya ${availablePlatformModules.length}`,
+                        `${moduleDraft.length} of ${availablePlatformModules.length} modules selected`
+                      )}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={savingModules}
+                      onClick={() => void handleSaveModulesClick()}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#0E2640] px-5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#163A5F] disabled:opacity-60"
+                    >
+                      {savingModules ? (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Check className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                      )}
+                      <span>
+                        {savingModules
+                          ? tr('Inahifadhi...', 'Saving...')
+                          : tr('Hifadhi Vipengele', 'Save Modules')}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
           )}
 
           {/* Accordion 1: Official Tanzania Member ID Card */}
@@ -1933,87 +2149,91 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
           )}
 
           {/* Accordion 3: Creator Metrics, Hard Monetization Rules & Monthly Payouts */}
-          {userUid && userProfile && ownMetrics && (() => {
-            const criteria = [
-              {
-                label: tr('Wafuasi (Followers)', 'Followers'),
-                currentText: ownMetrics.followersCount.toLocaleString(),
-                targetText: MONETIZATION_REQUIREMENTS.minFollowers.toLocaleString(),
-                met: ownMetrics.followersCount >= MONETIZATION_REQUIREMENTS.minFollowers,
-              },
-              {
-                label: tr('Marafiki (Friends / DM)', 'Friends / Direct Contacts'),
-                currentText: ownMetrics.friendsCount.toLocaleString(),
-                targetText: MONETIZATION_REQUIREMENTS.minFriends.toLocaleString(),
-                met: ownMetrics.friendsCount >= MONETIZATION_REQUIREMENTS.minFriends,
-              },
-              {
-                label: tr('Machapisho Yote (Posts)', 'Total Posts'),
-                currentText: ownMetrics.postsCount.toLocaleString(),
-                targetText: MONETIZATION_REQUIREMENTS.minPosts.toLocaleString(),
-                met: ownMetrics.postsCount >= MONETIZATION_REQUIREMENTS.minPosts,
-              },
-              {
-                label: tr('Makala za Kina (Articles)', 'In-Depth Articles (Makala)'),
-                currentText: ownMetrics.articlesCount.toLocaleString(),
-                targetText: MONETIZATION_REQUIREMENTS.minArticles.toLocaleString(),
-                met: ownMetrics.articlesCount >= MONETIZATION_REQUIREMENTS.minArticles,
-              },
-              {
-                label: tr('Video Zilizopakiwa', 'Videos Posted'),
-                currentText: ownMetrics.videosCount.toLocaleString(),
-                targetText: MONETIZATION_REQUIREMENTS.minVideos.toLocaleString(),
-                met: ownMetrics.videosCount >= MONETIZATION_REQUIREMENTS.minVideos,
-              },
-              {
-                label: tr('Likes Ulizopokea', 'Likes Received'),
-                currentText: ownMetrics.totalLikesReceived.toLocaleString(),
-                targetText: MONETIZATION_REQUIREMENTS.minLikes.toLocaleString(),
-                met: ownMetrics.totalLikesReceived >= MONETIZATION_REQUIREMENTS.minLikes,
-              },
-              {
-                label: tr('Maoni Uliyopokea', 'Comments Received'),
-                currentText: ownMetrics.totalCommentsReceived.toLocaleString(),
-                targetText: MONETIZATION_REQUIREMENTS.minComments.toLocaleString(),
-                met: ownMetrics.totalCommentsReceived >= MONETIZATION_REQUIREMENTS.minComments,
-              },
-              {
-                label: tr('Shares / Kushirikiwa', 'Shares Received'),
-                currentText: ownMetrics.totalSharesReceived.toLocaleString(),
-                targetText: MONETIZATION_REQUIREMENTS.minShares.toLocaleString(),
-                met: ownMetrics.totalSharesReceived >= MONETIZATION_REQUIREMENTS.minShares,
-              },
-              {
-                label: tr('Majibu Uliyoandika (Replies)', 'Replies Written'),
-                currentText: ownMetrics.repliesGivenCount.toLocaleString(),
-                targetText: MONETIZATION_REQUIREMENTS.minRepliesGiven.toLocaleString(),
-                met: ownMetrics.repliesGivenCount >= MONETIZATION_REQUIREMENTS.minRepliesGiven,
-              },
-              {
-                label: tr('Umri wa Akaunti (Siku)', 'Account Age (Days)'),
-                currentText: `${ownMetrics.accountAgeDays.toLocaleString()} ${tr('siku', 'd')}`,
-                targetText: `${MONETIZATION_REQUIREMENTS.minAccountDays.toLocaleString()} ${tr('siku', 'd')}`,
-                met: ownMetrics.accountAgeDays >= MONETIZATION_REQUIREMENTS.minAccountDays,
-              },
-              {
-                label: tr('Beji Rasmi ya Uthibitisho', 'Official Verification Badge'),
-                currentText: ownMetrics.hasVerificationBadge
-                  ? getBadgeLabel(userProfile.verificationBadge, true)
-                  : tr('Hana', 'None'),
-                targetText: tr('Inahitajika', 'Required'),
-                met: ownMetrics.hasVerificationBadge,
-              },
-              {
-                label: tr('Email Verified, Picha, Bio & Rekodi Safi', 'Verified Email, Profile & Clean Standing'),
-                currentText: ownMetrics.hasCleanVerifiedAccount
-                  ? tr('Kamili', 'Verified')
-                  : tr('Haijakamilika', 'Incomplete'),
-                targetText: tr('Kamili (100%)', '100% Clean'),
-                met: ownMetrics.hasCleanVerifiedAccount,
-              },
-            ];
+          {userUid && userProfile && (() => {
+            const criteria = ownMetrics
+              ? [
+                  {
+                    label: tr('Wafuasi (Followers)', 'Followers'),
+                    currentText: ownMetrics.followersCount.toLocaleString(),
+                    targetText: MONETIZATION_REQUIREMENTS.minFollowers.toLocaleString(),
+                    met: ownMetrics.followersCount >= MONETIZATION_REQUIREMENTS.minFollowers,
+                  },
+                  {
+                    label: tr('Marafiki (Friends / DM)', 'Friends / Direct Contacts'),
+                    currentText: ownMetrics.friendsCount.toLocaleString(),
+                    targetText: MONETIZATION_REQUIREMENTS.minFriends.toLocaleString(),
+                    met: ownMetrics.friendsCount >= MONETIZATION_REQUIREMENTS.minFriends,
+                  },
+                  {
+                    label: tr('Machapisho Yote (Posts)', 'Total Posts'),
+                    currentText: ownMetrics.postsCount.toLocaleString(),
+                    targetText: MONETIZATION_REQUIREMENTS.minPosts.toLocaleString(),
+                    met: ownMetrics.postsCount >= MONETIZATION_REQUIREMENTS.minPosts,
+                  },
+                  {
+                    label: tr('Makala za Kina (Articles)', 'In-Depth Articles (Makala)'),
+                    currentText: ownMetrics.articlesCount.toLocaleString(),
+                    targetText: MONETIZATION_REQUIREMENTS.minArticles.toLocaleString(),
+                    met: ownMetrics.articlesCount >= MONETIZATION_REQUIREMENTS.minArticles,
+                  },
+                  {
+                    label: tr('Video Zilizopakiwa', 'Videos Posted'),
+                    currentText: ownMetrics.videosCount.toLocaleString(),
+                    targetText: MONETIZATION_REQUIREMENTS.minVideos.toLocaleString(),
+                    met: ownMetrics.videosCount >= MONETIZATION_REQUIREMENTS.minVideos,
+                  },
+                  {
+                    label: tr('Likes Ulizopokea', 'Likes Received'),
+                    currentText: ownMetrics.totalLikesReceived.toLocaleString(),
+                    targetText: MONETIZATION_REQUIREMENTS.minLikes.toLocaleString(),
+                    met: ownMetrics.totalLikesReceived >= MONETIZATION_REQUIREMENTS.minLikes,
+                  },
+                  {
+                    label: tr('Maoni Uliyopokea', 'Comments Received'),
+                    currentText: ownMetrics.totalCommentsReceived.toLocaleString(),
+                    targetText: MONETIZATION_REQUIREMENTS.minComments.toLocaleString(),
+                    met: ownMetrics.totalCommentsReceived >= MONETIZATION_REQUIREMENTS.minComments,
+                  },
+                  {
+                    label: tr('Shares / Kushirikiwa', 'Shares Received'),
+                    currentText: ownMetrics.totalSharesReceived.toLocaleString(),
+                    targetText: MONETIZATION_REQUIREMENTS.minShares.toLocaleString(),
+                    met: ownMetrics.totalSharesReceived >= MONETIZATION_REQUIREMENTS.minShares,
+                  },
+                  {
+                    label: tr('Majibu Uliyoandika (Replies)', 'Replies Written'),
+                    currentText: ownMetrics.repliesGivenCount.toLocaleString(),
+                    targetText: MONETIZATION_REQUIREMENTS.minRepliesGiven.toLocaleString(),
+                    met: ownMetrics.repliesGivenCount >= MONETIZATION_REQUIREMENTS.minRepliesGiven,
+                  },
+                  {
+                    label: tr('Umri wa Akaunti (Siku)', 'Account Age (Days)'),
+                    currentText: `${ownMetrics.accountAgeDays.toLocaleString()} ${tr('siku', 'd')}`,
+                    targetText: `${MONETIZATION_REQUIREMENTS.minAccountDays.toLocaleString()} ${tr('siku', 'd')}`,
+                    met: ownMetrics.accountAgeDays >= MONETIZATION_REQUIREMENTS.minAccountDays,
+                  },
+                  {
+                    label: tr('Beji Rasmi ya Uthibitisho', 'Official Verification Badge'),
+                    currentText: ownMetrics.hasVerificationBadge
+                      ? getBadgeLabel(userProfile.verificationBadge, true)
+                      : tr('Hana', 'None'),
+                    targetText: tr('Inahitajika', 'Required'),
+                    met: ownMetrics.hasVerificationBadge,
+                  },
+                  {
+                    label: tr('Email Verified, Picha, Bio & Rekodi Safi', 'Verified Email, Profile & Clean Standing'),
+                    currentText: ownMetrics.hasCleanVerifiedAccount
+                      ? tr('Kamili', 'Verified')
+                      : tr('Haijakamilika', 'Incomplete'),
+                    targetText: tr('Kamili (100%)', '100% Clean'),
+                    met: ownMetrics.hasCleanVerifiedAccount,
+                  },
+                ]
+              : [];
 
-            const canSeeMonthlyPayout = isAdmin || ownMetrics.isEligibleForMonetization;
+            const canSeeMonthlyPayout = Boolean(
+              isAdmin || (ownMetrics && ownMetrics.isEligibleForMonetization)
+            );
 
             return (
               <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -2032,20 +2252,25 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                         {tr('Masharti Magumu ya Kulipwa & Kiasi cha Pesa', 'Creator Payout Criteria & Monthly Earnings')}
                       </h2>
                       <p className="truncate text-xs text-slate-500 tabular-nums">
-                        {ownMetrics.isEligibleForMonetization
+                        {!ownMetrics
                           ? tr(
-                              `Umefuzu vigezo vyote ${ownMetrics.totalCriteriaCount}/${ownMetrics.totalCriteriaCount} · Malipo ya Mwezi: TZS ${ownMetrics.monthlyTotalPayoutTzs.toLocaleString()}`,
-                              `All ${ownMetrics.totalCriteriaCount}/${ownMetrics.totalCriteriaCount} met · Monthly Payout: TZS ${ownMetrics.monthlyTotalPayoutTzs.toLocaleString()}`
+                              'Fungua kuona vigezo 12 vya kulipwa, takwimu & makadirio yako',
+                              'Expand to view all 12 payout criteria & earnings'
                             )
-                          : isAdmin
+                          : ownMetrics.isEligibleForMonetization
                             ? tr(
-                                `Vigezo ${ownMetrics.metCriteriaCount}/${ownMetrics.totalCriteriaCount} (${ownMetrics.progressPercent}%) · Muonekano wa Mmiliki: Makadirio TZS ${ownMetrics.projectedMonthlyWithBaseTzs.toLocaleString()}/mwezi`,
-                                `Criteria ${ownMetrics.metCriteriaCount}/${ownMetrics.totalCriteriaCount} (${ownMetrics.progressPercent}%) · Owner View: Est. TZS ${ownMetrics.projectedMonthlyWithBaseTzs.toLocaleString()}/mo`
+                                `Umefuzu vigezo vyote ${ownMetrics.totalCriteriaCount}/${ownMetrics.totalCriteriaCount} · Malipo ya Mwezi: TZS ${ownMetrics.monthlyTotalPayoutTzs.toLocaleString()}`,
+                                `All ${ownMetrics.totalCriteriaCount}/${ownMetrics.totalCriteriaCount} met · Monthly Payout: TZS ${ownMetrics.monthlyTotalPayoutTzs.toLocaleString()}`
                               )
-                            : tr(
-                                `Vigezo ${ownMetrics.metCriteriaCount}/${ownMetrics.totalCriteriaCount} (${ownMetrics.progressPercent}%) · Malipo ya mwezi yamefungwa mpaka ukamilishe vyote 12`,
-                                `${ownMetrics.metCriteriaCount}/${ownMetrics.totalCriteriaCount} criteria (${ownMetrics.progressPercent}%) · Monthly payouts locked until all 12 met`
-                              )}
+                            : isAdmin
+                              ? tr(
+                                  `Vigezo ${ownMetrics.metCriteriaCount}/${ownMetrics.totalCriteriaCount} (${ownMetrics.progressPercent}%) · Muonekano wa Mmiliki: Makadirio TZS ${ownMetrics.projectedMonthlyWithBaseTzs.toLocaleString()}/mwezi`,
+                                  `Criteria ${ownMetrics.metCriteriaCount}/${ownMetrics.totalCriteriaCount} (${ownMetrics.progressPercent}%) · Owner View: Est. TZS ${ownMetrics.projectedMonthlyWithBaseTzs.toLocaleString()}/mo`
+                                )
+                              : tr(
+                                  `Vigezo ${ownMetrics.metCriteriaCount}/${ownMetrics.totalCriteriaCount} (${ownMetrics.progressPercent}%) · Malipo ya mwezi yamefungwa mpaka ukamilishe vyote 12`,
+                                  `${ownMetrics.metCriteriaCount}/${ownMetrics.totalCriteriaCount} criteria (${ownMetrics.progressPercent}%) · Monthly payouts locked until all 12 met`
+                                )}
                       </p>
                     </div>
                   </div>
@@ -2057,7 +2282,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                   />
                 </button>
 
-                {openAccordions.stats_monetization && (
+                {openAccordions.stats_monetization && ownMetrics && (
                   <div className="space-y-4 border-t border-slate-100 p-4 sm:p-5">
                     {/* Header Progress & Status */}
                     <div className="rounded-xl border border-amber-200 bg-gradient-to-br from-amber-50/70 via-white to-sky-50/40 p-4 sm:p-5">
@@ -3038,8 +3263,8 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
             </section>
           )}
 
-          {/* Accordion 7: User's Safety Reports */}
-          {userUid && !isAdmin && myReports.length > 0 && (
+          {/* Accordion 7: User's Safety Reports (Loaded lazily on expand to save Firestore reads) */}
+          {userUid && !isAdmin && (
             <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
               <button
                 type="button"
@@ -3053,7 +3278,9 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                   </span>
                   <div className="min-w-0">
                     <h2 className="truncate font-display text-sm font-bold text-slate-900 sm:text-base tabular-nums">
-                      {tr(`Ripoti Zako za Usalama (${myReports.length})`, `Your Safety Reports (${myReports.length})`)}
+                      {myReports.length > 0
+                        ? tr(`Ripoti Zako za Usalama (${myReports.length})`, `Your Safety Reports (${myReports.length})`)
+                        : tr('Ripoti Zako za Usalama', 'Your Safety Reports')}
                     </h2>
                     <p className="truncate text-xs text-slate-500">
                       {tr('Fuatilia hali ya ukaguzi wa ripoti ulizotuma', 'Track review status of your submitted reports')}
@@ -3070,41 +3297,50 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
 
               {openAccordions.my_reports && (
                 <div className="border-t border-slate-100 p-4 sm:p-5">
-                  <div className="divide-y divide-slate-200 rounded-lg border border-slate-200">
-                    {myReports.map((rep) => (
-                      <div
-                        key={rep.id}
-                        className="flex items-center justify-between gap-4 px-4 py-3 text-xs"
-                      >
-                        <div>
-                          <p className="font-medium text-slate-800">
-                            {getReportReasonLabel(rep.reason)}
-                          </p>
-                          <p className="mt-0.5 text-slate-500">
-                            {rep.targetType === 'topic'
-                              ? tr('Mada', 'Post')
-                              : tr('Jibu', 'Comment')}{' '}
-                            · {formatTime(rep.createdAt)}
-                          </p>
-                        </div>
-                        <span
-                          className={`font-medium ${
-                            rep.status === 'reviewed'
-                              ? 'text-emerald-800'
-                              : rep.status === 'dismissed'
-                                ? 'text-slate-500'
-                                : 'text-amber-800'
-                          }`}
+                  {myReports.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      {tr(
+                        'Hakuna ripoti za usalama ulizotuma hadi sasa.',
+                        'You have not submitted any safety reports yet.'
+                      )}
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-200 rounded-lg border border-slate-200">
+                      {myReports.map((rep) => (
+                        <div
+                          key={rep.id}
+                          className="flex items-center justify-between gap-4 px-4 py-3 text-xs"
                         >
-                          {rep.status === 'reviewed'
-                            ? tr('Imekaguliwa', 'Reviewed')
-                            : rep.status === 'dismissed'
-                              ? tr('Imepuuzwa', 'Dismissed')
-                              : tr('Inasubiri Ukaguzi', 'Pending Review')}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                          <div>
+                            <p className="font-medium text-slate-800">
+                              {getReportReasonLabel(rep.reason)}
+                            </p>
+                            <p className="mt-0.5 text-slate-500">
+                              {rep.targetType === 'topic'
+                                ? tr('Mada', 'Post')
+                                : tr('Jibu', 'Comment')}{' '}
+                              · {formatTime(rep.createdAt)}
+                            </p>
+                          </div>
+                          <span
+                            className={`font-medium ${
+                              rep.status === 'reviewed'
+                                ? 'text-emerald-800'
+                                : rep.status === 'dismissed'
+                                  ? 'text-slate-500'
+                                  : 'text-amber-800'
+                            }`}
+                          >
+                            {rep.status === 'reviewed'
+                              ? tr('Imekaguliwa', 'Reviewed')
+                              : rep.status === 'dismissed'
+                                ? tr('Imepuuzwa', 'Dismissed')
+                                : tr('Inasubiri Ukaguzi', 'Pending Review')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </section>

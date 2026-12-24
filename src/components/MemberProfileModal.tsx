@@ -46,6 +46,14 @@ import {
 import { Avatar, OnlineStatusPill } from './Avatar';
 import { StudioAccordion } from './StudioUiPrimitives';
 import { VerificationBadge } from './VerificationBadge';
+import {
+  isFollowingNewsSource,
+  isNewsSourceVirtualUid,
+  normalizeNewsSourceKey,
+  setFollowingMemberUid,
+  subscribeKijiweniPrefsChange,
+  toggleFollowedNewsSource,
+} from '../utils/kijiweniNewsPrefs';
 
 interface MemberProfileModalProps {
   memberUid: string | null;
@@ -103,6 +111,8 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
   const [banPromptOpen, setBanPromptOpen] = useState(false);
   const [banReasonDraft, setBanReasonDraft] = useState('');
 
+  const isNewsSourceProfile = isNewsSourceVirtualUid(memberUid);
+
   useEffect(() => {
     setActiveModalTab('overview');
     setPostBoardFilter('all');
@@ -114,6 +124,16 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
       setFollowing(false);
       setFollowersDelta(0);
       return;
+    }
+
+    if (isNewsSourceProfile) {
+      setProfile(null);
+      setFollowersDelta(0);
+      setFollowing(isFollowingNewsSource(currentUser?.uid, fallbackName));
+      setLoading(false);
+      return subscribeKijiweniPrefsChange(() => {
+        setFollowing(isFollowingNewsSource(currentUser?.uid, fallbackName));
+      });
     }
 
     let cancelled = false;
@@ -129,17 +149,24 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
       if (cancelled) return;
       setProfile(loadedProfile);
       setFollowing(isFollowing);
+      if (currentUser?.uid) {
+        setFollowingMemberUid(currentUser.uid, memberUid, isFollowing);
+      }
       setLoading(false);
     });
 
     return () => {
       cancelled = true;
     };
-  }, [memberUid, currentUser]);
+  }, [memberUid, currentUser, isNewsSourceProfile, fallbackName]);
 
   const isSelf = currentUser?.uid === memberUid;
   const effectiveName = profile?.displayName || fallbackName || 'Mwanachama';
   const effectivePhoto = profile?.photoURL || fallbackPhoto || '';
+  const effectiveBadge =
+    isNewsSourceProfile && (!profile?.verificationBadge || profile.verificationBadge === 'none')
+      ? 'organization'
+      : profile?.verificationBadge || 'none';
   const isDetailsPublic = Boolean(profile?.profileDetailsPublic);
   const canViewDetails = isSelf || isAdmin || isDetailsPublic;
   const effectiveFollowersCount = Math.max(
@@ -166,9 +193,15 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
 
   const allMemberPosts = useMemo(() => {
     if (!memberUid) return [];
+    const targetSourceKey = isNewsSourceProfile ? normalizeNewsSourceKey(effectiveName) : '';
     return topics
       .filter((t) => {
-        if (t.authorId !== memberUid || t.status === 'archived') return false;
+        if (t.status === 'archived') return false;
+        const matchesAuthor = isNewsSourceProfile
+          ? (targetSourceKey && normalizeNewsSourceKey(t.newsSource || t.authorName) === targetSourceKey) ||
+            (memberUid === 'malosha_live_wire' && (t.authorId === 'malosha_live_wire' || t.isAiNews))
+          : t.authorId === memberUid;
+        if (!matchesAuthor) return false;
         if (t.status === 'private' && !isSelf) return false;
         if (isRestrictedSuspended && normalizeBoardCategory(t.category) !== 'Kijiweni') {
           return false;
@@ -180,7 +213,7 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
         const bm = b.createdAt ? b.createdAt.toMillis() : Date.now();
         return bm - am;
       });
-  }, [topics, memberUid, isSelf, isRestrictedSuspended]);
+  }, [topics, memberUid, isNewsSourceProfile, effectiveName, isSelf, isRestrictedSuspended]);
 
   const filteredMemberPosts = useMemo(() => {
     if (postBoardFilter === 'all') return allMemberPosts;
@@ -195,6 +228,24 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
   const isTargetBanned = profile?.accountStatus === 'banned';
 
   const handleToggleFollow = async () => {
+    if (isNewsSourceProfile) {
+      if (isSelf || followBusy) return;
+      const next = toggleFollowedNewsSource(currentUser?.uid, effectiveName);
+      setFollowing(next);
+      setFollowersDelta((d) => d + (next ? 1 : -1));
+      onToast(
+        next
+          ? tr(
+              `Umeanza kumfuata ${effectiveName}. Utapata habari zake zaidi!`,
+              `You are now following ${effectiveName}.`
+            )
+          : tr(
+              `Umeacha kumfuata ${effectiveName}.`,
+              `Unfollowed ${effectiveName}.`
+            )
+      );
+      return;
+    }
     if (!currentUser) {
       onToast(
         tr(
@@ -227,6 +278,7 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
         prevFollowing
       );
       setFollowing(next);
+      setFollowingMemberUid(currentUser.uid, memberUid, next);
       setFollowersDelta((d) => d + (next ? 1 : -1));
       onToast(
         next
@@ -450,10 +502,10 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
                 <h2 className="min-w-0 truncate whitespace-nowrap font-sans text-xl font-extrabold tracking-tight text-[#0F1419] sm:text-2xl">
                   {effectiveName}
                 </h2>
-                {profile && profile.verificationBadge !== 'none' && (
+                {effectiveBadge !== 'none' && (
                   <span className="inline-flex shrink-0 items-center">
                     <VerificationBadge
-                      badge={profile.verificationBadge}
+                      badge={effectiveBadge}
                       size="md"
                     />
                   </span>
@@ -470,9 +522,9 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
                     @{formatMemberCode(memberUid).toLowerCase()}
                   </span>
                 )}
-                {profile?.verificationBadge && profile.verificationBadge !== 'none' && (
+                {effectiveBadge !== 'none' && (
                   <span className="font-medium text-[#1D4E89]">
-                    · {getBadgeLabel(profile.verificationBadge, true)}
+                    · {isNewsSourceProfile ? tr('Chanzo cha Habari Kilichothibitishwa', 'Verified News Source') : getBadgeLabel(effectiveBadge, true)}
                   </span>
                 )}
                 <OnlineStatusPill uid={memberUid} />
@@ -550,11 +602,11 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
                       <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
                     <span>
-                      {following ? tr('Unafuatilia', 'Following') : tr('Fuata', 'Follow')}
+                      {following ? tr('Acha kufuata', 'Unfollow') : tr('Fuata', 'Follow')}
                     </span>
                   </button>
 
-                  {onStartPrivateChat && (
+                  {onStartPrivateChat && !isNewsSourceProfile && (
                     <button
                       type="button"
                       disabled={startingChat}

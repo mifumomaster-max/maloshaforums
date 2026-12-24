@@ -33,6 +33,7 @@ import {
   Send,
   Settings,
   Share2,
+  Shield,
   Smile,
   Store,
   Trash2,
@@ -184,6 +185,8 @@ interface ForumChatViewProps {
   groupReadCursors?: MchartGroupReadCursor[];
   groupUnreadCount?: number;
   onBackToForum?: () => void;
+  showBackToForum?: boolean;
+  onOpenAccountSettings?: () => void;
   pendingGroupInvite?: boolean;
   pendingGroupInviteCode?: string | null;
   onDismissGroupInvite?: () => void;
@@ -204,6 +207,7 @@ interface ForumChatViewProps {
     destructive: boolean;
     action: () => Promise<void>;
   }) => void;
+  onRequestMemberDirectory?: () => void;
 }
 
 const QUICK_EMOJIS = [
@@ -291,6 +295,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   statuses,
   loadingStatuses,
   memberCandidates,
+  onRequestMemberDirectory,
   notes,
   loadingNotes,
   unreadNotesCount = 0,
@@ -312,6 +317,8 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   groupReadCursors = [],
   groupUnreadCount = 0,
   onBackToForum,
+  showBackToForum = true,
+  onOpenAccountSettings,
   pendingGroupInvite = false,
   pendingGroupInviteCode = null,
   onDismissGroupInvite,
@@ -2201,7 +2208,7 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
           <header className="relative z-30 shrink-0 touch-none bg-[#075E54] text-white">
             <div className="flex items-center justify-between gap-2 px-3 py-2 sm:px-5 sm:py-2.5">
               <div className="flex min-w-0 items-center gap-2.5">
-                {onBackToForum && (
+                {onBackToForum && showBackToForum && (
                   <button
                     type="button"
                     onClick={onBackToForum}
@@ -2359,6 +2366,20 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                           <Share2 className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
                           <span>{tr('Shiriki Kiungo cha Mchat', 'Share Mchat Link')}</span>
                         </button>
+                        {onOpenAccountSettings && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              onOpenAccountSettings();
+                            }}
+                            className="flex min-h-[44px] w-full items-center gap-3 border-t border-slate-100 px-4 text-left text-xs font-bold text-[#0E2640] hover:bg-sky-50"
+                          >
+                            <Shield className="h-4 w-4 shrink-0 text-[#1D4E89]" aria-hidden="true" />
+                            <span>{tr('Vipengele & Akaunti', 'Modules & Account')}</span>
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2561,7 +2582,11 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 hideCommunityGroup={userMchatPrefs.hideCommunityGroup}
                 customGroupMemberships={customGroupMemberships}
                 onOpenThemePicker={() => setThemePickerOpen(true)}
-                onOpenCreateGroup={() => setCreateGroupOpen(true)}
+                onOpenCreateGroup={() => {
+                  onRequestMemberDirectory?.();
+                  setCreateGroupOpen(true);
+                }}
+                onRequestMemberDirectory={onRequestMemberDirectory}
                 onOpenOwnerGroups={isAdmin ? () => setOwnerGroupsOpen(true) : undefined}
                 onOpenCustomGroup={(gid) => {
                   setActiveCustomGroupId(gid);

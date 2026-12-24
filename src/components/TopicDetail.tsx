@@ -15,6 +15,7 @@ import {
   Flag,
   Heart,
   Languages,
+  LayoutTemplate,
   Loader2,
   Lock,
   MapPin,
@@ -27,6 +28,7 @@ import {
   Store,
   Trash2,
   Unlock,
+  UserPlus,
 } from 'lucide-react';
 import {
   AuthPromptReason,
@@ -49,11 +51,20 @@ import { estimateReadMinutes, formatElapsedMinutesLabel } from '../utils/formatt
 import { hasScholarlyFormatting } from '../utils/editorialFormatter';
 import {
   CachedSwahiliNewsTranslation,
+  buildNewsSourceVirtualUid,
+  isFollowingNewsSource,
   readCachedKijiweniNewsTranslation,
   recordKijiweniEngagement,
   resolveTopicNewsCategory,
+  subscribeKijiweniPrefsChange,
+  toggleFollowedNewsSource,
   writeCachedKijiweniNewsTranslation,
 } from '../utils/kijiweniNewsPrefs';
+import { isAiKijiweniPost } from '../utils/kijiweniStudioBridge';
+import {
+  getUserFontOptionMeta,
+  useKijiweniUserTypography,
+} from '../utils/kijiweniUserTypography';
 import {
   MakalaReadProgressEntry,
   clearMakalaReadProgress,
@@ -71,7 +82,7 @@ import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { MakalaArticleRenderer } from './MakalaArticleRenderer';
 import { LinkedText, RichText, extractFirstUrl } from './RichText';
 import { FacebookCommentsThread } from './FacebookCommentsThread';
-import { AuthorVerificationBadge } from './VerificationBadge';
+import { AuthorVerificationBadge, VerificationBadge } from './VerificationBadge';
 import { OrderedPhotoAlbum } from './OrderedPhotoAlbum';
 import { InlineBusinessShowcase } from './InlineBusinessShowcase';
 
@@ -111,6 +122,8 @@ interface TopicDetailProps {
   hasUnseenBusinessAds?: boolean;
   unseenBusinessAdsCount?: number;
   onMarkBusinessAdsSeen?: () => void;
+  onSendToPosterStudio?: (topic: Topic) => void;
+  onHideAiPostForUser?: (topic: Topic) => void;
 }
 
 export const TopicDetail: React.FC<TopicDetailProps> = ({
@@ -143,6 +156,8 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
   hasUnseenBusinessAds = false,
   unseenBusinessAdsCount = 0,
   onMarkBusinessAdsSeen,
+  onSendToPosterStudio,
+  onHideAiPostForUser,
 }) => {
   const { lang, tr, formatTime, getBoardLabel, getJobTypeLabel, getMakalaSectionLabel } = useLanguage();
   const [coverFailed, setCoverFailed] = useState(false);
@@ -157,6 +172,25 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
     () => readCachedKijiweniNewsTranslation(userUid, topic.id)
   );
   const autoTranslatedTopicIdsRef = useRef<Set<string>>(new Set());
+  const isVirtualNewsAuthor =
+    topic.authorId === 'malosha_live_wire' || topic.id.startsWith('live_news_');
+  const newsPublisherName = (topic.newsSource || topic.authorName || 'Malosha Wire').trim();
+  const newsPublisherUid = isVirtualNewsAuthor
+    ? buildNewsSourceVirtualUid(newsPublisherName)
+    : topic.authorId;
+  const resolvedDetailNewsCat = resolveTopicNewsCategory(topic);
+  const userTypography = useKijiweniUserTypography(userUid);
+  const userTitleFontMeta = getUserFontOptionMeta(userTypography.titleFont);
+  const userBodyFontMeta = getUserFontOptionMeta(userTypography.bodyFont);
+  const [followingDetailSource, setFollowingDetailSource] = useState<boolean>(() =>
+    isFollowingNewsSource(userUid, newsPublisherName)
+  );
+  useEffect(() => {
+    setFollowingDetailSource(isFollowingNewsSource(userUid, newsPublisherName));
+    return subscribeKijiweniPrefsChange(() => {
+      setFollowingDetailSource(isFollowingNewsSource(userUid, newsPublisherName));
+    });
+  }, [userUid, newsPublisherName]);
 
   const activeBusinessAds = React.useMemo(
     () => businessAds.filter((ad) => ad.isActive),
@@ -190,7 +224,9 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
   }, []);
 
   const isTopicAuthor = userUid !== null && topic.authorId === userUid;
-  const canManageTopic = isTopicAuthor || isAdmin;
+  const isLiveSyndicatedTopic = topic.id.startsWith('live_news_');
+  const canManageTopic = !isLiveSyndicatedTopic && (isTopicAuthor || isAdmin);
+  const isAiPost = isAiKijiweniPost(topic);
   const isReadOnlySuspended = isSuspended && !isAdmin;
   const isPrivateTopic = topic.status === 'private';
   const normalizedBoard = normalizeBoardCategory(topic.category);
@@ -1127,17 +1163,25 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                         type="button"
                         onClick={() =>
                           onAuthorClick?.({
-                            uid: topic.authorId,
-                            displayName: topic.authorName,
-                            photoURL: topic.authorPhoto,
+                            uid: topic.isAiNews || isVirtualNewsAuthor ? newsPublisherUid : topic.authorId,
+                            displayName: topic.isAiNews || isVirtualNewsAuthor ? newsPublisherName : topic.authorName,
+                            photoURL: isVirtualNewsAuthor ? '' : topic.authorPhoto,
                           })
                         }
                         className="shrink-0 whitespace-nowrap text-left text-[15px] font-bold text-[#0F1419] hover:text-[#1D4E89] hover:underline"
                       >
-                        <AuthorName uid={topic.authorId} fallback={topic.authorName} />
+                        {topic.isAiNews || isVirtualNewsAuthor ? (
+                          <span>{newsPublisherName}</span>
+                        ) : (
+                          <AuthorName uid={topic.authorId} fallback={topic.authorName} />
+                        )}
                       </button>
                       <span className="inline-flex shrink-0 items-center">
-                        <AuthorVerificationBadge uid={topic.authorId} size="sm" />
+                        {isVirtualNewsAuthor || topic.isAiNews ? (
+                          <VerificationBadge badge="organization" size="sm" />
+                        ) : (
+                          <AuthorVerificationBadge uid={topic.authorId} size="sm" />
+                        )}
                       </span>
                     </div>
                   </div>
@@ -1309,6 +1353,36 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                     )}
                   </button>
                 )}
+                {onSendToPosterStudio && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSendToPosterStudio(
+                        detailActiveTitle && detailActiveTitle !== topic.title
+                          ? { ...topic, title: detailActiveTitle }
+                          : topic
+                      )
+                    }
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 font-semibold text-[#0E2640] hover:bg-sky-50"
+                  >
+                    <LayoutTemplate className="h-3.5 w-3.5 text-[#B91C1C]" aria-hidden="true" />
+                    <span>{tr('Andaa Poster', 'Poster Studio')}</span>
+                  </button>
+                )}
+                {isAiPost && onHideAiPostForUser && (
+                  <button
+                    type="button"
+                    onClick={() => onHideAiPostForUser(topic)}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 font-semibold text-red-700 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-3 w-3" aria-hidden="true" />
+                    <span>
+                      {canManageTopic
+                        ? tr('Futa Kwangu Tu', 'Delete for Me')
+                        : tr('Futa Chapisho', 'Delete Post')}
+                    </span>
+                  </button>
+                )}
                 {canManageTopic && (!isSuspended || isAdmin) && (
                   <button
                     type="button"
@@ -1316,10 +1390,10 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                     className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 font-medium text-red-700 hover:bg-red-50"
                   >
                     <Trash2 className="h-3 w-3" aria-hidden="true" />
-                    <span>{tr('Futa', 'Delete')}</span>
+                    <span>{isAiPost ? tr('Futa Kwa Wote', 'Delete All') : tr('Futa', 'Delete')}</span>
                   </button>
                 )}
-                {userUid && !isTopicAuthor && !isSuspended && (
+                {!isLiveSyndicatedTopic && userUid && !isTopicAuthor && !isSuspended && (
                   <button
                     type="button"
                     onClick={() => onOpenReport('topic', topic.id)}
@@ -1374,27 +1448,79 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                       />
                     </div>
                   )}
-                  <div className="mt-3.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
-                    {newsCat && (
-                      <span className="font-semibold text-[#075E54]">
-                        {newsCat}
-                      </span>
-                    )}
-                    {topic.newsSource && (
-                      <>
-                        <span className="text-slate-300" aria-hidden="true">·</span>
-                        <span className="font-medium text-slate-700">{topic.newsSource}</span>
-                      </>
-                    )}
-                    {topic.newsAuthor && topic.newsAuthor !== topic.newsSource && (
-                      <>
-                        <span className="text-slate-300" aria-hidden="true">·</span>
-                        <span className="text-slate-500">{topic.newsAuthor}</span>
-                      </>
+                  <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAuthorClick?.({
+                            uid: newsPublisherUid,
+                            displayName: newsPublisherName,
+                            photoURL: isVirtualNewsAuthor ? '' : topic.authorPhoto,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 font-bold text-[#0F172A] hover:text-[#1D4E89] hover:underline"
+                      >
+                        <span>{newsPublisherName}</span>
+                        {isVirtualNewsAuthor || topic.isAiNews ? (
+                          <VerificationBadge badge="organization" size="xs" />
+                        ) : (
+                          <AuthorVerificationBadge uid={topic.authorId} size="xs" />
+                        )}
+                      </button>
+                      {newsCat && (
+                        <>
+                          <span className="text-slate-300" aria-hidden="true">·</span>
+                          <span className="font-semibold text-[#075E54]">{newsCat}</span>
+                        </>
+                      )}
+                      {topic.newsAuthor && topic.newsAuthor !== topic.newsSource && (
+                        <>
+                          <span className="text-slate-300" aria-hidden="true">·</span>
+                          <span className="text-slate-500">{topic.newsAuthor}</span>
+                        </>
+                      )}
+                    </div>
+                    {(!userUid || topic.authorId !== userUid) && !followingDetailSource && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = toggleFollowedNewsSource(
+                            userUid,
+                            newsPublisherName,
+                            resolvedDetailNewsCat || undefined
+                          );
+                          setFollowingDetailSource(next);
+                          onToast(
+                            next
+                              ? tr(
+                                  `Unamfuata ${newsPublisherName}. Ukitaka kuacha, fungua wasifu wake.`,
+                                  `Following ${newsPublisherName}. Open their profile anytime to unfollow.`
+                                )
+                              : tr(
+                                  `Umeacha kumfuata ${newsPublisherName}.`,
+                                  `Unfollowed ${newsPublisherName}.`
+                                )
+                          );
+                        }}
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#1D4E89] px-3 text-[11.5px] font-bold text-white transition-colors hover:bg-[#163A5F]"
+                      >
+                        <UserPlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{tr('Fuata', 'Follow')}</span>
+                      </button>
                     )}
                   </div>
                   {detailActiveTitle.trim() && (
-                    <h1 className="mt-2 w-full font-display text-[21px] font-bold leading-[1.24] tracking-[-0.02em] text-[#0F172A] sm:text-[24px]">
+                    <h1
+                      style={
+                        isKijiweni && userTitleFontMeta
+                          ? { fontFamily: userTitleFontMeta.fontFamilyCss }
+                          : undefined
+                      }
+                      className={`mt-2.5 w-full whitespace-normal break-words text-[20px] font-bold leading-[1.32] text-[#0F172A] sm:text-[23px] ${
+                        isKijiweni && userTitleFontMeta ? '' : 'font-sans'
+                      }`}
+                    >
                       {detailActiveTitle}
                     </h1>
                   )}
@@ -1402,9 +1528,13 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                     <div className={`${detailActiveTitle.trim() ? 'mt-3' : 'mt-4'} text-[#334155]`}>
                       <RichText
                         content={cleanedDetailBody}
-                        fontStyle="sans"
+                        fontStyle={
+                          isKijiweni && userBodyFontMeta ? userBodyFontMeta.id : 'sans'
+                        }
                         scholarly={false}
-                        autoStructureParagraphs
+                        autoStructureParagraphs={
+                          !isKijiweni || !userBodyFontMeta || userBodyFontMeta.id === 'sans'
+                        }
                         posterCardFrame={isPosterCard}
                         className="text-[15px] leading-[1.68]"
                       />
@@ -1460,7 +1590,16 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
             {!isNewsTopic && (
               <>
                 {topic.title.trim() && (
-                  <h1 className="mt-4 w-full font-sans text-[18px] font-bold leading-[1.32] tracking-[-0.015em] text-[#0F1419] sm:text-[20px]">
+                  <h1
+                    style={
+                      isKijiweni && userTitleFontMeta
+                        ? { fontFamily: userTitleFontMeta.fontFamilyCss }
+                        : undefined
+                    }
+                    className={`mt-4 w-full text-[18px] font-bold leading-[1.32] tracking-[-0.015em] text-[#0F1419] sm:text-[20px] ${
+                      isKijiweni && userTitleFontMeta ? '' : 'font-sans'
+                    }`}
+                  >
                     {topic.title}
                   </h1>
                 )}
@@ -1469,7 +1608,11 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                   <div className={`${topic.title.trim() ? 'mt-3' : 'mt-4'} text-[#0B0F14]`}>
                     <RichText
                       content={topic.body}
-                      fontStyle={topic.bodyFontStyle || 'sans'}
+                      fontStyle={
+                        isKijiweni && userBodyFontMeta
+                          ? userBodyFontMeta.id
+                          : topic.bodyFontStyle || 'sans'
+                      }
                       scholarly={!isKijiweni || hasScholarlyFormatting(topic.body, topic.bodyFontStyle)}
                       posterCardFrame={isPosterCard}
                     />
@@ -1966,36 +2109,19 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
             {tr('Maoni', 'Comments')} ({topic.repliesCount})
           </h2>
 
-          {topic.id.startsWith('live_news_') ? (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
-              <p className="font-semibold text-slate-800">
-                {tr(
-                  'Habari hii ya moja kwa moja imesambazwa hivi punde.',
-                  'This live news item was just syndicated.'
-                )}
-              </p>
-              <p className="mt-1">
-                {tr(
-                  'Unaweza kuisoma yote, kubadili lugha (Kiswahili/English), kuipenda au kuishiriki. Maoni yanafunguliwa mara chapisho linapohifadhiwa kwenye mjadala wa jukwaa.',
-                  'You can read it in full, switch language (Swahili/English), like, or share it.'
-                )}
-              </p>
-            </div>
-          ) : (
-            <FacebookCommentsThread
-              topic={topic}
-              userUid={userUid}
-              userDisplayName={userDisplayName}
-              userPhoto={userPhoto}
-              isAdmin={isAdmin}
-              isSuspended={isSuspended}
-              allowAcceptAnswer={!isKijiweni}
-              onSignIn={onSignIn}
-              onOpenReport={onOpenReport}
-              onToast={onToast}
-              onRequestConfirm={onRequestConfirm}
-            />
-          )}
+          <FacebookCommentsThread
+            topic={topic}
+            userUid={userUid}
+            userDisplayName={userDisplayName}
+            userPhoto={userPhoto}
+            isAdmin={isAdmin}
+            isSuspended={isSuspended}
+            allowAcceptAnswer={!isKijiweni}
+            onSignIn={onSignIn}
+            onOpenReport={onOpenReport}
+            onToast={onToast}
+            onRequestConfirm={onRequestConfirm}
+          />
         </section>
       )}
     </div>

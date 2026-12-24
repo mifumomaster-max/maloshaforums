@@ -47,6 +47,7 @@
         "topicsCount": { "type": "integer" },
         "repliesCount": { "type": "integer" },
         "followersCount": { "type": "integer" },
+        "enabledModules": { "type": "array", "description": "User-selected active platform module IDs." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

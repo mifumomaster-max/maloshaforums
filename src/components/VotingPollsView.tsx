@@ -8927,14 +8927,22 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
       {(feedTab === 'public' || Boolean(selectedPollId)) && (
         <>
           {(loading && combinedPolls.length === 0) || (loadingDeepLink && !deepLinkPoll) ? (
-            <div
-              className={`border-y border-x-0 rounded-none p-10 text-center text-xs font-semibold ${
-                isDarkBlue
-                  ? 'bg-[#0B2242]/95 border-[#2B5D9E]/45 text-sky-100'
-                  : 'bg-white border-slate-200 text-slate-500'
-              }`}
-            >
-              {tr('Inapakia Mpoll...', 'Loading Mpolls...')}
+            <div className="space-y-2.5" aria-busy="true" aria-label={tr('Inapakia Mpoll...', 'Loading Mpolls...')}>
+              {[0, 1].map((idx) => (
+                <div
+                  key={idx}
+                  className={`animate-pulse border-y border-x-0 px-4 py-4 ${
+                    isDarkBlue
+                      ? 'bg-[#0B2242]/80 border-[#2B5D9E]/35'
+                      : 'bg-white border-slate-200'
+                  }`}
+                >
+                  <div className={`h-3 w-28 rounded ${isDarkBlue ? 'bg-sky-200/20' : 'bg-slate-200'}`} />
+                  <div className={`mt-2.5 h-4 w-3/4 rounded ${isDarkBlue ? 'bg-sky-100/25' : 'bg-slate-200'}`} />
+                  <div className={`mt-3 h-10 w-full rounded-lg ${isDarkBlue ? 'bg-[#102D54]' : 'bg-slate-100'}`} />
+                  <div className={`mt-2 h-10 w-full rounded-lg ${isDarkBlue ? 'bg-[#102D54]' : 'bg-slate-100'}`} />
+                </div>
+              ))}
             </div>
           ) : filteredPolls.length === 0 ? (
             <div

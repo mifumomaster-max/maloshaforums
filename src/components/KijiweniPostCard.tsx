@@ -13,6 +13,7 @@ import {
   Globe,
   Heart,
   Landmark,
+  LayoutTemplate,
   Loader2,
   Lock,
   MapPin,
@@ -27,6 +28,7 @@ import {
   TrendingUp,
   Trophy,
   Unlock,
+  UserPlus,
   Wallet,
 } from 'lucide-react';
 import {
@@ -50,17 +52,30 @@ import {
   DEFAULT_KIJIWENI_APPEARANCE,
   getKijiweniCardChromeClasses,
 } from '../utils/kijiweniAppearance';
+import { auth } from '../firebase';
+import { toggleFollowUser } from '../services/forumService';
 import {
   CachedSwahiliNewsTranslation,
+  buildNewsSourceVirtualUid,
+  isFollowingMemberUid,
+  isFollowingNewsSource,
   readCachedKijiweniNewsTranslation,
   recordKijiweniEngagement,
   resolveTopicNewsCategory,
+  setFollowingMemberUid,
+  subscribeKijiweniPrefsChange,
+  toggleFollowedNewsSource,
   writeCachedKijiweniNewsTranslation,
 } from '../utils/kijiweniNewsPrefs';
+import {
+  getUserFontOptionMeta,
+  useKijiweniUserTypography,
+} from '../utils/kijiweniUserTypography';
+import { isAiKijiweniPost } from '../utils/kijiweniStudioBridge';
 import { AuthorName, Avatar, OnlineStatusPill } from './Avatar';
 import { RichText } from './RichText';
 import { FacebookCommentsThread } from './FacebookCommentsThread';
-import { AuthorVerificationBadge } from './VerificationBadge';
+import { AuthorVerificationBadge, VerificationBadge } from './VerificationBadge';
 import { OrderedPhotoAlbum } from './OrderedPhotoAlbum';
 import { InlineBusinessShowcase } from './InlineBusinessShowcase';
 
@@ -101,6 +116,8 @@ interface KijiweniPostCardProps {
   onPostSeenInViewport?: (postId: string) => void;
   appearance?: KijiweniAppearanceSettings;
   onNewsCategoryClick?: (category: string) => void;
+  onSendToPosterStudio?: (topic: Topic) => void;
+  onHideAiPostForUser?: (topic: Topic) => void;
 }
 
 function getNewsCategoryVisual(category: string) {
@@ -266,6 +283,8 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   onPostSeenInViewport,
   appearance,
   onNewsCategoryClick,
+  onSendToPosterStudio,
+  onHideAiPostForUser,
 }) => {
   const activeAppearance = appearance || DEFAULT_KIJIWENI_APPEARANCE;
   const { tr, formatTime, getBoardLabel, lang } = useLanguage();
@@ -288,7 +307,81 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
 
   const isLiveSyndicatedPost = post.id.startsWith('live_news_');
   const isNewsPost = Boolean(post.isAiNews || post.newsSource || post.newsCategory);
+  const newsPublisherName = (post.newsSource || post.authorName || 'Malosha Wire').trim();
+  const isVirtualNewsAuthor = post.authorId === 'malosha_live_wire' || isLiveSyndicatedPost;
+  const newsPublisherUid = isVirtualNewsAuthor
+    ? buildNewsSourceVirtualUid(newsPublisherName)
+    : post.authorId;
+  const userTypography = useKijiweniUserTypography(userUid);
+  const userTitleFontMeta = getUserFontOptionMeta(userTypography.titleFont);
+  const userBodyFontMeta = getUserFontOptionMeta(userTypography.bodyFont);
   const resolvedNewsCategory = useMemo(() => resolveTopicNewsCategory(post), [post]);
+  const [followingSource, setFollowingSource] = useState<boolean>(() =>
+    isFollowingNewsSource(userUid, newsPublisherName)
+  );
+  const [followingMember, setFollowingMember] = useState<boolean>(() =>
+    isFollowingMemberUid(userUid, post.authorId)
+  );
+  const [followMemberBusy, setFollowMemberBusy] = useState(false);
+  useEffect(() => {
+    setFollowingSource(isFollowingNewsSource(userUid, newsPublisherName));
+    setFollowingMember(isFollowingMemberUid(userUid, post.authorId));
+    return subscribeKijiweniPrefsChange(() => {
+      setFollowingSource(isFollowingNewsSource(userUid, newsPublisherName));
+      setFollowingMember(isFollowingMemberUid(userUid, post.authorId));
+    });
+  }, [userUid, newsPublisherName, post.authorId]);
+  const handleToggleFollowNewsSource = () => {
+    const next = toggleFollowedNewsSource(
+      userUid,
+      newsPublisherName,
+      resolvedNewsCategory || undefined
+    );
+    setFollowingSource(next);
+    onToast(
+      next
+        ? tr(
+            `Unamfuata ${newsPublisherName}. Ukitaka kuacha, fungua wasifu wake.`,
+            `Following ${newsPublisherName}. Open their profile anytime to unfollow.`
+          )
+        : tr(
+            `Umeacha kumfuata ${newsPublisherName}.`,
+            `Unfollowed ${newsPublisherName}.`
+          )
+    );
+  };
+  const handleFollowMemberFromCard = async () => {
+    if (followMemberBusy || followingMember || !post.authorId || post.authorId === userUid) return;
+    if (!userUid || !auth.currentUser) {
+      onSignIn();
+      return;
+    }
+    setFollowMemberBusy(true);
+    setFollowingMember(true);
+    setFollowingMemberUid(userUid, post.authorId, true);
+    try {
+      const next = await toggleFollowUser(
+        post.authorId,
+        auth.currentUser,
+        userDisplayName,
+        userPhoto,
+        false
+      );
+      setFollowingMember(next);
+      setFollowingMemberUid(userUid, post.authorId, next);
+      onToast(
+        tr(
+          `Unamfuata ${post.authorName}. Ukitaka kuacha, fungua akaunti yake.`,
+          `Following ${post.authorName}. Open their profile anytime to unfollow.`
+        )
+      );
+    } catch {
+      setFollowingMember(false);
+      setFollowingMemberUid(userUid, post.authorId, false);
+    } finally {
+      setFollowMemberBusy(false);
+    }
+  };
   const newsReferences = useMemo(() => extractFallbackReferences(post), [post]);
   const isFreshNewsPost = useMemo(() => {
     if (!isNewsPost) return false;
@@ -539,6 +632,11 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
 
   const isAuthor = !isLiveSyndicatedPost && userUid !== null && post.authorId === userUid;
   const canManage = !isLiveSyndicatedPost && (isAuthor || isAdmin);
+  const isAiPost = isAiKijiweniPost(post);
+  const postWithResolvedTitle = useMemo(
+    () => (activeTitle && activeTitle !== post.title ? { ...post, title: activeTitle } : post),
+    [activeTitle, post]
+  );
   const isPrivate = post.status === 'private';
   const canTogglePin =
     !isLiveSyndicatedPost &&
@@ -658,14 +756,14 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                 onClick={() => {
                   setMenuOpen(false);
                   onAuthorClick?.({
-                    uid: post.authorId,
-                    displayName: post.authorName,
-                    photoURL: post.authorPhoto,
+                    uid: isNewsPost ? newsPublisherUid : post.authorId,
+                    displayName: isNewsPost ? newsPublisherName : post.authorName,
+                    photoURL: isNewsPost && isVirtualNewsAuthor ? '' : post.authorPhoto,
                   });
                 }}
                 className="block max-w-full truncate text-left font-extrabold text-[#0E2640] hover:text-[#1D4E89] hover:underline"
               >
-                @{formatMemberCode(post.authorId).toLowerCase()} · {formatTime(post.createdAt)}
+                @{formatMemberCode(isNewsPost ? newsPublisherUid : post.authorId).toLowerCase()} · {formatTime(post.createdAt)}
               </button>
               <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px]">
                 <span>{getBoardLabel('Kijiweni')}</span>
@@ -770,6 +868,38 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
               </button>
             )}
 
+            {onSendToPosterStudio && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onSendToPosterStudio(postWithResolvedTitle);
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-[#0E2640] hover:bg-sky-50"
+              >
+                <LayoutTemplate className="h-4 w-4 text-[#B91C1C]" aria-hidden="true" />
+                <span>{tr('Andaa Poster (Malosha Studio)', 'Create Poster (Malosha Studio)')}</span>
+              </button>
+            )}
+
+            {isAiPost && onHideAiPostForUser && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onHideAiPostForUser(post);
+                }}
+                className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-red-600 hover:bg-red-50"
+              >
+                <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
+                <span>
+                  {canManage && (!isSuspended || isAdmin)
+                    ? tr('Futa Kwangu Tu (Akaunti Yako)', 'Delete for Me Only')
+                    : tr('Futa Chapisho (Kwako Tu)', 'Delete Post (My Account)')}
+                </span>
+              </button>
+            )}
+
             {canManage && (!isSuspended || isAdmin) && (
               <button
                 type="button"
@@ -780,7 +910,11 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                 className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-bold text-red-600 hover:bg-red-50"
               >
                 <Trash2 className="h-4 w-4 text-red-600" aria-hidden="true" />
-                <span>{tr('Futa Chapisho', 'Delete Post')}</span>
+                <span>
+                  {isAiPost
+                    ? tr('Futa Kwa Wote (Admin)', 'Delete Globally (Admin)')
+                    : tr('Futa Chapisho', 'Delete Post')}
+                </span>
               </button>
             )}
 
@@ -845,7 +979,105 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
     >
       {isNewsPost ? (
         <>
-          {/* Exact M-Ai Habari za Leo Hero Photo on Top of Card */}
+          {/* Visible Publisher Account Header Above Photo (Avatar + Name + Blue Verified Badge + Follow + Right Three Dots) */}
+          <div className="px-4 pt-3.5 pb-2.5 sm:px-5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAuthorClick?.({
+                      uid: newsPublisherUid,
+                      displayName: newsPublisherName,
+                      photoURL: isVirtualNewsAuthor ? '' : post.authorPhoto,
+                    })
+                  }
+                  aria-label={tr(
+                    `Tazama akaunti ya ${newsPublisherName}`,
+                    `View ${newsPublisherName}'s profile`
+                  )}
+                  className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4E89]"
+                >
+                  <Avatar
+                    name={newsPublisherName}
+                    photoURL={isVirtualNewsAuthor ? '' : post.authorPhoto}
+                    uid={newsPublisherUid}
+                    size="sm"
+                    loading={priorityLoad || (eagerImageCount ?? 0) > 0 ? 'eager' : 'lazy'}
+                  />
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAuthorClick?.({
+                          uid: newsPublisherUid,
+                          displayName: newsPublisherName,
+                          photoURL: isVirtualNewsAuthor ? '' : post.authorPhoto,
+                        })
+                      }
+                      className="max-w-full whitespace-normal break-words text-left text-[13.5px] font-bold leading-snug text-[#0F172A] hover:text-[#1D4E89] hover:underline"
+                    >
+                      {newsPublisherName}
+                    </button>
+                    <span className="inline-flex shrink-0 items-center">
+                      {isVirtualNewsAuthor || post.isAiNews ? (
+                        <VerificationBadge badge="organization" size="sm" />
+                      ) : (
+                        <AuthorVerificationBadge uid={post.authorId} size="sm" />
+                      )}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-slate-500">
+                    {resolvedNewsCategory && (
+                      <button
+                        type="button"
+                        onClick={() => onNewsCategoryClick?.(resolvedNewsCategory)}
+                        className="inline-flex items-center gap-1 font-semibold text-[#075E54] hover:underline"
+                      >
+                        <NewsCatIcon className="h-3 w-3 shrink-0 text-[#075E54]" aria-hidden="true" />
+                        <span>{resolvedNewsCategory}</span>
+                      </button>
+                    )}
+                    {resolvedNewsCategory && (
+                      <span className="text-slate-300" aria-hidden="true">·</span>
+                    )}
+                    <span>{newsTimeLabel}</span>
+                    {isFreshNewsPost && (
+                      <>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span className="font-semibold text-[#B45309]">
+                          {tr('Mpya', 'New')}
+                        </span>
+                      </>
+                    )}
+                    {post.isPinned && (
+                      <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                        <Pin className="h-2.5 w-2.5 text-amber-700" aria-hidden="true" />
+                        <span>{tr('Pinned', 'Pinned')}</span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                {(!userUid || post.authorId !== userUid) && !followingSource && (
+                  <button
+                    type="button"
+                    onClick={handleToggleFollowNewsSource}
+                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#1D4E89] px-3 text-[11.5px] font-bold text-white transition-colors hover:bg-[#163A5F]"
+                  >
+                    <UserPlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{tr('Fuata', 'Follow')}</span>
+                  </button>
+                )}
+                {renderRightControls()}
+              </div>
+            </div>
+          </div>
+
+          {/* Photo Placed Directly Beneath Publisher Account Header */}
           {albumImages.length > 0 && (
             <OrderedPhotoAlbum
               images={albumImages}
@@ -855,7 +1087,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
               eagerLoad
               eagerImageCount={Math.max(1, eagerImageCount ?? 1)}
               hdCleanMode
-              flushTop
+              flushEdge
               kijiweniAppearance={activeAppearance}
               enableDoubleTapLike={!(isSuspended && !isAdmin)}
               enableWatermarkedDownload={false}
@@ -863,52 +1095,14 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
               onDoubleTapLike={() => {
                 if (isSuspended && !isAdmin) return;
                 if (!hasVoted) {
-                  recordKijiweniEngagement(userUid, post, 'like');
-                  onToggleVote(post);
+                  onToggleVote(postWithResolvedTitle);
                 }
               }}
             />
           )}
 
           {/* Editorial Content Area */}
-          <div className="px-4 pt-3.5 pb-1 sm:px-5">
-            {/* Unboxed Metadata Row Matching Attached Screenshot + Preserved Menu Controls */}
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 pt-0.5 text-[12px]">
-                {resolvedNewsCategory && (
-                  <button
-                    type="button"
-                    onClick={() => onNewsCategoryClick?.(resolvedNewsCategory)}
-                    className="inline-flex items-center gap-1 font-semibold text-[#075E54] hover:underline"
-                  >
-                    <NewsCatIcon className="h-3.5 w-3.5 shrink-0 text-[#075E54]" aria-hidden="true" />
-                    <span>{resolvedNewsCategory}</span>
-                  </button>
-                )}
-                <span className="text-slate-300" aria-hidden="true">·</span>
-                <span className="font-medium text-slate-700">
-                  {post.newsSource || post.authorName}
-                </span>
-                <span className="text-slate-300" aria-hidden="true">·</span>
-                <span className="text-slate-400">{newsTimeLabel}</span>
-                {isFreshNewsPost && (
-                  <>
-                    <span className="text-slate-300" aria-hidden="true">·</span>
-                    <span className="font-semibold text-[#B45309]">
-                      {tr('Mpya', 'New')}
-                    </span>
-                  </>
-                )}
-                {post.isPinned && (
-                  <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
-                    <Pin className="h-2.5 w-2.5 text-amber-700" aria-hidden="true" />
-                    <span>{tr('Pinned', 'Pinned')}</span>
-                  </span>
-                )}
-              </div>
-              {renderRightControls()}
-            </div>
-
+          <div className="px-4 pt-3 pb-1 sm:px-5">
             {businessShowcaseOpen && showBusinessIcon && (
               <InlineBusinessShowcase
                 ads={activeBusinessAds}
@@ -917,25 +1111,28 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
               />
             )}
 
-            {/* Editorial Serif Headline Matching Attached Screenshot */}
+            {/* Clean Bold Full Headline (never truncated, respects persistent user font) */}
             {activeTitle.trim() && (
               <button
                 type="button"
                 onClick={() => setExpandedText((prev) => !prev)}
-                className="mt-2 block w-full text-left font-display text-[19.5px] font-bold leading-[1.24] tracking-[-0.018em] text-[#0F172A] transition-colors hover:text-[#075E54] sm:text-[21px]"
+                style={userTitleFontMeta ? { fontFamily: userTitleFontMeta.fontFamilyCss } : undefined}
+                className={`mt-2.5 block w-full whitespace-normal break-words text-left text-[17px] font-bold leading-[1.35] text-[#0F172A] transition-colors hover:text-[#075E54] sm:text-[18.5px] ${
+                  userTitleFontMeta ? '' : 'font-sans'
+                }`}
               >
                 {activeTitle}
               </button>
             )}
 
-            {/* Clean Airy Sans-Serif Paragraphs & Structured Lists */}
+            {/* Clean Airy Paragraphs & Structured Lists (respects persistent user font) */}
             {cleanNewsProseBody.trim() && (
               <div className="mt-2.5 text-[#334155]">
                 <RichText
                   content={displayedBody}
-                  fontStyle="sans"
+                  fontStyle={userBodyFontMeta ? userBodyFontMeta.id : 'sans'}
                   scholarly={false}
-                  autoStructureParagraphs
+                  autoStructureParagraphs={!userBodyFontMeta || userBodyFontMeta.id === 'sans'}
                   className="text-[14.5px] leading-[1.64] text-[#334155]"
                 />
               </div>
@@ -1132,8 +1329,21 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                   </div>
                 </div>
 
-                {/* Animated Owner Business Icon + Three Dots Menu */}
-                {renderRightControls()}
+                {/* Follow button (hidden once followed) + Animated Owner Business Icon + Three Dots Menu */}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {!isAuthor && !followingMember && post.authorId && (
+                    <button
+                      type="button"
+                      disabled={followMemberBusy}
+                      onClick={() => void handleFollowMemberFromCard()}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#1D4E89] px-3 text-[11.5px] font-bold text-white transition-colors hover:bg-[#163A5F] disabled:opacity-60"
+                    >
+                      <UserPlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{tr('Fuata', 'Follow')}</span>
+                    </button>
+                  )}
+                  {renderRightControls()}
+                </div>
               </div>
             </div>
           </div>
@@ -1154,10 +1364,13 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             <button
               type="button"
               onClick={() => handleToggleComments(false)}
-              className={`block w-full text-left font-bold tracking-[-0.015em] hover:text-[#1D4E89] ${
-                isGlobalScholarly
-                  ? 'font-display text-[#0E2640]'
-                  : 'font-sans text-[#0F1419]'
+              style={userTitleFontMeta ? { fontFamily: userTitleFontMeta.fontFamilyCss } : undefined}
+              className={`block w-full whitespace-normal break-words text-left font-bold tracking-[-0.015em] hover:text-[#1D4E89] ${
+                userTitleFontMeta
+                  ? 'text-[#0F1419]'
+                  : isGlobalScholarly
+                    ? 'font-display text-[#0E2640]'
+                    : 'font-sans text-[#0F1419]'
               } ${
                 typographyScale === 'compact' || activeAppearance.postDensity === 'compact'
                   ? 'text-[15.5px] leading-[1.32] sm:text-[17px]'
@@ -1174,18 +1387,24 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             <div className={`${activeTitle.trim() ? 'mt-2' : ''} text-[#0B0F14]`}>
               <RichText
                 content={displayedBody}
-                fontStyle={post.bodyFontStyle || 'sans'}
+                fontStyle={userBodyFontMeta ? userBodyFontMeta.id : post.bodyFontStyle || 'sans'}
                 scholarly={effectiveScholarly}
-                autoStructureParagraphs={!post.bodyFontStyle || post.bodyFontStyle === 'sans'}
+                autoStructureParagraphs={
+                  userBodyFontMeta
+                    ? userBodyFontMeta.id === 'sans'
+                    : !post.bodyFontStyle || post.bodyFontStyle === 'sans'
+                }
                 posterCardFrame={isPosterCard}
                 className={
-                  !post.bodyFontStyle || post.bodyFontStyle === 'sans'
-                    ? typographyScale === 'compact'
-                      ? 'text-[14px]'
-                      : typographyScale === 'scholarly'
-                        ? 'text-[15.5px] sm:text-[16px]'
-                        : 'text-[15px]'
-                    : ''
+                  userBodyFontMeta
+                    ? ''
+                    : !post.bodyFontStyle || post.bodyFontStyle === 'sans'
+                      ? typographyScale === 'compact'
+                        ? 'text-[14px]'
+                        : typographyScale === 'scholarly'
+                          ? 'text-[15.5px] sm:text-[16px]'
+                          : 'text-[15px]'
+                      : ''
                 }
               />
               {excerpt.isTruncated && (
@@ -1247,7 +1466,6 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           onDoubleTapLike={() => {
             if (isSuspended && !isAdmin) return;
             if (!hasVoted) {
-              recordKijiweniEngagement(userUid, post, 'like');
               onToggleVote(post);
             }
           }}
@@ -1314,7 +1532,6 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           onClick={() => {
             if (isSuspended && !isAdmin) return;
             recordPostView();
-            recordKijiweniEngagement(userUid, post, hasVoted ? 'unlike' : 'like');
             onToggleVote(post);
           }}
           aria-pressed={hasVoted}
@@ -1399,39 +1616,22 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
       {/* Inline Facebook-Style Threadlike Comments Drawer */}
       {commentsOpen && (
         <div className="border-t border-[#D5DCE4] bg-[#EAEFF4] px-4 pt-3.5 pb-4 sm:px-5">
-          {isLiveSyndicatedPost ? (
-            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
-              <p className="font-semibold text-slate-800">
-                {tr(
-                  'Habari hii ya moja kwa moja imesambazwa hivi punde.',
-                  'This live news item was just syndicated.'
-                )}
-              </p>
-              <p className="mt-1">
-                {tr(
-                  'Unaweza kuisoma yote, kubadili lugha (Kiswahili/English), kuipenda au kuishiriki. Maoni yanafunguliwa mara chapisho linapohifadhiwa kwenye mjadala wa jukwaa.',
-                  'You can read it in full, switch language (Swahili/English), like, or share it.'
-                )}
-              </p>
-            </div>
-          ) : (
-            <FacebookCommentsThread
-              topic={post}
-              userUid={userUid}
-              userDisplayName={userDisplayName}
-              userPhoto={userPhoto}
-              isAdmin={isAdmin}
-              isSuspended={isSuspended}
-              compact
-              autoFocus={autoFocusComment}
-              onSignIn={onSignIn}
-              onOpenReport={(targetType, targetId) =>
-                onOpenReport(targetType, targetId, post.id)
-              }
-              onToast={onToast}
-              onRequestConfirm={onRequestConfirm}
-            />
-          )}
+          <FacebookCommentsThread
+            topic={post}
+            userUid={userUid}
+            userDisplayName={userDisplayName}
+            userPhoto={userPhoto}
+            isAdmin={isAdmin}
+            isSuspended={isSuspended}
+            compact
+            autoFocus={autoFocusComment}
+            onSignIn={onSignIn}
+            onOpenReport={(targetType, targetId) =>
+              onOpenReport(targetType, targetId, post.id)
+            }
+            onToast={onToast}
+            onRequestConfirm={onRequestConfirm}
+          />
         </div>
       )}
     </article>

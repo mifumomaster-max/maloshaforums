@@ -487,6 +487,7 @@ export interface UserProfile {
   topicsCount: number;
   repliesCount: number;
   followersCount?: number;
+  enabledModules?: string[];
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }

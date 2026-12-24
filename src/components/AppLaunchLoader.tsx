@@ -17,7 +17,7 @@ export const AppLaunchLoader: React.FC<AppLaunchLoaderProps> = ({ ready, instant
       setUnmounted(true);
       return;
     }
-    const maxTimer = window.setTimeout(() => setMaxElapsed(true), 350);
+    const maxTimer = window.setTimeout(() => setMaxElapsed(true), 150);
     return () => {
       window.clearTimeout(maxTimer);
     };
@@ -30,7 +30,7 @@ export const AppLaunchLoader: React.FC<AppLaunchLoaderProps> = ({ ready, instant
     setFadingOut(true);
     const hideTimer = window.setTimeout(() => {
       setUnmounted(true);
-    }, 150);
+    }, 120);
     return () => window.clearTimeout(hideTimer);
   }, [instant, canDismiss, fadingOut]);
 

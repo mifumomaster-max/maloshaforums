@@ -1,9 +1,4 @@
-import { jsPDF } from 'jspdf';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { extractDisplayMathBlocks } from '../components/FormulaRenderer';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 export interface ParsedTable {
   headers: string[];
@@ -315,6 +310,11 @@ export async function extractTextFromPdfFile(
   maxPages = 15,
   maxChars = 18000
 ): Promise<string> {
+  const [pdfjsLib, workerMod] = await Promise.all([
+    import('pdfjs-dist'),
+    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+  ]);
+  pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
   const buf = await file.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buf) });
   const pdf = await loadingTask.promise;
@@ -903,12 +903,13 @@ export function derivePdfTitleFromContent(
  * (no repeated header on pages 2+), uppercase untruncated title derived from
  * the AI content, clean formulas, tables, headings, and page numbers.
  */
-export function exportAiResponseToPdf(content: string, fallbackTitle?: string): void {
+export async function exportAiResponseToPdf(content: string, fallbackTitle?: string): Promise<void> {
   const rawCleanContent = stripPosterJsonBlock(content);
   const { title: derivedTitle, bodyContent: cleanContent } = derivePdfTitleFromContent(
     rawCleanContent,
     fallbackTitle || 'Maelezo ya Malosha AI'
   );
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();

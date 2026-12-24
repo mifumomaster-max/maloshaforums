@@ -10,9 +10,11 @@ import {
   Pin,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Share2,
   Sparkles,
+  Type,
   User as UserIcon,
 } from 'lucide-react';
 import {
@@ -47,16 +49,30 @@ import {
   getKijiweniFeedContainerClasses,
 } from '../utils/kijiweniAppearance';
 import {
+  getKijiweniAffinityScore,
   hasKijiweniPersonalization,
   isTopicExpiredAtMidnight30,
   resolveTopicNewsCategory,
+  subscribeKijiweniPrefsChange,
 } from '../utils/kijiweniNewsPrefs';
 import { sortTopicsList } from '../utils/topicSort';
 import { enqueueBackgroundImagePreload } from '../utils/imagePreloader';
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
+import {
+  AppModuleId,
+  isModuleEnabled,
+  isNavTabAllowedForModules,
+} from '../utils/userModules';
 
-const INITIAL_VISIBLE_POSTS = 3;
-const SCROLL_STEP_POSTS = 2;
+import {
+  USER_FONT_CHOICES,
+  resetKijiweniUserTypography,
+  useKijiweniUserTypography,
+  writeKijiweniUserTypography,
+} from '../utils/kijiweniUserTypography';
+
+const INITIAL_VISIBLE_POSTS = 6;
+const SCROLL_STEP_POSTS = 6;
 const KIJIWENI_GATE_BATCH = 100;
 const KIJIWENI_LAST_TOP_ID_KEY = 'malosha_kijiweni_last_top_id_v1';
 
@@ -167,6 +183,10 @@ interface TopicListProps {
   onOpenProfile?: () => void;
   onRefreshKijiweniNews?: () => Promise<void> | void;
   refreshingKijiweniNews?: boolean;
+  loadingLiveNews?: boolean;
+  enabledModules?: AppModuleId[] | null;
+  onSendToPosterStudio?: (topic: Topic) => void;
+  onHideAiPostForUser?: (topic: Topic) => void;
 }
 
 function getBoardIconSection(board: PrimaryBoard): NavIconSection {
@@ -241,8 +261,23 @@ export const TopicList: React.FC<TopicListProps> = ({
   onOpenProfile,
   onRefreshKijiweniNews,
   refreshingKijiweniNews = false,
+  loadingLiveNews = false,
+  enabledModules = null,
+  onSendToPosterStudio,
+  onHideAiPostForUser,
 }) => {
   const activeAppearance = kijiweniAppearance || DEFAULT_KIJIWENI_APPEARANCE;
+  const visibleBoards = useMemo(
+    () =>
+      FORUM_BOARDS.filter((board) => {
+        if (board.id === 'Kijiweni') return isModuleEnabled(enabledModules, 'kijiweni');
+        if (board.id === 'Fursa') return isModuleEnabled(enabledModules, 'fursa');
+        return isModuleEnabled(enabledModules, 'makala');
+      }),
+    [enabledModules]
+  );
+  const canSeeMpoll =
+    !hideMpollTab && isModuleEnabled(enabledModules, 'votes') && !(isSuspended && !isAdmin);
   const getBoardUnread = (board: PrimaryBoard): number => {
     if (!unreadCounts) return 0;
     if (board === 'Kijiweni') return unreadCounts.kijiweni;
@@ -256,7 +291,18 @@ export const TopicList: React.FC<TopicListProps> = ({
   const scrollSentinelRef = useRef<HTMLDivElement>(null);
   const [selectedJobType, setSelectedJobType] = useState<string>('all');
   const [selectedNewsCategory, setSelectedNewsCategory] = useState<string>('all');
+  const [prefsRevision, setPrefsRevision] = useState<number>(0);
   const [onlyPrivate, setOnlyPrivate] = useState(false);
+
+  useEffect(() => {
+    return subscribeKijiweniPrefsChange(() => {
+      setPrefsRevision((v) => v + 1);
+    });
+  }, []);
+  const userTypography = useKijiweniUserTypography(userUid);
+  const [fontPanelOpen, setFontPanelOpen] = useState(false);
+  const hasCustomKijiweniFont =
+    userTypography.titleFont !== 'auto' || userTypography.bodyFont !== 'auto';
   const [inlineComposerOpen, setInlineComposerOpen] = useState(false);
   const [fursaInlineOpen, setFursaInlineOpen] = useState(false);
   const [makalaInlineOpen, setMakalaInlineOpen] = useState(false);
@@ -439,7 +485,12 @@ export const TopicList: React.FC<TopicListProps> = ({
       effectiveCategory === 'Kijiweni' && sortMode === 'mixed' ? 'newest' : sortMode,
       mixSeed,
       undefined,
+      effectiveCategory === 'Kijiweni',
+      undefined,
+      undefined,
       effectiveCategory === 'Kijiweni'
+        ? (topic) => getKijiweniAffinityScore(userUid, topic)
+        : undefined
     );
   }, [
     topics,
@@ -452,6 +503,7 @@ export const TopicList: React.FC<TopicListProps> = ({
     onlyMine,
     onlyPrivate,
     userUid,
+    prefsRevision,
   ]);
 
   useEffect(() => {
@@ -470,7 +522,6 @@ export const TopicList: React.FC<TopicListProps> = ({
     searchQuery,
     onlyMine,
     onlyPrivate,
-    kijiweniEntryToken,
   ]);
 
   const kijiweniNewsCategoryCounts = useMemo(() => {
@@ -491,7 +542,7 @@ export const TopicList: React.FC<TopicListProps> = ({
 
   const personalizedKijiweniActive = useMemo(
     () => hasKijiweniPersonalization(userUid),
-    [userUid, topics]
+    [userUid, topics, prefsRevision]
   );
 
   const paginatedTopics = useMemo(
@@ -558,14 +609,19 @@ export const TopicList: React.FC<TopicListProps> = ({
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
+        let nextVisible = visibleCount;
         setVisibleCount((prev) => {
           const cap = Math.min(filteredTopics.length, scrollCap);
           if (prev < cap) {
-            return Math.min(cap, prev + SCROLL_STEP_POSTS);
+            nextVisible = Math.min(cap, prev + SCROLL_STEP_POSTS);
+            return nextVisible;
           }
+          nextVisible = prev;
           return prev;
         });
+        const remainingLoaded = filteredTopics.length - Math.min(filteredTopics.length, nextVisible);
         if (
+          remainingLoaded <= 6 &&
           filteredTopics.length < scrollCap &&
           hasMoreCloudTopics &&
           !loadingMoreCloudTopics
@@ -573,7 +629,7 @@ export const TopicList: React.FC<TopicListProps> = ({
           onLoadMoreCloudTopics?.();
         }
       },
-      { rootMargin: '180px 0px' }
+      { rootMargin: '650px 0px' }
     );
 
     observer.observe(target);
@@ -583,6 +639,7 @@ export const TopicList: React.FC<TopicListProps> = ({
     loading,
     canAutoScrollMore,
     filteredTopics.length,
+    visibleCount,
     scrollCap,
     hasMoreCloudTopics,
     loadingMoreCloudTopics,
@@ -752,12 +809,13 @@ export const TopicList: React.FC<TopicListProps> = ({
       unread: number;
       badgeTone: 'crimson' | 'green';
     }[]
-  ).filter((item) => {
-    if (isRestrictedSuspended) return item.id === 'kijiweni';
-    if (hideVideoTab && item.id === 'video') return false;
-    if (hideMpollTab && item.id === 'votes') return false;
-    return true;
-  });
+  ).filter((item) =>
+    isNavTabAllowedForModules(item.id, enabledModules, {
+      hideVideo: hideVideoTab,
+      hideMpoll: hideMpollTab,
+      isSuspended: isRestrictedSuspended,
+    })
+  );
 
   return (
     <div className="w-full px-0 py-0">
@@ -1082,26 +1140,141 @@ export const TopicList: React.FC<TopicListProps> = ({
                         <span>{tr('Chapisha Kijiweni', 'Post to Kijiweni')}</span>
                       </button>
 
-                      <button
-                        type="button"
-                        disabled={refreshingKijiweniNews}
-                        onClick={() => {
-                          setMixSeed(createRandomFeedSeed());
-                          void onRefreshKijiweniNews?.();
-                        }}
-                        className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#075E54]/30 bg-emerald-50/80 px-3.5 py-2 text-xs font-bold text-[#075E54] transition-colors hover:bg-[#075E54] hover:text-white disabled:opacity-60 sm:rounded-lg"
-                        title={tr('Sasisha ili kupata habari mpya za leo', 'Refresh to fetch latest news')}
-                      >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 shrink-0 ${refreshingKijiweniNews ? 'animate-spin' : ''}`}
-                          aria-hidden="true"
-                        />
-                        <span>
-                          {refreshingKijiweniNews
-                            ? tr('Inasasisha…', 'Refreshing…')
-                            : tr('Sasisha Habari', 'Refresh News')}
-                        </span>
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setFontPanelOpen((prev) => !prev)}
+                          aria-expanded={fontPanelOpen}
+                          className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors sm:rounded-lg ${
+                            fontPanelOpen || hasCustomKijiweniFont
+                              ? 'border-[#1D4E89] bg-[#1D4E89] text-white'
+                              : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                          }`}
+                          title={tr('Chagua mwandiko wa vichwa na maelezo', 'Choose font for titles and descriptions')}
+                        >
+                          <Type className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{tr('Mwandiko', 'Fonts')}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={refreshingKijiweniNews}
+                          onClick={() => {
+                            setMixSeed(createRandomFeedSeed());
+                            void onRefreshKijiweniNews?.();
+                          }}
+                          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#075E54]/30 bg-emerald-50/80 px-3.5 py-2 text-xs font-bold text-[#075E54] transition-colors hover:bg-[#075E54] hover:text-white disabled:opacity-60 sm:rounded-lg"
+                          title={tr('Sasisha ili kupata habari mpya za leo', 'Refresh to fetch latest news')}
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 shrink-0 ${refreshingKijiweniNews ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {refreshingKijiweniNews
+                              ? tr('Inasasisha…', 'Refreshing…')
+                              : tr('Sasisha Habari', 'Refresh News')}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {fontPanelOpen && !inlineComposerOpen && (
+                    <div className="mt-2.5 rounded-xl border border-slate-200 bg-slate-50/95 p-3.5 text-xs shadow-2xs">
+                      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-slate-900">
+                            {tr('Chagua Mwandiko wa Kijiweni', 'Choose Kijiweni Typography')}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {tr(
+                              'Mabadiliko yanahifadhiwa moja kwa moja na hayatabadilika hadi ubadilishe mwenyewe.',
+                              'Your font choices stay permanently saved until you change them.'
+                            )}
+                          </p>
+                        </div>
+                        {hasCustomKijiweniFont && (
+                          <button
+                            type="button"
+                            onClick={() => resetKijiweniUserTypography(userUid)}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                          >
+                            <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>{tr('Rejesha Kawaida', 'Reset')}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <div>
+                          <p className="mb-1.5 text-[11px] font-bold tracking-wide text-slate-600 uppercase">
+                            {tr('Mwandiko wa Kichwa (Title)', 'Headline Font (Title)')}
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => writeKijiweniUserTypography(userUid, { titleFont: 'auto' })}
+                              className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition-colors ${
+                                userTypography.titleFont === 'auto'
+                                  ? 'border-[#1D4E89] bg-[#1D4E89] text-white'
+                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {tr('Kawaida (Mfumo)', 'Default')}
+                            </button>
+                            {USER_FONT_CHOICES.map((opt) => (
+                              <button
+                                key={`title-font-${opt.id}`}
+                                type="button"
+                                onClick={() => writeKijiweniUserTypography(userUid, { titleFont: opt.id })}
+                                style={{ fontFamily: opt.fontFamilyCss }}
+                                className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-[12px] font-bold transition-colors ${
+                                  userTypography.titleFont === opt.id
+                                    ? 'border-[#1D4E89] bg-[#1D4E89] text-white'
+                                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                                }`}
+                              >
+                                {tr(opt.labelSw, opt.labelEn)}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <p className="mb-1.5 text-[11px] font-bold tracking-wide text-slate-600 uppercase">
+                            {tr('Mwandiko wa Maelezo (Description)', 'Description Font')}
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => writeKijiweniUserTypography(userUid, { bodyFont: 'auto' })}
+                              className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition-colors ${
+                                userTypography.bodyFont === 'auto'
+                                  ? 'border-[#075E54] bg-[#075E54] text-white'
+                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {tr('Kawaida (Mfumo)', 'Default')}
+                            </button>
+                            {USER_FONT_CHOICES.map((opt) => (
+                              <button
+                                key={`body-font-${opt.id}`}
+                                type="button"
+                                onClick={() => writeKijiweniUserTypography(userUid, { bodyFont: opt.id })}
+                                style={{ fontFamily: opt.fontFamilyCss }}
+                                className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
+                                  userTypography.bodyFont === opt.id
+                                    ? 'border-[#075E54] bg-[#075E54] text-white'
+                                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                                }`}
+                              >
+                                {tr(opt.labelSw, opt.labelEn)}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   )}
 
@@ -1244,78 +1417,82 @@ export const TopicList: React.FC<TopicListProps> = ({
           </div>
 
           {/* Mobile Quick Filter Row */}
-          <div className="mb-3 flex items-center gap-2 overflow-x-auto pb-1 lg:hidden">
-            <button
-              type="button"
-              onClick={() => handleBoardSelect('all')}
-              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
-                activeTab === 'all' && effectiveCategory === 'all'
-                  ? 'border-[#163A5F] bg-[#163A5F] text-white'
-                  : effectiveCategory === 'Kijiweni'
-                    ? 'border-[#CFD7E1] bg-[#F3F5F8] text-slate-700'
-                    : 'border-slate-300 bg-white text-slate-700'
-              }`}
-            >
-              <NavSectionIcon section="all" className="h-4 w-4 shrink-0" />
-              <span>
-                {tr('Zote', 'All')}
-              </span>
-            </button>
-            {FORUM_BOARDS.map((board) => {
-              const unread = getBoardUnread(board.id);
-              return (
+          {(visibleBoards.length > 1 || canSeeMpoll) && (
+            <div className="mb-3 flex items-center gap-2 overflow-x-auto pb-1 lg:hidden">
+              {visibleBoards.length > 1 && (
                 <button
-                  key={board.id}
                   type="button"
-                  onClick={() => handleBoardSelect(board.id)}
+                  onClick={() => handleBoardSelect('all')}
                   className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
-                    effectiveCategory === board.id
+                    activeTab === 'all' && effectiveCategory === 'all'
                       ? 'border-[#163A5F] bg-[#163A5F] text-white'
                       : effectiveCategory === 'Kijiweni'
                         ? 'border-[#CFD7E1] bg-[#F3F5F8] text-slate-700'
                         : 'border-slate-300 bg-white text-slate-700'
                   }`}
                 >
-                  <NavSectionIcon
-                    section={getBoardIconSection(board.id)}
-                    className="h-4 w-4 shrink-0"
-                  />
+                  <NavSectionIcon section="all" className="h-4 w-4 shrink-0" />
                   <span>
-                    {getBoardLabel(board.id)}
+                    {tr('Zote', 'All')}
                   </span>
-                  {unread > 0 && (
+                </button>
+              )}
+              {visibleBoards.map((board) => {
+                const unread = getBoardUnread(board.id);
+                return (
+                  <button
+                    key={board.id}
+                    type="button"
+                    onClick={() => handleBoardSelect(board.id)}
+                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+                      effectiveCategory === board.id
+                        ? 'border-[#163A5F] bg-[#163A5F] text-white'
+                        : effectiveCategory === 'Kijiweni'
+                          ? 'border-[#CFD7E1] bg-[#F3F5F8] text-slate-700'
+                          : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    <NavSectionIcon
+                      section={getBoardIconSection(board.id)}
+                      className="h-4 w-4 shrink-0"
+                    />
+                    <span>
+                      {getBoardLabel(board.id)}
+                    </span>
+                    {unread > 0 && (
+                      <span className="flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[#E11D48] px-1 text-[10px] font-bold leading-none text-white tabular-nums">
+                        {unread > 99 ? '99+' : unread}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              {canSeeMpoll && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectCategory('all');
+                    onSelectTab('votes');
+                  }}
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+                    activeTab === 'votes'
+                      ? 'border-[#163A5F] bg-[#163A5F] text-white'
+                      : effectiveCategory === 'Kijiweni'
+                        ? 'border-[#CFD7E1] bg-[#F3F5F8] text-slate-700'
+                        : 'border-slate-300 bg-white text-slate-700'
+                  }`}
+                >
+                  <NavSectionIcon section="votes" className="h-4 w-4 shrink-0" />
+                  <span>Mpoll</span>
+                  {(unreadCounts?.votes || 0) > 0 && (
                     <span className="flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[#E11D48] px-1 text-[10px] font-bold leading-none text-white tabular-nums">
-                      {unread > 99 ? '99+' : unread}
+                      {(unreadCounts?.votes || 0) > 99 ? '99+' : unreadCounts?.votes}
                     </span>
                   )}
                 </button>
-              );
-            })}
-            {!hideMpollTab && (
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectCategory('all');
-                  onSelectTab('votes');
-                }}
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
-                  activeTab === 'votes'
-                    ? 'border-[#163A5F] bg-[#163A5F] text-white'
-                    : effectiveCategory === 'Kijiweni'
-                      ? 'border-[#CFD7E1] bg-[#F3F5F8] text-slate-700'
-                      : 'border-slate-300 bg-white text-slate-700'
-                }`}
-              >
-                <NavSectionIcon section="votes" className="h-4 w-4 shrink-0" />
-                <span>Mpoll</span>
-                {(unreadCounts?.votes || 0) > 0 && (
-                  <span className="flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-[#E11D48] px-1 text-[10px] font-bold leading-none text-white tabular-nums">
-                    {(unreadCounts?.votes || 0) > 99 ? '99+' : unreadCounts?.votes}
-                  </span>
-                )}
-              </button>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
           {userUid && onlyMine && (
             <div
@@ -1437,15 +1614,24 @@ export const TopicList: React.FC<TopicListProps> = ({
           )}
 
           {/* Feed Body — Facebook Full-Page Edge-to-Edge Stream */}
-          {loading && topics.length === 0 ? (
+          {(filteredTopics.length === 0 &&
+            (loading || (effectiveCategory === 'Kijiweni' && loadingLiveNews)) &&
+            !searchQuery.trim() &&
+            !onlyMine &&
+            !onlyPrivate) ? (
             <div className="divide-y divide-slate-200 border-b border-slate-200 bg-white">
               {[1, 2, 3, 4].map((idx) => (
-                <div key={idx} className="flex gap-3.5 p-4 animate-pulse">
-                  <div className="h-10 w-10 rounded-full bg-slate-100 shrink-0" />
-                  <div className="flex-1 space-y-2">
-                    <div className="h-4 w-3/4 rounded bg-slate-100" />
-                    <div className="h-3 w-1/2 rounded bg-slate-100" />
+                <div key={idx} className="space-y-3 p-4 animate-pulse sm:p-5">
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-full bg-slate-200/80 shrink-0" />
+                    <div className="flex-1 space-y-1.5">
+                      <div className="h-3.5 w-1/3 rounded bg-slate-200/80" />
+                      <div className="h-2.5 w-1/4 rounded bg-slate-100" />
+                    </div>
                   </div>
+                  <div className="h-4 w-5/6 rounded bg-slate-200/75" />
+                  <div className="h-3.5 w-full rounded bg-slate-100" />
+                  <div className="h-3.5 w-2/3 rounded bg-slate-100" />
                 </div>
               ))}
             </div>
@@ -1643,6 +1829,8 @@ export const TopicList: React.FC<TopicListProps> = ({
                           window.scrollTo({ top: 0, behavior: 'smooth' });
                         }
                       }}
+                      onSendToPosterStudio={onSendToPosterStudio}
+                      onHideAiPostForUser={onHideAiPostForUser}
                     />
                   );
                 });
@@ -1986,21 +2174,23 @@ export const TopicList: React.FC<TopicListProps> = ({
               </h3>
             </div>
             <div className="divide-y divide-slate-100 p-2">
-              <button
-                type="button"
-                onClick={() => handleBoardSelect('all')}
-                className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-xs transition-colors ${
-                  activeTab === 'all' && effectiveCategory === 'all'
-                    ? 'bg-sky-50 font-semibold text-[#163A5F]'
-                    : 'text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <NavSectionIcon section="all" className="h-4 w-4 shrink-0" />
-                  <span>{tr('Mada Zote', 'All Topics')}</span>
-                </span>
-              </button>
-              {FORUM_BOARDS.map((board) => {
+              {visibleBoards.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => handleBoardSelect('all')}
+                  className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-xs transition-colors ${
+                    activeTab === 'all' && effectiveCategory === 'all'
+                      ? 'bg-sky-50 font-semibold text-[#163A5F]'
+                      : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <NavSectionIcon section="all" className="h-4 w-4 shrink-0" />
+                    <span>{tr('Mada Zote', 'All Topics')}</span>
+                  </span>
+                </button>
+              )}
+              {visibleBoards.map((board) => {
                 const active = effectiveCategory === board.id;
                 const unread = getBoardUnread(board.id);
                 return (
@@ -2029,7 +2219,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                   </button>
                 );
               })}
-              {!hideMpollTab && (
+              {canSeeMpoll && (
                 <button
                   type="button"
                   onClick={() => {

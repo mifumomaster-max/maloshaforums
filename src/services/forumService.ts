@@ -296,12 +296,12 @@ async function commitWithRetry<T>(task: () => Promise<T>, maxRetries = 3): Promi
 
 const pendingRegMetaByEmail = new Map<
   string,
-  { displayName?: string; phoneNumber?: string; photoURL?: string }
+  { displayName?: string; phoneNumber?: string; photoURL?: string; enabledModules?: string[] }
 >();
 
 export function setPendingRegistrationMeta(
   email: string,
-  meta: { displayName?: string; phoneNumber?: string; photoURL?: string }
+  meta: { displayName?: string; phoneNumber?: string; photoURL?: string; enabledModules?: string[] }
 ): void {
   const key = email.trim().toLowerCase();
   if (!key) return;
@@ -354,7 +354,7 @@ async function upsertMemberDirectoryEntry(
 
 async function runSyncUserProfile(
   user: User,
-  extra?: { displayName?: string; phoneNumber?: string; photoURL?: string }
+  extra?: { displayName?: string; phoneNumber?: string; photoURL?: string; enabledModules?: string[] }
 ): Promise<void> {
   const userPath = `users/${user.uid}`;
   const privatePath = `users/${user.uid}/private/info`;
@@ -366,6 +366,11 @@ async function runSyncUserProfile(
   const effectiveDisplayName = extra?.displayName || pendingMeta?.displayName || user.displayName;
   const effectivePhone = extra?.phoneNumber || pendingMeta?.phoneNumber;
   const effectivePhoto = extra?.photoURL || pendingMeta?.photoURL || user.photoURL || '';
+  const effectiveModules = Array.isArray(extra?.enabledModules) && extra.enabledModules.length > 0
+    ? extra.enabledModules
+    : Array.isArray(pendingMeta?.enabledModules) && pendingMeta.enabledModules.length > 0
+      ? pendingMeta.enabledModules
+      : undefined;
 
   const safeName =
     sanitizeTextInput(effectiveDisplayName || 'Mwanachama', 80) || 'Mwanachama';
@@ -411,6 +416,7 @@ async function runSyncUserProfile(
         accountStatus: 'active',
         topicsCount: 0,
         repliesCount: 0,
+        ...(effectiveModules ? { enabledModules: effectiveModules } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       }).catch(async (error) => {
@@ -556,7 +562,7 @@ async function runSyncUserProfile(
 
 export async function syncUserProfile(
   user: User,
-  extra?: { displayName?: string; phoneNumber?: string; photoURL?: string }
+  extra?: { displayName?: string; phoneNumber?: string; photoURL?: string; enabledModules?: string[] }
 ): Promise<void> {
   const prev = syncQueueByUid.get(user.uid) || Promise.resolve();
   const next = prev.catch(() => undefined).then(() => runSyncUserProfile(user, extra));
@@ -567,6 +573,33 @@ export async function syncUserProfile(
     if (syncQueueByUid.get(user.uid) === next) {
       syncQueueByUid.delete(user.uid);
     }
+  }
+}
+
+export async function updateUserEnabledModules(
+  uid: string,
+  enabledModules: string[]
+): Promise<string[]> {
+  const cleaned = Array.from(
+    new Set(
+      enabledModules
+        .filter((m): m is string => typeof m === 'string')
+        .map((m) => m.trim().toLowerCase())
+        .filter(Boolean)
+    )
+  ).slice(0, 10);
+  if (cleaned.length === 0) {
+    throw new Error('Chagua angalau kipengele kimoja.');
+  }
+  const userPath = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      enabledModules: cleaned,
+      updatedAt: serverTimestamp(),
+    });
+    return cleaned;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
   }
 }
 
@@ -1466,6 +1499,82 @@ export interface ReplyNotificationContext {
   replyActorPhoto?: string;
 }
 
+export async function ensureLiveNewsTopicPersisted(topic: Topic): Promise<void> {
+  if (!topic?.id || !topic.id.startsWith('live_news_')) return;
+  const topicRef = doc(db, 'topics', topic.id);
+  const existing = await getDoc(topicRef);
+  if (existing.exists()) return;
+
+  const safeTitle = sanitizeTextInput(topic.title || 'Habari', 300) || 'Habari';
+  const safeBody = sanitizeTextInput(topic.body || safeTitle, 50000) || safeTitle;
+  const safeSource = sanitizeTextInput(topic.newsSource || topic.authorName || 'Malosha Wire', 120) || 'Malosha Wire';
+  const safeAuthor = sanitizeTextInput(topic.newsAuthor || safeSource, 120);
+  const safeCategoryLabel = sanitizeTextInput(topic.newsCategory || '', 60);
+  const safeCycle = sanitizeTextInput(topic.aiCycleDayKey || '', 20);
+  const safeTags = Array.isArray(topic.tags)
+    ? Array.from(new Set(topic.tags.map((t) => sanitizeTextInput(String(t), 40)).filter(Boolean))).slice(0, 6)
+    : [];
+  const safeRefs = Array.isArray(topic.references)
+    ? topic.references
+        .filter((r) => r && typeof r.url === 'string' && /^https?:\/\//i.test(r.url))
+        .slice(0, 10)
+        .map((r) => ({
+          label: sanitizeTextInput(r.label || safeSource, 120) || safeSource,
+          url: sanitizeTextInput(r.url, 600),
+        }))
+    : [];
+  const safeCover =
+    typeof topic.coverImage === 'string' && /^https?:\/\//i.test(topic.coverImage.trim())
+      ? sanitizeTextInput(topic.coverImage.trim(), 900)
+      : '';
+  const safeImages = Array.isArray(topic.images)
+    ? topic.images
+        .filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u.trim()))
+        .slice(0, 4)
+        .map((u) => sanitizeTextInput(u.trim(), 900))
+    : safeCover
+      ? [safeCover]
+      : [];
+
+  const payload: Record<string, unknown> = {
+    title: safeTitle,
+    body: safeBody,
+    category: 'Kijiweni',
+    tags: safeTags,
+    authorId: 'malosha_live_wire',
+    authorName: safeSource,
+    authorPhoto: '',
+    status: 'open',
+    acceptedReplyId: '',
+    isPinned: false,
+    isAiNews: true,
+    newsCategory: safeCategoryLabel,
+    newsSource: safeSource,
+    newsAuthor: safeAuthor,
+    newsPublishedAtMs:
+      typeof topic.newsPublishedAtMs === 'number' && topic.newsPublishedAtMs > 0
+        ? topic.newsPublishedAtMs
+        : Date.now(),
+    aiCycleDayKey: safeCycle,
+    references: safeRefs,
+    ...(safeCover ? { coverImage: safeCover } : {}),
+    ...(safeImages.length > 0 ? { images: safeImages } : {}),
+    repliesCount: 0,
+    upvotesCount: 0,
+    sharesCount: 0,
+    viewsCount: 0,
+    createdAt: topic.createdAt || serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    lastActivityAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(topicRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `topics/${topic.id}`);
+  }
+}
+
 export async function createReply(
   user: User,
   displayName: string,
@@ -2299,17 +2408,64 @@ function parseGroupSettingsDoc(data: Record<string, unknown> | undefined): Mchar
   };
 }
 
-const SETTINGS_READ_CACHE_TTL_MS = 5 * 60 * 1000;
+const SETTINGS_READ_CACHE_TTL_MS = 30 * 60 * 1000;
+const TRANSIENT_SETTINGS_CACHE_TTL_MS = 5 * 60 * 1000;
+const SETTINGS_LS_PREFIX = 'malosha_fs_setting_v1:';
 const settingsReadCache = new Map<string, { ts: number; data: unknown }>();
 
+function isPersistentSettingKey(key: string): boolean {
+  return (
+    key.startsWith('site_settings/') ||
+    key === 'business_ads/active'
+  );
+}
+
 function readCachedSettingEntry<T>(key: string): T | null {
+  const ttl = isPersistentSettingKey(key)
+    ? SETTINGS_READ_CACHE_TTL_MS
+    : TRANSIENT_SETTINGS_CACHE_TTL_MS;
   const hit = settingsReadCache.get(key);
-  if (!hit || Date.now() - hit.ts >= SETTINGS_READ_CACHE_TTL_MS) return null;
-  return hit.data as T;
+  if (hit && Date.now() - hit.ts < ttl) {
+    return hit.data as T;
+  }
+  if (isPersistentSettingKey(key) && typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(`${SETTINGS_LS_PREFIX}${key}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { ts: number; data: T };
+        if (parsed && typeof parsed.ts === 'number' && Date.now() - parsed.ts < ttl) {
+          settingsReadCache.set(key, parsed);
+          return parsed.data;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return null;
 }
 
 function writeCachedSettingEntry(key: string, data: unknown): void {
-  settingsReadCache.set(key, { ts: Date.now(), data });
+  const entry = { ts: Date.now(), data };
+  settingsReadCache.set(key, entry);
+  if (isPersistentSettingKey(key) && typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(`${SETTINGS_LS_PREFIX}${key}`, JSON.stringify(entry));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+}
+
+function clearCachedSettingEntry(key: string): void {
+  settingsReadCache.delete(key);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(`${SETTINGS_LS_PREFIX}${key}`);
+    } catch {
+      // ignore storage errors
+    }
+  }
 }
 
 export function subscribeMchartGroupSettings(
@@ -5729,8 +5885,38 @@ export async function toggleFollowUser(
   const followerRef = doc(db, 'users', targetUid, 'followers', viewer.uid);
   const targetUserRef = doc(db, 'users', targetUid);
   const path = `users/${targetUid}/followers/${viewer.uid}`;
+  const isVirtualAuthor = targetUid === 'malosha_live_wire';
+
+  const followerPayload = {
+    followerId: viewer.uid,
+    followerName:
+      sanitizeTextInput(viewerDisplayName || viewer.displayName || 'Mwanachama', 80) ||
+      'Mwanachama',
+    followerPhoto: sanitizeTextInput(viewerPhoto || viewer.photoURL || '', 500),
+    createdAt: serverTimestamp(),
+  };
 
   try {
+    let canUpdateTargetUser = false;
+    if (!isVirtualAuthor) {
+      try {
+        const targetSnap = await getDoc(targetUserRef);
+        canUpdateTargetUser = targetSnap.exists();
+      } catch {
+        canUpdateTargetUser = false;
+      }
+    }
+
+    if (!canUpdateTargetUser) {
+      if (currentlyFollowing) {
+        await deleteDoc(followerRef);
+        return false;
+      } else {
+        await setDoc(followerRef, followerPayload);
+        return true;
+      }
+    }
+
     const batch = writeBatch(db);
     if (currentlyFollowing) {
       batch.delete(followerRef);
@@ -5741,14 +5927,7 @@ export async function toggleFollowUser(
       await batch.commit();
       return false;
     } else {
-      batch.set(followerRef, {
-        followerId: viewer.uid,
-        followerName:
-          sanitizeTextInput(viewerDisplayName || viewer.displayName || 'Mwanachama', 80) ||
-          'Mwanachama',
-        followerPhoto: sanitizeTextInput(viewerPhoto || viewer.photoURL || '', 500),
-        createdAt: serverTimestamp(),
-      });
+      batch.set(followerRef, followerPayload);
       batch.update(targetUserRef, {
         followersCount: increment(1),
         updatedAt: serverTimestamp(),
@@ -6288,6 +6467,7 @@ export async function updateSiteNavSettings(
       payload.hideGoogleSignInForUsers = Boolean(settings.hideGoogleSignInForUsers);
     }
     await setDoc(doc(db, 'site_settings', 'navigation'), payload, { merge: true });
+    clearCachedSettingEntry('site_settings/navigation');
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -6380,6 +6560,7 @@ export async function updateNotificationSoundSettings(
       updatedBy: ownerUid,
       updatedAt: serverTimestamp(),
     });
+    clearCachedSettingEntry('site_settings/notification_sound');
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -6542,6 +6723,7 @@ export async function updateAiAutopilotSettings(
       updatedBy: ownerUid,
       updatedAt: serverTimestamp(),
     });
+    writeCachedSettingEntry('site_settings/ai_autopilot', cachedNext);
     return cachedNext;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -6908,7 +7090,9 @@ export async function saveHeaderThemeSettings(
 
   try {
     await setDoc(doc(db, 'site_settings', 'header_theme'), payload);
-    return { ...clean, updatedBy: ownerUid };
+    const saved = { ...clean, updatedBy: ownerUid };
+    writeCachedSettingEntry('site_settings/header_theme', saved);
+    return saved;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
     throw error;
@@ -7139,7 +7323,43 @@ export async function unlockEntirePlatform(
   return { unlocked: true, tokenVerified };
 }
 
+const PLATFORM_USERS_COUNT_CACHE_KEY = 'malosha_platform_users_count_cache_v1';
+const PLATFORM_USERS_COUNT_TTL_MS = 6 * 60 * 60 * 1000;
+
 export async function fetchPlatformUsersCount(isAdmin: boolean): Promise<number> {
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(PLATFORM_USERS_COUNT_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { count: number; ts: number };
+        if (
+          parsed &&
+          typeof parsed.count === 'number' &&
+          parsed.count > 0 &&
+          typeof parsed.ts === 'number' &&
+          Date.now() - parsed.ts < PLATFORM_USERS_COUNT_TTL_MS
+        ) {
+          return parsed.count;
+        }
+      }
+    } catch {
+      // ignore storage read errors
+    }
+  }
+
+  const saveCountCache = (val: number) => {
+    if (typeof window !== 'undefined' && val > 0) {
+      try {
+        window.localStorage.setItem(
+          PLATFORM_USERS_COUNT_CACHE_KEY,
+          JSON.stringify({ count: val, ts: Date.now() })
+        );
+      } catch {
+        // ignore storage quota
+      }
+    }
+  };
+
   if (isAdmin && auth.currentUser) {
     try {
       const agg = await getCountFromServer(collection(db, 'users'));
@@ -7149,6 +7369,7 @@ export async function fetchPlatformUsersCount(isAdmin: boolean): Promise<number>
         updatedBy: auth.currentUser.uid,
         updatedAt: serverTimestamp(),
       }).catch(() => {});
+      saveCountCache(total);
       return total;
     } catch {
       // Fall through to aggregate/stats fallback
@@ -7170,7 +7391,7 @@ export async function fetchPlatformUsersCount(isAdmin: boolean): Promise<number>
     // Non-fatal stats read fallback
   }
 
-  if (auth.currentUser) {
+  if (statsCount <= 0 && auth.currentUser) {
     try {
       const dirAgg = await getCountFromServer(
         query(collection(db, 'member_directory'), where('isActive', '==', true))
@@ -7184,7 +7405,9 @@ export async function fetchPlatformUsersCount(isAdmin: boolean): Promise<number>
     }
   }
 
-  return Math.max(statsCount, dirCount);
+  const resolved = Math.max(statsCount, dirCount);
+  saveCountCache(resolved);
+  return resolved;
 }
 
 export async function fetchOwnerCustomIdCard(
@@ -7972,6 +8195,7 @@ export async function updateContentRetentionSettings(
       updatedBy: ownerUid,
       updatedAt: serverTimestamp(),
     });
+    clearCachedSettingEntry('site_settings/retention');
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -8384,6 +8608,7 @@ export async function updateBusinessShowcaseSettings(
       },
       { merge: true }
     );
+    clearCachedSettingEntry('site_settings/business_showcase');
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -8564,6 +8789,8 @@ export async function createBusinessAd(ownerUid: string, input: BusinessAdInput)
   };
   try {
     await setDoc(adRef, payload);
+    clearCachedSettingEntry('business_ads/active');
+    clearCachedSettingEntry('business_ads/admin');
     return adRef.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -8610,6 +8837,8 @@ export async function updateBusinessAd(
       isActive: input.isActive !== false,
       updatedAt: serverTimestamp(),
     });
+    clearCachedSettingEntry('business_ads/active');
+    clearCachedSettingEntry('business_ads/admin');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -8627,6 +8856,8 @@ export async function toggleBusinessAdActive(
       isActive: Boolean(isActive),
       updatedAt: serverTimestamp(),
     });
+    clearCachedSettingEntry('business_ads/active');
+    clearCachedSettingEntry('business_ads/admin');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -8636,6 +8867,8 @@ export async function deleteBusinessAd(adId: string): Promise<void> {
   const path = `business_ads/${adId}`;
   try {
     await deleteDoc(doc(db, 'business_ads', adId));
+    clearCachedSettingEntry('business_ads/active');
+    clearCachedSettingEntry('business_ads/admin');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -8722,6 +8955,7 @@ export async function saveKijiweniAppearanceSettings(
     );
     const saved = { ...clean, updatedBy: effectiveUid };
     writeCachedKijiweniAppearance(saved);
+    writeCachedSettingEntry('site_settings/kijiweni_appearance', saved);
     return saved;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
