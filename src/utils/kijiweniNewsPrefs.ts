@@ -122,6 +122,19 @@ export function markAiNewsCyclePurged(cycleDayKey: string): void {
 export function normalizeNewsCategoryLabel(raw?: string): string {
   const s = (raw || '').trim().toLowerCase();
   if (!s) return '';
+  if (
+    s === 'education_tz' ||
+    s === 'elimu tz' ||
+    s === 'elimutz' ||
+    s.includes('elimu') ||
+    s.includes('walimu') ||
+    s.includes('mwalimu') ||
+    s.includes('tamisemi') ||
+    s.includes('necta') ||
+    s.includes('heslb')
+  ) {
+    return 'Elimu TZ';
+  }
   if (s === 'tanzania' || s.includes('habari za ndani') || s === 'habari') return 'Tanzania';
   if (s === 'tech' || s.includes('teknolojia')) return 'Teknolojia';
   if (s === 'politics' || s.includes('siasa')) return 'Siasa';
@@ -200,10 +213,17 @@ function readStoredPrefs(uid?: string | null): StoredPrefs {
 
 function emitPrefsChanged(): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.dispatchEvent(new CustomEvent(PREFS_CHANGE_EVENT));
-  } catch {
-    // ignore event errors
+  const dispatch = () => {
+    try {
+      window.dispatchEvent(new CustomEvent(PREFS_CHANGE_EVENT));
+    } catch {
+      // ignore event errors
+    }
+  };
+  if (typeof queueMicrotask === 'function') {
+    queueMicrotask(dispatch);
+  } else {
+    window.setTimeout(dispatch, 0);
   }
 }
 

@@ -1,5 +1,5 @@
 import React, { type ComponentType, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Ban, Bell, Lock, LogOut, ShieldAlert, Unlock, X } from 'lucide-react';
+import { AlertCircle, ArrowUp, Ban, Bell, Lock, LogOut, ShieldAlert, Unlock, X } from 'lucide-react';
 import {
   User,
   onAuthStateChanged,
@@ -101,6 +101,7 @@ import {
   deleteTopic,
   editTopic,
   ensureDirectChatThread,
+  ensureLiveNewsTopicPersisted,
   fetchPlatformUsersCount,
   getPrivateUserInfo,
   incrementTopicShareCount,
@@ -174,7 +175,12 @@ import {
   setPendingStudioKijiweniImport,
 } from './utils/kijiweniStudioBridge';
 import type { AutopublishNewsItem } from './services/aiAutoPublishService';
-import { buildLiveNewsTopicsFromFeed, fetchLiveAutopublishNews } from './services/aiAutoPublishService';
+import {
+  buildLiveNewsTopicId,
+  buildLiveNewsTopicsFromFeed,
+  fetchLiveAutopublishNews,
+  readCachedLiveAutopublishNews,
+} from './services/aiAutoPublishService';
 import { buildMakalaSocialPayload } from './utils/makalaSocialShare';
 import {
   type AppModuleId,
@@ -199,7 +205,9 @@ import { AppLaunchLoader } from './components/AppLaunchLoader';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { FloatingScrollButton } from './components/FloatingScrollButton';
-import type { MchartSubTab } from './components/ForumChatView';
+import { ForumChatView, type MchartSubTab } from './components/ForumChatView';
+import { MaloshaAiView } from './components/MaloshaAiView';
+import { VotingPollsView } from './components/VotingPollsView';
 import { NotificationPopStack } from './components/NotificationPopStack';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
@@ -282,24 +290,15 @@ function lazyWithRetry<T extends ComponentType<any>>(
 }
 
 const preloadSafetyGuidelines = () => import('./components/SafetyGuidelinesView');
-const preloadForumChat = () => import('./components/ForumChatView');
-const preloadVotingPolls = () => import('./components/VotingPollsView');
-const preloadMaloshaAi = () => import('./components/MaloshaAiView');
 const preloadTopicDetail = () => import('./components/TopicDetail');
 const preloadVideosFeed = () => import('./components/VideosFeedView');
 
 function preloadTabChunk(tab: NavTab): void {
   if (tab === 'safety') {
     void preloadSafetyGuidelines().catch(() => {});
-  } else if (tab === 'chat') {
-    void preloadForumChat().catch(() => {});
-  } else if (tab === 'votes') {
-    void preloadVotingPolls().catch(() => {});
-  } else if (tab === 'ai') {
-    void preloadMaloshaAi().catch(() => {});
   } else if (tab === 'video') {
     void preloadVideosFeed().catch(() => {});
-  } else {
+  } else if (tab !== 'chat' && tab !== 'votes' && tab !== 'ai') {
     void preloadTopicDetail().catch(() => {});
   }
 }
@@ -310,20 +309,11 @@ const VideosFeedView = lazyWithRetry(() =>
 const StandaloneSharedNoteView = lazyWithRetry(() =>
   import('./components/StandaloneSharedNoteView').then((m) => ({ default: m.StandaloneSharedNoteView }))
 );
-const VotingPollsView = lazyWithRetry(() =>
-  preloadVotingPolls().then((m) => ({ default: m.VotingPollsView }))
-);
 const SafetyGuidelinesView = lazyWithRetry(() =>
   preloadSafetyGuidelines().then((m) => ({ default: m.SafetyGuidelinesView }))
 );
 const TopicDetail = lazyWithRetry(() =>
   preloadTopicDetail().then((m) => ({ default: m.TopicDetail }))
-);
-const ForumChatView = lazyWithRetry(() =>
-  preloadForumChat().then((m) => ({ default: m.ForumChatView }))
-);
-const MaloshaAiView = lazyWithRetry(() =>
-  preloadMaloshaAi().then((m) => ({ default: m.MaloshaAiView }))
 );
 const AuthView = lazyWithRetry(() =>
   import('./components/AuthView').then((m) => ({ default: m.AuthView }))
@@ -378,6 +368,7 @@ const DISMISSED_POP_SIGS_KEY = 'malosha_dismissed_pop_sigs_v2';
 const NOTIFIED_EVENT_IDS_KEY = 'malosha_notified_event_ids_v1';
 const OPTIMISTIC_READ_USER_NOTIF_IDS_KEY = 'malosha_read_user_notif_ids_v1';
 const SEEN_BUSINESS_AD_IDS_KEY = 'malosha_seen_business_ads_v1';
+const KIJIWENI_X_ACK_MS_KEY = 'malosha_kijiweni_x_ack_ms_v1';
 
 function getStartOfTodayLocalMs(nowMs = Date.now()): number {
   const d = new Date(nowMs);
@@ -1093,6 +1084,7 @@ function ForumShell() {
   const initialHydratedUid = cachedSession?.uid || null;
   const [storageHydratedForUid, setStorageHydratedForUid] = useState<string | null>(initialHydratedUid);
   const [authReady, setAuthReady] = useState(false);
+  const authResolvedRef = useRef(false);
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(() =>
     readCachedUserProfile(readCachedAuthSession()?.uid)
@@ -1289,12 +1281,79 @@ function ForumShell() {
   const [aiAutopilotLoaded, setAiAutopilotLoaded] = useState(false);
   const [aiAutopilotRunningBoard, setAiAutopilotRunningBoard] = useState<'Kijiweni' | 'Makala' | null>(null);
   const [refreshingKijiweniNews, setRefreshingKijiweniNews] = useState(false);
-  const [loadingLiveNews, setLoadingLiveNews] = useState<boolean>(true);
+  const initialCachedLiveNewsRef = useRef<AutopublishNewsItem[] | null>(null);
+  if (initialCachedLiveNewsRef.current === null) {
+    initialCachedLiveNewsRef.current = readCachedLiveAutopublishNews();
+  }
+  const [liveNewsRawItems, setLiveNewsRawItems] = useState<AutopublishNewsItem[]>(
+    () => initialCachedLiveNewsRef.current || []
+  );
+  const [loadingLiveNews, setLoadingLiveNews] = useState<boolean>(
+    () => (initialCachedLiveNewsRef.current?.length || 0) === 0
+  );
   const [kijiweniLikesVersion, setKijiweniLikesVersion] = useState(0);
-  const [liveNewsRawItems, setLiveNewsRawItems] = useState<AutopublishNewsItem[]>([]);
   const [liveNewsBannerCount, setLiveNewsBannerCount] = useState(0);
+  const [xNewPostsBanner, setXNewPostsBanner] = useState<{
+    count: number;
+    avatars: Array<{ name: string; photo?: string }>;
+    latestTopicId?: string;
+    latestTimestampMs?: number;
+  } | null>(null);
   const liveNewsSeenIdsRef = useRef<Set<string>>(new Set());
   const liveNewsInitializedRef = useRef(false);
+  const initialKijiweniXSeededRef = useRef(false);
+  const kijiweniXAckMsRef = useRef<number>(
+    readStoredNumber(scopedStorageKey(KIJIWENI_X_ACK_MS_KEY, initialHydratedUid), 0)
+  );
+
+  const persistKijiweniXAckMs = useCallback((ms: number, uidOverride?: string | null) => {
+    const cleanMs = Math.max(kijiweniXAckMsRef.current, ms || Date.now());
+    kijiweniXAckMsRef.current = cleanMs;
+    try {
+      const uid = uidOverride !== undefined ? uidOverride : activeUidRef.current;
+      window.localStorage.setItem(scopedStorageKey(KIJIWENI_X_ACK_MS_KEY, uid), String(cleanMs));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const pushXNewPostNotice = useCallback(
+    (
+      entries: Array<{ id?: string; authorName: string; authorPhoto?: string; timestampMs?: number }>
+    ) => {
+      if (!entries || entries.length === 0) return;
+      setXNewPostsBanner((prev) => {
+        const mergedAvatars: Array<{ name: string; photo?: string }> = [];
+        const seenNames = new Set<string>();
+        for (const item of entries) {
+          const cleanName = (item.authorName || 'Kijiweni').trim();
+          const key = cleanName.toLowerCase();
+          if (seenNames.has(key)) continue;
+          seenNames.add(key);
+          mergedAvatars.push({ name: cleanName, photo: item.authorPhoto || '' });
+          if (mergedAvatars.length >= 3) break;
+        }
+        if (mergedAvatars.length < 3 && prev?.avatars) {
+          for (const oldAv of prev.avatars) {
+            const key = oldAv.name.toLowerCase();
+            if (seenNames.has(key)) continue;
+            seenNames.add(key);
+            mergedAvatars.push(oldAv);
+            if (mergedAvatars.length >= 3) break;
+          }
+        }
+        const newestEntryTs = entries[0]?.timestampMs || 0;
+        const prevTs = prev?.latestTimestampMs || 0;
+        return {
+          count: (prev?.count || 0) + entries.length,
+          avatars: mergedAvatars,
+          latestTopicId: entries[0]?.id || prev?.latestTopicId,
+          latestTimestampMs: Math.max(newestEntryTs, prevTs) || undefined,
+        };
+      });
+    },
+    []
+  );
   const [liveNewsLikesSet, setLiveNewsLikesSet] = useState<Set<string>>(() => {
     if (typeof window === 'undefined') return new Set();
     try {
@@ -1304,6 +1363,28 @@ function ForumShell() {
       return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : new Set();
     } catch {
       return new Set();
+    }
+  });
+  const [liveNewsSharesMap, setLiveNewsSharesMap] = useState<Record<string, number>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem('malosha_live_news_shares_v1');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const [liveNewsRepliesMap, setLiveNewsRepliesMap] = useState<Record<string, number>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem('malosha_live_news_replies_v1');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
     }
   });
   const aiAutopilotInFlightRef = useRef(false);
@@ -1586,6 +1667,7 @@ function ForumShell() {
   const [sortMode, setSortMode] = useState<SortMode>('newest');
   const [kijiweniEntryToken, setKijiweniEntryToken] = useState(0);
   const [makalaEntryToken, setMakalaEntryToken] = useState(0);
+  const [resetKijiweniFilterSignal, setResetKijiweniFilterSignal] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyMine, setOnlyMine] = useState(false);
 
@@ -1849,6 +1931,7 @@ function ForumShell() {
     }, 750);
     const unsub = onAuthStateChanged(auth, (currentUser) => {
       window.clearTimeout(authSafetyTimer);
+      authResolvedRef.current = true;
       setUser(currentUser);
       setAuthReady(true);
       if (currentUser) {
@@ -2097,6 +2180,8 @@ function ForumShell() {
     );
     seededPopSourcesRef.current.clear();
     playedPopSignaturesRef.current.clear();
+    kijiweniXAckMsRef.current = readStoredNumber(scopedStorageKey(KIJIWENI_X_ACK_MS_KEY, uid), 0);
+    initialKijiweniXSeededRef.current = false;
     setPopNotifications([]);
     initialChatLoadedRef.current = false;
     knownChatIdsRef.current.clear();
@@ -2368,31 +2453,71 @@ function ForumShell() {
             });
           })();
 
-    const filteredByCycle = rawList.filter((item) => !isTopicExpiredAtMidnight30(item, nowTickMs));
+    const filteredByCycle = rawList
+      .filter((item) => !isTopicExpiredAtMidnight30(item, nowTickMs))
+      .map((item) => {
+        const localLiked = liveNewsLikesSet.has(item.id) ? 1 : 0;
+        const localShares = liveNewsSharesMap[item.id] || 0;
+        const localReplies = liveNewsRepliesMap[item.id] || 0;
+        if (!localLiked && !localShares && !localReplies) return item;
+        const nextUpvotes = Math.max(item.upvotesCount || 0, localLiked);
+        const nextShares = Math.max(item.sharesCount || 0, localShares);
+        const nextReplies = Math.max(item.repliesCount || 0, localReplies);
+        if (
+          nextUpvotes === item.upvotesCount &&
+          nextShares === (item.sharesCount || 0) &&
+          nextReplies === item.repliesCount
+        ) {
+          return item;
+        }
+        return {
+          ...item,
+          upvotesCount: nextUpvotes,
+          sharesCount: nextShares,
+          repliesCount: nextReplies,
+        };
+      });
     const liveSyndicated = buildLiveNewsTopicsFromFeed(
       liveNewsRawItems,
       filteredByCycle,
-      150,
+      220,
       user?.uid || null
-    ).map((item) => (liveNewsLikesSet.has(item.id) ? { ...item, upvotesCount: 1 } : item));
+    ).map((item) => {
+      const nextUpvotes = Math.max(item.upvotesCount || 0, liveNewsLikesSet.has(item.id) ? 1 : 0);
+      const nextShares = Math.max(item.sharesCount || 0, liveNewsSharesMap[item.id] || 0);
+      const nextReplies = Math.max(item.repliesCount || 0, liveNewsRepliesMap[item.id] || 0);
+      if (
+        nextUpvotes === item.upvotesCount &&
+        nextShares === (item.sharesCount || 0) &&
+        nextReplies === item.repliesCount
+      ) {
+        return item;
+      }
+      return {
+        ...item,
+        upvotesCount: nextUpvotes,
+        sharesCount: nextShares,
+        repliesCount: nextReplies,
+      };
+    });
+    const nowSortCap = Date.now();
+    const getEffectiveSortMs = (t: Topic): number => {
+      const isNews = normalizeBoardCategory(t.category) === 'Kijiweni' || Boolean(t.isAiNews);
+      if (isNews && typeof t.newsPublishedAtMs === 'number' && t.newsPublishedAtMs > 0) {
+        return Math.min(t.newsPublishedAtMs, nowSortCap);
+      }
+      if (t.createdAt) return t.createdAt.toMillis();
+      if (typeof t.newsPublishedAtMs === 'number' && t.newsPublishedAtMs > 0) {
+        return Math.min(t.newsPublishedAtMs, nowSortCap);
+      }
+      return 0;
+    };
     const mergedWithLive =
       liveSyndicated.length === 0
         ? filteredByCycle
-        : [...filteredByCycle, ...liveSyndicated].sort((a, b) => {
-            const msA =
-              typeof a.newsPublishedAtMs === 'number' && a.newsPublishedAtMs > 0
-                ? a.newsPublishedAtMs
-                : a.createdAt
-                  ? a.createdAt.toMillis()
-                  : 0;
-            const msB =
-              typeof b.newsPublishedAtMs === 'number' && b.newsPublishedAtMs > 0
-                ? b.newsPublishedAtMs
-                : b.createdAt
-                  ? b.createdAt.toMillis()
-                  : 0;
-            return msB - msA;
-          });
+        : [...filteredByCycle, ...liveSyndicated].sort(
+            (a, b) => getEffectiveSortMs(b) - getEffectiveSortMs(a)
+          );
     const visibleMerged =
       hiddenAiTopicIds.size === 0
         ? mergedWithLive
@@ -2402,12 +2527,84 @@ function ForumShell() {
       return visibleMerged.filter((item) => normalizeBoardCategory(item.category) === 'Kijiweni');
     }
     return visibleMerged;
-  }, [baseTopics, olderArchiveTopics, popularArchiveTopics, deletedTopicIds, hiddenAiTopicIds, activeTab, sortMode, isSuspended, isBanned, nowTickMs, liveNewsRawItems, liveNewsLikesSet, user?.uid, kijiweniLikesVersion]);
+  }, [baseTopics, olderArchiveTopics, popularArchiveTopics, deletedTopicIds, hiddenAiTopicIds, activeTab, sortMode, isSuspended, isBanned, nowTickMs, liveNewsRawItems, liveNewsLikesSet, liveNewsSharesMap, liveNewsRepliesMap, user?.uid, kijiweniLikesVersion]);
+
+  const patchTopicCountsInState = useCallback(
+    (topicId: string, updater: (item: Topic) => Topic) => {
+      if (!topicId) return;
+      const cache = topicsBoardCacheRef.current;
+      const patchArr = (arr: Topic[]) => {
+        let changed = false;
+        const updated = arr.map((t) => {
+          if (t.id !== topicId) return t;
+          changed = true;
+          return updater(t);
+        });
+        return changed ? updated : arr;
+      };
+      cache.publicTopics = patchArr(cache.publicTopics);
+      cache.makalaTopics = patchArr(cache.makalaTopics);
+      cache.fursaTopics = patchArr(cache.fursaTopics);
+      cache.ownTopics = patchArr(cache.ownTopics);
+      cache.adminArchivedMakala = patchArr(cache.adminArchivedMakala);
+
+      setBaseTopics((prev) => {
+        let changed = false;
+        const next = prev.map((t) => {
+          if (t.id !== topicId) return t;
+          changed = true;
+          return updater(t);
+        });
+        if (changed) {
+          writeCachedTopics(next);
+          return next;
+        }
+        return prev;
+      });
+      setSharedTopicFallback((prev) => (prev && prev.id === topicId ? updater(prev) : prev));
+    },
+    []
+  );
+
+  const handleSyncTopicReplyCount = useCallback(
+    (topicId: string, exactCount: number) => {
+      const safeCount = Math.max(0, exactCount);
+      if (topicId.startsWith('live_news_')) {
+        setLiveNewsRepliesMap((prev) => {
+          if ((prev[topicId] || 0) === safeCount) return prev;
+          const next = { ...prev, [topicId]: safeCount };
+          try {
+            window.localStorage.setItem('malosha_live_news_replies_v1', JSON.stringify(next));
+          } catch {
+            // ignore storage errors
+          }
+          return next;
+        });
+      }
+      patchTopicCountsInState(topicId, (t) =>
+        t.repliesCount === safeCount ? t : { ...t, repliesCount: safeCount }
+      );
+    },
+    [patchTopicCountsInState]
+  );
 
   useEffect(() => {
     if (!authReady) return;
-    if (!user || isBanned || !needTopicsFeed) {
+    if (isBanned) {
       setBaseTopics([]);
+      setLoadingTopics(false);
+      setLoadingMoreCloudTopics(false);
+      return;
+    }
+    if (!user) {
+      if (authResolvedRef.current || !cachedSession) {
+        setBaseTopics([]);
+      }
+      setLoadingTopics(false);
+      setLoadingMoreCloudTopics(false);
+      return;
+    }
+    if (!needTopicsFeed) {
       setLoadingTopics(false);
       setLoadingMoreCloudTopics(false);
       return;
@@ -2503,7 +2700,10 @@ function ForumShell() {
       return;
     }
 
-    if (!hasLoadedInitialTopicsRef.current) {
+    if (
+      !hasLoadedInitialTopicsRef.current ||
+      (activeTab === 'kijiweni' && !cache.publicLoaded && baseTopics.length === 0)
+    ) {
       setLoadingTopics(true);
     }
 
@@ -5372,14 +5572,14 @@ function ForumShell() {
         const items = await fetchLiveAutopublishNews(forceRefresh);
         if (!items || items.length === 0) return 0;
 
-        let newCount = 0;
+        const newlyArrived: AutopublishNewsItem[] = [];
         const incomingKeys = new Set<string>();
         for (const it of items) {
           const key = (it.link || it.id || it.title || '').trim().toLowerCase();
           if (!key) continue;
           incomingKeys.add(key);
           if (liveNewsInitializedRef.current && !liveNewsSeenIdsRef.current.has(key)) {
-            newCount += 1;
+            newlyArrived.push(it);
           }
         }
         if (!liveNewsInitializedRef.current) {
@@ -5389,52 +5589,94 @@ function ForumShell() {
         setLiveNewsRawItems(items);
         setNowTickMs(Date.now());
 
-        if (announceNew && newCount > 0) {
+        if (announceNew && newlyArrived.length > 0) {
+          const newCount = newlyArrived.length;
+          const newest = newlyArrived[0];
+          const newestTopicId = buildLiveNewsTopicId(newest.link || newest.id, newest.title);
+          const newestTs = Math.min(Date.parse(newest.publishedAt || '') || Date.now(), Date.now());
+          const avatarList = newlyArrived.slice(0, 3).map((item) => ({
+            name: item.source || 'Habari',
+            photo: item.imageUrl || '',
+          }));
+
           setLiveNewsBannerCount((prev) => prev + newCount);
-          showToast(
-            tr(
-              `Habari mpya ${newCount} zimeingia Kijiweni!`,
-              `${newCount} fresh news stories arrived in Kijiweni!`
-            )
+          pushXNewPostNotice(
+            newlyArrived.slice(0, 5).map((item) => ({
+              id: buildLiveNewsTopicId(item.link || item.id, item.title),
+              authorName: item.source || 'Habari',
+              authorPhoto: item.imageUrl || '',
+              timestampMs: Math.min(Date.parse(item.publishedAt || '') || Date.now(), Date.now()),
+            }))
           );
+          playIncomingMessageSound();
+          upsertPopNotification({
+            id: 'pop:board:Kijiweni',
+            source: 'kijiweni',
+            platform: 'facebook',
+            title: `${newest.source || 'Kijiweni'} · Kijiweni`,
+            sourceLabel: 'Kijiweni',
+            body: (newest.title || newest.summary || '').slice(0, 140),
+            avatarName: newest.source || 'Habari',
+            avatarPhoto: newest.imageUrl || '',
+            extraAvatars: avatarList,
+            thumbnailUrl: newest.imageUrl || undefined,
+            timestampMs: newestTs,
+            unreadCount: newCount,
+            target: {
+              tab: 'kijiweni',
+              topicId: newestTopicId,
+            },
+          });
         }
-        return newCount;
+        return newlyArrived.length;
       } catch {
         return 0;
       } finally {
         setLoadingLiveNews(false);
       }
     },
-    [showToast, tr]
+    [pushXNewPostNotice, upsertPopNotification]
   );
 
   // Automatic live news feed sync (ONLY when signed in and Kijiweni is enabled)
   useEffect(() => {
-    if (!authReady || !user || !hasKijiweniModule) {
+    if (!authReady) return;
+    if (!hasKijiweniModule) {
       setLiveNewsRawItems([]);
       setLiveNewsBannerCount(0);
+      setXNewPostsBanner(null);
       setLoadingLiveNews(false);
       return;
     }
-    setLoadingLiveNews(true);
+    if (!user) {
+      if (authResolvedRef.current || !cachedSession) {
+        setLiveNewsRawItems([]);
+        setLiveNewsBannerCount(0);
+        setXNewPostsBanner(null);
+      }
+      setLoadingLiveNews(false);
+      return;
+    }
     void syncLivePublicNews(false, false);
     const intervalId = window.setInterval(() => {
       void syncLivePublicNews(true, true);
-    }, 3 * 60 * 1000);
+    }, 60 * 1000);
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [authReady, user?.uid, hasKijiweniModule, syncLivePublicNews]);
+  }, [authReady, user?.uid, cachedSession, hasKijiweniModule, syncLivePublicNews]);
 
   const handleRefreshKijiweniNews = useCallback(async () => {
     if (refreshingKijiweniNews || !user) return;
     setRefreshingKijiweniNews(true);
     try {
       setNowTickMs(Date.now());
+      persistKijiweniXAckMs(Date.now());
       setLiveNewsBannerCount(0);
+      setXNewPostsBanner(null);
       topicsBoardCacheRef.current.ts = 0;
       setTopicsRefreshTick((prev) => prev + 1);
-      const liveNewCount = await syncLivePublicNews(true, false);
+      const liveNewCount = await syncLivePublicNews(true, true);
       if (user && (isAdmin || isAiNewsAssistantEmail(user.email)) && !platformLock.isLocked) {
         await purgeExpiredAiNewsAtMidnight30(topicsRef.current, user, isAdmin);
       }
@@ -5875,6 +6117,9 @@ function ForumShell() {
           targetTab === 'fursa' ? 'Fursa' : targetTab === 'makala' ? 'Makala' : 'Kijiweni';
         setActiveTab(targetTab);
         setSelectedCategory(targetBoard);
+        setOnlyMine(false);
+        setSearchQuery('');
+        setResetKijiweniFilterSignal((n) => n + 1);
         setSelectedPollId(null);
         setActiveDirectChatId(null);
         setSelectedTopicId(clickData.topicId);
@@ -6586,6 +6831,60 @@ function ForumShell() {
       return;
     }
 
+    if (selectedTopicId.startsWith('live_news_')) {
+      const matchedLive = buildLiveNewsTopicsFromFeed(
+        liveNewsRawItems,
+        [],
+        Math.max(260, liveNewsRawItems.length),
+        user?.uid || null
+      ).find((item) => item.id === selectedTopicId);
+      if (matchedLive) {
+        setSharedTopicFallback({
+          ...matchedLive,
+          upvotesCount: Math.max(matchedLive.upvotesCount || 0, liveNewsLikesSet.has(matchedLive.id) ? 1 : 0),
+          sharesCount: Math.max(matchedLive.sharesCount || 0, liveNewsSharesMap[matchedLive.id] || 0),
+          repliesCount: Math.max(matchedLive.repliesCount || 0, liveNewsRepliesMap[matchedLive.id] || 0),
+        });
+        setLoadingSharedTopic(false);
+        return;
+      }
+      const rawMatched = liveNewsRawItems.find(
+        (it) => buildLiveNewsTopicId(it.link || it.id, it.title) === selectedTopicId
+      );
+      if (rawMatched) {
+        const pubMs = Math.min(Date.parse(rawMatched.publishedAt || '') || Date.now(), Date.now());
+        setSharedTopicFallback({
+          id: selectedTopicId,
+          title: (rawMatched.title || '').trim(),
+          body: rawMatched.summary || rawMatched.title || '',
+          category: 'Kijiweni',
+          tags: [rawMatched.beat.toLowerCase().replace(/\s+/g, ''), rawMatched.region],
+          authorId: 'malosha_live_wire',
+          authorName: rawMatched.source || 'Malosha Wire',
+          authorPhoto: '',
+          status: 'open',
+          acceptedReplyId: '',
+          isPinned: false,
+          isAiNews: true,
+          newsCategory: rawMatched.beat,
+          newsSource: rawMatched.source,
+          newsAuthor: (rawMatched.author || rawMatched.source || '').trim(),
+          newsPublishedAtMs: pubMs,
+          references: rawMatched.link ? [{ label: rawMatched.source, url: rawMatched.link }] : [],
+          ...(rawMatched.imageUrl ? { coverImage: rawMatched.imageUrl, images: [rawMatched.imageUrl] } : {}),
+          repliesCount: liveNewsRepliesMap[selectedTopicId] || 0,
+          upvotesCount: liveNewsLikesSet.has(selectedTopicId) ? 1 : 0,
+          sharesCount: liveNewsSharesMap[selectedTopicId] || 0,
+          viewsCount: 0,
+          createdAt: Timestamp.fromMillis(pubMs),
+          updatedAt: Timestamp.fromMillis(pubMs),
+          lastActivityAt: Timestamp.fromMillis(pubMs),
+        });
+        setLoadingSharedTopic(false);
+        return;
+      }
+    }
+
     let cancelled = false;
     setLoadingSharedTopic(true);
 
@@ -6663,7 +6962,18 @@ function ForumShell() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, selectedTopicId, topics, isAdmin, user?.uid, isSuspended]);
+  }, [
+    authReady,
+    selectedTopicId,
+    topics,
+    isAdmin,
+    user?.uid,
+    isSuspended,
+    liveNewsRawItems,
+    liveNewsLikesSet,
+    liveNewsSharesMap,
+    liveNewsRepliesMap,
+  ]);
 
   useEffect(() => {
     if (
@@ -6731,12 +7041,35 @@ function ForumShell() {
   const handleShareTopicAction = useCallback(
     (t: Topic) => {
       void shareTopic(t, (msg) => showToast(msg), lang).then((sharedOk) => {
-        if (sharedOk && !t.id.startsWith('live_news_')) {
-          void incrementTopicShareCount(t.id);
+        if (!sharedOk) return;
+        if (t.id.startsWith('live_news_')) {
+          setLiveNewsSharesMap((prev) => {
+            const nextCount = (prev[t.id] || 0) + 1;
+            const next = { ...prev, [t.id]: nextCount };
+            try {
+              window.localStorage.setItem('malosha_live_news_shares_v1', JSON.stringify(next));
+            } catch {
+              // ignore storage errors
+            }
+            return next;
+          });
+        }
+        patchTopicCountsInState(t.id, (item) => ({
+          ...item,
+          sharesCount: (item.sharesCount || 0) + 1,
+        }));
+        if (user && !user.isAnonymous) {
+          if (t.id.startsWith('live_news_')) {
+            void ensureLiveNewsTopicPersisted(t)
+              .then(() => incrementTopicShareCount(t.id))
+              .catch(() => {});
+          } else {
+            void incrementTopicShareCount(t.id);
+          }
         }
       });
     },
-    [lang, showToast]
+    [lang, showToast, patchTopicCountsInState, user]
   );
 
   useEffect(() => {
@@ -7273,6 +7606,9 @@ function ForumShell() {
         }
       }
       markTopicRead(topicId);
+      setOnlyMine(false);
+      setSearchQuery('');
+      setResetKijiweniFilterSignal((n) => n + 1);
       if (typeof window !== 'undefined') {
         feedScrollYRef.current = window.scrollY || window.pageYOffset || 0;
         window.scrollTo({ top: 0, behavior: 'auto' });
@@ -7392,14 +7728,34 @@ function ForumShell() {
     knownTopicIdsRef.current = new Set(topics.map((t) => t.id));
 
     const latestByBoard = new Map<PrimaryBoard, Topic>();
+    const kijiweniNewEntries: Array<{
+      id?: string;
+      authorName: string;
+      authorPhoto?: string;
+      timestampMs?: number;
+    }> = [];
     for (const candidate of newlyPublishedList) {
       if (candidate.authorId === user?.uid || candidate.status === 'private') continue;
       markNotifiedEventId(`topic:${candidate.id}`);
       const board = normalizeBoardCategory(candidate.category);
       if (isSuspended && board !== 'Kijiweni') continue;
+      const createdMs = candidate.createdAt ? candidate.createdAt.toMillis() : Date.now();
+      if (board === 'Kijiweni') {
+        kijiweniNewEntries.push({
+          id: candidate.id,
+          authorName: candidate.authorName || candidate.newsSource || 'Mwanachama',
+          authorPhoto: candidate.authorPhoto || candidate.coverImage || candidate.images?.[0] || '',
+          timestampMs: createdMs,
+        });
+      }
       if (!latestByBoard.has(board)) {
         latestByBoard.set(board, candidate);
       }
+    }
+
+    if (kijiweniNewEntries.length > 0) {
+      pushXNewPostNotice(kijiweniNewEntries);
+      setLiveNewsBannerCount((prev) => prev + kijiweniNewEntries.length);
     }
 
     if (latestByBoard.size > 0) {
@@ -7422,25 +7778,32 @@ function ForumShell() {
             : newlyPublished.coverImage || newlyPublished.images?.[0] || undefined;
         const createdMs = newlyPublished.createdAt ? newlyPublished.createdAt.toMillis() : Date.now();
 
-        if (typeof document !== 'undefined' && !document.hidden) {
-          upsertPopNotification({
-            id: `pop:board:${board}`,
-            source: popSource,
-            platform: 'facebook',
-            title: `${newlyPublished.authorName} · ${board}`,
-            sourceLabel: board,
-            body: alertBody.slice(0, 140),
-            avatarName: newlyPublished.authorName || 'Mwanachama',
-            avatarPhoto: newlyPublished.authorPhoto || '',
-            actorUid: newlyPublished.authorId || undefined,
-            thumbnailUrl: coverUrl,
-            timestampMs: createdMs,
-            target: {
-              tab: targetTab,
-              topicId: newlyPublished.id,
-            },
-          });
-        }
+        upsertPopNotification({
+          id: `pop:board:${board}`,
+          source: popSource,
+          platform: 'facebook',
+          title: `${newlyPublished.authorName} · ${board}`,
+          sourceLabel: board,
+          body: alertBody.slice(0, 140),
+          avatarName: newlyPublished.authorName || 'Mwanachama',
+          avatarPhoto: newlyPublished.authorPhoto || '',
+          ...(board === 'Kijiweni' && kijiweniNewEntries.length > 1
+            ? {
+                extraAvatars: kijiweniNewEntries.slice(0, 3).map((e) => ({
+                  name: e.authorName,
+                  photo: e.authorPhoto,
+                })),
+                unreadCount: kijiweniNewEntries.length,
+              }
+            : {}),
+          actorUid: newlyPublished.authorId || undefined,
+          thumbnailUrl: coverUrl,
+          timestampMs: createdMs,
+          target: {
+            tab: targetTab,
+            topicId: newlyPublished.id,
+          },
+        });
         void sendPhoneNotification({
           title: alertTitle,
           body: alertBody,
@@ -7450,7 +7813,111 @@ function ForumShell() {
         });
       });
     }
-  }, [loadingTopics, topics, user?.uid, isSuspended, tr, upsertPopNotification, hasNotifiedEventId, markNotifiedEventId]);
+  }, [loadingTopics, topics, user?.uid, isSuspended, tr, upsertPopNotification, pushXNewPostNotice, hasNotifiedEventId, markNotifiedEventId]);
+
+  // Seed initial X-style new posts notification & matching Kijiweni pop notification on load for unread today posts
+  useEffect(() => {
+    if (
+      !authReady ||
+      !user ||
+      storageHydratedForUid !== user.uid ||
+      !hasKijiweniModule ||
+      isBanned ||
+      activeTab === 'auth' ||
+      initialKijiweniXSeededRef.current
+    ) {
+      return;
+    }
+
+    const ackCutoff = kijiweniXAckMsRef.current;
+    const nowCap = Date.now();
+    const getItemEffectiveMs = (t: Topic) =>
+      Math.min(
+        t.newsPublishedAtMs && t.newsPublishedAtMs > 0
+          ? t.newsPublishedAtMs
+          : t.createdAt
+            ? t.createdAt.toMillis()
+            : 0,
+        nowCap
+      );
+    const freshKijiweni = topics
+      .filter((t) => {
+        if (t.status === 'private' || t.status === 'archived') return false;
+        if (normalizeBoardCategory(t.category) !== 'Kijiweni') return false;
+        if (t.authorId === user.uid) return false;
+        if (readTopicIdsRef.current.has(t.id)) return false;
+        const ms = getItemEffectiveMs(t);
+        if (ms < todayStartMs) return false;
+        if (ackCutoff > 0 && ms <= ackCutoff) return false;
+        return true;
+      })
+      .sort((a, b) => getItemEffectiveMs(b) - getItemEffectiveMs(a));
+
+    if (freshKijiweni.length === 0) {
+      if (!loadingTopics && !loadingLiveNews) {
+        initialKijiweniXSeededRef.current = true;
+      }
+      return;
+    }
+
+    initialKijiweniXSeededRef.current = true;
+    const seedSlice = freshKijiweni.slice(0, ackCutoff > 0 ? Math.min(freshKijiweni.length, 8) : 4);
+    const seedEntries = seedSlice.map((t) => ({
+      id: t.id,
+      authorName: t.authorName || t.newsSource || 'Kijiweni',
+      authorPhoto: t.authorPhoto || t.coverImage || t.images?.[0] || '',
+      timestampMs: Math.min(
+        t.newsPublishedAtMs && t.newsPublishedAtMs > 0
+          ? t.newsPublishedAtMs
+          : t.createdAt
+            ? t.createdAt.toMillis()
+            : Date.now(),
+        nowCap
+      ),
+    }));
+
+    setLiveNewsBannerCount((prev) => (prev > 0 ? prev : seedEntries.length));
+    pushXNewPostNotice(seedEntries);
+
+    const newest = seedSlice[0];
+    const newestMs = seedEntries[0]?.timestampMs || Date.now();
+    upsertPopNotification({
+      id: 'pop:board:Kijiweni',
+      source: 'kijiweni',
+      platform: 'facebook',
+      title: `${newest.authorName || newest.newsSource || 'Kijiweni'} · Kijiweni`,
+      sourceLabel: 'Kijiweni',
+      body: (newest.title || newest.body || '').slice(0, 140),
+      avatarName: newest.authorName || newest.newsSource || 'Kijiweni',
+      avatarPhoto: newest.authorPhoto || newest.coverImage || newest.images?.[0] || '',
+      extraAvatars: seedEntries.slice(0, 3).map((e) => ({
+        name: e.authorName,
+        photo: e.authorPhoto,
+      })),
+      actorUid:
+        newest.authorId && newest.authorId !== 'malosha_live_wire' ? newest.authorId : undefined,
+      thumbnailUrl: newest.coverImage || newest.images?.[0] || undefined,
+      timestampMs: newestMs,
+      unreadCount: seedEntries.length,
+      target: {
+        tab: 'kijiweni',
+        topicId: newest.id,
+      },
+    });
+  }, [
+    authReady,
+    user,
+    storageHydratedForUid,
+    hasKijiweniModule,
+    isBanned,
+    activeTab,
+    topics,
+    todayStartMs,
+    loadingTopics,
+    loadingLiveNews,
+    pushXNewPostNotice,
+    upsertPopNotification,
+  ]);
 
   // Seed initial WhatsApp/Facebook pop notifications once on load ONLY for today's remaining unread items
   useEffect(() => {
@@ -7732,7 +8199,9 @@ function ForumShell() {
       if (pop.timestampMs > 0 && pop.timestampMs < todayStartMs) return true;
       if (pop.source === 'mchart_group' && unreadChatCount === 0) return true;
       if (pop.source === 'mchart_note' && unreadNotesCount === 0) return true;
-      if (pop.source === 'kijiweni' && unreadCounts.kijiweni === 0) return true;
+      if (pop.source === 'kijiweni') {
+        return Boolean(pop.target.topicId && readTopicIds.has(pop.target.topicId));
+      }
       if (pop.source === 'fursa' && unreadCounts.fursa === 0) return true;
       if (pop.source === 'makala' && unreadCounts.makala === 0) return true;
       if (pop.source === 'mpoll' && (unreadCounts.votes || 0) === 0) return true;
@@ -7752,6 +8221,7 @@ function ForumShell() {
     unreadChatCount,
     unreadNotesCount,
     unreadCounts,
+    readTopicIds,
     directChats,
     user,
     userNotifications,
@@ -7826,12 +8296,18 @@ function ForumShell() {
         const board: PrimaryBoard =
           pop.source === 'makala' ? 'Makala' : pop.source === 'fursa' ? 'Fursa' : 'Kijiweni';
         markBoardSeen(board);
-        if (pop.target.topicId) {
-          markTopicRead(pop.target.topicId);
+        setOnlyMine(false);
+        setSearchQuery('');
+        setResetKijiweniFilterSignal((n) => n + 1);
+        if (board === 'Kijiweni') {
+          persistKijiweniXAckMs(Math.max(pop.timestampMs || 0, Date.now()));
+          setXNewPostsBanner(null);
+          setLiveNewsBannerCount(0);
         }
         setActiveTab(pop.target.tab);
         setSelectedCategory(board);
         if (pop.target.topicId) {
+          markTopicRead(pop.target.topicId);
           setSelectedTopicId(pop.target.topicId);
         } else {
           setSelectedTopicId(null);
@@ -8175,14 +8651,11 @@ function ForumShell() {
     setHiddenAiTopicIds(readHiddenAiTopicIds(user?.uid || null));
   }, [user?.uid]);
 
-  // Quietly preload Profile, Mchat, Mpoll & M-Ai bundles during browser idle time for zero-lag switching
+  // Quietly preload Profile bundle during browser idle time (Mchat, Mpoll & M-Ai are bundled directly for 0ms instant switching)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const warm = () => {
       void preloadSafetyGuidelines().catch(() => {});
-      void preloadForumChat().catch(() => {});
-      void preloadVotingPolls().catch(() => {});
-      void preloadMaloshaAi().catch(() => {});
     };
     const w = window as unknown as {
       requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
@@ -8266,7 +8739,16 @@ function ForumShell() {
         }
         return next;
       });
+      patchTopicCountsInState(topic.id, (item) => ({
+        ...item,
+        upvotesCount: Math.max(0, (item.upvotesCount || 0) + (willLike ? 1 : -1)),
+      }));
       setKijiweniLikesVersion((v) => v + 1);
+      if (user && !user.isAnonymous) {
+        void ensureLiveNewsTopicPersisted(topic)
+          .then(() => toggleTopicVote(topic.id, user.uid, !willLike))
+          .catch(() => {});
+      }
       return;
     }
     if (!user) {
@@ -8295,6 +8777,10 @@ function ForumShell() {
       writeCachedVotedTopicIds(user.uid, next);
       return next;
     });
+    patchTopicCountsInState(topic.id, (item) => ({
+      ...item,
+      upvotesCount: Math.max(0, (item.upvotesCount || 0) + (hasVoted ? -1 : 1)),
+    }));
     setKijiweniLikesVersion((v) => v + 1);
     try {
       await toggleTopicVote(topic.id, user.uid, hasVoted);
@@ -8314,6 +8800,10 @@ function ForumShell() {
         writeCachedVotedTopicIds(user.uid, next);
         return next;
       });
+      patchTopicCountsInState(topic.id, (item) => ({
+        ...item,
+        upvotesCount: Math.max(0, (item.upvotesCount || 0) + (hasVoted ? 1 : -1)),
+      }));
       throw err;
     }
   };
@@ -9113,17 +9603,9 @@ function ForumShell() {
           </div>
         )}
 
-        <Suspense
-          fallback={
-            <div className="flex min-h-[55vh] flex-col items-center justify-center gap-3 px-4 py-10">
-              <div className="h-8 w-8 animate-spin rounded-full border-3 border-emerald-600/25 border-t-[#075E54]" />
-            </div>
-          }
-        >
+        <Suspense fallback={null}>
         {!authReady && !cachedSession ? (
-          <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-3 px-4 py-10">
-            <div className="h-8 w-8 animate-spin rounded-full border-3 border-emerald-600/25 border-t-[#075E54]" />
-          </div>
+          <div className="min-h-[100dvh]" />
         ) : isAuthView ? (
           <AuthView
             promptReason={authPromptReason}
@@ -9292,6 +9774,7 @@ function ForumShell() {
             onMarkBusinessAdsSeen={handleMarkBusinessAdsSeen}
             onSendToPosterStudio={handleSendKijiweniPostToStudio}
             onHideAiPostForUser={handleHideAiTopicForMe}
+            onTopicReplyCountSync={handleSyncTopicReplyCount}
           />
         ) : activeTab === 'safety' ? (
           <SafetyGuidelinesView
@@ -9327,9 +9810,7 @@ function ForumShell() {
               await updateReportStatus(id, status);
               showToast(tr('Hali ya ripoti imesasishwa.', 'Report status updated.'));
             }}
-            onOpenTopic={(topicId) => {
-              setSelectedTopicId(topicId);
-            }}
+            onOpenTopic={openTopicFromFeed}
             onOpenVideo={(videoId) => {
               setInitialVideoId(videoId);
               setSelectedTopicId(null);
@@ -9498,29 +9979,94 @@ function ForumShell() {
           />
         ) : (
           <>
-            {liveNewsBannerCount > 0 && activeTab === 'kijiweni' && (
-              <div className="mx-auto mb-2.5 max-w-2xl px-3 sm:px-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLiveNewsBannerCount(0);
-                    setSortMode('newest');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-bold text-[#92400E] shadow-xs transition-colors hover:bg-amber-100"
-                >
-                  <span>
-                    {tr(
-                      `Habari mpya ${liveNewsBannerCount} zimeingia Kijiweni · Gusa kusoma`,
-                      `${liveNewsBannerCount} new stories arrived · Tap to view`
+            {(xNewPostsBanner?.count || liveNewsBannerCount) > 0 && isKijiweniFeedRoot && (
+              <div
+                className={`pointer-events-none fixed inset-x-0 z-[65] flex justify-center px-3 ${
+                  isKijiweniFullScreen
+                    ? 'top-3'
+                    : 'top-[calc(var(--malosha-header-h,106px)+10px)]'
+                }`}
+              >
+                <div className="pointer-events-auto inline-flex items-center rounded-full bg-[#1D9BF0] text-xs font-extrabold text-white shadow-[0_10px_28px_rgba(29,155,240,0.48)] ring-1 ring-white/35 backdrop-blur-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = xNewPostsBanner?.latestTopicId;
+                      const ackMs = Math.max(xNewPostsBanner?.latestTimestampMs || 0, Date.now());
+                      persistKijiweniXAckMs(ackMs);
+                      setXNewPostsBanner(null);
+                      setLiveNewsBannerCount(0);
+                      removePopsWhere((p) => p.id === 'pop:board:Kijiweni');
+                      setActiveTab('kijiweni');
+                      setSelectedCategory('Kijiweni');
+                      setSortMode('newest');
+                      setOnlyMine(false);
+                      setSearchQuery('');
+                      setResetKijiweniFilterSignal((n) => n + 1);
+                      if (targetId) {
+                        openTopicFromFeed(targetId);
+                      } else if (typeof window !== 'undefined') {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                    }}
+                    className="inline-flex items-center gap-2 rounded-l-full py-2 pl-3.5 pr-2.5 transition-colors hover:bg-[#1A8CD8] active:scale-[0.98]"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5 shrink-0 stroke-[2.75]" aria-hidden="true" />
+                    {xNewPostsBanner && xNewPostsBanner.avatars.length > 0 && (
+                      <span className="flex items-center -space-x-1.5">
+                        {xNewPostsBanner.avatars.slice(0, 3).map((av, idx) =>
+                          av.photo ? (
+                            <img
+                              key={`${av.name}-${idx}`}
+                              src={av.photo}
+                              alt={av.name}
+                              referrerPolicy="no-referrer"
+                              className="h-5 w-5 rounded-full bg-[#0E2640] object-cover ring-2 ring-[#1D9BF0]"
+                            />
+                          ) : (
+                            <span
+                              key={`${av.name}-${idx}`}
+                              className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0E2640] text-[9px] font-bold text-white ring-2 ring-[#1D9BF0]"
+                            >
+                              {(av.name || 'K').slice(0, 1).toUpperCase()}
+                            </span>
+                          )
+                        )}
+                      </span>
                     )}
-                  </span>
-                </button>
+                    <span>
+                      {(() => {
+                        const totalNew = xNewPostsBanner?.count || liveNewsBannerCount;
+                        return totalNew === 1
+                          ? tr('Chapisho 1 jipya · Fungua', '1 new post · Open')
+                          : tr(`Machapisho ${totalNew} mapya · Fungua`, `${totalNew} new posts · Open`);
+                      })()}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={tr('Funga arifa hii', 'Dismiss notification')}
+                    onClick={() => {
+                      persistKijiweniXAckMs(
+                        Math.max(xNewPostsBanner?.latestTimestampMs || 0, Date.now())
+                      );
+                      setXNewPostsBanner(null);
+                      setLiveNewsBannerCount(0);
+                    }}
+                    className="flex h-8 w-8 items-center justify-center rounded-r-full pr-1 text-white/80 transition-colors hover:bg-[#1787D4] hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             )}
             <TopicList
               topics={topics}
-              loading={loadingTopics}
+              loading={
+                activeTab === 'kijiweni'
+                  ? false
+                  : loadingTopics || (!authReady && Boolean(cachedSession))
+              }
               activeTab={activeTab}
               onSelectTab={handleSelectTab}
               selectedCategory={selectedCategory}
@@ -9606,7 +10152,13 @@ function ForumShell() {
             onOpenProfile={() => handleSelectTab('safety')}
             onRefreshKijiweniNews={handleRefreshKijiweniNews}
             refreshingKijiweniNews={refreshingKijiweniNews}
-            loadingLiveNews={loadingLiveNews}
+            loadingLiveNews={
+              activeTab === 'kijiweni'
+                ? false
+                : loadingLiveNews || (!authReady && Boolean(cachedSession))
+            }
+            resetKijiweniFilterSignal={resetKijiweniFilterSignal}
+            onTopicReplyCountSync={handleSyncTopicReplyCount}
             onSendToPosterStudio={handleSendKijiweniPostToStudio}
             onHideAiPostForUser={handleHideAiTopicForMe}
           />

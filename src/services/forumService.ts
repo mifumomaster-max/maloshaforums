@@ -1502,8 +1502,13 @@ export interface ReplyNotificationContext {
 export async function ensureLiveNewsTopicPersisted(topic: Topic): Promise<void> {
   if (!topic?.id || !topic.id.startsWith('live_news_')) return;
   const topicRef = doc(db, 'topics', topic.id);
-  const existing = await getDoc(topicRef);
-  if (existing.exists()) return;
+
+  try {
+    const existing = await getDoc(topicRef);
+    if (existing.exists()) return;
+  } catch {
+    // Proceed to create if initial read fails or races
+  }
 
   const safeTitle = sanitizeTextInput(topic.title || 'Habari', 300) || 'Habari';
   const safeBody = sanitizeTextInput(topic.body || safeTitle, 50000) || safeTitle;
@@ -1571,6 +1576,13 @@ export async function ensureLiveNewsTopicPersisted(topic: Topic): Promise<void> 
   try {
     await setDoc(topicRef, payload);
   } catch (error) {
+    // If another reader raced to persist this live_news doc milliseconds earlier, verify existence before throwing
+    try {
+      const checkAfter = await getDoc(topicRef);
+      if (checkAfter.exists()) return;
+    } catch {
+      // Ignore secondary check failure
+    }
     handleFirestoreError(error, OperationType.WRITE, `topics/${topic.id}`);
   }
 }
@@ -1619,15 +1631,15 @@ export async function createReply(
       updatedAt: serverTimestamp(),
     });
 
-    batch.update(userRef, {
-      repliesCount: increment(1),
-      updatedAt: serverTimestamp(),
-    });
-
     if (notifyContext) {
       const recipients = new Map<string, UserNotificationType>();
       const validId = (id?: string): id is string =>
-        Boolean(id && /^[a-zA-Z0-9_\-]{1,128}$/.test(id) && id !== user.uid);
+        Boolean(
+          id &&
+            /^[a-zA-Z0-9_\-]{1,128}$/.test(id) &&
+            id !== user.uid &&
+            id !== 'malosha_live_wire'
+        );
 
       if (validId(notifyContext.targetReplyAuthorId)) {
         recipients.set(notifyContext.targetReplyAuthorId, 'comment_reply');
@@ -1664,6 +1676,12 @@ export async function createReply(
     }
 
     await batch.commit();
+
+    // Update commenter's personal repliesCount in best-effort non-blocking call so missing user docs never fail comments
+    void updateDoc(userRef, {
+      repliesCount: increment(1),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
 
     if (notifyContext) {
       const recipients: string[] = [];

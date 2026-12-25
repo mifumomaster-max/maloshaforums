@@ -47,14 +47,40 @@ export function subscribeKijiweniStudioChange(cb: () => void): () => void {
   };
 }
 
+function unwrapProxyImageUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('/api/news-image-proxy?')) {
+    try {
+      const idx = trimmed.indexOf('?');
+      const params = new URLSearchParams(trimmed.slice(idx + 1));
+      const inner = params.get('url');
+      if (inner && /^https?:\/\//i.test(inner)) return inner.trim();
+    } catch {
+      // ignore parse failure
+    }
+  }
+  return trimmed;
+}
+
 export function extractKijiweniPostImageUrl(topic: Topic): string {
-  const candidate =
+  const body = typeof topic.body === 'string' ? topic.body : '';
+  const bodyMarkdownMatch = body.match(/!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/i);
+  const bodyHtmlImgMatch = body.match(/<img[^>]+src=["'](https?:\/\/[^"']+)["']/i);
+  const bodyDirectImgMatch = body.match(/https?:\/\/[^\s"'<>)]+\.(?:jpg|jpeg|png|webp)(?:\?[^\s"'<>)]*)?/i);
+
+  const rawCandidate =
     (Array.isArray(topic.images) && topic.images.find((u) => typeof u === 'string' && u.trim())) ||
-    (typeof topic.coverImage === 'string' ? topic.coverImage.trim() : '');
+    (typeof topic.coverImage === 'string' ? topic.coverImage.trim() : '') ||
+    bodyMarkdownMatch?.[1] ||
+    bodyHtmlImgMatch?.[1] ||
+    bodyDirectImgMatch?.[0] ||
+    '';
+  const candidate = unwrapProxyImageUrl(rawCandidate);
   if (!candidate) return '';
   const resolved = resolveMakalaCover(candidate);
   if (!resolved) return '';
-  return optimizeCloudinaryUrl(resolved, 1280, { quality: 'ultra' }) || resolved;
+  return optimizeCloudinaryUrl(resolved, 1600, { quality: 'ultra' }) || resolved;
 }
 
 export function extractKijiweniPostHeadline(topic: Topic, overrideTitle?: string): string {
@@ -222,23 +248,111 @@ export function hideAiTopicForAccount(
   return next;
 }
 
+async function validateDecodableImageBlob(blob: Blob): Promise<boolean> {
+  if (!blob || blob.size < 64) return false;
+  if (blob.type && blob.type.includes('svg')) return false;
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bmp = await createImageBitmap(blob);
+      const valid = bmp.width > 0 && bmp.height > 0;
+      bmp.close();
+      return valid;
+    } catch {
+      return false;
+    }
+  }
+  if (typeof window === 'undefined' || typeof Image === 'undefined') return true;
+  return await new Promise<boolean>((resolve) => {
+    const objUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objUrl);
+      resolve(img.naturalWidth > 0 && img.naturalHeight > 0);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objUrl);
+      resolve(false);
+    };
+    img.src = objUrl;
+  });
+}
+
+async function captureCorsImageViaCanvas(url: string): Promise<Blob | null> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+  return await new Promise<Blob | null>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+    const timer = window.setTimeout(() => resolve(null), 9000);
+    img.onload = () => {
+      window.clearTimeout(timer);
+      try {
+        const w = img.naturalWidth || 0;
+        const h = img.naturalHeight || 0;
+        if (!w || !h) {
+          resolve(null);
+          return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob(
+          (blob) => {
+            resolve(blob && blob.size > 64 ? blob : null);
+          },
+          'image/jpeg',
+          0.95
+        );
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
 export async function fetchImageBlobForCanvas(imageUrl: string): Promise<Blob | null> {
-  const clean = (imageUrl || '').trim();
+  const clean = unwrapProxyImageUrl(imageUrl);
   if (!clean) return null;
 
   const tryFetchBlob = async (url: string, withCors = true): Promise<Blob | null> => {
     try {
-      const res = await fetch(url, withCors ? { mode: 'cors' } : undefined);
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer =
+        ctrl && typeof window !== 'undefined'
+          ? window.setTimeout(() => ctrl.abort(), 9000)
+          : null;
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          ...(withCors ? { mode: 'cors' } : {}),
+          ...(ctrl ? { signal: ctrl.signal } : {}),
+        });
+      } finally {
+        if (timer !== null && typeof window !== 'undefined') window.clearTimeout(timer);
+      }
       if (!res.ok) return null;
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
-      if (contentType.includes('text/html') || contentType.includes('application/json')) {
+      if (
+        contentType.includes('text/html') ||
+        contentType.includes('application/json') ||
+        contentType.includes('svg')
+      ) {
         return null;
       }
       const blob = await res.blob();
-      if (!blob || blob.size < 64) return null;
-      if (blob.type && !blob.type.startsWith('image/')) {
-        // Accept octet-stream if URL is a proxied image
-        if (blob.type !== 'application/octet-stream') return null;
+      if (!(await validateDecodableImageBlob(blob))) {
+        return null;
       }
       return blob;
     } catch {
@@ -258,15 +372,31 @@ export async function fetchImageBlobForCanvas(imageUrl: string): Promise<Blob | 
     if (direct) return direct;
   }
 
-  // Try backend image proxy first for external RSS / hotlink-protected publishers to avoid CORS canvas taint
   if (clean.startsWith('https://') || clean.startsWith('http://')) {
-    const proxyUrl = `/api/news-image-proxy?url=${encodeURIComponent(clean)}`;
-    const proxied = await tryFetchBlob(proxyUrl, false);
-    if (proxied) return proxied;
+    const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+    const isStaticFirebaseHost =
+      host.endsWith('.web.app') || host.endsWith('.firebaseapp.com');
 
-    // Direct CORS fallback for hosts that allow CORS
+    // 1. Try backend proxy first on Cloud Run / local server (best speed & zero CORS taint)
+    if (!isStaticFirebaseHost) {
+      const proxyUrl = `/api/news-image-proxy?url=${encodeURIComponent(clean)}`;
+      const proxied = await tryFetchBlob(proxyUrl, false);
+      if (proxied) return proxied;
+    }
+
+    // 2. Try direct CORS fetch (works on Cloudinary, CDNs with ACAO: *)
     const directFallback = await tryFetchBlob(clean, true);
     if (directFallback) return directFallback;
+
+    // 3. Try CORS-enabled public image mirror (works on static Firebase Hosting when publisher blocks CORS)
+    const cleanNoProto = clean.replace(/^https?:\/\//i, '');
+    const mirrorUrl = `https://images.weserv.nl/?url=${encodeURIComponent(cleanNoProto)}&output=jpg&q=95`;
+    const mirrored = await tryFetchBlob(mirrorUrl, true);
+    if (mirrored) return mirrored;
+
+    // 4. Final attempt via crossOrigin="anonymous" <img> canvas capture
+    const canvasCaptured = await captureCorsImageViaCanvas(clean);
+    if (canvasCaptured) return canvasCaptured;
   }
 
   return null;

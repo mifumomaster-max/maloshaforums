@@ -124,6 +124,7 @@ interface TopicDetailProps {
   onMarkBusinessAdsSeen?: () => void;
   onSendToPosterStudio?: (topic: Topic) => void;
   onHideAiPostForUser?: (topic: Topic) => void;
+  onTopicReplyCountSync?: (topicId: string, repliesCount: number) => void;
 }
 
 export const TopicDetail: React.FC<TopicDetailProps> = ({
@@ -158,6 +159,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
   onMarkBusinessAdsSeen,
   onSendToPosterStudio,
   onHideAiPostForUser,
+  onTopicReplyCountSync,
 }) => {
   const { lang, tr, formatTime, getBoardLabel, getJobTypeLabel, getMakalaSectionLabel } = useLanguage();
   const [coverFailed, setCoverFailed] = useState(false);
@@ -199,13 +201,11 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
   const showBusinessIcon = !hideBusinessIcon;
 
   const handleToggleBusinessShowcase = () => {
-    setBusinessShowcaseOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        onMarkBusinessAdsSeen?.();
-      }
-      return next;
-    });
+    const next = !businessShowcaseOpen;
+    setBusinessShowcaseOpen(next);
+    if (next) {
+      onMarkBusinessAdsSeen?.();
+    }
   };
 
   useEffect(() => {
@@ -1083,6 +1083,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                   onOpenReport={onOpenReport}
                   onToast={onToast}
                   onRequestConfirm={onRequestConfirm}
+                  onReplyCountChange={(exactCount) => onTopicReplyCountSync?.(topic.id, exactCount)}
                 />
               </section>
             </div>
@@ -1423,7 +1424,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                     url: url.replace(/[.,;!?]+$/, ''),
                   }));
               const cleanedDetailBody = detailActiveBody
-                .replace(/\n{1,2}(?:Chanzo|Source)\s*:[^\n]*https?:\/\/[^\n]+\s*$/i, '')
+                .replace(/\n{1,2}(?:Chanzo(?:\s*&\s*Rejea)?|Source)\s*:[^\n]*https?:\/\/[^\n]+\s*$/i, '')
                 .trim();
               return (
                 <>
@@ -1540,6 +1541,15 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                       />
                     </div>
                   )}
+                  {visibleTags.length > 0 && (
+                    <p className="mt-3 text-xs font-semibold tracking-wide text-[#1D4E89]/85">
+                      {visibleTags
+                        .map((t) => String(t).trim().replace(/^#+/, '').replace(/\s+/g, ''))
+                        .filter(Boolean)
+                        .map((t) => `#${t}`)
+                        .join('  ')}
+                    </p>
+                  )}
                   {(canToggleDetailLanguage || refs.length > 0) && (
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
                       <div>
@@ -1619,6 +1629,35 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                   </div>
                 )}
 
+                {visibleTags.length > 0 && (
+                  <p className="mt-2.5 text-xs font-semibold tracking-wide text-[#1D4E89]/85">
+                    {visibleTags
+                      .map((t) => String(t).trim().replace(/^#+/, '').replace(/\s+/g, ''))
+                      .filter(Boolean)
+                      .map((t) => `#${t}`)
+                      .join('  ')}
+                  </p>
+                )}
+
+                {Array.isArray(topic.references) && topic.references.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-3">
+                    {topic.references
+                      .filter((r) => r && r.url && /^https?:\/\//i.test(r.url))
+                      .map((ref, idx) => (
+                        <a
+                          key={`${ref.url}-${idx}`}
+                          href={ref.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 transition-colors hover:text-[#1D4E89]"
+                        >
+                          <span>{idx === 0 ? tr('Chanzo', 'Source') : ref.label || tr('Chanzo', 'Source')}</span>
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </a>
+                      ))}
+                  </div>
+                )}
+
                 {albumImages.length > 0 && (
                   <div className="-mx-3.5 mt-4 sm:-mx-6">
                     <OrderedPhotoAlbum
@@ -1638,12 +1677,6 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                   </div>
                 )}
               </>
-            )}
-
-            {visibleTags.length > 0 && (
-              <p className="mt-3.5 text-xs font-medium tracking-wide text-[#1D4E89]/80">
-                {visibleTags.map((t) => `#${t}`).join('  ·  ')}
-              </p>
             )}
           </div>
 
@@ -2121,6 +2154,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
             onOpenReport={onOpenReport}
             onToast={onToast}
             onRequestConfirm={onRequestConfirm}
+            onReplyCountChange={(exactCount) => onTopicReplyCountSync?.(topic.id, exactCount)}
           />
         </section>
       )}

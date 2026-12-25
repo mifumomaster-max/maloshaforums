@@ -11,6 +11,7 @@ import {
   Flag,
   FlaskConical,
   Globe,
+  GraduationCap,
   Heart,
   Landmark,
   LayoutTemplate,
@@ -118,6 +119,7 @@ interface KijiweniPostCardProps {
   onNewsCategoryClick?: (category: string) => void;
   onSendToPosterStudio?: (topic: Topic) => void;
   onHideAiPostForUser?: (topic: Topic) => void;
+  onReplyCountSync?: (topicId: string, repliesCount: number) => void;
 }
 
 function getNewsCategoryVisual(category: string) {
@@ -126,6 +128,11 @@ function getNewsCategoryVisual(category: string) {
       return {
         Icon: MapPin,
         badgeClass: 'border-emerald-200 bg-emerald-50 text-[#075E54]',
+      };
+    case 'Elimu TZ':
+      return {
+        Icon: GraduationCap,
+        badgeClass: 'border-indigo-200 bg-indigo-50 text-[#3730A3]',
       };
     case 'Teknolojia':
       return {
@@ -248,7 +255,7 @@ function formatNewsBriefTimestamp(
 function stripTrailingSourceLineForCard(body: string): string {
   if (!body) return '';
   return body
-    .replace(/\n{1,2}(?:Chanzo|Source)\s*:[^\n]*https?:\/\/[^\n]+\s*$/i, '')
+    .replace(/\n{1,2}(?:Chanzo(?:\s*&\s*Rejea)?|Source)\s*:[^\n]*https?:\/\/[^\n]+\s*$/i, '')
     .trim();
 }
 
@@ -285,12 +292,14 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   onNewsCategoryClick,
   onSendToPosterStudio,
   onHideAiPostForUser,
+  onReplyCountSync,
 }) => {
   const activeAppearance = appearance || DEFAULT_KIJIWENI_APPEARANCE;
   const { tr, formatTime, getBoardLabel, lang } = useLanguage();
   const { getTopicCommentTypingUsers } = useUserPresence();
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [autoFocusComment, setAutoFocusComment] = useState(false);
+  const [liveRepliesCount, setLiveRepliesCount] = useState<number | null>(null);
   const [expandedText, setExpandedText] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [businessShowcaseOpen, setBusinessShowcaseOpen] = useState(false);
@@ -304,6 +313,17 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   const cardArticleRef = useRef<HTMLElement>(null);
   const localViewTrackedRef = useRef(false);
   const typingUsers = getTopicCommentTypingUsers(post.id);
+
+  useEffect(() => {
+    setLiveRepliesCount(null);
+  }, [post.id]);
+
+  const displayUpvotesCount = Math.max(post.upvotesCount || 0, hasVoted ? 1 : 0);
+  const displayRepliesCount =
+    liveRepliesCount !== null
+      ? Math.max(post.repliesCount || 0, liveRepliesCount)
+      : post.repliesCount || 0;
+  const displaySharesCount = post.sharesCount ?? 0;
 
   const isLiveSyndicatedPost = post.id.startsWith('live_news_');
   const isNewsPost = Boolean(post.isAiNews || post.newsSource || post.newsCategory);
@@ -670,13 +690,11 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   const handleToggleBusinessShowcase = () => {
     setMenuOpen(false);
     recordPostView();
-    setBusinessShowcaseOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        onMarkBusinessAdsSeen?.();
-      }
-      return next;
-    });
+    const next = !businessShowcaseOpen;
+    setBusinessShowcaseOpen(next);
+    if (next) {
+      onMarkBusinessAdsSeen?.();
+    }
   };
 
   const cardChromeClass = getKijiweniCardChromeClasses(activeAppearance, {
@@ -971,6 +989,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   return (
     <article
       ref={cardArticleRef}
+      data-topic-id={post.id}
       className={`w-full max-w-full overflow-x-clip transition-colors ${menuOpen ? 'relative z-20' : 'relative'} ${
         isNewsPost
           ? 'rounded-2xl border border-slate-200/90 bg-white shadow-xs'
@@ -1115,7 +1134,17 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             {activeTitle.trim() && (
               <button
                 type="button"
-                onClick={() => setExpandedText((prev) => !prev)}
+                onClick={() => {
+                  if (excerpt.isTruncated) {
+                    const next = !expandedText;
+                    setExpandedText(next);
+                    if (next) {
+                      recordKijiweniEngagement(userUid, post, 'expand');
+                    }
+                  } else {
+                    onOpenFullTopic(post.id);
+                  }
+                }}
                 style={userTitleFontMeta ? { fontFamily: userTitleFontMeta.fontFamilyCss } : undefined}
                 className={`mt-2.5 block w-full whitespace-normal break-words text-left text-[17px] font-bold leading-[1.35] text-[#0F172A] transition-colors hover:text-[#075E54] sm:text-[18.5px] ${
                   userTitleFontMeta ? '' : 'font-sans'
@@ -1125,21 +1154,21 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
               </button>
             )}
 
-            {/* Clean Airy Paragraphs & Structured Lists (respects persistent user font) */}
+            {/* Preview excerpt in feed; full well-structured article when user taps Soma Yote */}
             {cleanNewsProseBody.trim() && (
-              <div className="mt-2.5 text-[#334155]">
+              <div className="mt-3 text-[#1E293B]">
                 <RichText
                   content={displayedBody}
                   fontStyle={userBodyFontMeta ? userBodyFontMeta.id : 'sans'}
                   scholarly={false}
                   autoStructureParagraphs={!userBodyFontMeta || userBodyFontMeta.id === 'sans'}
-                  className="text-[14.5px] leading-[1.64] text-[#334155]"
+                  className="text-[15px] leading-[1.7] text-[#1E293B]"
                 />
               </div>
             )}
 
             {expandedText && post.newsAuthor && post.newsAuthor !== post.newsSource && (
-              <p className="mt-2 text-[11.5px] font-medium text-slate-500">
+              <p className="mt-2.5 text-[11.5px] font-medium text-slate-500">
                 {tr('Mwandishi', 'Author')}: {post.newsAuthor}
               </p>
             )}
@@ -1161,7 +1190,17 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
               </div>
             )}
 
-            {/* Screenshot Editorial Footer: Soma Yote + EN/SW Language Switch | Chanzo ↗ */}
+            {visibleTags.length > 0 && (
+              <p className="mt-3 text-[12px] font-semibold tracking-wide text-[#1D4E89]/85">
+                {visibleTags
+                  .map((t) => String(t).trim().replace(/^#+/, '').replace(/\s+/g, ''))
+                  .filter(Boolean)
+                  .map((t) => `#${t}`)
+                  .join('  ')}
+              </p>
+            )}
+
+            {/* Editorial Footer: Soma Yote + EN/SW Language Switch | Chanzo ↗ */}
             {(excerpt.isTruncated || canTranslateNews || primaryRef) && (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[12.5px]">
                 <div className="flex flex-wrap items-center gap-3.5">
@@ -1170,13 +1209,11 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                       type="button"
                       aria-expanded={expandedText}
                       onClick={() => {
-                        setExpandedText((prev) => {
-                          const next = !prev;
-                          if (next) {
-                            recordKijiweniEngagement(userUid, post, 'expand');
-                          }
-                          return next;
-                        });
+                        const next = !expandedText;
+                        setExpandedText(next);
+                        if (next) {
+                          recordKijiweniEngagement(userUid, post, 'expand');
+                        }
                       }}
                       className="inline-flex items-center gap-1.5 font-semibold text-slate-800 transition-colors hover:text-[#075E54]"
                     >
@@ -1184,7 +1221,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                       <span>
                         {expandedText
                           ? tr('Fupisha', 'Show less')
-                          : tr('Soma Yote', 'Read Full')}
+                          : tr('Soma zaidi', 'Read more')}
                       </span>
                     </button>
                   )}
@@ -1413,13 +1450,11 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                     type="button"
                     aria-expanded={expandedText}
                     onClick={() => {
-                      setExpandedText((prev) => {
-                        const next = !prev;
-                        if (next) {
-                          recordKijiweniEngagement(userUid, post, 'expand');
-                        }
-                        return next;
-                      });
+                      const next = !expandedText;
+                      setExpandedText(next);
+                      if (next) {
+                        recordKijiweniEngagement(userUid, post, 'expand');
+                      }
                     }}
                     className="inline-flex items-center gap-1.5 rounded-md border border-[#C6D1DE] bg-[#E5EBF2] px-3 py-1.5 text-xs font-semibold text-[#0F1419] transition-colors hover:border-[#1D4E89] hover:bg-[#1D4E89] hover:text-white"
                   >
@@ -1436,6 +1471,36 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
                       </>
                     )}
                   </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {(newsReferences.length > 0 || visibleTags.length > 0) && (
+            <div className="mt-2.5 space-y-1.5">
+              {visibleTags.length > 0 && (
+                <p className="text-[12px] font-semibold tracking-wide text-[#1D4E89]/85">
+                  {visibleTags
+                    .map((t) => String(t).trim().replace(/^#+/, '').replace(/\s+/g, ''))
+                    .filter(Boolean)
+                    .map((t) => `#${t}`)
+                    .join('  ')}
+                </p>
+              )}
+              {newsReferences.length > 0 && (
+                <div className="flex flex-wrap items-center gap-3">
+                  {newsReferences.map((ref, idx) => (
+                    <a
+                      key={`${ref.url}-${idx}`}
+                      href={ref.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[12px] font-medium text-slate-600 transition-colors hover:text-[#1D4E89]"
+                    >
+                      <span>{idx === 0 ? tr('Chanzo', 'Source') : ref.label || tr('Chanzo', 'Source')}</span>
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    </a>
+                  ))}
                 </div>
               )}
             </div>
@@ -1507,14 +1572,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
         </div>
       )}
 
-      {/* Hashtags / Labels for non-news member posts */}
-      {!isNewsPost && visibleTags.length > 0 && (
-        <div className="px-3.5 pt-2.5 sm:px-6">
-          <p className="text-xs font-medium tracking-wide text-[#1D4E89]/80">
-            {visibleTags.map((t) => `#${t}`).join('  ·  ')}
-          </p>
-        </div>
-      )}
+      {/* Live Typing Preview section continues directly to action row */}
 
       {/* Studio-Styled 3-Button Social Action Row with Real Colored Icons */}
       <div
@@ -1535,7 +1593,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             onToggleVote(post);
           }}
           aria-pressed={hasVoted}
-          aria-label={tr(`Penda (${post.upvotesCount})`, `Like (${post.upvotesCount})`)}
+          aria-label={tr(`Penda (${displayUpvotesCount})`, `Like (${displayUpvotesCount})`)}
           className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
             activeAppearance.actionBarStyle === 'minimal_split' ? 'rounded-none' : 'rounded-lg'
           } ${
@@ -1554,7 +1612,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           />
           <span>{tr('Penda', 'Like')}</span>
           <span className="font-mono text-[11px] font-bold tabular-nums opacity-95">
-            {post.upvotesCount}
+            {displayUpvotesCount}
           </span>
         </button>
 
@@ -1562,7 +1620,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           type="button"
           onClick={() => handleToggleComments(true)}
           aria-expanded={commentsOpen}
-          aria-label={tr(`Maoni (${post.repliesCount})`, `Comments (${post.repliesCount})`)}
+          aria-label={tr(`Maoni (${displayRepliesCount})`, `Comments (${displayRepliesCount})`)}
           className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 font-semibold transition-colors ${
             activeAppearance.actionBarStyle === 'minimal_split' ? 'rounded-none' : 'rounded-lg'
           } ${
@@ -1581,7 +1639,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           />
           <span>{tr('Maoni', 'Comment')}</span>
           <span className="font-mono text-[11px] font-bold tabular-nums opacity-95">
-            {post.repliesCount}
+            {displayRepliesCount}
           </span>
         </button>
 
@@ -1594,8 +1652,8 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             onShareTopic(post);
           }}
           aria-label={tr(
-            `Shiriki (${post.sharesCount ?? 0})`,
-            `Share (${post.sharesCount ?? 0})`
+            `Shiriki (${displaySharesCount})`,
+            `Share (${displaySharesCount})`
           )}
           className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 font-semibold text-[#16A34A] transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
             activeAppearance.actionBarStyle === 'minimal_split' ? 'rounded-none' : 'rounded-lg'
@@ -1608,14 +1666,14 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           <Share2 className="h-4 w-4 shrink-0 text-[#16A34A]" aria-hidden="true" />
           <span>{tr('Shiriki', 'Share')}</span>
           <span className="font-mono text-[11px] font-bold tabular-nums opacity-95">
-            {post.sharesCount ?? 0}
+            {displaySharesCount}
           </span>
         </button>
       </div>
 
       {/* Inline Facebook-Style Threadlike Comments Drawer */}
       {commentsOpen && (
-        <div className="border-t border-[#D5DCE4] bg-[#EAEFF4] px-4 pt-3.5 pb-4 sm:px-5">
+        <div className="border-t border-[#D5DCE4]">
           <FacebookCommentsThread
             topic={post}
             userUid={userUid}
@@ -1624,12 +1682,17 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             isAdmin={isAdmin}
             isSuspended={isSuspended}
             compact
+            edgeToEdge
             autoFocus={autoFocusComment}
             onSignIn={onSignIn}
             onOpenReport={(targetType, targetId) =>
               onOpenReport(targetType, targetId, post.id)
             }
             onToast={onToast}
+            onReplyCountChange={(exactCount) => {
+              setLiveRepliesCount(exactCount);
+              onReplyCountSync?.(post.id, exactCount);
+            }}
             onRequestConfirm={onRequestConfirm}
           />
         </div>

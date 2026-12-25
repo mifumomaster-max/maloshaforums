@@ -1787,6 +1787,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       postTagsRaw,
       hasCustomPostTitle,
       hasCustomPostBody,
+      photoObjectUrl,
     ]
   );
 
@@ -2147,10 +2148,17 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         if (item.imageUrl) {
           const blob = await fetchImageBlobForCanvas(item.imageUrl);
           if (blob) {
+            // Atomically replace any existing photo or video in Studio with the imported Kijiweni image
+            mainVideoBlobRef.current = null;
+            setVideoObjectUrl(null);
+            setVideoFileName('');
             mainPhotoBlobRef.current = blob;
+            setLoadedPhoto(null);
             setPhotoObjectUrl(URL.createObjectURL(blob));
+            setPhotoZoom(1);
             setPhotoOffsetX(0);
             setPhotoOffsetY(0);
+            setPublishedResult(null);
           } else {
             onToast(
               tr(

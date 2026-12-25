@@ -1032,6 +1032,7 @@ export function isAiNewsAssistantEmail(email?: string | null): boolean {
 
 export const KIJIWENI_NEWS_CATEGORIES = [
   'Tanzania',
+  'Elimu TZ',
   'Teknolojia',
   'Siasa',
   'Uchumi',
@@ -2014,6 +2015,7 @@ export interface NotificationPopItem {
   body: string;
   avatarName: string;
   avatarPhoto?: string;
+  extraAvatars?: Array<{ name: string; photo?: string }>;
   actorUid?: string;
   thumbnailUrl?: string;
   timestampMs: number;

@@ -130,12 +130,12 @@ function getSourceVisualMeta(source: NotificationPopSource): {
     case 'kijiweni':
     default:
       return {
-        headerBgClass: 'bg-gradient-to-r from-[#1877F2] to-[#0E4DA4] text-white',
-        borderClass: 'border-sky-200/95 shadow-[0_18px_40px_rgba(24,119,242,0.22)]',
-        badgeBgClass: 'bg-[#D97706] text-white',
-        ctaTextClass: 'text-[#1877F2]',
-        dotClass: 'bg-[#1877F2]',
-        badgeIcon: <Coffee className="h-2.5 w-2.5" aria-hidden="true" />,
+        headerBgClass: 'bg-gradient-to-r from-[#1D9BF0] to-[#0E7490] text-white',
+        borderClass: 'border-sky-300/95 shadow-[0_18px_40px_rgba(29,155,240,0.28)]',
+        badgeBgClass: 'bg-[#1D9BF0] text-white',
+        ctaTextClass: 'text-[#1D9BF0]',
+        dotClass: 'bg-[#1D9BF0]',
+        badgeIcon: <Newspaper className="h-2.5 w-2.5" aria-hidden="true" />,
       };
   }
 }
@@ -211,20 +211,43 @@ export const NotificationPopStack: React.FC<NotificationPopStackProps> = ({
               onClick={() => onOpen(item)}
               className="group flex w-full items-start gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-slate-50/90 active:bg-slate-100/80"
             >
-              <div className="relative shrink-0">
-                <Avatar
-                  name={item.avatarName || item.title}
-                  photoURL={item.avatarPhoto}
-                  uid={item.actorUid}
-                  size="md"
-                />
-                <span
-                  className={`absolute -right-1 -bottom-1 flex h-5 w-5 items-center justify-center rounded-full ring-2 ring-white ${meta.badgeBgClass}`}
-                  aria-hidden="true"
-                >
-                  {meta.badgeIcon}
-                </span>
-              </div>
+              {item.source === 'kijiweni' && item.extraAvatars && item.extraAvatars.length > 1 ? (
+                <div className="relative flex shrink-0 items-center -space-x-2 pt-0.5">
+                  {item.extraAvatars.slice(0, 3).map((av, idx) =>
+                    av.photo ? (
+                      <img
+                        key={`${av.name}-${idx}`}
+                        src={optimizeCloudinaryUrl(av.photo, 96)}
+                        alt={av.name}
+                        referrerPolicy="no-referrer"
+                        className="h-9 w-9 rounded-full bg-[#0E2640] object-cover ring-2 ring-[#1D9BF0]"
+                      />
+                    ) : (
+                      <span
+                        key={`${av.name}-${idx}`}
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0E2640] text-xs font-extrabold text-white ring-2 ring-[#1D9BF0]"
+                      >
+                        {(av.name || 'K').slice(0, 1).toUpperCase()}
+                      </span>
+                    )
+                  )}
+                </div>
+              ) : (
+                <div className="relative shrink-0">
+                  <Avatar
+                    name={item.avatarName || item.title}
+                    photoURL={item.avatarPhoto}
+                    uid={item.actorUid}
+                    size="md"
+                  />
+                  <span
+                    className={`absolute -right-1 -bottom-1 flex h-5 w-5 items-center justify-center rounded-full ring-2 ring-white ${meta.badgeBgClass}`}
+                    aria-hidden="true"
+                  >
+                    {meta.badgeIcon}
+                  </span>
+                </div>
+              )}
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
@@ -247,7 +270,9 @@ export const NotificationPopStack: React.FC<NotificationPopStackProps> = ({
                       ? tr('Gusa kufungua na kupiga kura', 'Tap to open and vote')
                       : isMchart
                         ? tr('Gusa kufungua ujumbe na kusoma', 'Tap to open message and read')
-                        : tr('Gusa kufungua chapisho kamili', 'Tap to open full post')}
+                        : item.source === 'kijiweni'
+                          ? tr('Gusa kufungua habari husika', 'Tap to open this story')
+                          : tr('Gusa kufungua chapisho kamili', 'Tap to open full post')}
                   </span>
                   <ChevronRight
                     className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5"

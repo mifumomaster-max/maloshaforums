@@ -187,6 +187,8 @@ interface TopicListProps {
   enabledModules?: AppModuleId[] | null;
   onSendToPosterStudio?: (topic: Topic) => void;
   onHideAiPostForUser?: (topic: Topic) => void;
+  resetKijiweniFilterSignal?: number;
+  onTopicReplyCountSync?: (topicId: string, repliesCount: number) => void;
 }
 
 function getBoardIconSection(board: PrimaryBoard): NavIconSection {
@@ -265,6 +267,8 @@ export const TopicList: React.FC<TopicListProps> = ({
   enabledModules = null,
   onSendToPosterStudio,
   onHideAiPostForUser,
+  resetKijiweniFilterSignal = 0,
+  onTopicReplyCountSync,
 }) => {
   const activeAppearance = kijiweniAppearance || DEFAULT_KIJIWENI_APPEARANCE;
   const visibleBoards = useMemo(
@@ -299,6 +303,13 @@ export const TopicList: React.FC<TopicListProps> = ({
       setPrefsRevision((v) => v + 1);
     });
   }, []);
+
+  useEffect(() => {
+    if (resetKijiweniFilterSignal > 0) {
+      setSelectedNewsCategory('all');
+      setOnlyPrivate(false);
+    }
+  }, [resetKijiweniFilterSignal]);
   const userTypography = useKijiweniUserTypography(userUid);
   const [fontPanelOpen, setFontPanelOpen] = useState(false);
   const hasCustomKijiweniFont =
@@ -545,6 +556,17 @@ export const TopicList: React.FC<TopicListProps> = ({
     [userUid, topics, prefsRevision]
   );
 
+  useEffect(() => {
+    if (
+      effectiveCategory === 'Kijiweni' &&
+      selectedNewsCategory !== 'all' &&
+      kijiweniNewsCategoryCounts.all > 0 &&
+      (kijiweniNewsCategoryCounts[selectedNewsCategory] || 0) === 0
+    ) {
+      setSelectedNewsCategory('all');
+    }
+  }, [effectiveCategory, selectedNewsCategory, kijiweniNewsCategoryCounts]);
+
   const paginatedTopics = useMemo(
     () => filteredTopics.slice(0, Math.min(visibleCount, scrollCap)),
     [filteredTopics, visibleCount, scrollCap]
@@ -584,7 +606,7 @@ export const TopicList: React.FC<TopicListProps> = ({
         if (canProxy && rawUrl && /^https?:\/\//i.test(rawUrl) && !rawUrl.includes('res.cloudinary.com')) {
           urlsToWarm.push(`/api/news-image-proxy?url=${encodeURIComponent(rawUrl)}`);
         } else {
-          const optimized = optimizeCloudinaryUrl(rawUrl, 1200, { quality: 'ultra' });
+          const optimized = optimizeCloudinaryUrl(rawUrl, 1600, { quality: 'ultra' });
           if (optimized) urlsToWarm.push(optimized);
         }
       }
@@ -655,9 +677,14 @@ export const TopicList: React.FC<TopicListProps> = ({
     }
   };
 
+  const lastVisibleIdsKeyRef = useRef<string>('');
   useEffect(() => {
     if (!onVisibleTopicIdsChange || effectiveCategory === 'Makala') return;
-    onVisibleTopicIdsChange(paginatedTopics.map((t) => t.id));
+    const ids = paginatedTopics.map((t) => t.id);
+    const key = ids.join(',');
+    if (key === lastVisibleIdsKeyRef.current) return;
+    lastVisibleIdsKeyRef.current = key;
+    onVisibleTopicIdsChange(ids);
   }, [paginatedTopics, onVisibleTopicIdsChange, effectiveCategory]);
 
   const activeBoardMeta =
@@ -1613,9 +1640,10 @@ export const TopicList: React.FC<TopicListProps> = ({
             </div>
           )}
 
-          {/* Feed Body — Facebook Full-Page Edge-to-Edge Stream */}
+          {/* Feed Body — Facebook Full-Page Edge-to-Edge Stream (instant open on Kijiweni without skeleton/refreshing screens) */}
           {(filteredTopics.length === 0 &&
-            (loading || (effectiveCategory === 'Kijiweni' && loadingLiveNews)) &&
+            effectiveCategory !== 'Kijiweni' &&
+            loading &&
             !searchQuery.trim() &&
             !onlyMine &&
             !onlyPrivate) ? (
@@ -1641,7 +1669,12 @@ export const TopicList: React.FC<TopicListProps> = ({
                 {tr('Hakuna machapisho yaliyopatikana', 'No posts found')}
               </h2>
               <p className="mx-auto mt-2 max-w-md text-sm text-slate-600">
-                {topics.length === 0
+                {effectiveCategory === 'Kijiweni' && !searchQuery.trim() && !onlyMine && !onlyPrivate
+                  ? tr(
+                      'Hakuna machapisho kwenye sehemu hii kwa sasa. Gusa hapa chini kupakia machapisho mapya.',
+                      'No posts in this view right now. Tap below to load fresh posts.'
+                    )
+                  : topics.length === 0
                   ? tr(
                       'Jukwaa bado halina machapisho yoyote. Anza kwa kuchapisha kwenye Kijiweni, Fursa, au Makala.',
                       'The forum has no posts yet. Start by posting in Kijiweni, Opportunities, or Articles.'
@@ -1652,6 +1685,27 @@ export const TopicList: React.FC<TopicListProps> = ({
                     )}
               </p>
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                {effectiveCategory === 'Kijiweni' &&
+                  onRefreshKijiweniNews &&
+                  !searchQuery.trim() &&
+                  !onlyMine &&
+                  !onlyPrivate && (
+                    <button
+                      type="button"
+                      disabled={refreshingKijiweniNews}
+                      onClick={() => {
+                        setSelectedNewsCategory('all');
+                        void onRefreshKijiweniNews();
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#0E2640] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1D4E89] disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`h-4 w-4 ${refreshingKijiweniNews ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>{tr('Sasisha Habari', 'Refresh News')}</span>
+                    </button>
+                  )}
                 {userUid ? (
                   <>
                     <button
@@ -1831,6 +1885,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                       }}
                       onSendToPosterStudio={onSendToPosterStudio}
                       onHideAiPostForUser={onHideAiPostForUser}
+                      onReplyCountSync={onTopicReplyCountSync}
                     />
                   );
                 });

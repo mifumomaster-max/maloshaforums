@@ -65,26 +65,36 @@ export function resetKijiweniSeenIdsKeepingRecent(
   return new Set(cleaned);
 }
 
-function getCreatedMillis(topic: Topic): number {
-  return topic.createdAt ? topic.createdAt.toMillis() : topic.newsPublishedAtMs || Date.now();
+function getCreatedMillis(topic: Topic, preferNewsPublishedAt = false): number {
+  const createdMs = topic.createdAt ? topic.createdAt.toMillis() : 0;
+  const pubMs =
+    typeof topic.newsPublishedAtMs === 'number' && topic.newsPublishedAtMs > 0
+      ? Math.min(topic.newsPublishedAtMs, Date.now())
+      : 0;
+  if (preferNewsPublishedAt && pubMs > 0) {
+    return pubMs;
+  }
+  return createdMs > 0 ? createdMs : pubMs || Date.now();
 }
 
-function getActivityMillis(topic: Topic): number {
-  return topic.lastActivityAt ? topic.lastActivityAt.toMillis() : getCreatedMillis(topic);
+function getActivityMillis(topic: Topic, preferNewsPublishedAt = false): number {
+  return topic.lastActivityAt
+    ? topic.lastActivityAt.toMillis()
+    : getCreatedMillis(topic, preferNewsPublishedAt);
 }
 
 function sortNewestFirst(
   list: Topic[],
-  _affinityScorer?: (topic: Topic) => number
+  preferNewsPublishedAt = false
 ): Topic[] {
   return [...list].sort((a, b) => {
-    const ca = getCreatedMillis(a);
-    const cb = getCreatedMillis(b);
+    const ca = getCreatedMillis(a, preferNewsPublishedAt);
+    const cb = getCreatedMillis(b, preferNewsPublishedAt);
     const diff = cb - ca;
     if (diff !== 0) return diff;
     const pubDiff = (b.newsPublishedAtMs || 0) - (a.newsPublishedAtMs || 0);
     if (pubDiff !== 0) return pubDiff;
-    const actDiff = getActivityMillis(b) - getActivityMillis(a);
+    const actDiff = getActivityMillis(b, preferNewsPublishedAt) - getActivityMillis(a, preferNewsPublishedAt);
     return actDiff !== 0 ? actDiff : b.id.localeCompare(a.id);
   });
 }
@@ -352,22 +362,12 @@ function sortTopicsCore(
     });
   }
 
-  // Newest-first with gentle affinity boost for followed sources & liked categories in Kijiweni
+  // Strictly newest-first on 'newest' sort or Kijiweni feed so latest today posts always appear at the very top
   if (sortMode === 'newest' || isKijiweni) {
-    if (isKijiweni && affinityScorer) {
-      const BOOST_MS_PER_POINT = 45 * 60 * 1000;
-      return [...list].sort((a, b) => {
-        const aBoost = Math.max(0, affinityScorer(a)) * BOOST_MS_PER_POINT;
-        const bBoost = Math.max(0, affinityScorer(b)) * BOOST_MS_PER_POINT;
-        const diff = getCreatedMillis(b) + bBoost - (getCreatedMillis(a) + aBoost);
-        if (diff !== 0) return diff;
-        return b.id.localeCompare(a.id);
-      });
-    }
-    return sortNewestFirst(list);
+    return sortNewestFirst(list, isKijiweni);
   }
 
-  const newestFirst = sortNewestFirst(list);
+  const newestFirst = sortNewestFirst(list, isKijiweni);
   if (sortMode !== 'mixed' || newestFirst.length <= 1) {
     return newestFirst;
   }
@@ -385,8 +385,8 @@ export function sortTopicsList(
   mixOptions?: KijiweniSortMixOptions,
   affinityScorer?: (topic: Topic) => number
 ): Topic[] {
-  // Only pin items at the top on default newest-first mode; explicit sort buttons reorder the full list
-  if (sortMode !== 'newest') {
+  // On Kijiweni, strict chronological newest-first overrides old pinned posts so Today's latest stays #1 at the top
+  if (sortMode !== 'newest' || isKijiweni) {
     return sortTopicsCore(
       list,
       sortMode,
@@ -419,7 +419,7 @@ export function sortTopicsList(
       affinityScorer
     );
   }
-  const sortedPinned = sortNewestFirst(pinned);
+  const sortedPinned = sortNewestFirst(pinned, isKijiweni);
   const sortedRegular = sortTopicsCore(
     regular,
     sortMode,

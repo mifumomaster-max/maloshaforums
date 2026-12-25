@@ -56,6 +56,7 @@ export interface MaloshaAiConversation {
 
 export type DailyNewsCategory =
   | 'tanzania'
+  | 'education_tz'
   | 'sports'
   | 'politics'
   | 'economy'
@@ -79,6 +80,7 @@ export interface DailyNewsItem {
 export interface DailyBriefResponse {
   updatedAt: string;
   tanzania?: DailyNewsItem[];
+  education_tz?: DailyNewsItem[];
   sports?: DailyNewsItem[];
   politics?: DailyNewsItem[];
   economy?: DailyNewsItem[];
@@ -283,13 +285,7 @@ export function upgradeNewsImageToHd(rawUrl?: string | null): string | undefined
   ) {
     return undefined;
   }
-  // BBC News & Sport thumbnails -> 1024px HD
-  if (lower.includes('ichef.bbci.co.uk/')) {
-    clean = clean
-      .replace(/\/news\/\d+\//i, '/news/1024/')
-      .replace(/\/ace\/standard\/\d+\//i, '/ace/standard/1024/')
-      .replace(/\/cpsprodpb\/\d+\//i, '/cpsprodpb/1024/');
-  }
+  // Preserve valid BBC ichef paths/signatures (rewriting /240/ -> /1024/ breaks signed /ace/standard/ URLs)
   // Blogger / Michuzi thumbnails -> s1600 HD
   if (lower.includes('bp.blogspot.com/') || lower.includes('blogger.googleusercontent.com/')) {
     clean = clean
@@ -298,9 +294,7 @@ export function upgradeNewsImageToHd(rawUrl?: string | null): string | undefined
       .replace(/=s\d+(?:-[a-z-]+)?$/i, '=s1600')
       .replace(/=w\d+-h\d+(?:-[a-z-]+)?$/i, '=s1600');
   }
-  // WordPress cropped thumbnails (-150x150.jpg, -300x200.webp) -> full original HD
-  clean = clean.replace(/-\d{2,4}x\d{2,4}(\.(?:jpe?g|png|webp))(?=$|\?)/i, '$1');
-  // Upgrade small CDN query params (?w=300, ?width=480, ?resize=...)
+  // Upgrade small CDN query params (?w=300, ?width=480, ?resize=...) safely
   try {
     const u = new URL(clean);
     let mutated = false;
@@ -413,7 +407,7 @@ async function fetchRssViaJson(
       return {
         id: `${category}-${source.toLowerCase().replace(/\s+/g, '-')}-${idx}-${(item.link || item.title || '').slice(-16)}`,
         title: stripHtmlSummary(item.title || '', 260),
-        summary: stripHtmlSummary(rawDesc, 2200),
+        summary: stripHtmlSummary(rawDesc, 4800),
         link: (item.link || item.guid || '').trim(),
         source,
         ...(cleanAuthor ? { author: cleanAuthor } : {}),
@@ -466,6 +460,8 @@ async function fetchDailyBriefClientSide(): Promise<DailyBriefResponse> {
     habariLeoSettled,
     itvSettled,
     eatvSettled,
+    walimuTzSettled,
+    elimuTzSettled,
     bbcSportSettled,
     dwSwSettled,
     bbcBusinessSettled,
@@ -483,6 +479,8 @@ async function fetchDailyBriefClientSide(): Promise<DailyBriefResponse> {
     fetchRssViaJson('https://habarileo.co.tz/feed/', 'HabariLeo', 'tanzania', 6),
     fetchRssViaJson('https://www.itv.co.tz/rss.xml', 'ITV Tanzania', 'tanzania', 5),
     fetchRssViaJson('https://www.eatv.tv/rss.xml', 'EATV Tanzania', 'tanzania', 5),
+    fetchRssViaJson('https://news.google.com/rss/search?q=Tanzania+(walimu+OR+mwalimu+OR+CWT+OR+%22ajira+za+walimu%22+OR+%22uhamisho+wa+walimu%22)&hl=sw&gl=TZ&ceid=TZ:sw', 'Walimu TZ', 'education_tz', 8),
+    fetchRssViaJson('https://news.google.com/rss/search?q=Tanzania+(TAMISEMI+walimu+OR+%22Wizara+ya+Elimu%22+OR+NECTA+OR+HESLB+OR+TCU+OR+shule)&hl=sw&gl=TZ&ceid=TZ:sw', 'Elimu TZ', 'education_tz', 8),
     fetchRssViaJson('https://feeds.bbci.co.uk/sport/rss.xml', 'BBC Sport', 'sports', 6),
     fetchRssViaJson('https://rss.dw.com/xml/rss-swa-all', 'DW Kiswahili', 'politics', 5),
     fetchRssViaJson('https://feeds.bbci.co.uk/news/business/rss.xml', 'BBC Business', 'economy', 5),
@@ -503,7 +501,17 @@ async function fetchDailyBriefClientSide(): Promise<DailyBriefResponse> {
   const pick = (s: PromiseSettledResult<DailyNewsItem[]>) =>
     s.status === 'fulfilled' ? s.value : [];
 
+  const tzEduTopicRe = /\b(walimu|mwalimu|elimu|shule|chuo|vyuo|wanafunzi|tamisemi|necta|heslb|tcu|nactvet|cwt|wizara ya elimu|kidato|darasa|mtihani|mikopo|teacher|teachers|education|school|university|students)\b/i;
+  const tzPlaceRe = /\b(tanzania|tz|zanzibar|dodoma|dar es salaam|arusha|mwanza|mbeya|tamisemi|necta|heslb|tcu|cwt|mkenda|wizara ya elimu)\b/i;
+  const foreignEduRejectRe = /\b(kenya|uganda|rwanda|nigeria|ghana|south africa|knec|kcse|kcpe|helb|knut|kuppet|tsc kenya|india|australia|canada|united states|trump|biden|united kingdom|ofsted)\b/i;
+
   const tanzania = sortByTime([...pick(bbcSwSettled), ...pick(habariLeoSettled), ...pick(itvSettled), ...pick(eatvSettled)]).slice(0, 14);
+  const education_tz = sortByTime([...pick(walimuTzSettled), ...pick(elimuTzSettled)])
+    .filter((it) => {
+      const blob = `${it.title} ${it.summary} ${it.source}`;
+      return tzEduTopicRe.test(blob) && (!foreignEduRejectRe.test(blob) || tzPlaceRe.test(blob));
+    })
+    .slice(0, 12);
   const sports = sortByTime(pick(bbcSportSettled)).slice(0, 10);
   const politics = sortByTime(pick(dwSwSettled)).slice(0, 10);
   const economy = sortByTime([...pick(bbcBusinessSettled), ...pick(cnbcEconomySettled)]).slice(0, 10);
@@ -514,6 +522,7 @@ async function fetchDailyBriefClientSide(): Promise<DailyBriefResponse> {
   const world = sortByTime([...pick(bbcWorldSettled), ...pick(ajSettled)]).slice(0, 10);
   const items = sortByTime([
     ...tanzania,
+    ...education_tz,
     ...sports,
     ...politics,
     ...economy,
@@ -526,6 +535,7 @@ async function fetchDailyBriefClientSide(): Promise<DailyBriefResponse> {
   return {
     updatedAt: new Date().toISOString(),
     tanzania,
+    education_tz,
     sports,
     politics,
     economy,
@@ -600,6 +610,7 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
             (parsed.world?.length || 0);
           if (totalCount > 0) {
             const tanzania = normalizeBriefArray(parsed.tanzania);
+            const education_tz = normalizeBriefArray(parsed.education_tz);
             const sports = normalizeBriefArray(parsed.sports);
             const politics = normalizeBriefArray(parsed.politics);
             const economy = normalizeBriefArray(parsed.economy);
@@ -612,6 +623,7 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
                 ? parsed.items
                 : [
                     ...tanzania,
+                    ...education_tz,
                     ...sports,
                     ...politics,
                     ...economy,
@@ -624,6 +636,7 @@ export async function fetchDailyBrief(force = false): Promise<DailyBriefResponse
             data = {
               updatedAt: normalizeNewsDate(parsed.updatedAt) || new Date().toISOString(),
               tanzania,
+              education_tz,
               sports,
               politics,
               economy,

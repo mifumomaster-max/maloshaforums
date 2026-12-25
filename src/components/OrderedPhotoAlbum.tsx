@@ -19,7 +19,6 @@ import {
   getKijiweniImageBackdropClass,
   getKijiweniImageFrameClasses,
   getKijiweniImageFullWidthBalancedClass,
-  getKijiweniImageFullWidthCoverHeightClass,
   getKijiweniImageMaxHeightClass,
 } from '../utils/kijiweniAppearance';
 import { isImagePreloaded } from '../utils/imagePreloader';
@@ -90,8 +89,9 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [downloadingIdx, setDownloadingIdx] = useState<number | null>(null);
   const [failedUrls, setFailedUrls] = useState<Set<number>>(() => new Set());
+  const [loadedUrls, setLoadedUrls] = useState<Set<number>>(() => new Set());
   const [proxiedUrls, setProxiedUrls] = useState<Set<number>>(() => new Set());
-  const [directFallbackUrls, setDirectFallbackUrls] = useState<Set<number>>(() => new Set());
+  const [weservUrls, setWeservUrls] = useState<Set<number>>(() => new Set());
   const [naturalRatioByIdx, setNaturalRatioByIdx] = useState<Record<number, number>>({});
   const [viewMode, setViewMode] = useState<'slide' | 'grid'>('slide');
   const [activeSlide, setActiveSlide] = useState(0);
@@ -102,8 +102,8 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     return true;
   });
   const [isPausedByPointer, setIsPausedByPointer] = useState(false);
-  const firstFeedUrl = optimizeCloudinaryUrl(images[0] || '', hdCleanMode || isEdgeHero ? 1400 : 720, {
-    quality: hdCleanMode || isEdgeHero ? 'ultra' : 'good',
+  const firstFeedUrl = optimizeCloudinaryUrl(images[0] || '', 1600, {
+    quality: 'ultra',
   });
   const [hasEnteredViewport, setHasEnteredViewport] = useState(
     () =>
@@ -126,6 +126,13 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
 
   const total = images.length;
   const imagesSignature = images.join('|');
+
+  useEffect(() => {
+    setFailedUrls(new Set());
+    setLoadedUrls(new Set());
+    setProxiedUrls(new Set());
+    setWeservUrls(new Set());
+  }, [imagesSignature]);
 
   useEffect(() => {
     if (hdCleanMode || isEdgeHero || hasEagerImages || isImagePreloaded(firstFeedUrl)) {
@@ -179,8 +186,9 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     setExpandedLimit(30);
     setLightboxIdx(null);
     setFailedUrls(new Set());
+    setLoadedUrls(new Set());
     setProxiedUrls(new Set());
-    setDirectFallbackUrls(new Set());
+    setWeservUrls(new Set());
     setNaturalRatioByIdx({});
     setActiveSlide(0);
   }, [imagesSignature]);
@@ -425,6 +433,20 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     );
   };
 
+  const markImageLoaded = (idx: number, imgEl: HTMLImageElement) => {
+    if (!imgEl.naturalWidth || !imgEl.naturalHeight || imgEl.naturalWidth < 36 || imgEl.naturalHeight < 36) {
+      handleImageLoadError(images[idx] || '', idx);
+      return;
+    }
+    setLoadedUrls((prev) => {
+      if (prev.has(idx)) return prev;
+      const next = new Set(prev);
+      next.add(idx);
+      return next;
+    });
+    recordNaturalRatio(idx, imgEl);
+  };
+
   const canUseNewsImageProxy = (rawUrl: string): boolean => {
     if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return false;
     if (rawUrl.includes('res.cloudinary.com')) return false;
@@ -435,6 +457,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     return true;
   };
 
+  // Load direct CDN URL first (fastest in browser); fall back to proxy -> weserv -> hide cleanly
   const resolveDisplaySrc = (
     origUrl: string,
     idx: number,
@@ -442,32 +465,92 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     quality: 'ultra' | 'good' | 'eco'
   ): string => {
     if (
-      canUseNewsImageProxy(origUrl) &&
-      ((hdCleanMode || flushTop) ? !directFallbackUrls.has(idx) : proxiedUrls.has(idx))
+      weservUrls.has(idx) &&
+      /^https?:\/\//i.test(origUrl) &&
+      !origUrl.includes('res.cloudinary.com')
     ) {
+      return `https://images.weserv.nl/?url=${encodeURIComponent(origUrl)}&w=${width}&output=webp`;
+    }
+    if (proxiedUrls.has(idx) && canUseNewsImageProxy(origUrl)) {
       return `/api/news-image-proxy?url=${encodeURIComponent(origUrl)}`;
     }
     return optimizeCloudinaryUrl(origUrl, width, { quality });
   };
 
-  const handleImageLoadError = (origUrl: string, idx: number) => {
-    if ((hdCleanMode || flushTop) && canUseNewsImageProxy(origUrl) && !directFallbackUrls.has(idx)) {
-      setDirectFallbackUrls((prev) => new Set(prev).add(idx));
-      return;
-    }
+  const handleImageLoadError = useCallback((origUrl: string, idx: number) => {
     if (!proxiedUrls.has(idx) && canUseNewsImageProxy(origUrl)) {
-      setProxiedUrls((prev) => new Set(prev).add(idx));
+      setProxiedUrls((prev) => {
+        if (prev.has(idx)) return prev;
+        const next = new Set(prev);
+        next.add(idx);
+        return next;
+      });
       return;
     }
-    setFailedUrls((prev) => new Set(prev).add(idx));
-  };
+    if (
+      !weservUrls.has(idx) &&
+      /^https?:\/\//i.test(origUrl) &&
+      !origUrl.includes('res.cloudinary.com')
+    ) {
+      setWeservUrls((prev) => {
+        if (prev.has(idx)) return prev;
+        const next = new Set(prev);
+        next.add(idx);
+        return next;
+      });
+      return;
+    }
+    setFailedUrls((prev) => {
+      if (prev.has(idx)) return prev;
+      const next = new Set(prev);
+      next.add(idx);
+      return next;
+    });
+  }, [proxiedUrls, weservUrls]);
+
+  // Auto-advance hung/stalled image requests after 3.5s so no post ever sits stuck loading
+  const activeStageIdx = total === 1 ? 0 : Math.min(activeSlide, Math.max(0, total - 1));
+  const activeStageOrigUrl = images[activeStageIdx] || '';
+  const activeStageAttemptKey = `${activeStageIdx}:${proxiedUrls.has(activeStageIdx) ? 'p' : 'd'}:${weservUrls.has(activeStageIdx) ? 'w' : 'n'}`;
+  const singleImgRef = useRef<HTMLImageElement | null>(null);
+  const slideImgRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    if (!hasEnteredViewport || loadedUrls.has(activeStageIdx)) return;
+    const el = total === 1 ? singleImgRef.current : slideImgRef.current;
+    if (el && el.complete && el.naturalWidth >= 36) {
+      markImageLoaded(activeStageIdx, el);
+    }
+  }, [hasEnteredViewport, total, activeStageIdx, activeStageAttemptKey, loadedUrls]);
+  useEffect(() => {
+    if (
+      !hasEnteredViewport ||
+      !activeStageOrigUrl ||
+      loadedUrls.has(activeStageIdx) ||
+      failedUrls.has(activeStageIdx)
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      handleImageLoadError(activeStageOrigUrl, activeStageIdx);
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [
+    hasEnteredViewport,
+    activeStageIdx,
+    activeStageOrigUrl,
+    activeStageAttemptKey,
+    loadedUrls,
+    failedUrls,
+    handleImageLoadError,
+  ]);
 
   const getStageImgClass = (idx: number, isMultiSlide = false): string => {
     if (isEdgeHero && !isMultiSlide) {
-      return 'block aspect-[16/10] sm:aspect-[16/9] max-h-[380px] w-full object-cover select-none';
+      return 'block h-auto max-h-[540px] w-full object-contain bg-slate-950/[0.03] select-none';
     }
     if (hdCleanMode && !isMultiSlide) {
-      return 'block max-h-[380px] sm:max-h-[430px] w-full object-cover select-none';
+      return 'block h-auto max-h-[540px] w-full object-contain bg-slate-950/[0.03] select-none';
     }
     if (fitPresentation === 'full_width_natural') {
       return 'block h-auto w-full object-contain select-none';
@@ -475,11 +558,9 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     if (!isExplicitContainMode) {
       const ratio = naturalRatioByIdx[idx];
       if (typeof ratio === 'number' && ratio < 0.8) {
-        return `block w-full select-none ${getKijiweniImageFullWidthCoverHeightClass(
-          kijiweniAppearance?.imageHeightPreset || 'medium'
-        )}`;
+        return 'block h-auto max-h-[560px] w-full object-contain select-none';
       }
-      return 'block h-auto w-full object-contain select-none';
+      return 'block h-auto max-h-[560px] w-full object-contain select-none';
     }
     if (isMultiSlide) {
       return `mx-auto block h-auto w-full object-contain select-none ${
@@ -487,20 +568,21 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
       }`;
     }
     return `mx-auto block h-auto w-full object-contain select-none ${
-      studioMaxHeightCls || 'max-h-[395px] sm:max-h-[460px]'
+      studioMaxHeightCls || 'max-h-[460px] sm:max-h-[520px]'
     }`;
   };
 
-  // Single photo: flushTop matches M-Ai Habari za Leo hero image on top of card; hdCleanMode uses clean card-inset; member posts preserve Studio framing
+  // Single photo: uncropped full-frame rendering + zero broken-image flash
   if (total === 1) {
     if (failedUrls.has(0)) return null;
     const singleImgSrc = resolveDisplaySrc(
       images[0],
       0,
-      hdCleanMode || isEdgeHero ? 1400 : 720,
-      hdCleanMode || isEdgeHero ? 'ultra' : 'good'
+      1600,
+      'ultra'
     );
-    const showSingleBlur = !isEdgeHero && shouldRenderAmbienceCanvas(0);
+    const singleLoaded = loadedUrls.has(0);
+    const showSingleBlur = !isEdgeHero && singleLoaded && shouldRenderAmbienceCanvas(0);
     return (
       <>
         <div
@@ -545,19 +627,24 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
               className="relative z-[1] block w-full cursor-zoom-in touch-manipulation focus-visible:outline-2 focus-visible:outline-[#1D4E89]"
             >
               {hasEnteredViewport ? (
-                <img
-                  src={singleImgSrc}
-                  alt={altBase}
-                  loading={hdCleanMode || isEdgeHero || effectiveEagerCount > 0 ? 'eager' : 'lazy'}
-                  fetchPriority={priorityLoad || hdCleanMode || isEdgeHero ? 'high' : 'auto'}
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  onLoad={(e) => recordNaturalRatio(0, e.currentTarget)}
-                  onError={() => handleImageLoadError(images[0], 0)}
-                  className={getStageImgClass(0, false)}
-                />
+                <div className="relative w-full">
+                  <img
+                    ref={singleImgRef}
+                    src={singleImgSrc}
+                    alt={singleLoaded ? altBase : ''}
+                    loading={hdCleanMode || isEdgeHero || effectiveEagerCount > 0 ? 'eager' : 'lazy'}
+                    fetchPriority={priorityLoad || hdCleanMode || isEdgeHero ? 'high' : 'auto'}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onLoad={(e) => markImageLoaded(0, e.currentTarget)}
+                    onError={() => handleImageLoadError(images[0], 0)}
+                    className={`${getStageImgClass(0, false)} ${
+                      singleLoaded ? 'opacity-100 transition-opacity duration-150' : 'min-h-[160px] bg-slate-50/60 opacity-0'
+                    }`}
+                  />
+                </div>
               ) : (
-                <div className={hdCleanMode ? 'aspect-[16/9] w-full bg-slate-100' : 'aspect-[4/3] w-full bg-slate-100'} />
+                <div className={hdCleanMode ? 'aspect-[16/9] w-full bg-slate-50' : 'aspect-[4/3] w-full bg-slate-50'} />
               )}
             </button>
             {renderFloatingHeartsOverlay()}
@@ -737,18 +824,23 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                 >
                   {hasEnteredViewport ? (
                     <img
-                      src={resolveDisplaySrc(currentSlideUrl, safeSlideIndex, 720, 'good')}
-                      alt={`${altBase} #${safeSlideIndex + 1}`}
+                      ref={slideImgRef}
+                      src={resolveDisplaySrc(currentSlideUrl, safeSlideIndex, 1600, 'ultra')}
+                      alt={loadedUrls.has(safeSlideIndex) ? `${altBase} #${safeSlideIndex + 1}` : ''}
                       loading={safeSlideIndex < effectiveEagerCount ? 'eager' : 'lazy'}
                       fetchPriority={priorityLoad ? 'high' : 'auto'}
                       decoding="async"
                       referrerPolicy="no-referrer"
-                      onLoad={(e) => recordNaturalRatio(safeSlideIndex, e.currentTarget)}
+                      onLoad={(e) => markImageLoaded(safeSlideIndex, e.currentTarget)}
                       onError={() => handleImageLoadError(currentSlideUrl, safeSlideIndex)}
-                      className={`${getStageImgClass(safeSlideIndex, true)}`}
+                      className={`${getStageImgClass(safeSlideIndex, true)} ${
+                        loadedUrls.has(safeSlideIndex)
+                          ? 'opacity-100 transition-opacity duration-150'
+                          : 'min-h-[160px] bg-slate-50/60 opacity-0'
+                      }`}
                     />
                   ) : (
-                    <div className="aspect-[4/3] w-full bg-slate-100" />
+                    <div className="aspect-[4/3] w-full bg-slate-50" />
                   )}
                 </button>
               ) : (
@@ -860,7 +952,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                   >
                     {!failed && (idx < effectiveEagerCount || Math.abs(idx - safeSlideIndex) <= 1) ? (
                       <img
-                        src={optimizeCloudinaryUrl(url, 80, { quality: 'eco' })}
+                        src={optimizeCloudinaryUrl(url, 160, { quality: 'good' })}
                         alt={`#${idx + 1}`}
                         loading={idx < effectiveEagerCount ? 'eager' : 'lazy'}
                         decoding="async"
@@ -920,7 +1012,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                     >
                       {!failed && (hasEnteredViewport || idx < effectiveEagerCount) ? (
                         <img
-                          src={optimizeCloudinaryUrl(url, 400, { quality: 'good' })}
+                          src={optimizeCloudinaryUrl(url, 800, { quality: 'ultra' })}
                           alt={`${altBase} #${idx + 1}`}
                           loading={idx < effectiveEagerCount ? 'eager' : 'lazy'}
                           decoding="async"

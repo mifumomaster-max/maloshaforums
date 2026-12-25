@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   ChevronUp,
   CornerDownRight,
   Edit3,
   Flag,
   Heart,
+  Palette,
   Send,
   Trash2,
   X,
@@ -35,6 +37,11 @@ import { AuthorVerificationBadge } from './VerificationBadge';
 import { scrollCommentInputAboveKeyboard } from '../utils/mobileKeyboard';
 import { recordKijiweniEngagement } from '../utils/kijiweniNewsPrefs';
 
+import {
+  KIJIWENI_COMMENT_THEME_LIST,
+  useKijiweniCommentTheme,
+} from '../utils/kijiweniCommentTheme';
+
 interface FacebookCommentsThreadProps {
   topic: Topic;
   userUid: string | null;
@@ -44,10 +51,12 @@ interface FacebookCommentsThreadProps {
   isSuspended?: boolean;
   allowAcceptAnswer?: boolean;
   compact?: boolean;
+  edgeToEdge?: boolean;
   autoFocus?: boolean;
   onSignIn: (reason?: AuthPromptReason) => void;
   onOpenReport: (targetType: 'topic' | 'reply', targetId: string) => void;
   onToast: (message: string, kind?: 'success' | 'error') => void;
+  onReplyCountChange?: (count: number) => void;
   onRequestConfirm: (opts: {
     title: string;
     message: string;
@@ -57,14 +66,16 @@ interface FacebookCommentsThreadProps {
   }) => void;
 }
 
-const ThreadElbowConnector: React.FC = () => (
+const ThreadElbowConnector: React.FC<{ colorClass?: string }> = ({
+  colorClass = 'text-slate-300',
+}) => (
   <svg
     width="18"
     height="22"
     viewBox="0 0 18 22"
     fill="none"
     aria-hidden="true"
-    className="pointer-events-none shrink-0 text-slate-300"
+    className={`pointer-events-none shrink-0 ${colorClass}`}
   >
     <path
       d="M 1 0 L 1 11 Q 1 17 7 17 L 18 17"
@@ -75,6 +86,30 @@ const ThreadElbowConnector: React.FC = () => (
   </svg>
 );
 
+function formatCommentSubmitError(
+  err: unknown,
+  tr: (sw: string, en: string) => string
+): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lower = raw.toLowerCase();
+  if (lower.includes('permission') || lower.includes('insufficient')) {
+    return tr(
+      'Imeshindwa kutuma maoni kwa sababu ya ruhusa za seva. Tafadhali jaribu kuingia upya au fungua tena ukurasa.',
+      'Could not post comment due to permissions. Please refresh or sign in again.'
+    );
+  }
+  if (lower.includes('quota') || lower.includes('resource-exhausted')) {
+    return tr(
+      'Huduma ina msongamano kwa sekunde chache. Jaribu tena hivi punde.',
+      'Service is briefly busy. Please try again shortly.'
+    );
+  }
+  if (raw.trim().startsWith('{')) {
+    return tr('Imeshindwa kutuma maoni. Tafadhali jaribu tena.', 'Failed to post comment. Please try again.');
+  }
+  return raw || tr('Imeshindwa kutuma maoni.', 'Failed to post comment.');
+}
+
 export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
   topic,
   userUid,
@@ -84,14 +119,18 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
   isSuspended = false,
   allowAcceptAnswer = false,
   compact = false,
+  edgeToEdge = false,
   autoFocus = false,
   onSignIn,
   onOpenReport,
   onToast,
+  onReplyCountChange,
   onRequestConfirm,
 }) => {
   const { tr, formatTime } = useLanguage();
   const { setMchartTyping, getTopicCommentTypingUsers } = useUserPresence();
+  const { themeId, theme, selectTheme } = useKijiweniCommentTheme(userUid);
+  const [showThemePicker, setShowThemePicker] = useState(false);
   const [replies, setReplies] = useState<Reply[]>([]);
   const [loadingReplies, setLoadingReplies] = useState(true);
   const [votedReplyIds, setVotedReplyIds] = useState<Set<string>>(new Set());
@@ -229,6 +268,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
         });
         setReplies(list);
         setLoadingReplies(false);
+        onReplyCountChange?.(list.length);
       },
       (error) => {
         setLoadingReplies(false);
@@ -411,6 +451,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
         replyActorPhoto: userPhoto,
       });
       recordKijiweniEngagement(userUid, topic, 'comment');
+      onReplyCountChange?.(replies.length + 1);
       clearTypingNow();
       setNewComment('');
       setLastSubmitAt(Date.now());
@@ -424,9 +465,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
       });
       onToast(tr('Maoni yako yamechapishwa.', 'Your comment has been posted.'));
     } catch (err) {
-      setMainError(
-        err instanceof Error ? err.message : tr('Imeshindwa kutuma maoni.', 'Failed to post comment.')
-      );
+      setMainError(formatCommentSubmitError(err, tr));
     } finally {
       setSubmittingMain(false);
     }
@@ -493,6 +532,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
         }
       );
       recordKijiweniEngagement(userUid, topic, 'comment');
+      onReplyCountChange?.(replies.length + 1);
       setExpandedThreadIds((prev) => {
         const next = new Set(prev);
         next.add(activeReplyThreadId);
@@ -506,10 +546,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
       setLastSubmitAt(Date.now());
       onToast(tr('Jibu lako limechapishwa.', 'Your reply has been posted.'));
     } catch (err) {
-      onToast(
-        err instanceof Error ? err.message : tr('Imeshindwa kutuma jibu.', 'Failed to post reply.'),
-        'error'
-      );
+      onToast(formatCommentSubmitError(err, tr), 'error');
     } finally {
       setSubmittingNested(false);
     }
@@ -634,14 +671,14 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
     const mentionMatch = text.match(/^(@[^\s]+(?:\s+[^\s]+)?)\s+([\s\S]+)$/);
     if (mentionMatch && replyMentionLooksLikeName(mentionMatch[1], replies)) {
       return (
-        <p className="text-[13.5px] leading-snug text-slate-800 whitespace-pre-wrap break-words sm:text-[14px]">
-          <span className="font-semibold text-[#1D4E89]">{mentionMatch[1]}</span>{' '}
+        <p className={`text-[13.5px] leading-snug whitespace-pre-wrap break-words sm:text-[14px] ${theme.bodyTextClass}`}>
+          <span className={`font-semibold ${theme.mentionTextClass}`}>{mentionMatch[1]}</span>{' '}
           <span>{renderLinkedInline(mentionMatch[2])}</span>
         </p>
       );
     }
     return (
-      <p className="text-[13.5px] leading-snug text-slate-800 whitespace-pre-wrap break-words sm:text-[14px]">
+      <p className={`text-[13.5px] leading-snug whitespace-pre-wrap break-words sm:text-[14px] ${theme.bodyTextClass}`}>
         {renderLinkedInline(text)}
       </p>
     );
@@ -660,19 +697,19 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
     return (
       <div className="min-w-0 flex-1">
         {isEditing ? (
-          <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-2.5">
+          <div className={`space-y-2 rounded-2xl p-2.5 ${theme.editBoxClass}`}>
             <textarea
               rows={2}
               maxLength={4000}
               value={editingBody}
               onChange={(e) => setEditingBody(e.target.value)}
-              className="w-full resize-none rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-[#1D4E89] focus:bg-white focus:outline-none"
+              className={`w-full resize-none rounded-lg px-3 py-2 text-sm focus:outline-none ${theme.editTextareaClass}`}
             />
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setEditingReplyId(null)}
-                className="min-h-[34px] rounded-lg px-3 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                className={`min-h-[34px] rounded-lg px-3 text-xs font-medium ${theme.cancelBtnClass}`}
               >
                 {tr('Ghairi', 'Cancel')}
               </button>
@@ -680,7 +717,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                 type="button"
                 disabled={savingEdit}
                 onClick={() => void handleSaveEdit(reply.id)}
-                className="min-h-[34px] rounded-lg bg-[#1D4E89] px-3 text-xs font-semibold text-white hover:bg-[#163A5F] disabled:opacity-60"
+                className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold ${theme.submitBtnClass}`}
               >
                 {savingEdit ? tr('Inahifadhi...', 'Saving...') : tr('Hifadhi', 'Save')}
               </button>
@@ -690,18 +727,18 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
           <>
             {(() => {
               const bubbleStyle = reply.isAcceptedAnswer
-                ? 'border border-emerald-200 bg-emerald-50/80'
+                ? theme.acceptedBubbleClass
                 : isOp
-                  ? 'border border-[#B8D4F4] bg-[#E3EFFC]'
+                  ? theme.opBubbleClass
                   : isChild
-                    ? 'border border-[#EED9AC] bg-[#FDF6E7]'
-                    : 'border border-slate-200 bg-[#EFF3F8]';
+                    ? theme.childBubbleClass
+                    : theme.rootBubbleClass;
 
               const nameColor = isOp
-                ? 'text-[#0F3560]'
+                ? theme.opNameClass
                 : isChild
-                  ? 'text-[#7C4A03]'
-                  : 'text-slate-900';
+                  ? theme.childNameClass
+                  : theme.rootNameClass;
 
               return (
                 <div
@@ -716,17 +753,17 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                     </span>
                     <OnlineStatusPill uid={reply.authorId} />
                     {isOp && (
-                      <span className="text-[11px] font-semibold text-[#1D4E89]">
+                      <span className={`text-[11px] font-semibold ${theme.opBadgeClass}`}>
                         · {tr('Mwandishi', 'Author')}
                       </span>
                     )}
                     {!isOp && isChild && (
-                      <span className="text-[11px] font-medium text-[#9A5B04]">
+                      <span className={`text-[11px] font-medium ${theme.childBadgeClass}`}>
                         · {tr('Jibu', 'Reply')}
                       </span>
                     )}
                     {reply.isAcceptedAnswer && (
-                      <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700">
+                      <span className={`inline-flex items-center gap-0.5 text-[11px] font-semibold ${theme.acceptedBadgeClass}`}>
                         · <CheckCircle2 className="h-3 w-3" aria-hidden="true" />{' '}
                         {tr('Jibu Sahihi', 'Accepted Answer')}
                       </span>
@@ -738,7 +775,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
             })()}
 
             {/* Facebook-style compact micro-actions below the bubble */}
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-2 text-xs text-slate-500">
+            <div className={`mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-2 text-xs ${theme.metaTextClass}`}>
               <span className="text-[11px]">{formatTime(reply.createdAt)}</span>
 
               {!isSuspended ? (
@@ -748,8 +785,10 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                   aria-pressed={hasVoted}
                   className={`min-h-[28px] font-semibold transition-colors ${
                     hasVoted
-                      ? 'text-rose-600'
-                      : 'text-slate-600 hover:text-slate-900 hover:underline'
+                      ? theme.isDark
+                        ? 'text-rose-400'
+                        : 'text-rose-600'
+                      : `${theme.actionTextClass} hover:underline`
                   }`}
                 >
                   {tr('Penda', 'Like')}
@@ -757,7 +796,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                 </button>
               ) : (
                 reply.upvotesCount > 0 && (
-                  <span className="text-[11px] font-medium text-slate-500">
+                  <span className={`text-[11px] font-medium ${theme.metaTextClass}`}>
                     {tr('Penda', 'Likes')} ({reply.upvotesCount})
                   </span>
                 )
@@ -767,7 +806,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                 <button
                   type="button"
                   onClick={() => openInlineReply(rootId, reply, isChild)}
-                  className="min-h-[28px] font-semibold text-slate-600 hover:text-[#1D4E89] hover:underline"
+                  className={`min-h-[28px] font-semibold hover:underline ${theme.replyActionHoverClass}`}
                 >
                   {tr('Jibu', 'Reply')}
                 </button>
@@ -778,7 +817,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                   type="button"
                   onClick={() => void handleToggleAccept(reply)}
                   className={`min-h-[28px] font-medium hover:underline ${
-                    reply.isAcceptedAnswer ? 'text-emerald-700' : 'text-slate-600'
+                    reply.isAcceptedAnswer ? theme.acceptedBadgeClass : theme.actionTextClass
                   }`}
                 >
                   {reply.isAcceptedAnswer
@@ -794,7 +833,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                     setEditingReplyId(reply.id);
                     setEditingBody(reply.body);
                   }}
-                  className="inline-flex min-h-[28px] items-center gap-1 font-medium text-slate-600 hover:text-slate-900 hover:underline"
+                  className={`inline-flex min-h-[28px] items-center gap-1 font-medium hover:underline ${theme.actionTextClass}`}
                 >
                   <Edit3 className="h-3 w-3" aria-hidden="true" />
                   <span>{tr('Hariri', 'Edit')}</span>
@@ -805,7 +844,11 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                 <button
                   type="button"
                   onClick={() => handleDelete(reply)}
-                  className="inline-flex min-h-[28px] items-center gap-1 font-medium text-red-600 hover:text-red-800 hover:underline"
+                  className={`inline-flex min-h-[28px] items-center gap-1 font-medium hover:underline ${
+                    theme.isDark
+                      ? 'text-rose-400 hover:text-rose-300'
+                      : 'text-red-600 hover:text-red-800'
+                  }`}
                 >
                   <Trash2 className="h-3 w-3" aria-hidden="true" />
                   <span>{tr('Futa', 'Delete')}</span>
@@ -816,7 +859,9 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenReport('reply', reply.id)}
-                  className="inline-flex min-h-[28px] items-center gap-1 text-slate-500 hover:text-red-700 hover:underline"
+                  className={`inline-flex min-h-[28px] items-center gap-1 hover:underline ${theme.metaTextClass} ${
+                    theme.isDark ? 'hover:text-rose-300' : 'hover:text-red-700'
+                  }`}
                 >
                   <Flag className="h-3 w-3" aria-hidden="true" />
                   <span>{tr('Ripoti', 'Report')}</span>
@@ -830,37 +875,116 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
   };
 
   return (
-    <div className={compact ? 'space-y-3' : 'space-y-4'}>
-      {/* Sort Bar when multiple root comments exist */}
-      {rootComments.length > 1 && (
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-slate-600 tabular-nums">
-            {tr(`Maoni ${replies.length}`, `${replies.length} comments`)}
-          </span>
-          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-0.5">
-            {(
-              [
-                { id: 'oldest', label: tr('Mpya Chini', 'Latest Below') },
-                { id: 'newest', label: tr('Mpya Juu', 'Newest Top') },
-                { id: 'top', label: tr('Pendwa Zaidi', 'Top') },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setSortMode(opt.id)}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                  sortMode === opt.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+    <div
+      className={`${theme.outerShellClass} ${
+        edgeToEdge
+          ? 'px-4 pt-3.5 pb-4 sm:px-5'
+          : 'rounded-2xl p-3.5 sm:p-4'
+      } ${compact ? 'space-y-3' : 'space-y-4'} transition-colors`}
+    >
+      {/* Comment Header: Count + Persistent Theme Picker + Sort Toggle */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <span className={`font-semibold tabular-nums ${theme.headerTextClass}`}>
+              {tr(`Maoni ${replies.length}`, `${replies.length} comments`)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowThemePicker((prev) => !prev)}
+              aria-expanded={showThemePicker}
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${theme.themeBtnClass}`}
+            >
+              <span
+                className="h-2.5 w-2.5 rounded-full border"
+                style={{
+                  backgroundColor: theme.swatchHex,
+                  borderColor: theme.swatchRingHex,
+                }}
+                aria-hidden="true"
+              />
+              <Palette className="h-3 w-3" aria-hidden="true" />
+              <span>{tr('Mandhari', 'Theme')}</span>
+            </button>
           </div>
+
+          {rootComments.length > 1 && (
+            <div className={`inline-flex items-center gap-1 rounded-lg p-0.5 ${theme.sortPillWrapClass}`}>
+              {(
+                [
+                  { id: 'oldest', label: tr('Mpya Chini', 'Latest Below') },
+                  { id: 'newest', label: tr('Mpya Juu', 'Newest Top') },
+                  { id: 'top', label: tr('Pendwa Zaidi', 'Top') },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSortMode(opt.id)}
+                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    sortMode === opt.id ? theme.sortPillActiveClass : theme.sortPillInactiveClass
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-      )}
+
+        {showThemePicker && (
+          <div className={`flex flex-wrap items-center gap-1.5 rounded-xl p-2 ${theme.themeStripClass}`}>
+            <span className={`mr-1 text-[11px] font-semibold ${theme.metaTextClass}`}>
+              {tr('Chagua muonekano wa maoni:', 'Comment theme:')}
+            </span>
+            {KIJIWENI_COMMENT_THEME_LIST.map((opt) => {
+              const active = opt.id === themeId;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    selectTheme(opt.id);
+                    onToast(
+                      tr(
+                        `Mandhari ya maoni yamewekwa: ${opt.labelSw}`,
+                        `Comment theme set to: ${opt.labelEn}`
+                      )
+                    );
+                  }}
+                  aria-pressed={active}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-all ${
+                    active
+                      ? theme.isDark
+                        ? 'border-sky-400 bg-[#1D3964] text-white shadow-xs'
+                        : 'border-[#1D4E89] bg-[#E3EFFC] text-[#0F3560] shadow-xs'
+                      : theme.isDark
+                        ? 'border-[#2D4670] bg-[#14233C] text-slate-300 hover:border-slate-400'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400'
+                  }`}
+                >
+                  <span
+                    className="inline-flex h-3 w-3 items-center justify-center rounded-full border"
+                    style={{
+                      backgroundColor: opt.swatchHex,
+                      borderColor: opt.swatchRingHex,
+                    }}
+                    aria-hidden="true"
+                  >
+                    {active && (
+                      <Check
+                        className={`h-2 w-2 ${opt.isDark ? 'text-white' : 'text-slate-900'}`}
+                        strokeWidth={3}
+                      />
+                    )}
+                  </span>
+                  <span>{tr(opt.labelSw, opt.labelEn)}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Self-Contained Mchart-Style Scrollable Thread Viewport (messages stay above the bottom input) */}
       <div className="relative">
@@ -871,19 +995,19 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
             compact
               ? 'max-h-[300px] sm:max-h-[350px]'
               : 'max-h-[390px] sm:max-h-[460px]'
-          } touch-pan-y overflow-y-auto overscroll-contain rounded-xl border border-slate-200/85 bg-[#F8FAFC]/70 p-3 sm:p-3.5 [overflow-anchor:auto]`}
+          } touch-pan-y overflow-y-auto overscroll-contain rounded-xl p-3 sm:p-3.5 [overflow-anchor:auto] ${theme.viewportClass}`}
         >
           {loadingReplies ? (
             <div className="space-y-3 py-2">
               {[1, 2].map((idx) => (
                 <div key={idx} className="flex gap-2.5 animate-pulse">
-                  <div className="h-7 w-7 rounded-full bg-slate-200 shrink-0" />
-                  <div className="h-14 w-3/4 rounded-2xl bg-slate-100" />
+                  <div className={`h-7 w-7 rounded-full shrink-0 ${theme.skeletonCircleClass}`} />
+                  <div className={`h-14 w-3/4 rounded-2xl ${theme.skeletonBarClass}`} />
                 </div>
               ))}
             </div>
           ) : rootComments.length === 0 ? (
-            <p className="py-3 text-center text-xs text-slate-500">
+            <p className={`py-3 text-center text-xs ${theme.emptyTextClass}`}>
               {tr(
                 'Bado hakuna maoni. Kuwa wa kwanza kutoa maoni yako!',
                 'No comments yet. Be the first to comment!'
@@ -914,7 +1038,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                       size="sm"
                     />
                     {hasThreadLine && (
-                      <div className="mt-1 w-[1.5px] flex-1 bg-slate-200" aria-hidden="true" />
+                      <div className={`mt-1 w-[1.5px] flex-1 ${theme.spineBgClass}`} aria-hidden="true" />
                     )}
                   </div>
 
@@ -928,11 +1052,11 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                 {hiddenCount > 0 && (
                   <div className="flex items-stretch gap-2.5">
                     <div className="flex w-7 shrink-0 justify-center">
-                      <div className="w-[1.5px] bg-slate-200" aria-hidden="true" />
+                      <div className={`w-[1.5px] ${theme.spineBgClass}`} aria-hidden="true" />
                     </div>
                     <div className="flex items-center gap-2 py-1">
                       <div className="-ml-[25px] flex items-start shrink-0">
-                        <ThreadElbowConnector />
+                        <ThreadElbowConnector colorClass={theme.elbowColorClass} />
                       </div>
                       <button
                         type="button"
@@ -943,7 +1067,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                             return next;
                           })
                         }
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4E89] hover:underline"
+                        className={`inline-flex items-center gap-1.5 text-xs font-semibold hover:underline ${theme.expandRepliesClass}`}
                       >
                         <CornerDownRight className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>
@@ -965,16 +1089,16 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                       {/* Left continuous spine column matching root avatar width (w-7) */}
                       <div className="flex w-7 shrink-0 justify-center">
                         {hasMoreBelow ? (
-                          <div className="w-[1.5px] bg-slate-200" aria-hidden="true" />
+                          <div className={`w-[1.5px] ${theme.spineBgClass}`} aria-hidden="true" />
                         ) : (
-                          <div className="h-3 w-[1.5px] bg-slate-200" aria-hidden="true" />
+                          <div className={`h-3 w-[1.5px] ${theme.spineBgClass}`} aria-hidden="true" />
                         )}
                       </div>
 
                       {/* Elbow + Child Avatar + Bubble */}
                       <div className="flex min-w-0 flex-1 items-start gap-2 pt-1.5">
                         <div className="-ml-[25px] flex items-start pt-0.5 shrink-0">
-                          <ThreadElbowConnector />
+                          <ThreadElbowConnector colorClass={theme.elbowColorClass} />
                         </div>
                         <div className="pt-0.5 shrink-0">
                           <span className="inline-flex h-6 w-6 rounded-full">
@@ -999,7 +1123,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                 {showInlineReply && (
                   <div className="flex items-stretch gap-2.5">
                     <div className="flex w-7 shrink-0 justify-center">
-                      <div className="h-3 w-[1.5px] bg-slate-200" aria-hidden="true" />
+                      <div className={`h-3 w-[1.5px] ${theme.spineBgClass}`} aria-hidden="true" />
                     </div>
                     <form
                       data-comment-composer="true"
@@ -1007,7 +1131,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                       className="flex min-w-0 flex-1 items-start gap-2 pt-1.5"
                     >
                       <div className="-ml-[25px] flex items-start pt-0.5 shrink-0">
-                        <ThreadElbowConnector />
+                        <ThreadElbowConnector colorClass={theme.elbowColorClass} />
                       </div>
                       <div className="pt-0.5 shrink-0">
                         <span className="inline-flex h-6 w-6 overflow-hidden rounded-full">
@@ -1016,21 +1140,21 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                       </div>
                       <div className="min-w-0 flex-1">
                         {replyMentionPrefix && (
-                          <div className="mb-1 flex items-center justify-between px-1 text-[11px] text-slate-500">
+                          <div className={`mb-1 flex items-center justify-between px-1 text-[11px] ${theme.metaTextClass}`}>
                             <span>
                               {tr('Unamjibu', 'Replying to')}{' '}
-                              <strong className="text-[#1D4E89]">{replyMentionPrefix}</strong>
+                              <strong className={theme.mentionTextClass}>{replyMentionPrefix}</strong>
                             </span>
                             <button
                               type="button"
                               onClick={() => setReplyMentionPrefix('')}
-                              className="text-slate-400 hover:text-slate-700"
+                              className={theme.actionTextClass}
                             >
                               {tr('Ondoa jina', 'Clear')}
                             </button>
                           </div>
                         )}
-                        <div className="flex items-end gap-1.5 rounded-2xl border border-[#EED9AC] bg-[#FEFBF3] px-3 py-1.5 focus-within:border-[#B45309] focus-within:bg-white">
+                        <div className={`flex items-end gap-1.5 rounded-2xl px-3 py-1.5 ${theme.nestedBoxClass}`}>
                           <textarea
                             ref={nestedInputRef}
                             rows={1}
@@ -1059,7 +1183,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                               `Jibu maoni ya ${root.authorName}...`,
                               `Reply to ${root.authorName}...`
                             )}
-                            className="max-h-24 min-h-[22px] w-full resize-none bg-transparent text-xs sm:text-sm leading-snug text-slate-900 placeholder:text-slate-500 focus:outline-none"
+                            className={`max-h-24 min-h-[22px] w-full resize-none bg-transparent text-xs sm:text-sm leading-snug focus:outline-none ${theme.nestedInputClass}`}
                           />
                           <button
                             type="button"
@@ -1068,7 +1192,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                               setActiveReplyThreadId(null);
                             }}
                             aria-label={tr('Funga sanduku la kujibu', 'Close reply box')}
-                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-200 hover:text-slate-800"
+                            className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${theme.cancelBtnClass}`}
                           >
                             <X className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
@@ -1076,7 +1200,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                             type="submit"
                             disabled={submittingNested || nestedReplyText.trim().length < 1}
                             aria-label={tr('Tuma jibu', 'Send reply')}
-                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#1D4E89] text-white hover:bg-[#163A5F] disabled:bg-slate-300 disabled:text-slate-500"
+                            className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${theme.submitBtnClass}`}
                           >
                             <Send className="h-3 w-3" aria-hidden="true" />
                           </button>
@@ -1097,7 +1221,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
             type="button"
             onClick={() => threadScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
             aria-label={tr('Rudi juu kwenye maoni', 'Scroll comments to top')}
-            className="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white/95 px-2.5 py-1 text-[11px] font-bold text-[#0E2640] shadow-md backdrop-blur-xs transition-colors hover:bg-slate-50"
+            className={`absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold shadow-md backdrop-blur-xs transition-colors ${theme.scrollTopBtnClass}`}
           >
             <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{tr('Juu', 'Top')}</span>
@@ -1109,12 +1233,12 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
       {typingUsers.length > 0 && (
         <div
           aria-live="polite"
-          className="flex items-center gap-2 rounded-lg border border-emerald-200/80 bg-emerald-50/90 px-3 py-1.5 text-xs font-medium text-emerald-900"
+          className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium ${theme.typingBannerClass}`}
         >
           <span className="inline-flex items-center gap-0.5 shrink-0" aria-hidden="true">
-            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-600 [animation-delay:-0.25s]" />
-            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-600 [animation-delay:-0.12s]" />
-            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-emerald-600" />
+            <span className={`h-1.5 w-1.5 animate-bounce rounded-full [animation-delay:-0.25s] ${theme.typingDotClass}`} />
+            <span className={`h-1.5 w-1.5 animate-bounce rounded-full [animation-delay:-0.12s] ${theme.typingDotClass}`} />
+            <span className={`h-1.5 w-1.5 animate-bounce rounded-full ${theme.typingDotClass}`} />
           </span>
           <span className="truncate">
             {typingUsers.length === 1
@@ -1142,7 +1266,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
 
       {/* Bottom Comment Input (Latest message stays directly above typing bar) */}
       {topic.status !== 'open' ? (
-        <p className="rounded-lg bg-slate-100 px-3.5 py-2.5 text-xs text-slate-600">
+        <p className={`rounded-lg px-3.5 py-2.5 text-xs ${theme.lockNoticeClass}`}>
           {tr(
             'Mjadala huu umefungwa na haupokei maoni mapya.',
             'This discussion is locked and not accepting new comments.'
@@ -1156,8 +1280,8 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
           )}
         </p>
       ) : !userUid ? (
-        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5">
-          <span className="text-xs text-slate-700">
+        <div className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 ${theme.signInBoxClass}`}>
+          <span className={`text-xs ${theme.signInTextClass}`}>
             {tr(
               'Tengeneza akaunti (kwa Google au Jisajili kawaida) ili uandike maoni, ujibu, au kupenda.',
               'Create an account (with Google or standard registration) to comment, reply, or like.'
@@ -1166,7 +1290,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
           <button
             type="button"
             onClick={() => onSignIn('comment')}
-            className="min-h-[38px] rounded-lg bg-[#1D4E89] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#163A5F] whitespace-nowrap"
+            className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${theme.submitBtnClass}`}
           >
             {tr('Jisajili / Ingia', 'Register / Sign In')}
           </button>
@@ -1187,7 +1311,7 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
             />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-end gap-2 rounded-2xl border border-slate-200 bg-[#F0F2F5] px-3.5 py-2 focus-within:border-[#1D4E89] focus-within:bg-white">
+            <div className={`flex items-end gap-2 rounded-2xl px-3.5 py-2 ${theme.composerBoxClass}`}>
               <textarea
                 ref={mainInputRef}
                 rows={1}
@@ -1209,19 +1333,19 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
                 }}
                 placeholder={tr('Andika maoni yako...', 'Write a comment...')}
                 aria-label={tr('Andika maoni yako', 'Write a comment')}
-                className="max-h-28 min-h-[24px] w-full resize-none bg-transparent text-sm leading-snug text-slate-900 placeholder:text-slate-500 focus:outline-none"
+                className={`max-h-28 min-h-[24px] w-full resize-none bg-transparent text-sm leading-snug focus:outline-none ${theme.composerInputClass}`}
               />
               <button
                 type="submit"
                 disabled={submittingMain || newComment.trim().length < 2}
                 aria-label={tr('Tuma maoni', 'Send comment')}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#1D4E89] text-white transition-colors hover:bg-[#163A5F] disabled:bg-slate-300 disabled:text-slate-500"
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${theme.submitBtnClass}`}
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
             {mainError && (
-              <p role="alert" className="mt-1 px-2 text-xs text-red-600">
+              <p role="alert" className={`mt-1 px-2 text-xs ${theme.errorTextClass}`}>
                 {mainError}
               </p>
             )}

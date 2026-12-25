@@ -52,7 +52,11 @@ export function optimizeCloudinaryUrl(
   }
   const tier = options?.quality ?? (width <= 240 ? 'eco' : 'good');
   const qFlag =
-    tier === 'ultra' ? 'q_auto:best,fl_progressive' : tier === 'good' ? 'q_auto:good,fl_progressive' : 'q_auto:eco';
+    tier === 'ultra'
+      ? 'q_auto:best,dpr_auto,fl_progressive'
+      : tier === 'good'
+        ? 'q_auto:good,dpr_auto,fl_progressive'
+        : 'q_auto:eco';
   return `${trimmed.slice(0, idx + marker.length)}f_auto,${qFlag},w_${width},c_limit/${after}`;
 }
 
