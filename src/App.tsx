@@ -169,10 +169,14 @@ import { isTopicExpiredAtMidnight30, recordKijiweniEngagement } from './utils/ki
 import {
   hideAiTopicForAccount,
   isAiKijiweniPost,
+  isAiTopicDeletedOrHidden,
+  isRawAiNewsItemDeletedOrHidden,
+  readDeletedAiRegistry,
   readHiddenAiTopicIds,
   removeLikedKijiweniPostForStudio,
   saveLikedKijiweniPostForStudio,
   setPendingStudioKijiweniImport,
+  subscribeKijiweniStudioChange,
 } from './utils/kijiweniStudioBridge';
 import type { AutopublishNewsItem } from './services/aiAutoPublishService';
 import {
@@ -208,7 +212,6 @@ import { FloatingScrollButton } from './components/FloatingScrollButton';
 import { ForumChatView, type MchartSubTab } from './components/ForumChatView';
 import { MaloshaAiView } from './components/MaloshaAiView';
 import { VotingPollsView } from './components/VotingPollsView';
-import { NotificationPopStack } from './components/NotificationPopStack';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   readCachedChatMessages,
@@ -1285,9 +1288,14 @@ function ForumShell() {
   if (initialCachedLiveNewsRef.current === null) {
     initialCachedLiveNewsRef.current = readCachedLiveAutopublishNews();
   }
-  const [liveNewsRawItems, setLiveNewsRawItems] = useState<AutopublishNewsItem[]>(
-    () => initialCachedLiveNewsRef.current || []
-  );
+  const [liveNewsRawItems, setLiveNewsRawItems] = useState<AutopublishNewsItem[]>(() => {
+    const cached = initialCachedLiveNewsRef.current || [];
+    const reg = readDeletedAiRegistry(initialHydratedUid);
+    return cached.filter((it) => {
+      const tid = buildLiveNewsTopicId(it.link || it.id, it.originalTitle || it.title);
+      return !isRawAiNewsItemDeletedOrHidden(it, tid, reg);
+    });
+  });
   const [loadingLiveNews, setLoadingLiveNews] = useState<boolean>(
     () => (initialCachedLiveNewsRef.current?.length || 0) === 0
   );
@@ -1295,10 +1303,13 @@ function ForumShell() {
   const [liveNewsBannerCount, setLiveNewsBannerCount] = useState(0);
   const [xNewPostsBanner, setXNewPostsBanner] = useState<{
     count: number;
+    topicIds: string[];
     avatars: Array<{ name: string; photo?: string }>;
     latestTopicId?: string;
     latestTimestampMs?: number;
   } | null>(null);
+  const [focusedNewPostIds, setFocusedNewPostIds] = useState<string[]>([]);
+  const [focusNewPostsSignal, setFocusNewPostsSignal] = useState(0);
   const liveNewsSeenIdsRef = useRef<Set<string>>(new Set());
   const liveNewsInitializedRef = useRef(false);
   const initialKijiweniXSeededRef = useRef(false);
@@ -1322,10 +1333,14 @@ function ForumShell() {
       entries: Array<{ id?: string; authorName: string; authorPhoto?: string; timestampMs?: number }>
     ) => {
       if (!entries || entries.length === 0) return;
+      const reg = readDeletedAiRegistry(activeUidRef.current);
+      const validEntries = entries.filter((e) => !e.id || !reg.ids.has(e.id));
+      if (validEntries.length === 0) return;
+
       setXNewPostsBanner((prev) => {
         const mergedAvatars: Array<{ name: string; photo?: string }> = [];
         const seenNames = new Set<string>();
-        for (const item of entries) {
+        for (const item of validEntries) {
           const cleanName = (item.authorName || 'Kijiweni').trim();
           const key = cleanName.toLowerCase();
           if (seenNames.has(key)) continue;
@@ -1342,18 +1357,49 @@ function ForumShell() {
             if (mergedAvatars.length >= 3) break;
           }
         }
-        const newestEntryTs = entries[0]?.timestampMs || 0;
+        const mergedIdSet = new Set<string>();
+        for (const item of validEntries) {
+          if (item.id && !reg.ids.has(item.id)) mergedIdSet.add(item.id);
+        }
+        for (const oldId of prev?.topicIds || []) {
+          if (oldId && !reg.ids.has(oldId)) mergedIdSet.add(oldId);
+        }
+        const mergedTopicIds = Array.from(mergedIdSet);
+        const newestEntryTs = validEntries[0]?.timestampMs || 0;
         const prevTs = prev?.latestTimestampMs || 0;
+        const nextCount =
+          mergedTopicIds.length > 0
+            ? mergedTopicIds.length
+            : (prev?.count || 0) + validEntries.length;
         return {
-          count: (prev?.count || 0) + entries.length,
+          count: nextCount,
+          topicIds: mergedTopicIds,
           avatars: mergedAvatars,
-          latestTopicId: entries[0]?.id || prev?.latestTopicId,
+          latestTopicId: validEntries[0]?.id || mergedTopicIds[0] || prev?.latestTopicId,
           latestTimestampMs: Math.max(newestEntryTs, prevTs) || undefined,
         };
       });
     },
     []
   );
+
+  const pruneTopicFromXBanner = useCallback((removedId: string) => {
+    if (!removedId) return;
+    setXNewPostsBanner((prev) => {
+      if (!prev) return null;
+      const nextIds = (prev.topicIds || []).filter((id) => id !== removedId);
+      const nextCount = prev.topicIds?.length > 0 ? nextIds.length : Math.max(0, prev.count - 1);
+      if (nextCount <= 0) return null;
+      return {
+        ...prev,
+        count: nextCount,
+        topicIds: nextIds,
+        latestTopicId: prev.latestTopicId === removedId ? nextIds[0] : prev.latestTopicId,
+      };
+    });
+    setLiveNewsBannerCount((prev) => Math.max(0, prev - 1));
+    setFocusedNewPostIds((prev) => (prev.includes(removedId) ? prev.filter((id) => id !== removedId) : prev));
+  }, []);
   const [liveNewsLikesSet, setLiveNewsLikesSet] = useState<Set<string>>(() => {
     if (typeof window === 'undefined') return new Set();
     try {
@@ -1406,6 +1452,7 @@ function ForumShell() {
   const [hiddenAiTopicIds, setHiddenAiTopicIds] = useState<Set<string>>(() =>
     readHiddenAiTopicIds(initialHydratedUid)
   );
+  const [deletedAiRevision, setDeletedAiRevision] = useState(0);
   const [totalUsersCount, setTotalUsersCount] = useState<number | null>(null);
   const [loadingUsersCount, setLoadingUsersCount] = useState(false);
 
@@ -1692,7 +1739,6 @@ function ForumShell() {
   } | null>(null);
 
   const [toast, setToast] = useState<{ id: number; kind: 'success' | 'error'; text: string } | null>(null);
-  const [popNotifications, setPopNotifications] = useState<NotificationPopItem[]>([]);
   const dismissedPopSignaturesRef = useRef<Set<string>>(
     readStoredStringSet(scopedStorageKey(DISMISSED_POP_SIGS_KEY, initialHydratedUid))
   );
@@ -1855,27 +1901,8 @@ function ForumShell() {
     });
   }, []);
 
-  const upsertPopNotification = useCallback((item: NotificationPopItem) => {
-    if (item.timestampMs > 0 && item.timestampMs < todayStartMsRef.current) return;
-    const sig = `${item.id}:${item.timestampMs}`;
-    if (dismissedPopSignaturesRef.current.has(sig)) return;
-    const soundSig = `${sig}:${item.unreadCount || 1}`;
-    if (
-      !playedPopSignaturesRef.current.has(soundSig) &&
-      (typeof document === 'undefined' || document.visibilityState === 'visible')
-    ) {
-      playedPopSignaturesRef.current.add(soundSig);
-      if (playedPopSignaturesRef.current.size > 350) {
-        playedPopSignaturesRef.current = new Set(
-          Array.from(playedPopSignaturesRef.current).slice(-250)
-        );
-      }
-      playIncomingMessageSound();
-    }
-    setPopNotifications((prev) => {
-      const rest = prev.filter((p) => p.id !== item.id);
-      return [item, ...rest].sort((a, b) => b.timestampMs - a.timestampMs);
-    });
+  const upsertPopNotification = useCallback((_item: NotificationPopItem) => {
+    // Pop notifications are intentionally disabled across the platform; sounds, bell alerts, and X-style Kijiweni banner remain active.
   }, []);
 
   const trRef = useRef(tr);
@@ -1885,38 +1912,7 @@ function ForumShell() {
   const mchartGroupNameRef = useRef(mchartGroupSettings.groupName);
   mchartGroupNameRef.current = mchartGroupSettings.groupName;
 
-  const removePopsWhere = useCallback((predicate: (pop: NotificationPopItem) => boolean) => {
-    setPopNotifications((prev) => {
-      const next = prev.filter((p) => !predicate(p));
-      return next.length === prev.length ? prev : next;
-    });
-  }, []);
-
-  const handleDismissPopNotification = useCallback(
-    (pop: NotificationPopItem) => {
-      persistDismissedPopSig(`${pop.id}:${pop.timestampMs}`);
-      setPopNotifications((prev) => prev.filter((p) => p.id !== pop.id));
-    },
-    [persistDismissedPopSig]
-  );
-
-  const handleDismissAllPops = useCallback(() => {
-    setPopNotifications((prev) => {
-      prev.forEach((pop) => {
-        dismissedPopSignaturesRef.current.add(`${pop.id}:${pop.timestampMs}`);
-      });
-      try {
-        const arr = Array.from(dismissedPopSignaturesRef.current).slice(-300);
-        window.localStorage.setItem(
-          scopedStorageKey(DISMISSED_POP_SIGS_KEY, activeUidRef.current),
-          JSON.stringify(arr)
-        );
-      } catch {
-        // Ignore storage errors
-      }
-      return [];
-    });
-  }, []);
+  const removePopsWhere = useCallback((_predicate: (pop: NotificationPopItem) => boolean) => {}, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -2182,7 +2178,6 @@ function ForumShell() {
     playedPopSignaturesRef.current.clear();
     kijiweniXAckMsRef.current = readStoredNumber(scopedStorageKey(KIJIWENI_X_ACK_MS_KEY, uid), 0);
     initialKijiweniXSeededRef.current = false;
-    setPopNotifications([]);
     initialChatLoadedRef.current = false;
     knownChatIdsRef.current.clear();
     initialDmLoadedRef.current = false;
@@ -2282,9 +2277,10 @@ function ForumShell() {
       return;
     }
 
-    const path = `users/${user.uid}`;
+    const uid = user.uid;
+    const path = `users/${uid}`;
     const unsub = onSnapshot(
-      doc(db, 'users', user.uid),
+      doc(db, 'users', uid),
       (snap) => {
         if (!snap.exists()) return;
         const d = snap.data();
@@ -2294,7 +2290,7 @@ function ForumShell() {
         const resolvedPhoto = String(d.photoURL || '');
         const sanitizedModules = sanitizeEnabledModules(d.enabledModules) || undefined;
         if (sanitizedModules) {
-          writeCachedUserModules(user.uid, sanitizedModules);
+          writeCachedUserModules(uid, sanitizedModules);
         }
         const nextProfile: UserProfile = {
           uid: d.uid,
@@ -2325,7 +2321,7 @@ function ForumShell() {
         };
         setUserProfile(nextProfile);
         writeCachedUserProfile(nextProfile);
-        setLocalUserIdentity(d.uid || user.uid, {
+        setLocalUserIdentity(d.uid || uid, {
           displayName: resolvedName,
           photoURL: resolvedPhoto,
           verificationBadge: badge,
@@ -2340,7 +2336,7 @@ function ForumShell() {
     );
 
     return () => unsub();
-  }, [authReady, user, setLocalUserIdentity]);
+  }, [authReady, user?.uid, setLocalUserIdentity]);
 
   // If visitor arrives via ?u=<username>, prompt auth if logged out OR open direct DM once signed in
   useEffect(() => {
@@ -2480,7 +2476,7 @@ function ForumShell() {
     const liveSyndicated = buildLiveNewsTopicsFromFeed(
       liveNewsRawItems,
       filteredByCycle,
-      220,
+      420,
       user?.uid || null
     ).map((item) => {
       const nextUpvotes = Math.max(item.upvotesCount || 0, liveNewsLikesSet.has(item.id) ? 1 : 0);
@@ -2512,22 +2508,22 @@ function ForumShell() {
       }
       return 0;
     };
+    const deletedAiReg = readDeletedAiRegistry(user?.uid || null);
     const mergedWithLive =
       liveSyndicated.length === 0
         ? filteredByCycle
         : [...filteredByCycle, ...liveSyndicated].sort(
             (a, b) => getEffectiveSortMs(b) - getEffectiveSortMs(a)
           );
-    const visibleMerged =
-      hiddenAiTopicIds.size === 0
-        ? mergedWithLive
-        : mergedWithLive.filter((item) => !hiddenAiTopicIds.has(item.id));
+    const visibleMerged = mergedWithLive.filter(
+      (item) => !hiddenAiTopicIds.has(item.id) && !isAiTopicDeletedOrHidden(item, deletedAiReg)
+    );
     if (isBanned) return [];
     if (isSuspended) {
       return visibleMerged.filter((item) => normalizeBoardCategory(item.category) === 'Kijiweni');
     }
     return visibleMerged;
-  }, [baseTopics, olderArchiveTopics, popularArchiveTopics, deletedTopicIds, hiddenAiTopicIds, activeTab, sortMode, isSuspended, isBanned, nowTickMs, liveNewsRawItems, liveNewsLikesSet, liveNewsSharesMap, liveNewsRepliesMap, user?.uid, kijiweniLikesVersion]);
+  }, [baseTopics, olderArchiveTopics, popularArchiveTopics, deletedTopicIds, hiddenAiTopicIds, deletedAiRevision, activeTab, sortMode, isSuspended, isBanned, nowTickMs, liveNewsRawItems, liveNewsLikesSet, liveNewsSharesMap, liveNewsRepliesMap, user?.uid, kijiweniLikesVersion]);
 
   const patchTopicCountsInState = useCallback(
     (topicId: string, updater: (item: Topic) => Topic) => {
@@ -5572,9 +5568,14 @@ function ForumShell() {
         const items = await fetchLiveAutopublishNews(forceRefresh);
         if (!items || items.length === 0) return 0;
 
+        const deletedAiReg = readDeletedAiRegistry(activeUidRef.current);
+        const visibleItems: AutopublishNewsItem[] = [];
         const newlyArrived: AutopublishNewsItem[] = [];
         const incomingKeys = new Set<string>();
         for (const it of items) {
+          const topicId = buildLiveNewsTopicId(it.link || it.id, it.originalTitle || it.title);
+          if (isRawAiNewsItemDeletedOrHidden(it, topicId, deletedAiReg)) continue;
+          visibleItems.push(it);
           const key = (it.link || it.id || it.title || '').trim().toLowerCase();
           if (!key) continue;
           incomingKeys.add(key);
@@ -5586,47 +5587,22 @@ function ForumShell() {
           liveNewsInitializedRef.current = true;
         }
         liveNewsSeenIdsRef.current = new Set([...liveNewsSeenIdsRef.current, ...incomingKeys]);
-        setLiveNewsRawItems(items);
+        setLiveNewsRawItems(visibleItems);
         setNowTickMs(Date.now());
 
         if (announceNew && newlyArrived.length > 0) {
           const newCount = newlyArrived.length;
-          const newest = newlyArrived[0];
-          const newestTopicId = buildLiveNewsTopicId(newest.link || newest.id, newest.title);
-          const newestTs = Math.min(Date.parse(newest.publishedAt || '') || Date.now(), Date.now());
-          const avatarList = newlyArrived.slice(0, 3).map((item) => ({
-            name: item.source || 'Habari',
-            photo: item.imageUrl || '',
-          }));
 
           setLiveNewsBannerCount((prev) => prev + newCount);
           pushXNewPostNotice(
-            newlyArrived.slice(0, 5).map((item) => ({
-              id: buildLiveNewsTopicId(item.link || item.id, item.title),
+            newlyArrived.map((item) => ({
+              id: buildLiveNewsTopicId(item.link || item.id, item.originalTitle || item.title),
               authorName: item.source || 'Habari',
               authorPhoto: item.imageUrl || '',
               timestampMs: Math.min(Date.parse(item.publishedAt || '') || Date.now(), Date.now()),
             }))
           );
           playIncomingMessageSound();
-          upsertPopNotification({
-            id: 'pop:board:Kijiweni',
-            source: 'kijiweni',
-            platform: 'facebook',
-            title: `${newest.source || 'Kijiweni'} · Kijiweni`,
-            sourceLabel: 'Kijiweni',
-            body: (newest.title || newest.summary || '').slice(0, 140),
-            avatarName: newest.source || 'Habari',
-            avatarPhoto: newest.imageUrl || '',
-            extraAvatars: avatarList,
-            thumbnailUrl: newest.imageUrl || undefined,
-            timestampMs: newestTs,
-            unreadCount: newCount,
-            target: {
-              tab: 'kijiweni',
-              topicId: newestTopicId,
-            },
-          });
         }
         return newlyArrived.length;
       } catch {
@@ -5635,7 +5611,7 @@ function ForumShell() {
         setLoadingLiveNews(false);
       }
     },
-    [pushXNewPostNotice, upsertPopNotification]
+    [pushXNewPostNotice]
   );
 
   // Automatic live news feed sync (ONLY when signed in and Kijiweni is enabled)
@@ -6352,12 +6328,16 @@ function ForumShell() {
       return;
     }
 
-    const path = `users/${user.uid}/notifications`;
-    const q = query(collection(db, path), where('recipientId', '==', user.uid), limit(25));
+    const uid = user.uid;
+    const path = `users/${uid}/notifications`;
+    const q = query(collection(db, path), where('recipientId', '==', uid), limit(25));
+    let disposed = false;
+    let cleanupTimer: number | null = null;
 
     const unsub = onSnapshot(
       q,
       (snapshot) => {
+        if (disposed) return;
         const nowMs = Date.now();
         const allList: UserNotification[] = snapshot.docs.map((d) => {
           const data = d.data();
@@ -6371,7 +6351,7 @@ function ForumShell() {
               : 'comment_reply';
           return {
             id: d.id,
-            recipientId: String(data.recipientId || user.uid),
+            recipientId: String(data.recipientId || uid),
             actorId: String(data.actorId || ''),
             actorName: String(data.actorName || 'Mwanachama'),
             actorPhoto: String(data.actorPhoto || ''),
@@ -6404,9 +6384,16 @@ function ForumShell() {
 
         if (expiredRead.length > 0) {
           expiredRead.forEach((n) => cleaningNotifIdsRef.current.add(n.id));
-          void cleanupExpiredReadNotifications(user.uid, expiredRead).finally(() => {
-            expiredRead.forEach((n) => cleaningNotifIdsRef.current.delete(n.id));
-          });
+          if (cleanupTimer !== null) {
+            window.clearTimeout(cleanupTimer);
+          }
+          cleanupTimer = window.setTimeout(() => {
+            cleanupTimer = null;
+            if (disposed) return;
+            void cleanupExpiredReadNotifications(uid, expiredRead).finally(() => {
+              expiredRead.forEach((n) => cleaningNotifIdsRef.current.delete(n.id));
+            });
+          }, 1500);
         }
 
         const activeList = allList.filter((n) => {
@@ -6451,7 +6438,7 @@ function ForumShell() {
         visibleList.forEach((n) => knownUserNotifIdsRef.current.add(n.id));
 
         if (newestUnread) {
-          markNotifiedEventId(`reply:${newestUnread.id}`, user.uid);
+          markNotifiedEventId(`reply:${newestUnread.id}`, uid);
           const isModerationAlert =
             newestUnread.type === 'account_moderation' ||
             newestUnread.type === 'video_moderation' ||
@@ -6464,17 +6451,18 @@ function ForumShell() {
 
           if (isViewingSameTopic) {
             markUserNotifIdsReadOptimistic([newestUnread.id]);
-            void markUserNotificationRead(user.uid, newestUnread.id);
+            void markUserNotificationRead(uid, newestUnread.id);
           } else {
             playIncomingMessageSound();
+            const tFn = trRef.current;
             const actionText = isModerationAlert
-              ? newestUnread.topicTitle || tr('Taarifa ya Usalama', 'Safety Moderation Notice')
+              ? newestUnread.topicTitle || tFn('Taarifa ya Usalama', 'Safety Moderation Notice')
               : newestUnread.type === 'comment_reply'
-                ? tr(
+                ? tFn(
                     `${newestUnread.actorName} amejibu maoni yako`,
                     `${newestUnread.actorName} replied to your comment`
                   )
-                : tr(
+                : tFn(
                     `${newestUnread.actorName} ametoa maoni kwenye chapisho lako`,
                     `${newestUnread.actorName} commented on your post`
                   );
@@ -6486,29 +6474,6 @@ function ForumShell() {
                 ? ` · ${newestUnread.topicTitle.slice(0, 50)}`
                 : '';
             const notifMs = newestUnread.createdAt ? newestUnread.createdAt.toMillis() : Date.now();
-            if (typeof document !== 'undefined' && !document.hidden) {
-              upsertPopNotification({
-                id: `pop:reply:${newestUnread.id}`,
-                source: isModerationAlert ? 'moderation' : 'reply',
-                platform: 'facebook',
-                title: actionText,
-                sourceLabel: isModerationAlert
-                  ? tr('Usalama', 'Safety')
-                  : newestUnread.topicCategory || tr('Maoni Mapya', 'New Comment'),
-                body: isModerationAlert
-                  ? `${newestUnread.ruleNumber ? `Kanuni #${newestUnread.ruleNumber} · ` : ''}${newestUnread.replyPreview.slice(0, 120)}`
-                  : `${newestUnread.topicTitle ? `${newestUnread.topicTitle.slice(0, 48)} · ` : ''}"${newestUnread.replyPreview.slice(0, 95)}"`,
-                avatarName: newestUnread.actorName || 'Malosha',
-                avatarPhoto: newestUnread.actorPhoto || '',
-                actorUid: newestUnread.actorId || undefined,
-                timestampMs: notifMs,
-                target: {
-                  tab: isModerationAlert ? 'safety' : 'kijiweni',
-                  topicId: isModerationAlert ? undefined : newestUnread.topicId || undefined,
-                  notificationId: newestUnread.id,
-                },
-              });
-            }
             void sendPhoneNotification({
               title: `${actionText}${topicLabel}`,
               body: newestUnread.replyPreview.slice(0, 140),
@@ -6527,8 +6492,14 @@ function ForumShell() {
       }
     );
 
-    return () => unsub();
-  }, [authReady, user, tr, upsertPopNotification]);
+    return () => {
+      disposed = true;
+      if (cleanupTimer !== null) {
+        window.clearTimeout(cleanupTimer);
+      }
+      unsub();
+    };
+  }, [authReady, user?.uid, isBanned]);
 
   // Periodic 60s sweep so read notifications get deleted right when their 24h window expires
   useEffect(() => {
@@ -7861,8 +7832,7 @@ function ForumShell() {
     }
 
     initialKijiweniXSeededRef.current = true;
-    const seedSlice = freshKijiweni.slice(0, ackCutoff > 0 ? Math.min(freshKijiweni.length, 8) : 4);
-    const seedEntries = seedSlice.map((t) => ({
+    const seedEntries = freshKijiweni.map((t) => ({
       id: t.id,
       authorName: t.authorName || t.newsSource || 'Kijiweni',
       authorPhoto: t.authorPhoto || t.coverImage || t.images?.[0] || '',
@@ -7876,34 +7846,8 @@ function ForumShell() {
       ),
     }));
 
-    setLiveNewsBannerCount((prev) => (prev > 0 ? prev : seedEntries.length));
+    setLiveNewsBannerCount(seedEntries.length);
     pushXNewPostNotice(seedEntries);
-
-    const newest = seedSlice[0];
-    const newestMs = seedEntries[0]?.timestampMs || Date.now();
-    upsertPopNotification({
-      id: 'pop:board:Kijiweni',
-      source: 'kijiweni',
-      platform: 'facebook',
-      title: `${newest.authorName || newest.newsSource || 'Kijiweni'} · Kijiweni`,
-      sourceLabel: 'Kijiweni',
-      body: (newest.title || newest.body || '').slice(0, 140),
-      avatarName: newest.authorName || newest.newsSource || 'Kijiweni',
-      avatarPhoto: newest.authorPhoto || newest.coverImage || newest.images?.[0] || '',
-      extraAvatars: seedEntries.slice(0, 3).map((e) => ({
-        name: e.authorName,
-        photo: e.authorPhoto,
-      })),
-      actorUid:
-        newest.authorId && newest.authorId !== 'malosha_live_wire' ? newest.authorId : undefined,
-      thumbnailUrl: newest.coverImage || newest.images?.[0] || undefined,
-      timestampMs: newestMs,
-      unreadCount: seedEntries.length,
-      target: {
-        tab: 'kijiweni',
-        topicId: newest.id,
-      },
-    });
   }, [
     authReady,
     user,
@@ -8230,125 +8174,6 @@ function ForumShell() {
     removePopsWhere,
   ]);
 
-  const handleOpenPopNotification = useCallback(
-    (pop: NotificationPopItem) => {
-      setPopNotifications((prev) => prev.filter((p) => p.id !== pop.id));
-      persistDismissedPopSig(`${pop.id}:${pop.timestampMs}`);
-
-      if (pop.source === 'mchart_group') {
-        markGroupMessagesSeen();
-        setSelectedTopicId(null);
-        setSelectedCategory('all');
-        setActiveDirectChatId(null);
-        setActiveTab('chat');
-        setMchartSubTab('messages');
-        return;
-      }
-
-      if (pop.source === 'mchart_dm') {
-        if (pop.target.chatId) {
-          if (user?.uid) {
-            const thread = directChats.find((t) => t.chatId === pop.target.chatId);
-            if (thread) {
-              void markDirectChatRead(thread.chatId, user.uid, thread.participantA);
-            }
-          }
-          void dismissPhoneNotifications(`malosha-dm-${pop.target.chatId}`);
-        }
-        setSelectedTopicId(null);
-        setSelectedCategory('all');
-        setActiveTab('chat');
-        setMchartSubTab('direct');
-        setActiveDirectChatId(pop.target.chatId || null);
-        return;
-      }
-
-      if (pop.source === 'mchart_note') {
-        markNotesSeen();
-        setSelectedTopicId(null);
-        setSelectedCategory('all');
-        setActiveDirectChatId(null);
-        setActiveTab('chat');
-        setMchartSubTab('notes');
-        return;
-      }
-
-      if (pop.source === 'mpoll') {
-        markVotesSeen();
-        if (pop.target.pollId) markPollRead(pop.target.pollId);
-        setSelectedTopicId(null);
-        setSelectedCategory('all');
-        setSelectedPollId(pop.target.pollId || null);
-        setActiveTab('votes');
-        return;
-      }
-
-      if (pop.source === 'video') {
-        markVideosSeen();
-        setSelectedTopicId(null);
-        setSelectedCategory('all');
-        setInitialVideoId(pop.target.videoId || null);
-        setActiveTab('video');
-        return;
-      }
-
-      if (pop.source === 'kijiweni' || pop.source === 'fursa' || pop.source === 'makala') {
-        const board: PrimaryBoard =
-          pop.source === 'makala' ? 'Makala' : pop.source === 'fursa' ? 'Fursa' : 'Kijiweni';
-        markBoardSeen(board);
-        setOnlyMine(false);
-        setSearchQuery('');
-        setResetKijiweniFilterSignal((n) => n + 1);
-        if (board === 'Kijiweni') {
-          persistKijiweniXAckMs(Math.max(pop.timestampMs || 0, Date.now()));
-          setXNewPostsBanner(null);
-          setLiveNewsBannerCount(0);
-        }
-        setActiveTab(pop.target.tab);
-        setSelectedCategory(board);
-        if (pop.target.topicId) {
-          markTopicRead(pop.target.topicId);
-          setSelectedTopicId(pop.target.topicId);
-        } else {
-          setSelectedTopicId(null);
-        }
-        if (typeof window !== 'undefined') {
-          window.scrollTo({ top: 0, behavior: 'auto' });
-        }
-        return;
-      }
-
-      if (pop.source === 'reply' || pop.source === 'moderation') {
-        if (pop.target.notificationId && user?.uid) {
-          markUserNotifIdsReadOptimistic([pop.target.notificationId]);
-          void markUserNotificationRead(user.uid, pop.target.notificationId);
-          void dismissPhoneNotifications(`malosha-reply-${pop.target.notificationId}`);
-        }
-        if (pop.source === 'moderation' || !pop.target.topicId) {
-          setSelectedTopicId(null);
-          setSelectedCategory('all');
-          setActiveTab('safety');
-        } else {
-          markTopicRead(pop.target.topicId);
-          setSelectedTopicId(pop.target.topicId);
-        }
-      }
-    },
-    [
-      persistDismissedPopSig,
-      markGroupMessagesSeen,
-      markNotesSeen,
-      markVotesSeen,
-      markPollRead,
-      markVideosSeen,
-      markBoardSeen,
-      markTopicRead,
-      markUserNotifIdsReadOptimistic,
-      directChats,
-      user?.uid,
-    ]
-  );
-
   const handleOpenPollFromAlert = useCallback(
     (pollId?: string) => {
       markVotesSeen();
@@ -8405,7 +8230,6 @@ function ForumShell() {
       });
       void syncPushBadgeToServer(0);
     }
-    handleDismissAllPops();
     void dismissPhoneNotifications(undefined, { clearBadge: true });
     void updateAppBadgeCount(0);
   }, [
@@ -8420,7 +8244,6 @@ function ForumShell() {
     optimisticReadUserNotifIds,
     markUserNotifIdsReadOptimistic,
     directChats,
-    handleDismissAllPops,
   ]);
 
   const blockIfSuspended = useCallback(() => {
@@ -8646,10 +8469,18 @@ function ForumShell() {
     return createdId;
   };
 
-  // Keep per-account hidden AI posts synced when switching accounts
+  // Keep per-account & global deleted/hidden AI posts synced across auth switches & tabs
   useEffect(() => {
     setHiddenAiTopicIds(readHiddenAiTopicIds(user?.uid || null));
+    setDeletedAiRevision((v) => v + 1);
   }, [user?.uid]);
+
+  useEffect(() => {
+    return subscribeKijiweniStudioChange(() => {
+      setHiddenAiTopicIds(readHiddenAiTopicIds(activeUidRef.current));
+      setDeletedAiRevision((v) => v + 1);
+    });
+  }, []);
 
   // Quietly preload Profile bundle during browser idle time (Mchat, Mpoll & M-Ai are bundled directly for 0ms instant switching)
   useEffect(() => {
@@ -8696,14 +8527,23 @@ function ForumShell() {
       setConfirmState({
         title: tr('Futa Chapisho Hili Kwako?', 'Delete This Post for You?'),
         message: tr(
-          'Chapisho hili la AI litafutika kwenye akaunti yako pekee. Watumiaji wengine wataendelea kuliona.',
-          'This AI post will be removed from your account only. Other users will still see it.'
+          'Chapisho hili la AI litafutika kabisa kwenye akaunti yako na halitaonekana tena hata ukirudia kufungua au kwenye arifa.',
+          'This AI post will be permanently removed from your account and notifications.'
         ),
         confirmLabel: tr('Ndiyo, Futa Kwangu', 'Yes, Delete for Me'),
         destructive: true,
         action: async () => {
-          const next = hideAiTopicForAccount(scopeUid, topic.id);
+          const next = hideAiTopicForAccount(scopeUid, topic.id, topic, false);
           setHiddenAiTopicIds(new Set(next));
+          setDeletedAiRevision((v) => v + 1);
+          pruneTopicFromXBanner(topic.id);
+          const reg = readDeletedAiRegistry(scopeUid);
+          setLiveNewsRawItems((prev) =>
+            prev.filter((it) => {
+              const tid = buildLiveNewsTopicId(it.link || it.id, it.originalTitle || it.title);
+              return !isRawAiNewsItemDeletedOrHidden(it, tid, reg);
+            })
+          );
           if (selectedTopicId === topic.id) {
             setSelectedTopicId(null);
           }
@@ -8716,7 +8556,7 @@ function ForumShell() {
         },
       });
     },
-    [user?.uid, selectedTopicId, showToast, tr]
+    [user?.uid, selectedTopicId, showToast, tr, pruneTopicFromXBanner]
   );
 
   const handleToggleTopicVote = async (topic: Topic) => {
@@ -8928,12 +8768,30 @@ function ForumShell() {
       destructive: true,
       action: async () => {
         const targetId = topic.id;
+        const isAiPost = isAiKijiweniPost(topic);
+        const isVirtualLiveNews = targetId.startsWith('live_news_');
+
         deletedTopicIdsRef.current.add(targetId);
         setDeletedTopicIds((prev) => {
           const next = new Set(prev);
           next.add(targetId);
           return next;
         });
+
+        if (isAiPost) {
+          const nextHidden = hideAiTopicForAccount(activeUid, targetId, topic, true);
+          setHiddenAiTopicIds(new Set(nextHidden));
+          setDeletedAiRevision((v) => v + 1);
+          const reg = readDeletedAiRegistry(activeUid);
+          setLiveNewsRawItems((prev) =>
+            prev.filter((it) => {
+              const tid = buildLiveNewsTopicId(it.link || it.id, it.originalTitle || it.title);
+              return !isRawAiNewsItemDeletedOrHidden(it, tid, reg);
+            })
+          );
+        }
+
+        pruneTopicFromXBanner(targetId);
         setBaseTopics((prev) => {
           const next = prev.filter((item) => item.id !== targetId);
           writeCachedTopics(next);
@@ -8943,12 +8801,28 @@ function ForumShell() {
         setPopularArchiveTopics((prev) => prev.filter((item) => item.id !== targetId));
         setSharedTopicFallback((prev) => (prev?.id === targetId ? null : prev));
 
+        if (isVirtualLiveNews) {
+          // Virtual syndicated news may also have a persisted copy if someone liked/replied; attempt silent cleanup without ever restoring
+          void deleteTopic(targetId, { isAdmin }).catch(() => {});
+          topicsBoardCacheRef.current.ts = 0;
+          setSelectedTopicId((prev) => (prev === targetId ? null : prev));
+          showToast(tr('Chapisho la AI limefutwa kabisa.', 'AI post permanently deleted.'));
+          return;
+        }
+
         try {
           await deleteTopic(targetId, { isAdmin });
           topicsBoardCacheRef.current.ts = 0;
           setSelectedTopicId((prev) => (prev === targetId ? null : prev));
           showToast(tr('Mada imefutwa kabisa.', 'Post permanently deleted.'));
         } catch (err) {
+          if (isAiPost) {
+            // Even if remote doc was already gone, keep persistent AI signature deleted so it never returns
+            topicsBoardCacheRef.current.ts = 0;
+            setSelectedTopicId((prev) => (prev === targetId ? null : prev));
+            showToast(tr('Chapisho la AI limefutwa kabisa.', 'AI post permanently deleted.'));
+            return;
+          }
           deletedTopicIdsRef.current.delete(targetId);
           setDeletedTopicIds((prev) => {
             const next = new Set(prev);
@@ -9991,21 +9865,27 @@ function ForumShell() {
                   <button
                     type="button"
                     onClick={() => {
-                      const targetId = xNewPostsBanner?.latestTopicId;
+                      const batchIds = xNewPostsBanner?.topicIds?.length
+                        ? xNewPostsBanner.topicIds
+                        : xNewPostsBanner?.latestTopicId
+                          ? [xNewPostsBanner.latestTopicId]
+                          : [];
                       const ackMs = Math.max(xNewPostsBanner?.latestTimestampMs || 0, Date.now());
                       persistKijiweniXAckMs(ackMs);
                       setXNewPostsBanner(null);
                       setLiveNewsBannerCount(0);
-                      removePopsWhere((p) => p.id === 'pop:board:Kijiweni');
+                      setSelectedTopicId(null);
                       setActiveTab('kijiweni');
                       setSelectedCategory('Kijiweni');
                       setSortMode('newest');
                       setOnlyMine(false);
                       setSearchQuery('');
                       setResetKijiweniFilterSignal((n) => n + 1);
-                      if (targetId) {
-                        openTopicFromFeed(targetId);
-                      } else if (typeof window !== 'undefined') {
+                      if (batchIds.length > 0) {
+                        setFocusedNewPostIds(batchIds);
+                        setFocusNewPostsSignal((n) => n + 1);
+                      }
+                      if (typeof window !== 'undefined') {
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }
                     }}
@@ -10158,6 +10038,9 @@ function ForumShell() {
                 : loadingLiveNews || (!authReady && Boolean(cachedSession))
             }
             resetKijiweniFilterSignal={resetKijiweniFilterSignal}
+            focusedNewPostIds={focusedNewPostIds}
+            focusNewPostsSignal={focusNewPostsSignal}
+            onClearFocusedNewPosts={() => setFocusedNewPostIds([])}
             onTopicReplyCountSync={handleSyncTopicReplyCount}
             onSendToPosterStudio={handleSendKijiweniPostToStudio}
             onHideAiPostForUser={handleHideAiTopicForMe}
@@ -10392,13 +10275,6 @@ function ForumShell() {
         onInstall={pwa.install}
         onDismiss={pwa.dismissPrompt}
         onToast={showToast}
-      />
-
-      <NotificationPopStack
-        items={popNotifications}
-        onOpen={handleOpenPopNotification}
-        onDismiss={handleDismissPopNotification}
-        onDismissAll={handleDismissAllPops}
       />
 
       {toast && (

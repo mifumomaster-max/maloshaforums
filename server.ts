@@ -594,6 +594,13 @@ async function startServer() {
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       })
     : null;
+  const audioAi = process.env.GEMINI_API_KEY
+    ? new GoogleGenAI({
+        apiKey: process.env.GEMINI_API_KEY,
+        apiVersion: 'v1beta',
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      })
+    : null;
 
   // --- M-Ai / Kijiweni Multi-Category Daily News Briefing (cached 10 min) ---
   type DailyNewsCategory =
@@ -603,6 +610,7 @@ async function startServer() {
     | 'politics'
     | 'economy'
     | 'money_psychology'
+    | 'sports_tz'
     | 'sports'
     | 'science'
     | 'world';
@@ -611,6 +619,8 @@ async function startServer() {
     id: string;
     title: string;
     summary: string;
+    originalTitle?: string;
+    originalSummary?: string;
     link: string;
     source: string;
     author?: string;
@@ -628,6 +638,7 @@ async function startServer() {
     politics: DailyNewsItem[];
     economy: DailyNewsItem[];
     money_psychology: DailyNewsItem[];
+    sports_tz: DailyNewsItem[];
     sports: DailyNewsItem[];
     science: DailyNewsItem[];
     world: DailyNewsItem[];
@@ -822,6 +833,9 @@ async function startServer() {
       fallbackSource.startsWith('Elimu TZ') ||
       fallbackSource.startsWith('Walimu TZ') ||
       fallbackSource.startsWith('Michezo TZ') ||
+      fallbackSource.startsWith('International Sports') ||
+      fallbackSource.startsWith('Mwanaspoti') ||
+      fallbackSource.startsWith('Millard Ayo') ||
       fallbackSource.startsWith('Siasa TZ') ||
       fallbackSource.startsWith('Uchumi TZ') ||
       fallbackSource.startsWith('Money Psychology') ||
@@ -1095,6 +1109,309 @@ async function startServer() {
     return out;
   };
 
+  // --- Reliable Chunked En -> Sw Translator & Pre-Translation Cache ---
+  const serverNewsTranslationMap = new Map<
+    string,
+    { titleSw: string; summarySw: string; origTitle: string; origSummary: string; at: number }
+  >();
+
+  const stripTemplateBoilerplateForLangCheck = (raw: string): string =>
+    (raw || '')
+      .replace(/###\s*Mambo Muhimu[\s\S]*$/i, '')
+      .replace(/Chanzo(?:\s*&\s*Rejea)?\s*:[^\n]*$/gim, '')
+      .replace(/https?:\/\/\S+/gi, ' ')
+      .trim();
+
+  const isNewsItemLikelyEnglishServer = (item: Pick<DailyNewsItem, 'title' | 'summary' | 'source'>): boolean => {
+    const src = (item.source || '').toLowerCase();
+    // Strictly Swahili-only outlets never need English->Swahili translation
+    if (
+      src.includes('bbc swahili') ||
+      src.includes('dw kiswahili') ||
+      src.includes('trt afrika') ||
+      src.includes('habarileo') ||
+      src.includes('global publishers') ||
+      src.includes('michuzi') ||
+      src.includes('saleh jembe') ||
+      src.includes('mwanaspoti') ||
+      src.includes('millard ayo')
+    ) {
+      return false;
+    }
+
+    const swWordRe =
+      /\b(na|ya|wa|za|kwa|katika|kuwa|kwamba|hiyo|hii|hizi|hizo|yake|wake|lake|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|habari|rais|serikali|watu|mpya|walimu|mwalimu|elimu|shule|chuo|wanafunzi|mwanafunzi|mwaka|leo|jana|kesho|nchini|dunia|taarifa|mambo|muhimu|kutokana|kuhusu|katikati|baadhi|wengi|zaidi|michezo|timu|klabu|ushindi|mchezaji|kocha)\b/g;
+    const enWordRe =
+      /\b(the|and|for|with|that|this|these|those|from|have|has|had|are|was|were|will|would|could|should|about|into|over|after|before|under|between|new|says|said|how|why|what|who|when|where|which|their|your|our|more|than|its|not|but|can|now|year|years|world|researchers|scientists|study|government|people|market|global|report|court|talks|launches|wins|hits|cuts|raises|finds|shows|warns|urges|plans|makes|gets|takes|goes|sees|data|tech|students|teachers|education|school|schools|university|is|in|on|to|of|by|as|at|an|be|or|if|up|out|us|uk|ai|ceo|league|match|coach|striker|goals|club|manager|transfer|fixtures|champions)\b/g;
+
+    const cleanTitle = (item.title || '').toLowerCase();
+    const cleanSummary = stripTemplateBoilerplateForLangCheck(item.summary || '').toLowerCase();
+    const fullText = `${cleanTitle} ${cleanSummary}`.trim();
+
+    const titleSw = (cleanTitle.match(swWordRe) || []).length;
+    const titleEn = (cleanTitle.match(enWordRe) || []).length;
+    if (titleEn >= 2 && titleSw === 0) return true;
+    if (titleEn >= 1 && titleSw === 0 && cleanSummary.length < 40) return true;
+
+    const swHits = (fullText.match(swWordRe) || []).length;
+    const enHits = (fullText.match(enWordRe) || []).length;
+
+    const isKnownEnglishOutlet =
+      src.includes('techcrunch') ||
+      src.includes('the verge') ||
+      src.includes('wired') ||
+      src.includes('ars technica') ||
+      src.includes('mit tech review') ||
+      src.includes('engadget') ||
+      src.includes('tech & ai') ||
+      src.includes('bbc world') ||
+      src.includes('bbc sport') ||
+      src.includes('bbc football') ||
+      src.includes('bbc africa') ||
+      src.includes('bbc science') ||
+      src.includes('bbc business') ||
+      src.includes('espn') ||
+      src.includes('sky sports') ||
+      src.includes('international sports') ||
+      src.includes('al jazeera') ||
+      src.includes('africanews') ||
+      src.includes('africa wire') ||
+      src.includes('france 24') ||
+      src.includes('dw africa') ||
+      src.includes('the guardian') ||
+      src.includes('politico') ||
+      src.includes('npr') ||
+      src.includes('sky news') ||
+      src.includes('sciencedaily') ||
+      src.includes('nasa') ||
+      src.includes('phys.org') ||
+      src.includes('quanta') ||
+      src.includes('cnbc') ||
+      src.includes('collaborative fund') ||
+      src.includes('behavior gap') ||
+      src.includes('wealth of common sense') ||
+      src.includes('of dollars and data') ||
+      src.includes('money psychology') ||
+      src.includes('the citizen');
+
+    if (isKnownEnglishOutlet) {
+      return swHits < enHits + 2 || swHits < 3;
+    }
+
+    return (enHits >= 2 && enHits > swHits) || (enHits >= 1 && swHits === 0);
+  };
+
+  const splitTranslationChunks = (text: string, maxChunkLen: number): string[] => {
+    const clean = text.trim();
+    if (!clean) return [];
+    if (clean.length <= maxChunkLen) return [clean];
+    const paragraphs = clean.split(/\n{2,}/);
+    const chunks: string[] = [];
+    let current = '';
+    for (const para of paragraphs) {
+      const p = para.trim();
+      if (!p) continue;
+      if (p.length > maxChunkLen) {
+        if (current) {
+          chunks.push(current);
+          current = '';
+        }
+        const sentences = p.split(/(?<=[.!?])\s+/);
+        let sBuf = '';
+        for (const s of sentences) {
+          if (s.length > maxChunkLen) {
+            if (sBuf) {
+              chunks.push(sBuf);
+              sBuf = '';
+            }
+            for (let i = 0; i < s.length; i += maxChunkLen) {
+              chunks.push(s.slice(i, i + maxChunkLen));
+            }
+          } else if (sBuf && sBuf.length + 1 + s.length > maxChunkLen) {
+            chunks.push(sBuf);
+            sBuf = s;
+          } else {
+            sBuf = sBuf ? `${sBuf} ${s}` : s;
+          }
+        }
+        if (sBuf) chunks.push(sBuf);
+      } else if (current && current.length + 2 + p.length > maxChunkLen) {
+        chunks.push(current);
+        current = p;
+      } else {
+        current = current ? `${current}\n\n${p}` : p;
+      }
+    }
+    if (current) chunks.push(current);
+    return chunks;
+  };
+
+  const translateSingleGtxChunk = async (chunk: string): Promise<string> => {
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=sw&dt=t&q=${encodeURIComponent(chunk)}`;
+      const upstream = await fetch(url, {
+        method: 'GET',
+        headers: { 'User-Agent': 'Mozilla/5.0 MaloshaForums/1.0' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (upstream.ok) {
+        const data = (await upstream.json()) as unknown;
+        if (Array.isArray(data) && Array.isArray(data[0])) {
+          const joined = data[0]
+            .map((part) => (Array.isArray(part) && typeof part[0] === 'string' ? part[0] : ''))
+            .join('')
+            .trim();
+          if (joined) return joined;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return '';
+  };
+
+  const translateSingleMyMemoryChunk = async (chunk: string): Promise<string> => {
+    try {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk.slice(0, 460))}&langpair=en|sw`;
+      const upstream = await fetch(url, {
+        method: 'GET',
+        signal: AbortSignal.timeout(7000),
+      });
+      if (upstream.ok) {
+        const data = (await upstream.json()) as {
+          responseData?: { translatedText?: string };
+          responseStatus?: number;
+        };
+        const translated = data?.responseData?.translatedText?.trim();
+        if (translated && !/MYMEMORY WARNING/i.test(translated)) {
+          return translated;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return '';
+  };
+
+  const translateSingleGeminiText = async (text: string): Promise<string> => {
+    if (!geminiAi) return '';
+    try {
+      const interaction = await Promise.race([
+        geminiAi.interactions.create({
+          model: 'gemini-helium',
+          input: `Tafsiri maandishi yafuatayo kwenda Kiswahili fasaha na sahihi bila kubadilisha majina ya watu, taasisi wala maana, na bila maelezo ya ziada:\n\n${text.slice(0, 4500)}`,
+          system_instruction: 'Wewe ni mtafsiri bingwa wa Kiingereza kwenda Kiswahili. Rudisha tafsiri pekee.',
+        }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 9500)),
+      ]);
+      const outputs = (interaction as { outputs?: Array<{ type?: string; text?: string }> })?.outputs;
+      const outText = Array.isArray(outputs)
+        ? outputs
+            .filter((o) => o?.type === 'text' && typeof o.text === 'string')
+            .map((o) => o.text || '')
+            .join('\n')
+            .trim()
+        : '';
+      return outText || '';
+    } catch {
+      return '';
+    }
+  };
+
+  const translateTextEnToSw = async (text: string): Promise<string> => {
+    const clean = text.trim();
+    if (!clean) return '';
+
+    // 1. Primary: chunked Google Translate lightweight endpoint with per-chunk MyMemory rescue
+    const gtxChunks = splitTranslationChunks(clean, 880);
+    if (gtxChunks.length > 0) {
+      const resolvedParts = await Promise.all(
+        gtxChunks.map(async (chunk) => {
+          const gtx = await translateSingleGtxChunk(chunk);
+          if (gtx) return gtx;
+          const mmSub = splitTranslationChunks(chunk, 420);
+          const mmParts = await Promise.all(mmSub.map((sub) => translateSingleMyMemoryChunk(sub)));
+          const rescued = mmParts.filter(Boolean).join(' ').trim();
+          return rescued;
+        })
+      );
+      if (resolvedParts.some((p) => p.length > 0)) {
+        const merged = resolvedParts
+          .map((p, idx) => p || gtxChunks[idx])
+          .join(clean.includes('\n\n') ? '\n\n' : ' ')
+          .trim();
+        if (merged && merged !== clean) return merged;
+      }
+    }
+
+    // 2. Fallback: Gemini translation
+    const geminiResult = await translateSingleGeminiText(clean);
+    if (geminiResult) return geminiResult;
+
+    return clean;
+  };
+
+  const preTranslateEnglishBriefItems = async (items: DailyNewsItem[]): Promise<void> => {
+    const now = Date.now();
+    const candidates: DailyNewsItem[] = [];
+    for (const item of items) {
+      const key = canonicalizeBriefUrl(item.link || item.id);
+      const cached = serverNewsTranslationMap.get(key);
+      if (cached && now - cached.at < 12 * 60 * 60 * 1000) {
+        if (!item.originalTitle) item.originalTitle = cached.origTitle;
+        if (!item.originalSummary) item.originalSummary = cached.origSummary;
+        item.title = cached.titleSw;
+        item.summary = cached.summarySw;
+        continue;
+      }
+      if (!item.originalTitle && isNewsItemLikelyEnglishServer(item)) {
+        candidates.push(item);
+      }
+    }
+
+    const CONCURRENCY = 10;
+    for (let i = 0; i < candidates.length; i += CONCURRENCY) {
+      const slice = candidates.slice(i, i + CONCURRENCY);
+      await Promise.all(
+        slice.map(async (item) => {
+          const origTitle = item.title.trim();
+          const origSummary = (item.summary || item.title).trim();
+          try {
+            const [swTitleRaw, swSummaryRaw] = await Promise.all([
+              translateTextEnToSw(origTitle),
+              translateTextEnToSw(origSummary),
+            ]);
+            const swTitle = (swTitleRaw || origTitle).trim();
+            const swSummary = (swSummaryRaw || origSummary).trim();
+            if (swTitle !== origTitle || swSummary !== origSummary) {
+              item.originalTitle = origTitle;
+              item.originalSummary = origSummary;
+              item.title = swTitle;
+              item.summary = swSummary;
+              const key = canonicalizeBriefUrl(item.link || item.id);
+              if (serverNewsTranslationMap.size > 1400) {
+                const firstKey = serverNewsTranslationMap.keys().next().value;
+                if (firstKey) serverNewsTranslationMap.delete(firstKey);
+              }
+              serverNewsTranslationMap.set(key, {
+                titleSw: swTitle,
+                summarySw: swSummary,
+                origTitle,
+                origSummary,
+                at: Date.now(),
+              });
+            }
+          } catch {
+            // Keep original if transient failure occurs
+          }
+        })
+      );
+      if (i + CONCURRENCY < candidates.length) {
+        await new Promise((resolve) => setTimeout(resolve, 35));
+      }
+    }
+  };
+
   const ensureDailyBriefCache = async (force = false): Promise<DailyBriefSnapshot> => {
     if (!force && dailyBriefCache && Date.now() < dailyBriefCache.expiresAt) {
       return dailyBriefCache;
@@ -1149,10 +1466,22 @@ async function startServer() {
       { url: 'https://awealthofcommonsense.com/feed/', source: 'A Wealth of Common Sense', category: 'money_psychology', limit: 8 },
       { url: 'https://ofdollarsanddata.com/feed/', source: 'Of Dollars And Data', category: 'money_psychology', limit: 6 },
       { url: 'https://news.google.com/rss/search?q=(%22psychology+of+money%22+OR+%22money+psychology%22+OR+%22behavioral+finance%22+OR+%22wealth+mindset%22+OR+%22financial+habits%22)&hl=en&gl=US&ceid=US:en', source: 'Money Psychology', category: 'money_psychology', limit: 8 },
-      // Michezo (TZ + Africa + Global Sports)
-      { url: 'https://www.salehjembe.co.tz/feed/', source: 'Saleh Jembe', category: 'sports', limit: 8 },
-      { url: 'https://news.google.com/rss/search?q=(Simba+OR+Yanga+OR+%22Taifa+Stars%22+OR+%22Ligi+Kuu+Tanzania%22)+michezo&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Michezo TZ', category: 'sports', limit: 8 },
-      { url: 'https://feeds.bbci.co.uk/sport/rss.xml', source: 'BBC Sport', category: 'sports', limit: 8 },
+      // Michezo Tanzania Kwanza (High Volume: Simba, Yanga, Azam, Ligi Kuu Bara, Taifa Stars, Twiga Stars, Ngumi, Riadha -> up to 100/day)
+      { url: 'https://www.salehjembe.co.tz/feed/', source: 'Saleh Jembe', category: 'sports_tz', limit: 25 },
+      { url: 'https://news.google.com/rss/search?q=(Simba+SC+OR+%22Wekundu+wa+Msimbazi%22+OR+Msimbazi)+Tanzania&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Michezo TZ', category: 'sports_tz', limit: 25 },
+      { url: 'https://news.google.com/rss/search?q=(Yanga+SC+OR+%22Young+Africans%22+OR+Wananchi+OR+Jangwani)+Tanzania&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Michezo TZ', category: 'sports_tz', limit: 25 },
+      { url: 'https://news.google.com/rss/search?q=(%22Ligi+Kuu+Bara%22+OR+%22NBC+Premier+League%22+OR+%22Azam+FC%22+OR+%22Singida+Black+Stars%22+OR+TFF)+Tanzania&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Michezo TZ', category: 'sports_tz', limit: 25 },
+      { url: 'https://news.google.com/rss/search?q=(%22Taifa+Stars%22+OR+%22Twiga+Stars%22+OR+%22Ngorongoro+Heroes%22+OR+%22Serengeti+Boys%22+OR+michezo)+Tanzania&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Michezo TZ', category: 'sports_tz', limit: 25 },
+      { url: 'https://news.google.com/rss/search?q=Tanzania+(usajili+OR+kocha+OR+mchezo+OR+derby+OR+ngumi+OR+riadha+OR+CAF+OR+%22Kombe+la+Shirikisho%22+OR+%22Ligi+ya+Mabingwa%22)&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Michezo TZ', category: 'sports_tz', limit: 25 },
+      { url: 'https://news.google.com/rss/search?q=site:mwanaspoti.co.tz&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Mwanaspoti', category: 'sports_tz', limit: 25 },
+      { url: 'https://news.google.com/rss/search?q=site:millardayo.com+michezo&hl=sw&gl=TZ&ceid=TZ:sw', source: 'Millard Ayo', category: 'sports_tz', limit: 20 },
+      { url: 'https://news.google.com/rss/search?q=Tanzania+(%22Premier+League%22+OR+football+OR+Simba+OR+Yanga+OR+%22Taifa+Stars%22+OR+%22NBC+Premier+League%22)&hl=en&gl=TZ&ceid=TZ:en', source: 'Michezo TZ', category: 'sports_tz', limit: 20 },
+      // Michezo Kimataifa (up to 50/day)
+      { url: 'https://feeds.bbci.co.uk/sport/rss.xml', source: 'BBC Sport', category: 'sports', limit: 25 },
+      { url: 'https://feeds.bbci.co.uk/sport/football/rss.xml', source: 'BBC Football', category: 'sports', limit: 20 },
+      { url: 'https://www.espn.com/espn/rss/soccer/news', source: 'ESPN Soccer', category: 'sports', limit: 20 },
+      { url: 'https://www.espn.com/espn/rss/news', source: 'ESPN Sports', category: 'sports', limit: 15 },
+      { url: 'https://news.google.com/rss/search?q=(%22Premier+League%22+OR+%22Champions+League%22+OR+%22La+Liga%22+OR+%22Serie+A%22+OR+Bundesliga+OR+AFCON+OR+NBA+OR+F1)&hl=en&gl=US&ceid=US:en', source: 'International Sports', category: 'sports', limit: 25 },
       // Ugunduzi & Sayansi
       { url: 'https://www.sciencedaily.com/rss/all.xml', source: 'ScienceDaily', category: 'science', limit: 10 },
       { url: 'https://www.nasa.gov/news-release/feed/', source: 'NASA', category: 'science', limit: 8 },
@@ -1176,6 +1505,10 @@ async function startServer() {
       /\b(tanzania|tanzanian|tz|zanzibar|pemba|unguja|dodoma|dar\s+es\s+salaam|arusha|mwanza|mbeya|tanga|morogoro|iringa|kilimanjaro|kagera|mara|pwani|ruvuma|shinyanga|singida|tabora|katavi|kigoma|lindi|manyara|mtwara|njombe|rukwa|simiyu|songwe|geita|tamisemi|necta|heslb|tcu|nactvet|cwt|mkenda|mchengerwa|wizara\s+ya\s+elimu|ajira\s+portal)\b/i;
     const foreignEduRejectRe =
       /\b(kenya|kenyan|uganda|ugandan|rwanda|rwandan|burundi|nigeria|nigerian|ghana|ghanaian|south\s+africa|zimbabwe|zambia|malawi|ethiopia|somalia|knec|kcse|kcpe|helb|knut|kuppet|tsc\s+kenya|india|indian|pakistan|australia|canada|united\s+states|u\.s\.|trump|biden|united\s+kingdom|uk\s+schools|ofsted|england|scotland|wales)\b/i;
+    const tzSportsKeywordRe =
+      /\b(simba\s*sc|simba|yanga\s*sc|yanga|young\s+africans|azam\s*fc|taifa\s+stars|twiga\s+stars|ngorongoro\s+heroes|serengeti\s+boys|singida\s+black\s+stars|ligi\s+kuu(\s+bara)?|nbc\s+premier|tff|saleh\s+jembe|mwanaspoti|wekundu\s+wa\s+msimbazi|wananchi|msimbazi|jangwani|michezo|mpira\s+wa\s+miguu|soka|ngumi|riadha|usajili|kocha|derby|ufungaji|mshambuliaji|mlinda\s+mlango|kombe\s+la\s+shirikisho|ligi\s+ya\s+mabingwa)\b/i;
+    const tzSportsIdentityRe =
+      /\b(tanzania|tanzanian|tz|zanzibar|dar\s+es\s+salaam|simba|yanga|young\s+africans|azam\s*fc|taifa\s+stars|twiga\s+stars|singida|namungo|kmc|tabora\s+united|coastal\s+union|fountain\s+gate|mashujaa|pamba\s+jiji|jkt\s+tanzania|dodoma\s+jiji|ligi\s+kuu\s+bara|nbc\s+premier|tff|kariakoo|benjamin\s+mkapa|azam\s+complex|chamazi|karia|manara|bocco|feisal|aziz\s+ki|mayele|pacome|kibu|zimbwe|chama|bacca|mwamnyeto|diarra|manula|camara)\b/i;
 
     const isTzLocalOutlet = (src: string, link: string): boolean => {
       const s = `${src} ${link}`.toLowerCase();
@@ -1189,12 +1522,16 @@ async function startServer() {
         s.includes('michuzi') ||
         s.includes('thecitizen') ||
         s.includes('mwananchi') ||
+        s.includes('mwanaspoti') ||
         s.includes('nipashe') ||
         s.includes('millardayo') ||
+        s.includes('millard ayo') ||
+        s.includes('saleh jembe') ||
         s.includes('azamtv') ||
         s.includes('dailynews') ||
         s.includes('walimu tz') ||
-        s.includes('elimu tz')
+        s.includes('elimu tz') ||
+        s.includes('michezo tz')
       );
     };
 
@@ -1204,6 +1541,11 @@ async function startServer() {
       const hasTzMention = tzPlaceRe.test(blob);
       if (foreignEduRejectRe.test(blob) && !hasTzMention) return false;
       return hasTzMention || isTzLocalOutlet(item.source, item.link);
+    };
+
+    const isTanzaniaSports = (item: DailyNewsItem): boolean => {
+      const blob = `${item.title} ${item.summary} ${item.source} ${item.link}`;
+      return tzSportsIdentityRe.test(blob) || (isTzLocalOutlet(item.source, item.link) && tzSportsKeywordRe.test(blob));
     };
 
     const normalizedRaw = batches
@@ -1219,6 +1561,18 @@ async function startServer() {
         if (it.category === 'tanzania' && isStrictTanzaniaEducation(it)) {
           return { ...it, category: 'education_tz' as DailyNewsCategory };
         }
+        // Re-tag Tanzanian sports stories from local TZ feeds into sports_tz
+        if (it.category === 'tanzania' && tzSportsKeywordRe.test(`${it.title} ${it.summary}`) && isTanzaniaSports(it)) {
+          return { ...it, category: 'sports_tz' as DailyNewsCategory };
+        }
+        // If an item landed in sports_tz without Tanzanian context, keep international sports in sports
+        if (it.category === 'sports_tz' && !isTanzaniaSports(it)) {
+          return { ...it, category: 'sports' as DailyNewsCategory };
+        }
+        // If a Tanzania story landed in international sports, elevate it to sports_tz
+        if (it.category === 'sports' && isTanzaniaSports(it)) {
+          return { ...it, category: 'sports_tz' as DailyNewsCategory };
+        }
         return it;
       });
 
@@ -1227,7 +1581,7 @@ async function startServer() {
     // Prioritize enriching newest items missing a real event photo OR lacking full multi-paragraph copy
     const toEnrich = flatAll
       .filter((it) => !it.imageUrl || it.summary.length < 1100)
-      .slice(0, 110);
+      .slice(0, 135);
 
     await Promise.all(
       toEnrich.map(async (item) => {
@@ -1261,22 +1615,29 @@ async function startServer() {
     const politics = pickCategory('politics', 42);
     const economy = pickCategory('economy', 24);
     const money_psychology = pickCategory('money_psychology', 28);
-    const sports = pickCategory('sports', 20);
+    // Up to 100 Tanzania sports news first, plus up to 50 International sports news per day
+    const sports_tz = pickCategory('sports_tz', 100);
+    const sports_intl = pickCategory('sports', 50);
+    const sports = [...sports_tz, ...sports_intl];
     const science = pickCategory('science', 32);
     const world = pickCategory('world', 36);
     const items = sortNewestFirst(
       dedupeNewsItems([
         ...tanzania,
         ...education_tz,
+        ...sports_tz,
         ...tech,
         ...politics,
         ...economy,
         ...money_psychology,
-        ...sports,
+        ...sports_intl,
         ...science,
         ...world,
       ])
-    ).slice(0, 290);
+    ).slice(0, 460);
+
+    // Pre-translate English items directly into Swahili before caching (preserving originalTitle & originalSummary)
+    await preTranslateEnglishBriefItems(items);
 
     const updatedAt = new Date().toISOString();
     dailyBriefCache = {
@@ -1288,6 +1649,7 @@ async function startServer() {
       politics,
       economy,
       money_psychology,
+      sports_tz,
       sports,
       science,
       world,
@@ -1442,16 +1804,43 @@ async function startServer() {
     }
   };
 
-  app.post('/api/malosha-ai', express.json({ limit: '6mb' }), async (req, res) => {
+  app.post('/api/malosha-ai', express.json({ limit: '10mb' }), async (req, res) => {
     const bodyObj = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const rawUserMsg = extractRawUserMessageFromBody(bodyObj);
     const hasImages = Array.isArray(bodyObj.images) && bodyObj.images.length > 0;
+    const rawAudios = Array.isArray(bodyObj.audios)
+      ? bodyObj.audios
+      : bodyObj.audio && typeof bodyObj.audio === 'object'
+        ? [bodyObj.audio]
+        : [];
+    const audioItems = rawAudios
+      .filter(
+        (a): a is { name?: string; mimeType?: string; data?: string; durationSec?: number } =>
+          Boolean(a && typeof a === 'object' && typeof (a as { data?: unknown }).data === 'string')
+      )
+      .map((a) => {
+        const rawMime = String(a.mimeType || 'audio/webm').split(';')[0].trim().toLowerCase();
+        const safeMime = rawMime.startsWith('audio/') ? rawMime : 'audio/webm';
+        const cleanB64 = String(a.data || '')
+          .replace(/^data:[^;]+;base64,/i, '')
+          .trim();
+        return {
+          name: String(a.name || 'voice-note.webm'),
+          mimeType: safeMime,
+          data: cleanB64,
+          durationSec: typeof a.durationSec === 'number' ? a.durationSec : undefined,
+        };
+      })
+      .filter((a) => a.data.length > 32)
+      .slice(0, 2);
+    const hasAudio = audioItems.length > 0;
+
     const requestedMode = bodyObj.responseMode === 'deep' ? 'deep' : 'standard';
     const isDeepMode = requestedMode === 'deep' || isDeepExplanationQuery(rawUserMsg);
     const isLiveQuery = !hasImages && isLiveOrRecentQuery(rawUserMsg);
     const isFounderKnowledgeQuery = isDavidMaloshaKnowledgeQuery(rawUserMsg);
     const shouldUseGeminiGrounded =
-      !hasImages && (isLiveQuery || isDeepMode || isFounderKnowledgeQuery) && Boolean(geminiAi);
+      !hasImages && !hasAudio && (isLiveQuery || isDeepMode || isFounderKnowledgeQuery) && Boolean(geminiAi);
 
     const rawUserName = typeof bodyObj.userDisplayName === 'string' ? bodyObj.userDisplayName.trim() : '';
     const firstName =
@@ -1465,7 +1854,7 @@ async function startServer() {
     const shouldGreetByName = Boolean(firstName && bodyObj.shouldGreetByName !== false);
 
     let liveDigestText = '';
-    let liveCalendar = buildLiveEatCalendarText();
+    const liveCalendar = buildLiveEatCalendarText();
     if (isLiveQuery || isDeepMode) {
       try {
         const snap = await ensureDailyBriefCache(false);
@@ -1509,6 +1898,115 @@ async function startServer() {
       : [
           'Andika kwa mpangilio safi wa kisomi wa Markdown (vichwa vifupi, aya fupi za sentensi 2–3 zilizotenganishwa kwa nafasi tupu, bullet points safi) — kamwe usirundike maandishi mengi bila nafasi.',
         ];
+
+    // 0. Native Voice Note handling (direct Gemini multimodal audio understanding + gemini-3.5-transcribe fallback)
+    if (hasAudio && geminiAi) {
+      const voiceSystemInstruction = [
+        ...personaLines,
+        ...depthLines,
+        DAVID_MALOSHA_MASTER_KNOWLEDGE,
+        userMemoryContext ? `[Kumbukumbu ya mtumiaji]\n${userMemoryContext}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const voiceInstructionText = [
+        conversationContext ? `[Muktadha wa mazungumzo]\n${conversationContext}` : '',
+        rawUserMsg
+          ? `[Maelezo ya ziada kutoka kwa mtumiaji]: ${rawUserMsg}`
+          : 'Mtumiaji ametuma ujumbe wa sauti (Voice Note). Sikiliza sauti hii kwa makini (inaweza kuwa kwa Kiswahili, Kiingereza, au mchanganyiko), elewa alichouliza au kueleza, kisha mjibu moja kwa moja kwa ufasaha na mpangilio mzuri. Kama kuna ujumbe mfupi, unaweza kunukuu kwa kifupi ulichosikia ("Nimekusikia ukisema...") kabla ya kutoa jibu kamili.',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      // 0a. Direct multimodal audio + text via gemini-helium
+      try {
+        const multimodalInput = [
+          ...audioItems.map((a) => ({
+            type: 'audio' as const,
+            data: a.data,
+            mime_type: a.mimeType,
+          })),
+          {
+            type: 'text' as const,
+            text: voiceInstructionText,
+          },
+        ];
+        const voiceInteraction = await runWithTimeout(
+          geminiAi.interactions.create({
+            model: 'gemini-helium',
+            input: multimodalInput,
+            system_instruction: voiceSystemInstruction,
+            generation_config: { thinking_level: isDeepMode ? 'high' : 'low' },
+            store: false,
+          }),
+          32000
+        );
+        const voiceReply = (voiceInteraction.output_text || '').trim();
+        if (voiceReply) {
+          res.status(200).json({ reply: voiceReply, mode: isDeepMode ? 'deep' : 'standard' });
+          return;
+        }
+      } catch (err) {
+        console.warn('Direct Gemini audio interaction fallback to transcribe:', err instanceof Error ? err.message : String(err));
+      }
+
+      // 0b. Dedicated gemini-3.5-transcribe fallback -> answer via gemini-helium
+      if (audioAi) {
+        try {
+          const primaryAudio = audioItems[0];
+          const transcribeRes = await runWithTimeout(
+            audioAi.interactions.create({
+              model: 'gemini-3.5-transcribe',
+              input: [
+                {
+                  type: 'audio',
+                  data: primaryAudio.data,
+                  mime_type: primaryAudio.mimeType,
+                },
+                {
+                  type: 'text',
+                  text: 'Transcribe this audio recording accurately verbatim in the spoken language (Swahili, English, or mixed).',
+                },
+              ],
+            }),
+            20000
+          );
+          const transcript = (transcribeRes.output_text || '').trim();
+          if (transcript) {
+            const promptAfterTranscribe = [
+              conversationContext ? `[Muktadha wa mazungumzo]\n${conversationContext}` : '',
+              `[Ujumbe wa Sauti uliotafsiriwa kuwa maandishi]: "${transcript}"`,
+              rawUserMsg ? `[Swali la nyongeza]: ${rawUserMsg}` : '',
+              'Mpe mtumiaji jibu zuri, sahihi, na lenye mpangilio kulingana na alichozungumza.',
+            ]
+              .filter(Boolean)
+              .join('\n\n');
+            const answerRes = await runWithTimeout(
+              geminiAi.interactions.create({
+                model: 'gemini-helium',
+                input: promptAfterTranscribe,
+                system_instruction: voiceSystemInstruction,
+                generation_config: { thinking_level: isDeepMode ? 'high' : 'low' },
+                store: false,
+              }),
+              25000
+            );
+            const answerText = (answerRes.output_text || '').trim();
+            if (answerText) {
+              res.status(200).json({
+                reply: answerText,
+                transcript,
+                mode: isDeepMode ? 'deep' : 'standard',
+              });
+              return;
+            }
+          }
+        } catch (err) {
+          console.warn('gemini-3.5-transcribe failed:', err instanceof Error ? err.message : String(err));
+        }
+      }
+    }
 
     // 1. Run Gemini with live Google Search grounding for live queries and deep article mode
     if (shouldUseGeminiGrounded && geminiAi && Date.now() >= geminiSearchCooldownUntil) {
@@ -1752,6 +2250,180 @@ async function startServer() {
     }
   });
 
+  // --- M-Ai Neural Text-to-Speech (Tanzanian Kiswahili Sanifu & Standard English) ---
+  const ttsAudioCache = new Map<
+    string,
+    { audioBase64: string; mimeType: string; language: 'sw' | 'en'; at: number }
+  >();
+
+  const detectSpeechLanguage = (text: string, hint?: string): 'sw' | 'en' => {
+    const clean = text.toLowerCase();
+    const swWords =
+      clean.match(
+        /\b(na|ya|wa|za|kwa|katika|kuwa|kwamba|hiyo|hii|hizi|hizo|yake|wake|lake|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|habari|tafadhali|asante|karibu|serikali|watu|mpya|walimu|mwalimu|elimu|shule|chuo|mwaka|leo|jana|kesho|nchini|dunia|taarifa|mambo|muhimu|kutokana|kuhusu|maelezo|jibu|mfano|ndiyo|hapana|sasa|hapa|yako|wako|zetu|wetu|bado|vizuri|zaidi|michezo|tanzania|kiswahili|unaweza|tunaweza|inategemea|sababu)\b/g
+      ) || [];
+    const enWords =
+      clean.match(
+        /\b(the|and|for|with|that|this|these|those|from|have|has|had|are|was|were|will|would|could|should|about|into|over|after|before|between|new|how|why|what|when|where|which|their|your|our|more|than|its|not|but|can|now|year|people|because|therefore|example|summary|please|thank|hello|english|explain|answer|steps|however|although|through)\b/g
+      ) || [];
+    if (swWords.length >= enWords.length + 2) return 'sw';
+    if (enWords.length >= swWords.length + 2) return 'en';
+    if (swWords.length > enWords.length) return 'sw';
+    if (enWords.length > swWords.length) return 'en';
+    return hint === 'en' ? 'en' : 'sw';
+  };
+
+  const prepareTextForSpeech = (raw: string, targetLang: 'sw' | 'en'): string => {
+    let text = String(raw || '')
+      .replace(/```[\s\S]*?```/g, targetLang === 'sw' ? ' (kodi imeambatanishwa) ' : ' (code snippet attached) ')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+      .replace(/https?:\/\/\S+/gi, ' ')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/^\s*[-*•]\s+/gm, '')
+      .replace(/^\s*\d+\.\s+/gm, '')
+      .replace(/^>\s+/gm, '')
+      .replace(/[*_~|]/g, ' ')
+      .replace(/\s*\n+\s*/g, '. ')
+      .replace(/\.\s*\./g, '.')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (targetLang === 'sw') {
+      text = text
+        .replace(/\bDkt\./gi, 'Daktari')
+        .replace(/\bMhe\./gi, 'Mheshimiwa')
+        .replace(/\bBw\./gi, 'Bwana')
+        .replace(/\bBi\./gi, 'Bibi')
+        .replace(/\bProf\./gi, 'Profesa')
+        .replace(/\bTz\b/gi, 'Tanzania')
+        .replace(/\bTZ\b/g, 'Tanzania')
+        .replace(/\bkm\b/gi, 'kilomita');
+    }
+
+    return text.slice(0, 2200).trim();
+  };
+
+  app.post('/api/malosha-ai/tts', express.json({ limit: '48kb' }), async (req, res) => {
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const hint = req.body?.lang === 'en' ? 'en' : req.body?.lang === 'sw' ? 'sw' : 'auto';
+    if (!rawText) {
+      res.status(400).json({ error: 'Hakuna maandishi ya kusoma.' });
+      return;
+    }
+    if (!audioAi) {
+      res.status(503).json({ error: 'Huduma ya sauti ya M-Ai haijaunganishwa bado.' });
+      return;
+    }
+
+    const detectedLang = detectSpeechLanguage(rawText, hint === 'auto' ? 'sw' : hint);
+    const spokenText = prepareTextForSpeech(rawText, detectedLang);
+    if (!spokenText) {
+      res.status(400).json({ error: 'Hakuna maandishi halali ya kusoma.' });
+      return;
+    }
+
+    const cacheKey = `${detectedLang}:${spokenText}`;
+    const cached = ttsAudioCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < 30 * 60 * 1000) {
+      res.status(200).json({
+        audioBase64: cached.audioBase64,
+        mimeType: cached.mimeType,
+        language: cached.language,
+      });
+      return;
+    }
+
+    const synthesizeOnce = async (langCode: string) => {
+      const styleInstruction =
+        detectedLang === 'sw'
+          ? 'Mzungumzaji mzawa wa Tanzania anayesoma Kiswahili sanifu kwa lafudhi halisi ya Tanzania (Dar es Salaam na Zanzibar), sauti safi, tulivu, changamfu na yenye matamshi sahihi ya Kiswahili bila lafudhi ya Kiingereza.'
+          : 'Clear, articulate Standard English narrator speaking naturally with crisp pronunciation and warm, steady pacing.';
+      const voiceName = detectedLang === 'sw' ? 'Kore' : 'Puck';
+      const interaction = await Promise.race([
+        audioAi.interactions.create({
+          model: 'gemini-3.8-flash-lite-tts',
+          input: [
+            {
+              type: 'text',
+              text: spokenText,
+              annotations: [
+                {
+                  type: 'speech_metadata',
+                  style: styleInstruction,
+                },
+              ],
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [
+              {
+                language: langCode,
+                voice: voiceName,
+              },
+            ],
+          },
+        }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('TTS timeout')), 22000)),
+      ]);
+
+      const obj = interaction as unknown as {
+        output_audio?: { data?: string; mime_type?: string };
+        outputs?: Array<{ type?: string; data?: string; mime_type?: string }>;
+      };
+      let audioBase64 = obj?.output_audio?.data || '';
+      let mimeType = obj?.output_audio?.mime_type || 'audio/wav';
+      if (!audioBase64 && Array.isArray(obj?.outputs)) {
+        const audioOut = obj.outputs.find((o) => o?.type === 'audio' && typeof o.data === 'string' && o.data.length > 0);
+        if (audioOut?.data) {
+          audioBase64 = audioOut.data;
+          if (audioOut.mime_type) mimeType = audioOut.mime_type;
+        }
+      }
+      if (!audioBase64) {
+        throw new Error('Empty TTS audio response');
+      }
+      return { audioBase64, mimeType };
+    };
+
+    try {
+      let generated: { audioBase64: string; mimeType: string };
+      if (detectedLang === 'sw') {
+        try {
+          generated = await synthesizeOnce('sw-TZ');
+        } catch {
+          generated = await synthesizeOnce('sw');
+        }
+      } else {
+        generated = await synthesizeOnce('en-US');
+      }
+
+      if (ttsAudioCache.size >= 80) {
+        const firstKey = ttsAudioCache.keys().next().value;
+        if (firstKey) ttsAudioCache.delete(firstKey);
+      }
+      ttsAudioCache.set(cacheKey, {
+        audioBase64: generated.audioBase64,
+        mimeType: generated.mimeType,
+        language: detectedLang,
+        at: Date.now(),
+      });
+
+      res.status(200).json({
+        audioBase64: generated.audioBase64,
+        mimeType: generated.mimeType,
+        language: detectedLang,
+      });
+    } catch (err) {
+      console.error('M-Ai TTS error:', err);
+      res.status(502).json({
+        error: 'Imeshindikana kutengeneza sauti ya M-Ai kwa sasa.',
+      });
+    }
+  });
+
   app.get('/api/malosha-ai/daily-brief', async (req, res) => {
     const force = req.query.refresh === '1';
     try {
@@ -1764,6 +2436,7 @@ async function startServer() {
         politics: snap.politics,
         economy: snap.economy,
         money_psychology: snap.money_psychology,
+        sports_tz: snap.sports_tz,
         sports: snap.sports,
         science: snap.science,
         world: snap.world,
@@ -1778,6 +2451,7 @@ async function startServer() {
         politics: [],
         economy: [],
         money_psychology: [],
+        sports_tz: [],
         sports: [],
         science: [],
         world: [],
@@ -1819,57 +2493,10 @@ async function startServer() {
   // --- M-Ai Fast News Translation (English -> Swahili, cached in memory) ---
   const newsTranslateCache = new Map<string, { title: string; summary: string; at: number }>();
 
-  const translateTextEnToSw = async (text: string): Promise<string> => {
-    const clean = text.trim();
-    if (!clean) return '';
-
-    // 1. Primary: Google Translate lightweight public endpoint
-    try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=sw&dt=t&q=${encodeURIComponent(clean)}`;
-      const upstream = await fetch(url, {
-        method: 'GET',
-        headers: { 'User-Agent': 'Mozilla/5.0 MaloshaForums/1.0' },
-        signal: AbortSignal.timeout(7000),
-      });
-      if (upstream.ok) {
-        const data = (await upstream.json()) as unknown;
-        if (Array.isArray(data) && Array.isArray(data[0])) {
-          const joined = data[0]
-            .map((part) => (Array.isArray(part) && typeof part[0] === 'string' ? part[0] : ''))
-            .join('')
-            .trim();
-          if (joined) return joined;
-        }
-      }
-    } catch {
-      // Fall through to MyMemory fallback
-    }
-
-    // 2. Fallback: MyMemory public translation API
-    try {
-      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean.slice(0, 480))}&langpair=en|sw`;
-      const upstream = await fetch(url, {
-        method: 'GET',
-        signal: AbortSignal.timeout(7000),
-      });
-      if (upstream.ok) {
-        const data = (await upstream.json()) as {
-          responseData?: { translatedText?: string };
-        };
-        const translated = data?.responseData?.translatedText?.trim();
-        if (translated) return translated;
-      }
-    } catch {
-      // Ignore and fall back
-    }
-
-    return clean;
-  };
-
   app.post('/api/malosha-ai/translate', express.json({ limit: '100kb' }), async (req, res) => {
-    const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 400) : '';
+    const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 500) : '';
     const rawSummary =
-      typeof req.body?.summary === 'string' ? req.body.summary.trim().slice(0, 4800) : '';
+      typeof req.body?.summary === 'string' ? req.body.summary.trim().slice(0, 8000) : '';
 
     if (!rawTitle && !rawSummary) {
       res.status(400).json({ error: 'Hakuna maandishi ya kutafsiri.' });
@@ -1884,33 +2511,18 @@ async function startServer() {
     }
 
     try {
-      const translateParagraphs = async (fullText: string): Promise<string> => {
-        if (!fullText || fullText.length <= 1400) {
-          return translateTextEnToSw(fullText);
-        }
-        const parts = fullText.split(/\n{2,}/);
-        const translatedParts = await Promise.all(
-          parts.map((p) => (p.trim() ? translateTextEnToSw(p.trim()) : Promise.resolve('')))
-        );
-        return translatedParts.filter(Boolean).join('\n\n');
-      };
-
       const [title, summary] = await Promise.all([
         translateTextEnToSw(rawTitle),
-        translateParagraphs(rawSummary),
+        translateTextEnToSw(rawSummary),
       ]);
-      if (title === rawTitle && summary === rawSummary) {
-        res.status(502).json({ error: 'Imeshindikana kutafsiri kwa sasa.' });
-        return;
-      }
-      if (newsTranslateCache.size > 300) {
+      if (newsTranslateCache.size > 400) {
         const firstKey = newsTranslateCache.keys().next().value;
         if (firstKey) newsTranslateCache.delete(firstKey);
       }
       newsTranslateCache.set(cacheKey, { title, summary, at: Date.now() });
       res.status(200).json({ title, summary });
     } catch {
-      res.status(502).json({ error: 'Imeshindikana kutafsiri kwa sasa.' });
+      res.status(200).json({ title: rawTitle, summary: rawSummary });
     }
   });
 
@@ -1931,6 +2543,8 @@ async function startServer() {
     id: string;
     title: string;
     summary: string;
+    originalTitle?: string;
+    originalSummary?: string;
     link: string;
     source: string;
     author: string;
@@ -1954,6 +2568,7 @@ async function startServer() {
         return 'Uchumi';
       case 'money_psychology':
         return 'Money Psychology';
+      case 'sports_tz':
       case 'sports':
         return 'Michezo';
       case 'science':
@@ -1972,14 +2587,20 @@ async function startServer() {
         id: it.id,
         title: it.title,
         summary: it.summary || it.title,
+        ...(it.originalTitle ? { originalTitle: it.originalTitle } : {}),
+        ...(it.originalSummary ? { originalSummary: it.originalSummary } : {}),
         link: it.link,
         source: it.source,
         author: it.author || it.source,
         region:
           it.category === 'tanzania' ||
           it.category === 'education_tz' ||
+          it.category === 'sports_tz' ||
           it.source.toLowerCase().includes('tz') ||
-          it.source.toLowerCase().includes('swahili')
+          it.source.toLowerCase().includes('swahili') ||
+          it.source.toLowerCase().includes('saleh jembe') ||
+          it.source.toLowerCase().includes('mwanaspoti') ||
+          it.source.toLowerCase().includes('millard ayo')
             ? 'tanzania'
             : it.source.toLowerCase().includes('africa')
               ? 'africa'

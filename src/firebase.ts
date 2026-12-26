@@ -16,7 +16,6 @@ import {
   Firestore,
   FirestoreSettings,
   doc,
-  enableNetwork,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
@@ -79,7 +78,6 @@ async function clearStaleFirestoreIndexedDb(): Promise<void> {
 function createFirestoreInstance(): Firestore {
   const settings: FirestoreSettings = {
     localCache: memoryLocalCache(),
-    experimentalAutoDetectLongPolling: true,
   };
 
   try {
@@ -90,6 +88,10 @@ function createFirestoreInstance(): Firestore {
 }
 
 export const db = createFirestoreInstance();
+
+if (typeof window !== 'undefined') {
+  void clearStaleFirestoreIndexedDb();
+}
 
 let recoveryPromise: Promise<void> | null = null;
 
@@ -180,6 +182,7 @@ export function isFirestoreInternalAssertionError(error: unknown): boolean {
   const errMsg = (error instanceof Error ? error.message : String(error)).toLowerCase();
   return (
     errMsg.includes('internal assertion failed') ||
+    errMsg.includes('internal unhandled error') ||
     errMsg.includes('unexpected state (id:') ||
     errMsg.includes("reading 'mutations'")
   );
@@ -397,45 +400,11 @@ let resolveFirestoreConnected: (() => void) | null = null;
 export const whenFirestoreConnected: Promise<void> = new Promise((resolve) => {
   resolveFirestoreConnected = resolve;
   if (typeof window !== 'undefined') {
-    window.setTimeout(resolve, 2000);
+    window.setTimeout(resolve, 3500);
   } else {
     resolve();
   }
 });
-
-let wasBrowserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-let networkReconnectTimer: number | null = null;
-
-function scheduleNetworkRecovery() {
-  if (typeof window === 'undefined' || !wasBrowserOffline) return;
-  if (networkReconnectTimer !== null) {
-    window.clearTimeout(networkReconnectTimer);
-  }
-  networkReconnectTimer = window.setTimeout(() => {
-    networkReconnectTimer = null;
-    if (navigator.onLine === false) return;
-    wasBrowserOffline = false;
-    void enableNetwork(db).catch(() => {});
-  }, 800);
-}
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('offline', () => {
-    wasBrowserOffline = true;
-    if (networkReconnectTimer !== null) {
-      window.clearTimeout(networkReconnectTimer);
-      networkReconnectTimer = null;
-    }
-  });
-  window.addEventListener('online', () => {
-    scheduleNetworkRecovery();
-  });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && wasBrowserOffline && navigator.onLine !== false) {
-      scheduleNetworkRecovery();
-    }
-  });
-}
 
 async function verifyFirestoreEndpointReachable(): Promise<boolean> {
   try {
@@ -454,9 +423,8 @@ async function verifyFirestoreEndpointReachable(): Promise<boolean> {
         signal: ctrl.signal,
       });
       if (res.ok) return true;
-      if (res.status === 404) {
-        const text = await res.text().catch(() => '');
-        return text.includes('/documents/test/connection') || text.includes('NOT_FOUND');
+      if (res.status === 404 || res.status === 403) {
+        return true;
       }
       return false;
     } finally {
@@ -469,39 +437,18 @@ async function verifyFirestoreEndpointReachable(): Promise<boolean> {
 
 async function testConnection() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    wasBrowserOffline = true;
     resolveFirestoreConnected?.();
     return;
   }
 
   try {
-    const endpointOk = await verifyFirestoreEndpointReachable();
-    if (!endpointOk) {
-      resolveFirestoreConnected?.();
-      return;
-    }
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (isTransientFirestoreError(error)) {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        wasBrowserOffline = true;
-        resolveFirestoreConnected?.();
-        return;
-      }
+    const errMsg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (errMsg.includes('the client is offline') || isTransientFirestoreError(error)) {
       const endpointOk = await verifyFirestoreEndpointReachable();
-      if (endpointOk) {
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      try {
-        await getDocFromServer(doc(db, 'test', 'connection'));
-      } catch (retryError) {
-        if (isTransientFirestoreError(retryError)) {
-          const retryEndpointOk = await verifyFirestoreEndpointReachable();
-          if (!retryEndpointOk) {
-            console.error('Please check your Firebase configuration.');
-          }
-        }
+      if (!endpointOk) {
+        console.error('Please check your Firebase configuration.');
       }
     }
   } finally {

@@ -545,31 +545,26 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     handleImageLoadError,
   ]);
 
-  const getStageImgClass = (idx: number, isMultiSlide = false): string => {
+  const getStageImgClass = (_idx: number, isMultiSlide = false): string => {
     if (isEdgeHero && !isMultiSlide) {
-      return 'block h-auto max-h-[540px] w-full object-contain bg-slate-950/[0.03] select-none';
-    }
-    if (hdCleanMode && !isMultiSlide) {
-      return 'block h-auto max-h-[540px] w-full object-contain bg-slate-950/[0.03] select-none';
-    }
-    if (fitPresentation === 'full_width_natural') {
       return 'block h-auto w-full object-contain select-none';
     }
-    if (!isExplicitContainMode) {
-      const ratio = naturalRatioByIdx[idx];
-      if (typeof ratio === 'number' && ratio < 0.8) {
-        return 'block h-auto max-h-[560px] w-full object-contain select-none';
-      }
-      return 'block h-auto max-h-[560px] w-full object-contain select-none';
+    if (hdCleanMode && !isMultiSlide) {
+      return 'block h-auto w-full object-contain select-none';
+    }
+    if (
+      fitPresentation === 'full_width_natural' ||
+      fitPresentation === 'full_width_balanced' ||
+      !isExplicitContainMode
+    ) {
+      return 'block h-auto w-full object-contain select-none';
     }
     if (isMultiSlide) {
       return `mx-auto block h-auto w-full object-contain select-none ${
-        studioMaxHeightCls || getKijiweniImageFullWidthBalancedClass('medium')
+        studioMaxHeightCls || getKijiweniImageFullWidthBalancedClass('natural')
       }`;
     }
-    return `mx-auto block h-auto w-full object-contain select-none ${
-      studioMaxHeightCls || 'max-h-[460px] sm:max-h-[520px]'
-    }`;
+    return `mx-auto block h-auto w-full object-contain select-none ${studioMaxHeightCls || ''}`;
   };
 
   // Single photo: uncropped full-frame rendering + zero broken-image flash
@@ -648,7 +643,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
               )}
             </button>
             {renderFloatingHeartsOverlay()}
-            {enableWatermarkedDownload && !isEdgeHero && (
+            {enableWatermarkedDownload && (
               <button
                 type="button"
                 disabled={downloadingIdx !== null}
@@ -1018,7 +1013,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                           decoding="async"
                           referrerPolicy="no-referrer"
                           onError={() => setFailedUrls((prev) => new Set(prev).add(idx))}
-                          className="h-full w-full bg-slate-100 object-contain transition-transform duration-200 group-hover:scale-[1.03]"
+                          className="h-full w-full bg-slate-100 object-contain"
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center text-[11px] font-medium text-slate-400">

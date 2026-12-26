@@ -457,6 +457,60 @@ export const HEADER_OCCASION_PRESETS: HeaderPresetItem[] = [
     },
   },
   {
+    id: 'gov_teachers',
+    category: 'government',
+    nameSw: 'Siku ya Walimu & Elimu Doodle',
+    nameEn: 'Teachers Day & Education Doodle',
+    descSw: 'Kofia ya kuhitimu, nyota za pongezi na heshima kwa walimu na wadau wa elimu.',
+    descEn: 'Graduation cap & star tribute celebrating teachers and educators.',
+    theme: {
+      ...DEFAULT_HEADER_THEME_SETTINGS,
+      enabled: true,
+      presetId: 'gov_teachers',
+      occasion: 'government',
+      occasionBadgeText: 'SIKU YA WALIMU',
+      topKickerText: 'Asante Walimu Wetu · Nguzo ya Elimu & Maendeleo',
+      welcomePrefixSw: 'Hongera Mwalimu,',
+      welcomePrefixEn: 'Happy Teachers Day,',
+      taglineText: 'Elimu Bora Hujengwa na Walimu Wenye Wito, Maarifa na Upendo!',
+      layoutStyle: 'editorial_luxe',
+      surfaceStyle: 'gradient',
+      fontStyle: 'serif',
+      accentStyle: 'tz_flag',
+      topStripBgFrom: '#072433',
+      topStripBgVia: '#0E3F52',
+      topStripBgTo: '#072433',
+      mainBgFrom: '#0A2E3F',
+      mainBgVia: '#114B5F',
+      mainBgTo: '#0D3B4D',
+      bottomStripBg: '#061D29',
+      kickerColor: '#FDE047',
+      textColor: '#FFFFFF',
+      accentColor: '#FBBF24',
+      borderColor: '#5EEAD4',
+      animationEffect: 'sparkles',
+      animationSpeed: 'calm',
+      animationIntensity: 2,
+      peopleScene: 'celebrating',
+      showDateStrip: true,
+      brandMarkGlow: true,
+      wordmarkDoodleStyle: 'multicolor',
+      wordmarkCustomText: 'Malosha Elimu',
+      wordmarkAnimation: 'wave',
+      letterColors: DOODLE_LETTER_PALETTES[3].colors,
+      letterDecor: 'star_crown',
+      doodleStoryTitle: 'Heri ya Siku ya Walimu!',
+      doodleStoryBody:
+        'Tunawatambua na kuwashukuru walimu wote kwa mchango wao mkubwa katika kulea vipaji na kujenga taifa lenye maarifa.',
+      marqueeEnabled: false,
+      marqueeText: '',
+      stickers: [
+        { id: 'tch-gr1', kind: 'graduation', xPct: 7, yPct: 38, scalePct: 108, rotationDeg: -6, motion: 'float' },
+        { id: 'tch-tr1', kind: 'trophy', xPct: 92, yPct: 48, scalePct: 92, rotationDeg: 6, motion: 'pulse' },
+      ],
+    },
+  },
+  {
     id: 'system_special',
     category: 'system',
     nameSw: 'Google-Style Malosha Doodle Gala',
@@ -816,4 +870,270 @@ export function resolveHeaderAccentBackground(accentStyle: HeaderAccentStyle, ac
     default:
       return `linear-gradient(90deg, #D97706 0%, ${accentColor || '#F59E0B'} 50%, #38BDF8 100%)`;
   }
+}
+
+function getEatCalendarParts(nowMs: number): { year: number; month: number; day: number } {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Dar_es_Salaam',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date(nowMs));
+    const y = Number(parts.find((p) => p.type === 'year')?.value || 0);
+    const m = Number(parts.find((p) => p.type === 'month')?.value || 0);
+    const d = Number(parts.find((p) => p.type === 'day')?.value || 0);
+    if (y > 0 && m > 0 && d > 0) return { year: y, month: m, day: d };
+  } catch {
+    // Fallback to UTC+3 offset
+  }
+  const eat = new Date(nowMs + 3 * 60 * 60 * 1000);
+  return {
+    year: eat.getUTCFullYear(),
+    month: eat.getUTCMonth() + 1,
+    day: eat.getUTCDate(),
+  };
+}
+
+function getGregorianEasterSunday(year: number): { month: number; day: number } {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return { month, day };
+}
+
+function getIslamicCalendarParts(nowMs: number): { month: number; day: number } | null {
+  try {
+    const parts = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', {
+      timeZone: 'Africa/Dar_es_Salaam',
+      month: 'numeric',
+      day: 'numeric',
+    }).formatToParts(new Date(nowMs));
+    const m = Number(parts.find((p) => p.type === 'month')?.value || 0);
+    const d = Number(parts.find((p) => p.type === 'day')?.value || 0);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 30) {
+      return { month: m, day: d };
+    }
+  } catch {
+    // Islamic calendar formatting unavailable in environment
+  }
+  return null;
+}
+
+function buildPresetOverride(
+  presetId: string,
+  overrides: Partial<Omit<HeaderThemeSettings, 'updatedBy' | 'updatedAt'>>
+): HeaderThemeSettings {
+  const base =
+    HEADER_OCCASION_PRESETS.find((p) => p.id === presetId)?.theme ||
+    DEFAULT_HEADER_THEME_SETTINGS;
+  return {
+    ...base,
+    ...overrides,
+    enabled: true,
+    updatedBy: 'malosha_ai_events',
+    updatedAt: null,
+  };
+}
+
+/**
+ * Automatically selects festive, respectful header decorations based on live
+ * Tanzanian and global calendar occasions (Christmas, New Year, Teachers' Day,
+ * National Days, Women's Day, Easter, Eid al-Fitr, Eid al-Adha, Maulid).
+ * Manual Admin Header Studio themes always take precedence when enabled.
+ */
+export function resolveAutoEventHeaderTheme(nowMs = Date.now()): HeaderThemeSettings | null {
+  const { year, month, day } = getEatCalendarParts(nowMs);
+
+  // 1. New Year Eve & New Year Celebration (Dec 31 – Jan 3)
+  if ((month === 12 && day === 31) || (month === 1 && day <= 3)) {
+    const displayYear = month === 12 ? year + 1 : year;
+    return buildPresetOverride('new_year_gala', {
+      occasionBadgeText: `MWAKA MPYA ${displayYear}`,
+      topKickerText: `Heri ya Mwaka Mpya ${displayYear} · Malosha Forums`,
+      wordmarkCustomText: `Malosha ${displayYear}`,
+      doodleStoryTitle: `Heri ya Mwaka Mpya ${displayYear}!`,
+      marqueeText: `Heri ya Mwaka Mpya ${displayYear} kwa wanachama wote wa Malosha Forums · Tuendelee kushirikiana kwa upendo na maendeleo!`,
+    });
+  }
+
+  // 2. Christmas Eve, Christmas & Boxing Day (Dec 24 – Dec 27)
+  if (month === 12 && day >= 24 && day <= 27) {
+    const isBoxing = day === 26;
+    return buildPresetOverride('christmas_warmth', {
+      occasionBadgeText: isBoxing ? 'KRISMASI & BOXING DAY' : 'KRISMASI NJEMA',
+      topKickerText: isBoxing
+        ? 'Msimu wa Krismasi & Boxing Day · Upendo na Ukarimu'
+        : 'Krismasi Njema & Amani · Malosha Forums',
+      taglineText: isBoxing
+        ? 'Siku ya Kutoa Zawadi, Upendo na Furaha kwa Familia & Jamii!'
+        : 'Furaha, Upendo na Baraka za Msimu huu ziwe nawe!',
+    });
+  }
+
+  // 3. Teachers' Day & Education Occasions (World Teachers' Day Oct 4–6, World Education Day Jan 24, Day of African Child Jun 16)
+  if (month === 10 && day >= 4 && day <= 6) {
+    return buildPresetOverride('gov_teachers', {
+      occasionBadgeText: 'SIKU YA WALIMU DUNIANI',
+      topKickerText: 'Hongera Walimu Wetu · Siku ya Walimu Duniani (Oct 5)',
+    });
+  }
+  if (month === 1 && day === 24) {
+    return buildPresetOverride('gov_teachers', {
+      occasionBadgeText: 'SIKU YA ELIMU DUNIANI',
+      topKickerText: 'Siku ya Kimataifa ya Elimu · Maarifa kwa Maendeleo',
+    });
+  }
+  if (month === 6 && day === 16) {
+    return buildPresetOverride('gov_teachers', {
+      occasionBadgeText: 'SIKU YA MTOTO WA AFRIKA',
+      topKickerText: 'Tunalinda Haki & Elimu ya Mtoto wa Afrika',
+      welcomePrefixSw: 'Heri ya Siku ya Mtoto,',
+      welcomePrefixEn: 'Day of the African Child,',
+    });
+  }
+
+  // 4. Tanzanian National & Civic Holidays
+  if (month === 1 && day === 12) {
+    return buildPresetOverride('gov_uhuru', {
+      occasionBadgeText: 'MAPINDUZI DAY · ZANZIBAR',
+      topKickerText: 'Maadhimisho ya Siku ya Mapinduzi Matukufu · Januari 12',
+      wordmarkCustomText: 'Malosha TZ',
+    });
+  }
+  if (month === 4 && day === 7) {
+    return buildPresetOverride('gov_uhuru', {
+      occasionBadgeText: 'KARUME DAY · TANZANIA',
+      topKickerText: 'Tunamkumbuka Mzee Abeid Amani Karume · Aprili 7',
+      wordmarkCustomText: 'Malosha TZ',
+      marqueeEnabled: false,
+    });
+  }
+  if (month === 4 && day === 26) {
+    return buildPresetOverride('gov_uhuru', {
+      occasionBadgeText: 'MUUNGANO DAY · TANZANIA',
+      topKickerText: 'Heri ya Siku ya Muungano wa Tanganyika na Zanzibar',
+      wordmarkCustomText: 'Malosha Muungano',
+    });
+  }
+  if (month === 5 && day === 1) {
+    return buildPresetOverride('gov_workers', {
+      occasionBadgeText: 'MEI MOSI · WAFANYAKAZI',
+      topKickerText: 'Hongera Wafanyakazi & Wajasiriamali Wote Duniani!',
+    });
+  }
+  if (month === 7 && day === 7) {
+    return buildPresetOverride('gov_workers', {
+      occasionBadgeText: 'SABA SABA · BIASHARA TZ',
+      topKickerText: 'Heri ya Maadhimisho ya Saba Saba & Biashara Tanzania',
+      welcomePrefixSw: 'Heri ya Saba Saba,',
+      welcomePrefixEn: 'Happy Saba Saba,',
+    });
+  }
+  if (month === 8 && day === 8) {
+    return buildPresetOverride('gov_workers', {
+      occasionBadgeText: 'NANE NANE · KILIMO TZ',
+      topKickerText: 'Hongera Wakulima, Wafugaji & Wavuvi · Siku ya Nane Nane',
+      welcomePrefixSw: 'Heri ya Nane Nane,',
+      welcomePrefixEn: 'Happy Farmers Day,',
+    });
+  }
+  if (month === 10 && day === 14) {
+    return buildPresetOverride('gov_uhuru', {
+      occasionBadgeText: 'NYERERE DAY · TANZANIA',
+      topKickerText: 'Tunamkumbuka Baba wa Taifa Mwalimu Julius K. Nyerere',
+      wordmarkCustomText: 'Malosha Taifa',
+      marqueeEnabled: false,
+    });
+  }
+  if (month === 12 && day === 9) {
+    return buildPresetOverride('gov_uhuru', {
+      occasionBadgeText: 'UHURU DAY · TANZANIA',
+      topKickerText: 'Heri ya Siku ya Uhuru wa Tanzania · Desemba 9',
+      wordmarkCustomText: 'Malosha Uhuru',
+    });
+  }
+
+  // 5. Global Awareness & Cultural Celebrations (Women's Day Mar 8, Friendship/Love Feb 14)
+  if (month === 3 && day === 8) {
+    return buildPresetOverride('system_special', {
+      occasionBadgeText: 'SIKU YA WANAWAKE',
+      topKickerText: 'Heri ya Siku ya Wanawake Duniani · Heshima & Nguvu',
+      welcomePrefixSw: 'Heri ya Siku ya Wanawake,',
+      welcomePrefixEn: "Happy Women's Day,",
+      taglineText: 'Wanawake ni Nguzo ya Familia, Elimu, Uchumi na Uongozi!',
+      topStripBgVia: '#4C1D95',
+      mainBgVia: '#5B21B6',
+      mainBgTo: '#831843',
+      accentColor: '#F472B6',
+      borderColor: '#F9A8D4',
+      animationEffect: 'sparkles',
+    });
+  }
+  if (month === 2 && day === 14) {
+    return buildPresetOverride('system_special', {
+      occasionBadgeText: 'UPENDO & URAFIKI',
+      topKickerText: 'Siku ya Upendo, Urafiki na Kushirikiana · Malosha',
+      welcomePrefixSw: 'Siku Njema ya Upendo,',
+      welcomePrefixEn: 'Happy Friendship Day,',
+      topStripBgVia: '#7F1D1D',
+      mainBgVia: '#9F1239',
+      mainBgTo: '#701A75',
+      accentColor: '#FB7185',
+      borderColor: '#FDA4AF',
+      animationEffect: 'sparkles',
+      stickers: [
+        { id: 'val-hr1', kind: 'heart_spark', xPct: 8, yPct: 38, scalePct: 100, rotationDeg: -8, motion: 'pulse' },
+        { id: 'val-hr2', kind: 'heart_spark', xPct: 92, yPct: 48, scalePct: 95, rotationDeg: 8, motion: 'float' },
+      ],
+    });
+  }
+
+  // 6. Western Easter Window (Good Friday through Easter Monday)
+  const easterSun = getGregorianEasterSunday(year);
+  const todayUtc = Date.UTC(year, month - 1, day);
+  const easterUtc = Date.UTC(year, easterSun.month - 1, easterSun.day);
+  const diffDays = Math.round((todayUtc - easterUtc) / (24 * 60 * 60 * 1000));
+  if (diffDays >= -2 && diffDays <= 1) {
+    return buildPresetOverride('religious_easter', {
+      occasionBadgeText: diffDays < 0 ? 'IJUMAA KUU & PASAKA' : 'PASAKA NJEMA',
+    });
+  }
+
+  // 7. Islamic Calendar Holidays (Eid al-Fitr, Eid al-Adha, Maulid al-Nabi)
+  const hijri = getIslamicCalendarParts(nowMs);
+  if (hijri) {
+    if (hijri.month === 10 && hijri.day >= 1 && hijri.day <= 3) {
+      return buildPresetOverride('religious_eid', {
+        occasionBadgeText: 'EID AL-FITR MUBARAK',
+        topKickerText: 'Eid al-Fitr Mubarak · Amani, Msamaha na Baraka',
+      });
+    }
+    if (hijri.month === 12 && hijri.day >= 10 && hijri.day <= 13) {
+      return buildPresetOverride('religious_eid', {
+        occasionBadgeText: 'EID AL-ADHA MUBARAK',
+        topKickerText: 'Eid al-Adha Mubarak · Imani, Ukarimu na Umoja',
+      });
+    }
+    if (hijri.month === 3 && hijri.day === 12) {
+      return buildPresetOverride('religious_eid', {
+        occasionBadgeText: 'MAULID AL-NABI',
+        topKickerText: 'Maulid Mubarak · Nuru, Amani na Upendo kwa Jamii',
+        wordmarkCustomText: 'Malosha Maulid',
+      });
+    }
+  }
+
+  return null;
 }

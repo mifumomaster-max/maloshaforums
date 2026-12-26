@@ -4,25 +4,31 @@ import {
   ArrowLeft,
   BookOpen,
   Brain,
+  Calculator,
   Check,
   Code2,
   Copy,
   Download,
   FileSpreadsheet,
   FileText,
+  GraduationCap,
   History,
   ImagePlus,
   Loader2,
   Lock,
   LogIn,
   MessageSquarePlus,
+  Mic,
+  MicOff,
   MoreVertical,
+  Newspaper,
   Palette,
   Paperclip,
   Pin,
   PinOff,
   RefreshCw,
   RotateCcw,
+  Search,
   Send,
   Share2,
   SlidersHorizontal,
@@ -30,6 +36,8 @@ import {
   Square,
   Table2,
   Trash2,
+  Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
   X,
@@ -47,6 +55,7 @@ import {
   createAiConversation,
   createAiMessage,
   deriveConversationTitle,
+  detectSpokenLanguageClient,
   getActiveAiJobConvIds,
   getLiveAiStreamText,
   getShareableMAiUrl,
@@ -60,6 +69,7 @@ import {
   stopBackgroundAiRequest,
   subscribeAiCompletion,
   subscribeAiUpdates,
+  synthesizeMaloshaSpeech,
   writeStoredAiResponseMode,
 } from '../services/maloshaAiService';
 import {
@@ -639,6 +649,65 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatVoiceDuration(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Failed to read audio blob'));
+    };
+    reader.onerror = () => reject(reader.error || new Error('Failed to read audio blob'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function stripMarkdownToPlainText(md: string): string {
+  return (md || '')
+    .replace(/```[\s\S]*?```/g, (block) =>
+      block.replace(/^```[a-zA-Z0-9_+#.-]*\r?\n?/, '').replace(/```$/, '')
+    )
+    .replace(/\$\$([\s\S]*?)\$\$/g, '$1')
+    .replace(/\$([^$\n]+)\$/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_`~>]/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+interface SpeechRecognitionAlternativeLike {
+  transcript?: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal?: boolean;
+  0?: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex?: number;
+  results?: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionInstanceLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((e: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
 export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   user,
   userDisplayName,
@@ -696,12 +765,104 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   const [liveStreamText, setLiveStreamText] = useState<string>(() =>
     getLiveAiStreamText(activeConvId)
   );
+  const [historySearch, setHistorySearch] = useState('');
+  const [isListeningVoice, setIsListeningVoice] = useState(false);
+  const [voiceRecordSec, setVoiceRecordSec] = useState(0);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [loadingSpeakMsgId, setLoadingSpeakMsgId] = useState<string | null>(null);
 
   const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const activeConvIdRef = useRef<string | null>(activeConvId);
+  const speechRecRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceStartMsRef = useRef<number>(0);
+  const voiceActionRef = useRef<'attach' | 'send' | 'cancel'>('attach');
+  const speechAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speechSessionRef = useRef<number>(0);
+  const ttsBlobCacheRef = useRef<Map<string, string[]>>(new Map());
+
+  const cleanupVoiceResources = useCallback(() => {
+    if (voiceTimerRef.current !== null) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // ignore track stop error
+        }
+      });
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    audioChunksRef.current = [];
+  }, []);
+
+  const stopSpeechPlayback = useCallback(() => {
+    speechSessionRef.current += 1;
+    if (speechAudioRef.current) {
+      try {
+        speechAudioRef.current.pause();
+        speechAudioRef.current.onended = null;
+        speechAudioRef.current.onerror = null;
+        speechAudioRef.current.src = '';
+      } catch {
+        // ignore audio stop error
+      }
+      speechAudioRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore synthesis cancel failure
+      }
+    }
+    setSpeakingMsgId(null);
+    setLoadingSpeakMsgId(null);
+  }, []);
+
+  useEffect(() => {
+    const cacheMap = ttsBlobCacheRef.current;
+    return () => {
+      stopSpeechPlayback();
+      cacheMap.forEach((urls) => {
+        urls.forEach((u) => {
+          try {
+            URL.revokeObjectURL(u);
+          } catch {
+            // ignore
+          }
+        });
+      });
+      cacheMap.clear();
+      voiceActionRef.current = 'cancel';
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      cleanupVoiceResources();
+      if (speechRecRef.current) {
+        try {
+          speechRecRef.current.stop();
+        } catch {
+          // ignore
+        }
+        speechRecRef.current = null;
+      }
+    };
+  }, [cleanupVoiceResources, stopSpeechPlayback]);
 
   const activeMAiTheme: MchatThemePreset = useMemo(
     () => getMAiThemeById(mAiThemeId),
@@ -841,13 +1002,22 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     () => sortConversations(conversations),
     [conversations]
   );
+  const filteredHistoryConversations = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    if (!q) return sortedConversations;
+    return sortedConversations.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        c.messages.some((m) => m.content.toLowerCase().includes(q))
+    );
+  }, [sortedConversations, historySearch]);
   const pinnedConversations = useMemo(
-    () => sortedConversations.filter((c) => c.pinned),
-    [sortedConversations]
+    () => filteredHistoryConversations.filter((c) => c.pinned),
+    [filteredHistoryConversations]
   );
   const regularConversations = useMemo(
-    () => sortedConversations.filter((c) => !c.pinned),
-    [sortedConversations]
+    () => filteredHistoryConversations.filter((c) => !c.pinned),
+    [filteredHistoryConversations]
   );
 
   const activeConversation = useMemo(
@@ -948,11 +1118,27 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   const quickPrompts = useMemo(
     () => [
       {
-        icon: BookOpen,
-        title: tr('Mwongozo & Notes', 'Study Guide & Notes'),
+        icon: Newspaper,
+        title: tr('Habari za Leo (TZ & Dunia)', "Today's Brief (TZ & World)"),
         prompt: tr(
-          'Niandalie notes safi za utangulizi wa Cyber Security zenye vichwa, bullet na jedwali fupi.',
-          'Create clean introductory Cyber Security notes with headings, bullets, and a short table.'
+          'Nipe muhtasari wa habari kubwa za Tanzania, Afrika na dunia zinazovuma leo.',
+          'Give me a clean brief of major Tanzania, Africa, and world news stories today.'
+        ),
+      },
+      {
+        icon: GraduationCap,
+        title: tr('Walimu & Elimu TZ', 'Teachers & Education TZ'),
+        prompt: tr(
+          'Niandalie andalio la somo (Lesson Plan) la kisasa la Kiswahili au Sayansi kwa shule ya sekondari Tanzania.',
+          'Prepare a modern secondary school lesson plan aligned with Tanzania curriculum.'
+        ),
+      },
+      {
+        icon: Calculator,
+        title: tr('Hisabati & Sayansi', 'Math & Science Steps'),
+        prompt: tr(
+          'Nifafanulie hatua kwa hatua namna ya kutatua mlinganyo wa quadratic ax^2 + bx + c = 0 pamoja na mfano.',
+          'Explain step by step how to solve quadratic equations ax^2 + bx + c = 0 with a worked example.'
         ),
       },
       {
@@ -1072,6 +1258,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
 
   const handleStartNewChat = () => {
     // Do NOT abort ongoing background chats — simply switch to a fresh clean chat screen
+    stopSpeechPlayback();
     setActiveConvId(null);
     setDraft('');
     setPendingAttachments([]);
@@ -1156,6 +1343,21 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
             ocrText: compressed.ocrText,
             localSummary: compressed.localSummary,
           });
+        } else if (file.type.startsWith('audio/')) {
+          if (file.size > 4.5 * 1024 * 1024) {
+            throw new Error(tr('Faili la sauti lisizidi MB 4.5.', 'Audio file must be under 4.5 MB.'));
+          }
+          const dataUrl = await readBlobAsDataUrl(file);
+          const commaIdx = dataUrl.indexOf(',');
+          const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+          added.push({
+            kind: 'audio',
+            name: file.name,
+            mimeType: (file.type || 'audio/mpeg').split(';')[0],
+            size: file.size,
+            previewUrl: dataUrl,
+            base64: b64,
+          });
         } else if (
           file.type === 'application/pdf' ||
           file.name.toLowerCase().endsWith('.pdf')
@@ -1213,12 +1415,18 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     let convTitle = '';
     let nextHistory = historyBase;
 
+    const hasOnlyAudio = attachmentsToSend.length > 0 && attachmentsToSend.every((a) => a.kind === 'audio');
     const displayText =
       clean ||
-      tr(
-        `Soma na uchambue picha/faili: ${attachmentsToSend.map((a) => a.name).join(', ')}`,
-        `Read and analyze: ${attachmentsToSend.map((a) => a.name).join(', ')}`
-      );
+      (hasOnlyAudio
+        ? tr(
+            `Ujumbe wa sauti (${attachmentsToSend.map((a) => formatVoiceDuration(a.durationSec || 0)).join(', ')})`,
+            `Voice Note (${attachmentsToSend.map((a) => formatVoiceDuration(a.durationSec || 0)).join(', ')})`
+          )
+        : tr(
+            `Soma na uchambue picha/faili: ${attachmentsToSend.map((a) => a.name).join(', ')}`,
+            `Read and analyze: ${attachmentsToSend.map((a) => a.name).join(', ')}`
+          ));
 
     if (!convId) {
       const fresh = createAiConversation(deriveConversationTitle(displayText));
@@ -1318,6 +1526,416 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
       window.setTimeout(() => setCopiedId(null), 1800);
     } catch {
       onToast?.(tr('Imeshindikana kunakili.', 'Copy failed.'), 'error');
+    }
+  };
+
+  const handleCopyPlainMessage = async (msg: MaloshaAiMessage) => {
+    try {
+      const plain = stripMarkdownToPlainText(msg.content);
+      await navigator.clipboard.writeText(plain || msg.content);
+      setCopiedId(msg.id);
+      onToast?.(tr('Maandishi safi yamenakiliwa.', 'Plain text copied.'));
+      window.setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      onToast?.(tr('Imeshindikana kunakili.', 'Copy failed.'), 'error');
+    }
+  };
+
+  const handleToggleSpeakMessage = async (msg: MaloshaAiMessage) => {
+    if (speakingMsgId === msg.id || loadingSpeakMsgId === msg.id) {
+      stopSpeechPlayback();
+      return;
+    }
+    stopSpeechPlayback();
+    const sessionId = speechSessionRef.current;
+
+    const spokenText = stripMarkdownToPlainText(msg.content)
+      .replace(/https?:\/\/\S+/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 8000);
+    if (!spokenText) return;
+
+    const detectedLang = detectSpokenLanguageClient(
+      spokenText,
+      lang === 'en' ? 'en' : 'sw'
+    );
+
+    const splitSpeechChunks = (raw: string, maxLen = 1150): string[] => {
+      if (raw.length <= maxLen) return [raw];
+      const sentences = raw.split(/(?<=[.!?])\s+/);
+      const chunks: string[] = [];
+      let buf = '';
+      for (const s of sentences) {
+        if (s.length > maxLen) {
+          if (buf) {
+            chunks.push(buf);
+            buf = '';
+          }
+          for (let i = 0; i < s.length; i += maxLen) {
+            chunks.push(s.slice(i, i + maxLen));
+          }
+        } else if (buf && buf.length + 1 + s.length > maxLen) {
+          chunks.push(buf);
+          buf = s;
+        } else {
+          buf = buf ? `${buf} ${s}` : s;
+        }
+      }
+      if (buf) chunks.push(buf);
+      return chunks.slice(0, 8);
+    };
+
+    const base64ToBlobUrl = (base64: string, mimeType: string): string => {
+      const binStr = window.atob(base64);
+      const len = binStr.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i += 1) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
+      return URL.createObjectURL(blob);
+    };
+
+    const playBlobUrlSequence = async (urls: string[]) => {
+      setSpeakingMsgId(msg.id);
+      for (let i = 0; i < urls.length; i += 1) {
+        if (speechSessionRef.current !== sessionId) return;
+        const ok = await new Promise<boolean>((resolve) => {
+          const audio = new Audio(urls[i]);
+          speechAudioRef.current = audio;
+          audio.onended = () => resolve(true);
+          audio.onerror = () => resolve(false);
+          audio.play().catch(() => resolve(false));
+        });
+        if (!ok || speechSessionRef.current !== sessionId) break;
+      }
+      if (speechSessionRef.current === sessionId) {
+        setSpeakingMsgId(null);
+        speechAudioRef.current = null;
+      }
+    };
+
+    const cacheKey = `${msg.id}:${detectedLang}`;
+    const cachedUrls = ttsBlobCacheRef.current.get(cacheKey);
+    if (cachedUrls && cachedUrls.length > 0) {
+      await playBlobUrlSequence(cachedUrls);
+      return;
+    }
+
+    const chunks = splitSpeechChunks(spokenText, 1150);
+    setLoadingSpeakMsgId(msg.id);
+
+    try {
+      const firstRes = await synthesizeMaloshaSpeech(chunks[0], detectedLang);
+      if (speechSessionRef.current !== sessionId) return;
+
+      if (firstRes && firstRes.audioBase64) {
+        const collectedUrls: string[] = [
+          base64ToBlobUrl(firstRes.audioBase64, firstRes.mimeType),
+        ];
+        setLoadingSpeakMsgId(null);
+        setSpeakingMsgId(msg.id);
+
+        let nextPromise =
+          chunks.length > 1 ? synthesizeMaloshaSpeech(chunks[1], detectedLang) : null;
+
+        for (let i = 0; i < chunks.length; i += 1) {
+          if (speechSessionRef.current !== sessionId) break;
+          let currentUrl = collectedUrls[i];
+          if (!currentUrl && nextPromise) {
+            const resolved = await nextPromise;
+            if (speechSessionRef.current !== sessionId) break;
+            if (!resolved?.audioBase64) break;
+            currentUrl = base64ToBlobUrl(resolved.audioBase64, resolved.mimeType);
+            collectedUrls[i] = currentUrl;
+          }
+          if (!currentUrl) break;
+
+          if (i + 1 < chunks.length && i > 0) {
+            nextPromise = synthesizeMaloshaSpeech(chunks[i + 1], detectedLang);
+          } else if (i + 1 >= chunks.length) {
+            nextPromise = null;
+          }
+
+          const played = await new Promise<boolean>((resolve) => {
+            const audio = new Audio(currentUrl);
+            speechAudioRef.current = audio;
+            audio.onended = () => resolve(true);
+            audio.onerror = () => resolve(false);
+            audio.play().catch(() => resolve(false));
+          });
+          if (!played || speechSessionRef.current !== sessionId) break;
+        }
+
+        if (collectedUrls.length === chunks.length) {
+          ttsBlobCacheRef.current.set(cacheKey, collectedUrls);
+        }
+        if (speechSessionRef.current === sessionId) {
+          setSpeakingMsgId(null);
+          speechAudioRef.current = null;
+        }
+        return;
+      }
+    } catch {
+      // Fall through to browser Web Speech fallback if offline/static
+    } finally {
+      if (speechSessionRef.current === sessionId) {
+        setLoadingSpeakMsgId(null);
+      }
+    }
+
+    if (speechSessionRef.current !== sessionId) return;
+
+    // Fallback: browser Web Speech API only when server neural voice is unreachable
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      onToast?.(
+        tr('Huduma ya kusoma kwa sauti haipatikani kwa sasa.', 'Voice playback is unavailable right now.'),
+        'error'
+      );
+      return;
+    }
+
+    try {
+      const startSpeak = () => {
+        if (speechSessionRef.current !== sessionId) return;
+        const utterance = new SpeechSynthesisUtterance(spokenText);
+        const voices = window.speechSynthesis.getVoices();
+        const preferred =
+          (detectedLang === 'sw'
+            ? voices.find((v) => v.lang.toLowerCase().startsWith('sw-tz')) ||
+              voices.find((v) => v.lang.toLowerCase().startsWith('sw'))
+            : voices.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ||
+              voices.find((v) => v.lang.toLowerCase().startsWith('en-us')) ||
+              voices.find((v) => v.lang.toLowerCase().startsWith('en'))) ||
+          voices[0];
+        if (preferred) utterance.voice = preferred;
+        utterance.lang = preferred?.lang || (detectedLang === 'sw' ? 'sw-TZ' : 'en-US');
+        utterance.rate = 0.98;
+        utterance.onend = () => setSpeakingMsgId((cur) => (cur === msg.id ? null : cur));
+        utterance.onerror = () => setSpeakingMsgId((cur) => (cur === msg.id ? null : cur));
+        setSpeakingMsgId(msg.id);
+        window.speechSynthesis.speak(utterance);
+      };
+      if (window.speechSynthesis.getVoices().length === 0) {
+        let fired = false;
+        const onVoices = () => {
+          if (fired) return;
+          fired = true;
+          startSpeak();
+        };
+        window.speechSynthesis.addEventListener?.('voiceschanged', onVoices, { once: true });
+        window.setTimeout(onVoices, 180);
+      } else {
+        startSpeak();
+      }
+    } catch {
+      setSpeakingMsgId(null);
+      onToast?.(tr('Imeshindikana kusoma kwa sauti.', 'Failed to start speech playback.'), 'error');
+    }
+  };
+
+  const stopVoiceNoteRecording = (action: 'attach' | 'send' | 'cancel') => {
+    voiceActionRef.current = action;
+    if (speechRecRef.current) {
+      try {
+        speechRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+      speechRecRef.current = null;
+    }
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        cleanupVoiceResources();
+        setIsListeningVoice(false);
+        setVoiceRecordSec(0);
+      }
+    } else {
+      cleanupVoiceResources();
+      setIsListeningVoice(false);
+      setVoiceRecordSec(0);
+    }
+  };
+
+  const handleToggleVoiceDictation = async () => {
+    if (isListeningVoice) {
+      stopVoiceNoteRecording('attach');
+      return;
+    }
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function' ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      // Fallback to browser SpeechRecognition only when MediaRecorder is unavailable
+      const win = window as unknown as {
+        SpeechRecognition?: new () => SpeechRecognitionInstanceLike;
+        webkitSpeechRecognition?: new () => SpeechRecognitionInstanceLike;
+      };
+      const RecCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+      if (!RecCtor) {
+        onToast?.(
+          tr(
+            'Kivinjari hiki hakiruhusu kurekodi sauti moja kwa moja. Tumia aikoni ya kiambatisho kupakia faili la sauti.',
+            'Voice recording is unavailable here. Use the attach icon to upload an audio file.'
+          ),
+          'error'
+        );
+        return;
+      }
+      try {
+        const rec = new RecCtor();
+        rec.lang = lang === 'sw' ? 'sw-KE' : 'en-US';
+        rec.continuous = false;
+        rec.interimResults = false;
+        rec.onresult = (event) => {
+          const res = event.results?.[event.resultIndex || 0];
+          const transcript = (res?.[0]?.transcript || '').trim();
+          if (transcript) {
+            setDraft((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+          }
+        };
+        rec.onerror = () => setIsListeningVoice(false);
+        rec.onend = () => {
+          setIsListeningVoice(false);
+          speechRecRef.current = null;
+        };
+        speechRecRef.current = rec;
+        setIsListeningVoice(true);
+        rec.start();
+      } catch {
+        setIsListeningVoice(false);
+        onToast?.(tr('Imeshindikana kuwasha maikrofoni.', 'Could not start microphone.'), 'error');
+      }
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      mediaStreamRef.current = stream;
+
+      const mimeCandidates = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+        'audio/ogg',
+      ];
+      const chosenMime =
+        typeof MediaRecorder.isTypeSupported === 'function'
+          ? mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || ''
+          : '';
+
+      const recorder = chosenMime
+        ? new MediaRecorder(stream, { mimeType: chosenMime, audioBitsPerSecond: 24000 })
+        : new MediaRecorder(stream);
+
+      audioChunksRef.current = [];
+      voiceActionRef.current = 'attach';
+      voiceStartMsRef.current = Date.now();
+      setVoiceRecordSec(0);
+      setIsListeningVoice(true);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const action = voiceActionRef.current;
+        const durationSec = Math.max(1, Math.round((Date.now() - voiceStartMsRef.current) / 1000));
+        const rawChunks = [...audioChunksRef.current];
+        const mime = (recorder.mimeType || chosenMime || 'audio/webm').split(';')[0].trim();
+        cleanupVoiceResources();
+        setIsListeningVoice(false);
+        setVoiceRecordSec(0);
+
+        if (action === 'cancel' || rawChunks.length === 0) return;
+
+        const blob = new Blob(rawChunks, { type: mime });
+        if (blob.size < 400) {
+          onToast?.(
+            tr('Voice Note ilikuwa fupi mno. Bonyeza mic kisha zungumza.', 'Voice note was too short.'),
+            'error'
+          );
+          return;
+        }
+        if (blob.size > 4.5 * 1024 * 1024) {
+          onToast?.(tr('Voice Note ni ndefu sana (zaidi ya MB 4.5).', 'Voice note exceeds 4.5 MB.'), 'error');
+          return;
+        }
+
+        try {
+          const dataUrl = await readBlobAsDataUrl(blob);
+          const commaIdx = dataUrl.indexOf(',');
+          const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+          const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+          const audioMeta: MaloshaAiAttachmentMeta = {
+            kind: 'audio',
+            name: `Voice Note (${formatVoiceDuration(durationSec)}).${ext}`,
+            mimeType: mime,
+            size: blob.size,
+            previewUrl: dataUrl,
+            base64: b64,
+            durationSec,
+          };
+
+          if (action === 'send') {
+            const currentDraft = textareaRef.current?.value ?? '';
+            const currentConv = activeConvIdRef.current;
+            const currentConvMsgs =
+              (currentConv && conversations.find((c) => c.id === currentConv)?.messages) || [];
+            void dispatchMessage(currentDraft, currentConv, currentConvMsgs, [audioMeta], true);
+          } else {
+            setPendingAttachments((prev) => [...prev, audioMeta].slice(0, 4));
+            onToast?.(
+              tr('Voice Note imeandaliwa! Bonyeza kitufe cha kutuma.', 'Voice note attached! Tap send.')
+            );
+          }
+        } catch {
+          onToast?.(tr('Imeshindikana kuhifadhi Voice Note.', 'Failed to process voice note.'), 'error');
+        }
+      };
+
+      recorder.start(250);
+      voiceTimerRef.current = window.setInterval(() => {
+        const elapsed = Math.floor((Date.now() - voiceStartMsRef.current) / 1000);
+        setVoiceRecordSec(elapsed);
+        if (elapsed >= 180) {
+          stopVoiceNoteRecording('attach');
+        }
+      }, 250);
+    } catch (err) {
+      cleanupVoiceResources();
+      setIsListeningVoice(false);
+      setVoiceRecordSec(0);
+      const errName = err instanceof Error ? err.name : '';
+      onToast?.(
+        errName === 'NotAllowedError' || errName === 'SecurityError'
+          ? tr(
+              'Ruhusa ya maikrofoni imezuiwa kwenye kivinjari. Washa ruhusa ya mic kisha jaribu tena.',
+              'Microphone permission was denied. Please allow mic access and try again.'
+            )
+          : tr(
+              'Maikrofoni haikupatikana au imezuiwa. Unaweza pia kupakia faili la sauti kupitia aikoni ya kiambatisho.',
+              'Microphone unavailable. You can also attach an audio file via the paperclip button.'
+            ),
+        'error'
+      );
     }
   };
 
@@ -1514,11 +2132,44 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
         </div>
       </div>
 
+      <div className="shrink-0 border-b border-slate-100 px-3 py-2">
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={historySearch}
+            onChange={(e) => setHistorySearch(e.target.value)}
+            placeholder={tr('Tafuta mazungumzo…', 'Search chats…')}
+            aria-label={tr('Tafuta historia ya M-Ai', 'Search M-Ai history')}
+            className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-7 pl-8 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#075E54] focus:bg-white focus:outline-none"
+          />
+          {historySearch && (
+            <button
+              type="button"
+              onClick={() => setHistorySearch('')}
+              aria-label={tr('Futa utafutaji', 'Clear search')}
+              className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+
       <div className="flex-1 overflow-y-auto px-2 py-2">
         {sortedConversations.length === 0 ? (
           <div className="px-3 py-8 text-center">
             <p className="text-xs leading-relaxed text-slate-500">
               {tr('Bado hakuna mazungumzo.', 'No conversations yet.')}
+            </p>
+          </div>
+        ) : filteredHistoryConversations.length === 0 ? (
+          <div className="px-3 py-8 text-center">
+            <p className="text-xs leading-relaxed text-slate-500">
+              {tr('Hakuna mazungumzo yanayolingana.', 'No matching conversations.')}
             </p>
           </div>
         ) : (
@@ -1975,7 +2626,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                     )}
                   </p>
 
-                  <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                     {quickPrompts.map((item) => {
                       const Icon = item.icon;
                       return (
@@ -2056,6 +2707,31 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                                     >
                                       {tr('Hariri', 'Edit')}
                                     </button>
+                                  </div>
+                                ) : att.kind === 'audio' ? (
+                                  <div
+                                    key={aIdx}
+                                    className="flex w-full min-w-[210px] max-w-[300px] flex-col gap-1 rounded-xl bg-white/15 px-2.5 py-2 text-[11.5px]"
+                                  >
+                                    <div className="flex items-center justify-between gap-2 font-semibold">
+                                      <span className="inline-flex items-center gap-1.5 truncate">
+                                        <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                        <span className="truncate">{tr('Voice Note', 'Voice Note')}</span>
+                                      </span>
+                                      {typeof att.durationSec === 'number' && (
+                                        <span className="tabular-nums opacity-90">
+                                          {formatVoiceDuration(att.durationSec)}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {att.previewUrl && (
+                                      <audio
+                                        controls
+                                        preload="metadata"
+                                        src={att.previewUrl}
+                                        className="h-8 w-full max-w-full"
+                                      />
+                                    )}
                                   </div>
                                 ) : (
                                   <span
@@ -2177,14 +2853,67 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                             ? 'text-slate-100 hover:bg-white/10'
                             : 'text-slate-700 hover:bg-slate-100'
                         }`;
+                        const isSpeakingThis = speakingMsgId === msg.id;
+                        const isLoadingSpeakThis = loadingSpeakMsgId === msg.id;
+                        const inlineActionBtnClass = `inline-flex min-h-[28px] items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                          activeMAiTheme.isDark
+                            ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                            : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                        }`;
                         return (
                           <div
-                            className={`mt-1.5 flex w-full max-w-[92%] items-center justify-between gap-2 px-1 text-[11px] sm:max-w-[85%] ${
+                            className={`mt-1.5 flex w-full flex-wrap items-center justify-between gap-2 px-1 text-[11px] ${
                               activeMAiTheme.isDark ? 'text-slate-300' : 'text-slate-500'
                             }`}
                           >
-                            <div className="flex items-center gap-3">
-                              <span className="tabular-nums">{formatMsgTime(msg.createdAt)}</span>
+                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                              <span className="tabular-nums mr-1">{formatMsgTime(msg.createdAt)}</span>
+                              {!msg.error && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCopyMessage(msg)}
+                                    className={inlineActionBtnClass}
+                                  >
+                                    {copiedId === msg.id ? (
+                                      <Check className="h-3.5 w-3.5 text-[#00A884]" aria-hidden="true" />
+                                    ) : (
+                                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                    )}
+                                    <span>
+                                      {copiedId === msg.id ? tr('Imenakiliwa', 'Copied') : tr('Nakili', 'Copy')}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleToggleSpeakMessage(msg)}
+                                    className={inlineActionBtnClass}
+                                  >
+                                    {isLoadingSpeakThis ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#00A884]" aria-hidden="true" />
+                                    ) : isSpeakingThis ? (
+                                      <VolumeX className="h-3.5 w-3.5 text-rose-500" aria-hidden="true" />
+                                    ) : (
+                                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    )}
+                                    <span>
+                                      {isLoadingSpeakThis
+                                        ? tr('Inasoma...', 'Loading...')
+                                        : isSpeakingThis
+                                          ? tr('Simamisha', 'Stop')
+                                          : tr('Sikiliza', 'Listen')}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleExportPdf(msg)}
+                                    className={`${inlineActionBtnClass} hidden sm:inline-flex`}
+                                  >
+                                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>PDF</span>
+                                  </button>
+                                </>
+                              )}
                               {msg.error && isLastAssistant && !isSending && (
                                 <button
                                   type="button"
@@ -2227,7 +2956,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                                 {isMenuOpen && (
                                   <div
                                     role="menu"
-                                    className={`absolute bottom-full right-0 z-30 mb-1.5 w-48 origin-bottom-right rounded-xl border p-1.5 shadow-xl ${
+                                    className={`absolute bottom-full right-0 z-30 mb-1.5 w-52 origin-bottom-right rounded-xl border p-1.5 shadow-xl ${
                                       activeMAiTheme.isDark
                                         ? 'border-white/15 bg-slate-900/95 text-slate-100 backdrop-blur-md'
                                         : 'border-slate-200 bg-white text-slate-800'
@@ -2254,6 +2983,18 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                                               ? tr('Imenakiliwa', 'Copied')
                                               : tr('Nakili', 'Copy')}
                                           </span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            void handleCopyPlainMessage(msg);
+                                            setOpenMsgMenuId(null);
+                                          }}
+                                          className={menuItemClass}
+                                        >
+                                          <Copy className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                                          <span>{tr('Nakili Maandishi Safi', 'Copy Plain Text')}</span>
                                         </button>
                                         <button
                                           type="button"
@@ -2458,13 +3199,22 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                       alt={att.name}
                       className="h-7 w-7 rounded object-cover"
                     />
+                  ) : att.kind === 'audio' ? (
+                    <Mic className="h-4 w-4 text-rose-600 shrink-0" aria-hidden="true" />
                   ) : (
                     <FileText className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
                   )}
                   <div className="min-w-0 leading-tight">
                     <p className="max-w-[160px] truncate font-medium">{att.name}</p>
-                    <p className="text-[10.5px] text-slate-500">{formatFileSize(att.size)}</p>
+                    <p className="text-[10.5px] text-slate-500">
+                      {att.kind === 'audio' && typeof att.durationSec === 'number'
+                        ? `${formatVoiceDuration(att.durationSec)} · ${formatFileSize(att.size)}`
+                        : formatFileSize(att.size)}
+                    </p>
                   </div>
+                  {att.kind === 'audio' && att.previewUrl && (
+                    <audio controls preload="metadata" src={att.previewUrl} className="h-7 max-w-[140px]" />
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -2477,6 +3227,44 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+
+          {isListeningVoice && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2 text-rose-900">
+              <div className="flex items-center gap-2 text-[13px] font-semibold">
+                <span className="h-2.5 w-2.5 animate-ping rounded-full bg-rose-600" aria-hidden="true" />
+                <span>{tr('Inarekodi Voice Note…', 'Recording voice note…')}</span>
+                <span className="font-mono text-[12.5px] tabular-nums text-rose-700">
+                  {formatVoiceDuration(voiceRecordSec)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => stopVoiceNoteRecording('cancel')}
+                  className="inline-flex h-8 items-center gap-1 rounded-full bg-white px-2.5 text-[11.5px] font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Futa', 'Discard')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stopVoiceNoteRecording('attach')}
+                  className="inline-flex h-8 items-center gap-1 rounded-full bg-white px-2.5 text-[11.5px] font-semibold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-100"
+                >
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Ambatanisha', 'Attach')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stopVoiceNoteRecording('send')}
+                  className="inline-flex h-8 items-center gap-1 rounded-full bg-[#075E54] px-3 text-[11.5px] font-semibold text-white hover:bg-[#064d45]"
+                >
+                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Tuma', 'Send')}</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -2525,7 +3313,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               ref={fileInputRef}
               type="file"
               multiple
-              accept="image/*,.pdf,.txt,.md,.csv,.json,.html,.css,.js,.ts,.tsx,.py"
+              accept="image/*,audio/*,.pdf,.txt,.md,.csv,.json,.html,.css,.js,.ts,.tsx,.py"
               onChange={(e) => void handleFileChange(e)}
               className="hidden"
             />
@@ -2535,7 +3323,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               disabled={processingFile || isSending}
               onClick={() => fileInputRef.current?.click()}
               aria-label={tr('Ambatanisha picha au faili', 'Attach image or document')}
-              title={tr('Pakia picha au PDF/faili', 'Upload image or PDF/document')}
+              title={tr('Pakia picha, sauti au PDF/faili', 'Upload image, audio, or PDF/document')}
               className={`flex h-[46px] w-[42px] shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
                 activeMAiTheme.isDark
                   ? 'text-slate-200 hover:bg-white/10 hover:text-emerald-300'
@@ -2585,6 +3373,27 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                 }`}
               />
             </div>
+
+            <button
+              type="button"
+              disabled={isSending}
+              onClick={() => void handleToggleVoiceDictation()}
+              aria-label={isListeningVoice ? tr('Simamisha Voice Note', 'Stop voice note') : tr('Rekodi Voice Note', 'Record voice note')}
+              title={isListeningVoice ? tr('Inarekodi… bonyeza kumalizia', 'Recording… tap to finish') : tr('Rekodi Voice Note', 'Record Voice Note')}
+              className={`flex h-[46px] w-[42px] shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
+                isListeningVoice
+                  ? 'animate-pulse bg-rose-600 text-white'
+                  : activeMAiTheme.isDark
+                    ? 'text-slate-200 hover:bg-white/10 hover:text-emerald-300'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-[#075E54]'
+              }`}
+            >
+              {isListeningVoice ? (
+                <MicOff className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <Mic className="h-5 w-5" aria-hidden="true" />
+              )}
+            </button>
 
             {isSending || streamingState ? (
               <button

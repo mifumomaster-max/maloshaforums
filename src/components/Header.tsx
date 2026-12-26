@@ -43,6 +43,7 @@ import {
 import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import {
   DEFAULT_HEADER_THEME_SETTINGS,
+  resolveAutoEventHeaderTheme,
   resolveHeaderAccentBackground,
   resolveHeaderFontClass,
 } from '../utils/headerThemePresets';
@@ -743,8 +744,17 @@ export const Header: React.FC<HeaderProps> = ({
     })
   );
 
-  const activeTheme = headerTheme && headerTheme.enabled ? headerTheme : DEFAULT_HEADER_THEME_SETTINGS;
-  const isCustomHeaderActive = Boolean(headerTheme?.enabled);
+  const eventMinuteKey = Math.floor(nowMs / 60000);
+  const autoEventTheme = useMemo(
+    () => (headerTheme && headerTheme.enabled ? null : resolveAutoEventHeaderTheme(nowMs)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [headerTheme?.enabled, eventMinuteKey]
+  );
+  const activeTheme =
+    headerTheme && headerTheme.enabled
+      ? headerTheme
+      : autoEventTheme || DEFAULT_HEADER_THEME_SETTINGS;
+  const isCustomHeaderActive = Boolean((headerTheme && headerTheme.enabled) || autoEventTheme);
   const headerFontClass = isCustomHeaderActive ? resolveHeaderFontClass(activeTheme.fontStyle) : '';
   const isCompactTheme = isCustomHeaderActive && activeTheme.layoutStyle === 'compact';
   const topWelcomePrefix = lang === 'en' ? activeTheme.welcomePrefixEn : activeTheme.welcomePrefixSw;

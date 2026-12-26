@@ -542,25 +542,23 @@ export function getKijiweniCardChromeClasses(
 export function getKijiweniImageFullWidthCoverHeightClass(
   preset: KijiweniImageHeightPreset
 ): string {
-  if (preset === 'compact') return 'h-[310px] sm:h-[360px] object-cover object-center';
-  if (preset === 'medium') return 'h-[430px] sm:h-[490px] object-cover object-center';
-  if (preset === 'tall') return 'h-[490px] sm:h-[550px] object-cover object-center';
+  if (preset === 'compact') return 'h-auto max-h-[380px] object-contain';
+  if (preset === 'medium') return 'h-auto object-contain';
+  if (preset === 'tall') return 'h-auto object-contain';
   return 'h-auto object-contain';
 }
 
 export function getKijiweniImageMaxHeightClass(preset: KijiweniImageHeightPreset): string {
-  if (preset === 'compact') return 'max-h-[290px] sm:max-h-[340px]';
-  if (preset === 'medium') return 'max-h-[395px] sm:max-h-[450px]';
-  if (preset === 'tall') return 'max-h-[445px] sm:max-h-[500px]';
-  return 'max-h-[495px] sm:max-h-[560px]';
+  if (preset === 'compact') return 'max-h-[360px] sm:max-h-[420px]';
+  if (preset === 'medium') return '';
+  if (preset === 'tall') return '';
+  return '';
 }
 
 export function getKijiweniImageFullWidthBalancedClass(
   preset: KijiweniImageHeightPreset
 ): string {
-  if (preset === 'compact') return 'h-auto max-h-[310px] sm:max-h-[360px] object-contain';
-  if (preset === 'medium') return 'h-auto max-h-[430px] sm:max-h-[490px] object-contain';
-  if (preset === 'tall') return 'h-auto max-h-[490px] sm:max-h-[550px] object-contain';
+  if (preset === 'compact') return 'h-auto max-h-[380px] sm:max-h-[440px] object-contain';
   return 'h-auto object-contain';
 }
 

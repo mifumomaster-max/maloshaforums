@@ -12,9 +12,55 @@ export interface LikedKijiweniStudioPost {
 const LIKED_STUDIO_STORAGE_PREFIX = 'malosha_kijiweni_liked_studio_v1';
 const PENDING_IMPORT_STORAGE_PREFIX = 'malosha_kijiweni_pending_studio_import_v1';
 const HIDDEN_AI_TOPICS_STORAGE_PREFIX = 'malosha_hidden_ai_topics_v1';
+const HIDDEN_AI_SIGS_STORAGE_PREFIX = 'malosha_hidden_ai_sigs_v1';
+const DELETED_AI_GLOBAL_SIGS_KEY = 'malosha_deleted_ai_global_sigs_v1';
 const BRIDGE_EVENT_NAME = 'malosha:kijiweni-studio-change';
 const MAX_SAVED_LIKED_POSTS = 60;
-const MAX_HIDDEN_AI_IDS = 450;
+const MAX_HIDDEN_AI_IDS = 500;
+const MAX_DELETED_AI_SIGS = 600;
+
+export interface DeletedAiSignatureEntry {
+  id: string;
+  urls: string[];
+  titles: string[];
+  at: number;
+}
+
+export interface DeletedAiRegistry {
+  ids: Set<string>;
+  urls: Set<string>;
+  titles: Set<string>;
+}
+
+function canonicalizeAiRefUrl(rawUrl?: string): string {
+  const clean = (rawUrl || '').trim();
+  if (!clean) return '';
+  try {
+    const u = new URL(clean);
+    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'fbclid', 'at_medium', 'at_campaign'].forEach(
+      (p) => u.searchParams.delete(p)
+    );
+    u.hash = '';
+    return `${u.hostname.replace(/^www\./, '').toLowerCase()}${u.pathname.replace(/\/+$/, '')}${u.search}`.toLowerCase();
+  } catch {
+    return clean.split('#')[0].replace(/\/+$/, '').toLowerCase();
+  }
+}
+
+function normalizeAiTitleSig(rawTitle?: string): string {
+  return (rawTitle || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 110);
+}
+
+function extractUrlsFromAiBody(body?: string): string[] {
+  if (!body) return [];
+  const matches = body.match(/https?:\/\/[^\s)>\]]+/gi) || [];
+  return matches.map((m) => canonicalizeAiRefUrl(m)).filter(Boolean);
+}
 
 function scopedKey(prefix: string, uid?: string | null): string {
   const scope = (uid || '').trim() || 'guest';
@@ -34,7 +80,9 @@ export function subscribeKijiweniStudioChange(cb: () => void): () => void {
       !e.key ||
       e.key.startsWith(LIKED_STUDIO_STORAGE_PREFIX) ||
       e.key.startsWith(PENDING_IMPORT_STORAGE_PREFIX) ||
-      e.key.startsWith(HIDDEN_AI_TOPICS_STORAGE_PREFIX)
+      e.key.startsWith(HIDDEN_AI_TOPICS_STORAGE_PREFIX) ||
+      e.key.startsWith(HIDDEN_AI_SIGS_STORAGE_PREFIX) ||
+      e.key === DELETED_AI_GLOBAL_SIGS_KEY
     ) {
       cb();
     }
@@ -213,22 +261,116 @@ export function isAiKijiweniPost(topic: Topic): boolean {
   );
 }
 
+function readRawSigEntries(storageKey: string): DeletedAiSignatureEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is DeletedAiSignatureEntry =>
+        Boolean(entry && typeof entry === 'object' && typeof (entry as DeletedAiSignatureEntry).id === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeRawSigEntry(
+  storageKey: string,
+  entry: DeletedAiSignatureEntry
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = readRawSigEntries(storageKey).filter((item) => item.id !== entry.id);
+    const next = [...existing, entry].slice(-MAX_DELETED_AI_SIGS);
+    window.localStorage.setItem(storageKey, JSON.stringify(next));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export function readHiddenAiTopicIds(uid?: string | null): Set<string> {
   if (typeof window === 'undefined') return new Set();
+  const merged = new Set<string>();
   try {
     const raw = window.localStorage.getItem(scopedKey(HIDDEN_AI_TOPICS_STORAGE_PREFIX, uid));
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((id): id is string => typeof id === 'string' && id.trim().length > 0));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((id) => {
+          if (typeof id === 'string' && id.trim()) merged.add(id.trim());
+        });
+      }
+    }
   } catch {
-    return new Set();
+    // ignore parse error
   }
+  readRawSigEntries(scopedKey(HIDDEN_AI_SIGS_STORAGE_PREFIX, uid)).forEach((e) => {
+    if (e.id) merged.add(e.id);
+  });
+  readRawSigEntries(DELETED_AI_GLOBAL_SIGS_KEY).forEach((e) => {
+    if (e.id) merged.add(e.id);
+  });
+  return merged;
+}
+
+export function readDeletedAiRegistry(uid?: string | null): DeletedAiRegistry {
+  const ids = readHiddenAiTopicIds(uid);
+  const urls = new Set<string>();
+  const titles = new Set<string>();
+  const absorb = (entries: DeletedAiSignatureEntry[]) => {
+    for (const e of entries) {
+      if (e.id) ids.add(e.id);
+      if (Array.isArray(e.urls)) {
+        for (const u of e.urls) {
+          const clean = canonicalizeAiRefUrl(u);
+          if (clean) urls.add(clean);
+        }
+      }
+      if (Array.isArray(e.titles)) {
+        for (const t of e.titles) {
+          const clean = normalizeAiTitleSig(t);
+          if (clean.length >= 12) titles.add(clean);
+        }
+      }
+    }
+  };
+  absorb(readRawSigEntries(scopedKey(HIDDEN_AI_SIGS_STORAGE_PREFIX, uid)));
+  absorb(readRawSigEntries(DELETED_AI_GLOBAL_SIGS_KEY));
+  return { ids, urls, titles };
+}
+
+export function buildAiSignatureFromTopic(
+  topic: Partial<Pick<Topic, 'id' | 'title' | 'newsOriginalTitle' | 'references' | 'body'>> & { id: string }
+): DeletedAiSignatureEntry {
+  const urls = new Set<string>();
+  for (const ref of topic.references || []) {
+    const clean = canonicalizeAiRefUrl(ref?.url);
+    if (clean) urls.add(clean);
+  }
+  for (const bodyUrl of extractUrlsFromAiBody(topic.body)) {
+    urls.add(bodyUrl);
+  }
+  const titles = new Set<string>();
+  const normMain = normalizeAiTitleSig(topic.title);
+  if (normMain.length >= 12) titles.add(normMain);
+  const normOrig = normalizeAiTitleSig(topic.newsOriginalTitle);
+  if (normOrig.length >= 12) titles.add(normOrig);
+  return {
+    id: topic.id,
+    urls: Array.from(urls).slice(0, 6),
+    titles: Array.from(titles).slice(0, 4),
+    at: Date.now(),
+  };
 }
 
 export function hideAiTopicForAccount(
   uid: string | null | undefined,
-  topicId: string
+  topicId: string,
+  topicMeta?: Partial<Pick<Topic, 'title' | 'newsOriginalTitle' | 'references' | 'body'>>,
+  globalDelete = false
 ): Set<string> {
   const next = readHiddenAiTopicIds(uid);
   if (!topicId) return next;
@@ -240,12 +382,66 @@ export function hideAiTopicForAccount(
         scopedKey(HIDDEN_AI_TOPICS_STORAGE_PREFIX, uid),
         JSON.stringify(trimmed)
       );
+      if (topicMeta) {
+        const sigEntry = buildAiSignatureFromTopic({ id: topicId, ...topicMeta });
+        writeRawSigEntry(scopedKey(HIDDEN_AI_SIGS_STORAGE_PREFIX, uid), sigEntry);
+        if (globalDelete) {
+          writeRawSigEntry(DELETED_AI_GLOBAL_SIGS_KEY, sigEntry);
+        }
+      } else if (globalDelete) {
+        writeRawSigEntry(DELETED_AI_GLOBAL_SIGS_KEY, {
+          id: topicId,
+          urls: [],
+          titles: [],
+          at: Date.now(),
+        });
+      }
       emitBridgeChange();
     } catch {
       // ignore storage errors
     }
   }
   return next;
+}
+
+export function isAiTopicDeletedOrHidden(
+  topic: Topic,
+  registry: DeletedAiRegistry
+): boolean {
+  if (!topic?.id) return false;
+  if (registry.ids.has(topic.id)) return true;
+  if (!isAiKijiweniPost(topic)) return false;
+  if (registry.titles.size > 0) {
+    const t1 = normalizeAiTitleSig(topic.title);
+    if (t1.length >= 12 && registry.titles.has(t1)) return true;
+    const t2 = normalizeAiTitleSig(topic.newsOriginalTitle);
+    if (t2.length >= 12 && registry.titles.has(t2)) return true;
+  }
+  if (registry.urls.size > 0) {
+    for (const ref of topic.references || []) {
+      const c = canonicalizeAiRefUrl(ref?.url);
+      if (c && registry.urls.has(c)) return true;
+    }
+    for (const u of extractUrlsFromAiBody(topic.body)) {
+      if (u && registry.urls.has(u)) return true;
+    }
+  }
+  return false;
+}
+
+export function isRawAiNewsItemDeletedOrHidden(
+  item: { link?: string; title?: string; originalTitle?: string },
+  computedTopicId: string,
+  registry: DeletedAiRegistry
+): boolean {
+  if (computedTopicId && registry.ids.has(computedTopicId)) return true;
+  const canon = canonicalizeAiRefUrl(item.link);
+  if (canon && registry.urls.has(canon)) return true;
+  const t1 = normalizeAiTitleSig(item.title);
+  if (t1.length >= 12 && registry.titles.has(t1)) return true;
+  const t2 = normalizeAiTitleSig(item.originalTitle);
+  if (t2.length >= 12 && registry.titles.has(t2)) return true;
+  return false;
 }
 
 async function validateDecodableImageBlob(blob: Blob): Promise<boolean> {

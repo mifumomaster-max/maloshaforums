@@ -290,16 +290,10 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
   };
 
   const isNewsTopic = Boolean(topic.isAiNews || topic.newsSource || topic.newsCategory);
-  const hasStoredOriginalEn = Boolean(
-    isNewsTopic &&
-      ((topic.newsOriginalTitle && topic.newsOriginalTitle.trim()) ||
-        (topic.newsOriginalBody && topic.newsOriginalBody.trim()))
-  );
   const detailLooksEnglish = React.useMemo(
     () =>
       Boolean(
         isNewsTopic &&
-          !hasStoredOriginalEn &&
           isLikelyEnglishNewsItem({
             id: topic.id,
             title: topic.title,
@@ -310,7 +304,13 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
             category: 'world',
           })
       ),
-    [isNewsTopic, hasStoredOriginalEn, topic.id, topic.title, topic.body, topic.newsSource]
+    [isNewsTopic, topic.id, topic.title, topic.body, topic.newsSource]
+  );
+  const hasStoredOriginalEn = Boolean(
+    isNewsTopic &&
+      !detailLooksEnglish &&
+      ((topic.newsOriginalTitle && topic.newsOriginalTitle.trim()) ||
+        (topic.newsOriginalBody && topic.newsOriginalBody.trim()))
   );
 
   useEffect(() => {
@@ -1429,12 +1429,13 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
               return (
                 <>
                   {albumImages.length > 0 && (
-                    <div className="mt-3.5">
+                    <div className="-mx-3.5 mt-3.5 sm:-mx-6">
                       <OrderedPhotoAlbum
                         images={albumImages}
                         altBase={detailActiveTitle.trim() || tr('Picha ya habari', 'News photo')}
                         variant={isPosterCard ? 'poster_card' : 'default'}
                         hdCleanMode
+                        flushEdge
                         eagerLoad
                         priorityLoad
                         eagerImageCount={Math.max(1, albumImages.length)}
@@ -1664,6 +1665,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                       images={albumImages}
                       altBase={detailActiveTitle.trim() || tr('Picha iliyochapishwa Kijiweni', 'Kijiweni photo post')}
                       variant={isPosterCard ? 'poster_card' : 'default'}
+                      flushEdge={isKijiweni}
                       eagerImageCount={isKijiweni ? Math.min(100, albumImages.length) : undefined}
                       enableDoubleTapLike={!isReadOnlySuspended}
                       enableWatermarkedDownload={isKijiweni}

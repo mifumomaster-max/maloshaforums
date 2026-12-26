@@ -15,11 +15,13 @@ import {
 import {
   collection,
   doc,
+  getDoc,
+  limit,
   onSnapshot,
   query,
   where,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, handleSnapshotObserverError, OperationType } from '../firebase';
 import {
   createReply,
   editReply,
@@ -243,7 +245,8 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
     const path = `topics/${topic.id}/replies`;
     const q = query(
       collection(db, 'topics', topic.id, 'replies'),
-      where('isDeleted', '==', false)
+      where('isDeleted', '==', false),
+      limit(150)
     );
 
     const unsubscribe = onSnapshot(
@@ -272,49 +275,53 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
       },
       (error) => {
         setLoadingReplies(false);
-        handleFirestoreError(error, OperationType.LIST, path);
+        handleSnapshotObserverError(error, OperationType.LIST, path);
       }
     );
 
     return () => unsubscribe();
   }, [topic.id]);
 
-  // Listen to current user's votes on visible replies
+  const replyVoteIdsKey = useMemo(
+    () =>
+      replies
+        .map((r) => r.id)
+        .sort()
+        .join(','),
+    [replies]
+  );
+
+  // Sync current user's votes once per unique reply set without spawning N real-time onSnapshot targets
   useEffect(() => {
-    if (!userUid || replies.length === 0) {
+    if (!userUid || !replyVoteIdsKey) {
       setVotedReplyIds(new Set());
       return;
     }
-
-    const unsubs = replies.map((r) => {
-      const voteRef = doc(db, 'topics', topic.id, 'replies', r.id, 'votes', userUid);
-      return onSnapshot(
-        voteRef,
-        (snap) => {
-          setVotedReplyIds((prev) => {
-            const next = new Set(prev);
-            if (snap.exists()) {
-              next.add(r.id);
-            } else {
-              next.delete(r.id);
-            }
-            return next;
-          });
-        },
-        (error) => {
-          handleFirestoreError(
-            error,
-            OperationType.GET,
-            `topics/${topic.id}/replies/${r.id}/votes/${userUid}`
-          );
+    let cancelled = false;
+    const ids = replyVoteIdsKey.split(',').filter(Boolean);
+    void Promise.all(
+      ids.map(async (replyId) => {
+        try {
+          const voteRef = doc(db, 'topics', topic.id, 'replies', replyId, 'votes', userUid);
+          const snap = await getDoc(voteRef);
+          return snap.exists() ? replyId : null;
+        } catch {
+          return null;
         }
-      );
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const next = new Set<string>();
+      results.forEach((id) => {
+        if (id) next.add(id);
+      });
+      setVotedReplyIds(next);
     });
 
     return () => {
-      unsubs.forEach((u) => u());
+      cancelled = true;
     };
-  }, [topic.id, userUid, replies]);
+  }, [topic.id, userUid, replyVoteIdsKey]);
 
   // Build 2-level Facebook thread tree (root comments + chronologically ordered nested replies)
   const { rootComments, childrenByRoot } = useMemo(() => {
@@ -611,7 +618,23 @@ export const FacebookCommentsThread: React.FC<FacebookCommentsThreadProps> = ({
       return;
     }
     const hasVoted = votedReplyIds.has(reply.id);
-    await toggleReplyVote(topic.id, reply.id, userUid, hasVoted);
+    setVotedReplyIds((prev) => {
+      const next = new Set(prev);
+      if (hasVoted) next.delete(reply.id);
+      else next.add(reply.id);
+      return next;
+    });
+    try {
+      await toggleReplyVote(topic.id, reply.id, userUid, hasVoted);
+    } catch (err) {
+      setVotedReplyIds((prev) => {
+        const next = new Set(prev);
+        if (hasVoted) next.add(reply.id);
+        else next.delete(reply.id);
+        return next;
+      });
+      throw err;
+    }
   };
 
   const handleSaveEdit = async (replyId: string) => {

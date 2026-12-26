@@ -188,6 +188,9 @@ interface TopicListProps {
   onSendToPosterStudio?: (topic: Topic) => void;
   onHideAiPostForUser?: (topic: Topic) => void;
   resetKijiweniFilterSignal?: number;
+  focusedNewPostIds?: string[];
+  focusNewPostsSignal?: number;
+  onClearFocusedNewPosts?: () => void;
   onTopicReplyCountSync?: (topicId: string, repliesCount: number) => void;
 }
 
@@ -268,6 +271,9 @@ export const TopicList: React.FC<TopicListProps> = ({
   onSendToPosterStudio,
   onHideAiPostForUser,
   resetKijiweniFilterSignal = 0,
+  focusedNewPostIds = [],
+  focusNewPostsSignal = 0,
+  onClearFocusedNewPosts,
   onTopicReplyCountSync,
 }) => {
   const activeAppearance = kijiweniAppearance || DEFAULT_KIJIWENI_APPEARANCE;
@@ -297,6 +303,8 @@ export const TopicList: React.FC<TopicListProps> = ({
   const [selectedNewsCategory, setSelectedNewsCategory] = useState<string>('all');
   const [prefsRevision, setPrefsRevision] = useState<number>(0);
   const [onlyPrivate, setOnlyPrivate] = useState(false);
+  const [activeNewBatchIds, setActiveNewBatchIds] = useState<string[]>([]);
+  const lastFocusNewSignalRef = useRef<number>(focusNewPostsSignal);
 
   useEffect(() => {
     return subscribeKijiweniPrefsChange(() => {
@@ -308,8 +316,36 @@ export const TopicList: React.FC<TopicListProps> = ({
     if (resetKijiweniFilterSignal > 0) {
       setSelectedNewsCategory('all');
       setOnlyPrivate(false);
+      if (focusNewPostsSignal === lastFocusNewSignalRef.current) {
+        setActiveNewBatchIds([]);
+      }
     }
-  }, [resetKijiweniFilterSignal]);
+  }, [resetKijiweniFilterSignal, focusNewPostsSignal]);
+
+  useEffect(() => {
+    if (focusNewPostsSignal > lastFocusNewSignalRef.current) {
+      lastFocusNewSignalRef.current = focusNewPostsSignal;
+      const validIds = Array.isArray(focusedNewPostIds)
+        ? focusedNewPostIds.filter(Boolean)
+        : [];
+      setActiveNewBatchIds(validIds);
+      if (validIds.length > 0) {
+        const nextTotal = Math.max(INITIAL_VISIBLE_POSTS, validIds.length);
+        setVisibleCount(nextTotal);
+        setScrollCap(Math.max(KIJIWENI_GATE_BATCH, nextTotal));
+      }
+    }
+  }, [focusNewPostsSignal, focusedNewPostIds]);
+
+  const activeNewBatchSet = useMemo(
+    () => (activeNewBatchIds.length > 0 ? new Set(activeNewBatchIds) : null),
+    [activeNewBatchIds]
+  );
+
+  const handleClearNewBatchFocus = () => {
+    setActiveNewBatchIds([]);
+    onClearFocusedNewPosts?.();
+  };
   const userTypography = useKijiweniUserTypography(userUid);
   const [fontPanelOpen, setFontPanelOpen] = useState(false);
   const hasCustomKijiweniFont =
@@ -459,6 +495,9 @@ export const TopicList: React.FC<TopicListProps> = ({
       if (effectiveCategory !== 'all' && normalizedCat !== effectiveCategory) {
         return false;
       }
+      if (effectiveCategory === 'Kijiweni' && activeNewBatchSet && !activeNewBatchSet.has(topic.id)) {
+        return false;
+      }
       if (effectiveCategory === 'Kijiweni' && selectedNewsCategory !== 'all') {
         const topicNewsCat = resolveTopicNewsCategory(topic);
         if (topicNewsCat.toLowerCase() !== selectedNewsCategory.toLowerCase()) {
@@ -491,7 +530,7 @@ export const TopicList: React.FC<TopicListProps> = ({
       return true;
     });
 
-    return sortTopicsList(
+    const sorted = sortTopicsList(
       list,
       effectiveCategory === 'Kijiweni' && sortMode === 'mixed' ? 'newest' : sortMode,
       mixSeed,
@@ -503,11 +542,29 @@ export const TopicList: React.FC<TopicListProps> = ({
         ? (topic) => getKijiweniAffinityScore(userUid, topic)
         : undefined
     );
+
+    if (effectiveCategory === 'Kijiweni' && selectedNewsCategory === 'Michezo') {
+      const tzRe =
+        /\b(tanzania|tz|zanzibar|simba|yanga|young africans|azam fc|taifa stars|twiga stars|ligi kuu|nbc premier|tff|saleh jembe|mwanaspoti|millard ayo|msimbazi|jangwani|kariakoo|singida)\b/i;
+      const isTzSportsTopic = (t: Topic) =>
+        (t.tags || []).some((tg) => tg.toLowerCase() === 'tanzania') ||
+        tzRe.test(`${t.title} ${t.newsSource || ''} ${t.body.slice(0, 260)}`);
+      const tzList: Topic[] = [];
+      const intlList: Topic[] = [];
+      for (const t of sorted) {
+        if (isTzSportsTopic(t)) tzList.push(t);
+        else intlList.push(t);
+      }
+      return [...tzList, ...intlList];
+    }
+
+    return sorted;
   }, [
     topics,
     effectiveCategory,
     selectedJobType,
     selectedNewsCategory,
+    activeNewBatchSet,
     sortMode,
     mixSeed,
     searchQuery,
@@ -522,6 +579,12 @@ export const TopicList: React.FC<TopicListProps> = ({
       didMountVisibleResetRef.current = true;
       return;
     }
+    if (activeNewBatchIds.length > 0) {
+      const targetCount = Math.max(INITIAL_VISIBLE_POSTS, activeNewBatchIds.length);
+      setVisibleCount(targetCount);
+      setScrollCap(Math.max(KIJIWENI_GATE_BATCH, targetCount));
+      return;
+    }
     setVisibleCount(INITIAL_VISIBLE_POSTS);
     setScrollCap(KIJIWENI_GATE_BATCH);
   }, [
@@ -533,6 +596,7 @@ export const TopicList: React.FC<TopicListProps> = ({
     searchQuery,
     onlyMine,
     onlyPrivate,
+    activeNewBatchIds.length,
   ]);
 
   const kijiweniNewsCategoryCounts = useMemo(() => {
@@ -1835,6 +1899,23 @@ export const TopicList: React.FC<TopicListProps> = ({
             <div
               className={`w-full min-w-0 max-w-full ${kijiweniFeedClasses.feedBgClass} ${kijiweniFeedClasses.outerMarginClass} ${kijiweniFeedClasses.gapClass} py-2 pb-4`}
             >
+              {activeNewBatchSet && (
+                <div className="mb-2 flex items-center justify-between gap-2 border-y border-[#1D9BF0]/25 bg-[#1D9BF0]/10 px-4 py-2.5 text-xs font-bold text-[#0E2640]">
+                  <span>
+                    {tr(
+                      `Unaona machapisho ${filteredTopics.length} mapya uliyoyafungua`,
+                      `Viewing ${filteredTopics.length} newly arrived posts`
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleClearNewBatchFocus}
+                    className="inline-flex min-h-[34px] shrink-0 items-center rounded-lg bg-[#1D9BF0] px-3 py-1 text-[11.5px] font-bold text-white transition-colors hover:bg-[#1A8CD8]"
+                  >
+                    {tr('Onyesha yote', 'Show all posts')}
+                  </button>
+                </div>
+              )}
               {(() => {
                 let remainingEagerBudget = 100;
                 return paginatedTopics.map((post, idx) => {

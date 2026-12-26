@@ -514,16 +514,10 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
     };
   }, [activeAppearance.postDensity, isScholarlyPost, isNewsPost]);
 
-  const hasStoredOriginalEn = Boolean(
-    isNewsPost &&
-      ((post.newsOriginalTitle && post.newsOriginalTitle.trim()) ||
-        (post.newsOriginalBody && post.newsOriginalBody.trim()))
-  );
-  const postLooksEnglish = useMemo(
+  const postBodyIsEnglish = useMemo(
     () =>
       Boolean(
         isNewsPost &&
-          !hasStoredOriginalEn &&
           isLikelyEnglishNewsItem({
             id: post.id,
             title: post.title,
@@ -534,8 +528,16 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
             category: 'world',
           })
       ),
-    [isNewsPost, hasStoredOriginalEn, post.id, post.title, post.body, post.newsSource]
+    [isNewsPost, post.id, post.title, post.body, post.newsSource]
   );
+
+  const hasStoredOriginalEn = Boolean(
+    isNewsPost &&
+      !postBodyIsEnglish &&
+      ((post.newsOriginalTitle && post.newsOriginalTitle.trim()) ||
+        (post.newsOriginalBody && post.newsOriginalBody.trim()))
+  );
+  const postLooksEnglish = postBodyIsEnglish;
 
   // Auto-translate any older English AI news post to Swahili first on mount (cached in localStorage)
   useEffect(() => {
@@ -1516,6 +1518,10 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           initialPreviewLimit={6}
           priorityLoad={priorityLoad}
           eagerImageCount={eagerImageCount}
+          flushEdge={
+            activeAppearance.imageFitPresentation !== 'gallery_padding' &&
+            activeAppearance.imageFitPresentation !== 'framed_card'
+          }
           variant={isPosterCard ? 'poster_card' : 'default'}
           kijiweniAppearance={activeAppearance}
           className={
