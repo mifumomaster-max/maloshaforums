@@ -862,6 +862,102 @@ export interface MaloshaSpeechResult {
   language: 'sw' | 'en';
 }
 
+export function prepareSpeechTextClient(raw: string, targetLang: 'sw' | 'en'): string {
+  let text = String(raw || '')
+    .replace(/```[\s\S]*?```/g, targetLang === 'sw' ? ' ' : ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*•]\s+/gm, '')
+    .replace(/^\s*\d+\.\s+/gm, '')
+    .replace(/^>\s+/gm, '')
+    .replace(/[*_~|]/g, ' ')
+    .replace(/\s*\n+\s*/g, '. ')
+    .replace(/\.\s*\./g, '.')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (targetLang === 'sw') {
+    text = text
+      .replace(/\bDkt\./gi, 'Daktari')
+      .replace(/\bMhe\./gi, 'Mheshimiwa')
+      .replace(/\bBw\./gi, 'Bwana')
+      .replace(/\bBi\./gi, 'Bibi')
+      .replace(/\bProf\./gi, 'Profesa')
+      .replace(/\bTz\b/gi, 'Tanzania')
+      .replace(/\bTZ\b/g, 'Tanzania')
+      .replace(/\bkm\b/gi, 'kilomita');
+  }
+  return text;
+}
+
+export function splitSpeechSegmentsClient(raw: string, maxLen = 165): string[] {
+  const clean = (raw || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+
+  const sentences = clean.split(/(?<=[.!?;\n])\s+/);
+  const chunks: string[] = [];
+  let buf = '';
+
+  const pushOversized = (segment: string) => {
+    const words = segment.split(/\s+/);
+    let wBuf = '';
+    for (const w of words) {
+      if (!w) continue;
+      if (w.length > maxLen) {
+        if (wBuf) {
+          chunks.push(wBuf);
+          wBuf = '';
+        }
+        for (let i = 0; i < w.length; i += maxLen) {
+          chunks.push(w.slice(i, i + maxLen));
+        }
+      } else if (wBuf && wBuf.length + 1 + w.length > maxLen) {
+        chunks.push(wBuf);
+        wBuf = w;
+      } else {
+        wBuf = wBuf ? `${wBuf} ${w}` : w;
+      }
+    }
+    if (wBuf) chunks.push(wBuf);
+  };
+
+  for (const s of sentences) {
+    const part = s.trim();
+    if (!part) continue;
+    if (part.length > maxLen) {
+      if (buf) {
+        chunks.push(buf);
+        buf = '';
+      }
+      pushOversized(part);
+    } else if (buf && buf.length + 1 + part.length > maxLen) {
+      chunks.push(buf);
+      buf = part;
+    } else {
+      buf = buf ? `${buf} ${part}` : part;
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks;
+}
+
+export function buildPublicTtsUrls(text: string, targetLang: 'sw' | 'en'): string[] {
+  const cleaned = prepareSpeechTextClient(text, targetLang).slice(0, 6000);
+  const segments = splitSpeechSegmentsClient(cleaned, 165).slice(0, 40);
+  return segments.map(
+    (seg) =>
+      `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${targetLang}&ttsspeed=0.95&q=${encodeURIComponent(seg)}`
+  );
+}
+
+export function isStaticHostingForTts(): boolean {
+  return isFirebaseHostingDomain();
+}
+
 export async function synthesizeMaloshaSpeech(
   text: string,
   preferredLang: 'sw' | 'en' | 'auto' = 'auto'

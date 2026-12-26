@@ -29,6 +29,7 @@ export default defineConfig(() => {
           theme_color: '#0E2640',
           background_color: '#0E2640',
           display: 'standalone',
+          prefer_related_applications: false,
           start_url: '/',
           scope: '/',
           lang: 'sw',

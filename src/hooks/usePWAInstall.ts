@@ -145,8 +145,29 @@ export function usePWAInstall() {
   const install = useCallback(async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
     let promptEvent = deferredPrompt || window.__deferredPWAPrompt;
 
-    // Wait briefly if browser is still finalizing service worker / manifest installability
-    if (!promptEvent && typeof window !== 'undefined') {
+    if (promptEvent) {
+      try {
+        const promptPromise = promptEvent.prompt();
+        setInstalling(true);
+        await promptPromise;
+        const { outcome } = await promptEvent.userChoice;
+        if (outcome === 'accepted') {
+          writePersistedInstalledFlag(true);
+          setIsInstalled(true);
+          setDeferredPrompt(null);
+          window.__deferredPWAPrompt = null;
+          window.dispatchEvent(new CustomEvent('malosha-pwa-installed'));
+        }
+        return outcome;
+      } catch {
+        return 'unavailable';
+      } finally {
+        setInstalling(false);
+      }
+    }
+
+    // Brief wait only if the browser is still finishing installability check
+    if (typeof window !== 'undefined') {
       promptEvent = await new Promise<BeforeInstallPromptEvent | null>((resolve) => {
         let settled = false;
         const finish = (ev: BeforeInstallPromptEvent | null) => {
@@ -157,7 +178,7 @@ export function usePWAInstall() {
           resolve(ev);
         };
         const onReady = () => finish(window.__deferredPWAPrompt || null);
-        const timer = window.setTimeout(() => finish(window.__deferredPWAPrompt || null), 650);
+        const timer = window.setTimeout(() => finish(window.__deferredPWAPrompt || null), 500);
         window.addEventListener('malosha-pwa-prompt-ready', onReady, { once: true });
       });
     }

@@ -2385,6 +2385,29 @@ async function startServer() {
       if (!audioBase64) {
         throw new Error('Empty TTS audio response');
       }
+      // Wrap raw PCM (e.g. audio/L16;rate=24000) into a standard RIFF/WAV container for browser <audio>
+      const lowerMime = mimeType.toLowerCase();
+      if (lowerMime.includes('l16') || lowerMime.includes('pcm')) {
+        const rateMatch = lowerMime.match(/rate=(\d+)/);
+        const sampleRate = rateMatch ? Math.max(8000, Math.min(48000, Number(rateMatch[1]))) : 24000;
+        const pcmBytes = Buffer.from(audioBase64, 'base64');
+        const wavHeader = Buffer.alloc(44);
+        wavHeader.write('RIFF', 0);
+        wavHeader.writeUInt32LE(36 + pcmBytes.length, 4);
+        wavHeader.write('WAVE', 8);
+        wavHeader.write('fmt ', 12);
+        wavHeader.writeUInt32LE(16, 16); // PCM chunk size
+        wavHeader.writeUInt16LE(1, 20); // PCM format
+        wavHeader.writeUInt16LE(1, 22); // mono
+        wavHeader.writeUInt32LE(sampleRate, 24);
+        wavHeader.writeUInt32LE(sampleRate * 2, 28); // byte rate (16-bit mono)
+        wavHeader.writeUInt16LE(2, 32); // block align
+        wavHeader.writeUInt16LE(16, 34); // bits per sample
+        wavHeader.write('data', 36);
+        wavHeader.writeUInt32LE(pcmBytes.length, 40);
+        audioBase64 = Buffer.concat([wavHeader, pcmBytes]).toString('base64');
+        mimeType = 'audio/wav';
+      }
       return { audioBase64, mimeType };
     };
 
