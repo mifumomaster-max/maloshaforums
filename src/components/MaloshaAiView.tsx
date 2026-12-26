@@ -61,7 +61,6 @@ import {
   getLiveAiStreamText,
   getShareableMAiUrl,
   isAiConvPending,
-  isStaticHostingForTts,
   loadAiConversations,
   loadAiUserMemory,
   prepareSpeechTextClient,
@@ -1732,7 +1731,47 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
       return { playedAny, completedAll: true };
     };
 
-    const playChunkedWebSpeech = (): boolean => {
+    const findMatchingDeviceVoice = (): SpeechSynthesisVoice | null => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+      const voices = window.speechSynthesis.getVoices();
+      if (!voices.length) return null;
+      if (detectedLang === 'sw') {
+        return (
+          voices.find((v) => v.lang.toLowerCase().startsWith('sw-tz')) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith('sw-ke')) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith('sw')) ||
+          voices.find((v) => /swahili|kiswahili|tanzania|kenya/i.test(v.name)) ||
+          null
+        );
+      }
+      return (
+        voices.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('en-us')) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('en')) ||
+        voices[0] ||
+        null
+      );
+    };
+
+    const waitForVoicesReady = async (): Promise<SpeechSynthesisVoice | null> => {
+      const immediate = findMatchingDeviceVoice();
+      if (immediate) return immediate;
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+      if (window.speechSynthesis.getVoices().length > 0) return null;
+      return new Promise<SpeechSynthesisVoice | null>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          window.clearTimeout(timer);
+          resolve(findMatchingDeviceVoice());
+        };
+        const timer = window.setTimeout(finish, 300);
+        window.speechSynthesis.addEventListener?.('voiceschanged', finish, { once: true });
+      });
+    };
+
+    const playChunkedWebSpeech = (preferred: SpeechSynthesisVoice | null): boolean => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
         return false;
       }
@@ -1743,15 +1782,6 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
       try {
         window.speechSynthesis.cancel();
         window.speechSynthesis.resume?.();
-        const voices = window.speechSynthesis.getVoices();
-        const preferred =
-          (detectedLang === 'sw'
-            ? voices.find((v) => v.lang.toLowerCase().startsWith('sw-tz')) ||
-              voices.find((v) => v.lang.toLowerCase().startsWith('sw'))
-            : voices.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ||
-              voices.find((v) => v.lang.toLowerCase().startsWith('en-us')) ||
-              voices.find((v) => v.lang.toLowerCase().startsWith('en'))) ||
-          voices[0];
 
         let idx = 0;
         const speakNext = () => {
@@ -1817,66 +1847,74 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
 
     setLoadingSpeakMsgId(msg.id);
 
-    // Tier 1: Server neural TTS (Gemini Tanzanian Kiswahili Sanifu / Standard English)
-    // Skip straight to Tier 2 on static Firebase Hosting where /api/* does not exist
-    if (!isStaticHostingForTts()) {
-      const neuralChunks = splitSpeechSegmentsClient(spokenText, 1150).slice(0, 8);
-      if (neuralChunks.length > 0) {
-        try {
-          const firstRes = await synthesizeMaloshaSpeech(neuralChunks[0], detectedLang);
-          if (speechSessionRef.current !== sessionId) return;
+    // Tier 1: Authentic Tanzanian Kiswahili Sanifu / Standard English Neural Voice (Gemini sw-TZ Kore)
+    // Tries same-origin /api/malosha-ai/tts first, then Cloudflare Worker /tts with Firebase ID token on Firebase Hosting
+    const neuralChunks = splitSpeechSegmentsClient(spokenText, 1150).slice(0, 8);
+    if (neuralChunks.length > 0) {
+      try {
+        const firstRes = await synthesizeMaloshaSpeech(neuralChunks[0], detectedLang, user);
+        if (speechSessionRef.current !== sessionId) return;
 
-          if (firstRes && firstRes.audioBase64) {
-            const collectedUrls: string[] = [
-              base64ToBlobUrl(firstRes.audioBase64, firstRes.mimeType),
-            ];
-            let nextPromise =
-              neuralChunks.length > 1
-                ? synthesizeMaloshaSpeech(neuralChunks[1], detectedLang)
-                : null;
-            let playedAny = false;
+        if (firstRes && firstRes.audioBase64) {
+          const collectedUrls: string[] = [
+            base64ToBlobUrl(firstRes.audioBase64, firstRes.mimeType),
+          ];
+          let nextPromise =
+            neuralChunks.length > 1
+              ? synthesizeMaloshaSpeech(neuralChunks[1], detectedLang, user)
+              : null;
+          let playedAny = false;
 
-            for (let i = 0; i < neuralChunks.length; i += 1) {
+          for (let i = 0; i < neuralChunks.length; i += 1) {
+            if (speechSessionRef.current !== sessionId) return;
+            let currentUrl = collectedUrls[i];
+            if (!currentUrl && nextPromise) {
+              const resolved = await nextPromise;
               if (speechSessionRef.current !== sessionId) return;
-              let currentUrl = collectedUrls[i];
-              if (!currentUrl && nextPromise) {
-                const resolved = await nextPromise;
-                if (speechSessionRef.current !== sessionId) return;
-                if (!resolved?.audioBase64) break;
-                currentUrl = base64ToBlobUrl(resolved.audioBase64, resolved.mimeType);
-                collectedUrls[i] = currentUrl;
-              }
-              if (!currentUrl) break;
+              if (!resolved?.audioBase64) break;
+              currentUrl = base64ToBlobUrl(resolved.audioBase64, resolved.mimeType);
+              collectedUrls[i] = currentUrl;
+            }
+            if (!currentUrl) break;
 
-              if (i + 1 < neuralChunks.length && i > 0) {
-                nextPromise = synthesizeMaloshaSpeech(neuralChunks[i + 1], detectedLang);
-              } else if (i + 1 >= neuralChunks.length) {
-                nextPromise = null;
-              }
-
-              const ok = await playSingleUrl(currentUrl, false, () => {
-                playedAny = true;
-              });
-              if (!ok || speechSessionRef.current !== sessionId) break;
+            if (i + 1 < neuralChunks.length && i > 0) {
+              nextPromise = synthesizeMaloshaSpeech(neuralChunks[i + 1], detectedLang, user);
+            } else if (i + 1 >= neuralChunks.length) {
+              nextPromise = null;
             }
 
-            if (collectedUrls.length === neuralChunks.length) {
-              ttsBlobCacheRef.current.set(cacheKey, collectedUrls);
-            }
-            if (playedAny) {
-              finishWithStateReset();
-              return;
-            }
+            const ok = await playSingleUrl(currentUrl, false, () => {
+              playedAny = true;
+            });
+            if (!ok || speechSessionRef.current !== sessionId) break;
           }
-        } catch {
-          // Fall through cleanly to Tier 2 MP3 stream
+
+          if (collectedUrls.length === neuralChunks.length) {
+            ttsBlobCacheRef.current.set(cacheKey, collectedUrls);
+          }
+          if (playedAny) {
+            finishWithStateReset();
+            return;
+          }
         }
+      } catch {
+        // Fall through cleanly to Tier 2 device Tanzanian/Swahili voice
       }
     }
 
     if (speechSessionRef.current !== sessionId) return;
 
-    // Tier 2: Zero-backend MP3 audio chunks (works directly on Firebase Hosting with no-referrer)
+    // Tier 2: Prefer real device-installed East African Kiswahili (sw-TZ / sw-KE) voice on Android/iOS
+    const deviceVoice = await waitForVoicesReady();
+    if (speechSessionRef.current !== sessionId) return;
+    if (deviceVoice) {
+      const startedNative = playChunkedWebSpeech(deviceVoice);
+      if (startedNative) return;
+    }
+
+    if (speechSessionRef.current !== sessionId) return;
+
+    // Tier 3: Zero-backend MP3 fallback only when neither neural TTS nor a local Swahili voice is present
     const publicMp3Urls = buildPublicTtsUrls(spokenText, detectedLang);
     if (publicMp3Urls.length > 0) {
       const publicResult = await playUrlSequence(publicMp3Urls, true);
@@ -1889,9 +1927,9 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
 
     if (speechSessionRef.current !== sessionId) return;
 
-    // Tier 3: Short-chunked browser Web Speech API fallback (avoids 15s Chromium cutoff)
-    const startedWebSpeech = playChunkedWebSpeech();
-    if (!startedWebSpeech) {
+    // Final attempt with any browser voice before reporting error
+    const startedAny = playChunkedWebSpeech(null);
+    if (!startedAny) {
       finishWithStateReset();
       onToast?.(
         tr(

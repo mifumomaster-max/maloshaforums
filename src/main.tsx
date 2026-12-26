@@ -1,5 +1,4 @@
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { isFirestoreInternalAssertionError, recoverFromFirestoreAssertion } from './firebase';
 import './index.css';
@@ -54,12 +53,17 @@ if (typeof window !== 'undefined' && 'caches' in window) {
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
-    registerSW({
-      immediate: true,
-      onRegisterError(error) {
+    void navigator.serviceWorker
+      .register('/sw.js', { scope: '/' })
+      .then((reg) => {
+        void reg.update().catch(() => {});
+      })
+      .catch((error) => {
         console.error('PWA service worker registration error:', error);
-      },
-    });
+        void navigator.serviceWorker
+          .register('/sw-notifications.js', { scope: '/' })
+          .catch(() => {});
+      });
   } else {
     void navigator.serviceWorker
       .getRegistrations()

@@ -958,28 +958,52 @@ export function isStaticHostingForTts(): boolean {
   return isFirebaseHostingDomain();
 }
 
+function arrayBufferToBase64Client(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return window.btoa(binary);
+}
+
 export async function synthesizeMaloshaSpeech(
   text: string,
-  preferredLang: 'sw' | 'en' | 'auto' = 'auto'
+  preferredLang: 'sw' | 'en' | 'auto' = 'auto',
+  user?: User | null
 ): Promise<MaloshaSpeechResult | null> {
   const clean = text.trim();
-  if (!clean || isFirebaseHostingDomain()) return null;
-  try {
-    const resp = await fetchWithTimeout(
-      '/api/malosha-ai/tts',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ text: clean.slice(0, 2200), lang: preferredLang }),
-      },
-      23000
-    );
-    const ct = resp.headers.get('content-type') || '';
-    if (!resp.ok || ct.toLowerCase().includes('text/html')) return null;
+  if (!clean) return null;
+
+  const targetLang: 'sw' | 'en' =
+    preferredLang === 'en'
+      ? 'en'
+      : preferredLang === 'sw'
+        ? 'sw'
+        : detectSpokenLanguageClient(clean, 'sw');
+  const styleInstruction =
+    targetLang === 'sw'
+      ? 'Mzungumzaji mzawa wa Tanzania anayesoma Kiswahili sanifu kwa lafudhi halisi ya Tanzania (Dar es Salaam na Zanzibar), sauti safi, tulivu, changamfu na yenye matamshi sahihi ya Kiswahili bila lafudhi ya Kiingereza.'
+      : 'Clear, articulate Standard English narrator speaking naturally with crisp pronunciation and warm, steady pacing.';
+
+  const parseTtsResponse = async (resp: Response): Promise<MaloshaSpeechResult | null> => {
+    if (!resp.ok) return null;
+    const ct = (resp.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html')) return null;
+    if (ct.startsWith('audio/')) {
+      const buf = await resp.arrayBuffer();
+      if (!buf || buf.byteLength < 64) return null;
+      return {
+        audioBase64: arrayBufferToBase64Client(buf),
+        mimeType: ct.split(';')[0] || 'audio/wav',
+        language: targetLang,
+      };
+    }
     const raw = await resp.text();
     if (isHtmlSpaPayload(raw, ct)) return null;
     const parsed = JSON.parse(raw) as Partial<MaloshaSpeechResult>;
-    if (typeof parsed.audioBase64 === 'string' && parsed.audioBase64.length > 0) {
+    if (typeof parsed.audioBase64 === 'string' && parsed.audioBase64.length > 64) {
       return {
         audioBase64: parsed.audioBase64,
         mimeType: parsed.mimeType || 'audio/wav',
@@ -987,9 +1011,65 @@ export async function synthesizeMaloshaSpeech(
       };
     }
     return null;
-  } catch {
-    return null;
+  };
+
+  const payload = JSON.stringify({
+    text: clean.slice(0, 2200),
+    lang: preferredLang,
+    languageCode: targetLang === 'en' ? 'en-US' : 'sw-TZ',
+    voice: targetLang === 'en' ? 'Puck' : 'Kore',
+    style: styleInstruction,
+  });
+
+  // 1) Try same-origin Express backend first (Gemini Tanzanian Kiswahili Sanifu neural TTS)
+  if (!isFirebaseHostingDomain()) {
+    try {
+      const resp = await fetchWithTimeout(
+        '/api/malosha-ai/tts',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json, audio/*' },
+          body: payload,
+        },
+        23000
+      );
+      const parsed = await parseTtsResponse(resp);
+      if (parsed) return parsed;
+    } catch {
+      // Fall through to Cloudflare Worker /tts
+    }
   }
+
+  // 2) Try Cloudflare Worker /tts with Firebase ID token (for Firebase Hosting & fallback)
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, audio/*',
+    };
+    if (user) {
+      try {
+        const token = await user.getIdToken();
+        if (token) headers.Authorization = `Bearer ${token}`;
+      } catch {
+        // Proceed without token if unavailable
+      }
+    }
+    const workerResp = await fetchWithTimeout(
+      `${MALOSHA_AI_WORKER_URL}/tts`,
+      {
+        method: 'POST',
+        headers,
+        body: payload,
+      },
+      20000
+    );
+    const parsedWorker = await parseTtsResponse(workerResp);
+    if (parsedWorker) return parsedWorker;
+  } catch {
+    // Worker /tts not enabled yet or offline
+  }
+
+  return null;
 }
 
 export interface TranslatedNewsContent {
