@@ -225,9 +225,28 @@ export async function getPushServiceWorkerRegistration(
     return null;
   }
 
+  const primarySwUrl = import.meta.env.PROD ? '/sw.js' : '/sw-notifications.js';
+
   try {
     const existing = await navigator.serviceWorker.getRegistration('/');
     if (existing) {
+      const scriptUrl =
+        existing.active?.scriptURL ||
+        existing.waiting?.scriptURL ||
+        existing.installing?.scriptURL ||
+        '';
+      if (import.meta.env.PROD && scriptUrl.includes('sw-notifications.js')) {
+        // Upgrade push-only worker to full PWA + push /sw.js
+        const upgraded = await navigator.serviceWorker.register('/sw.js', {
+          scope: '/',
+          updateViaCache: 'none',
+        });
+        const readyUpgraded = await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), timeoutMs)),
+        ]);
+        return readyUpgraded || upgraded;
+      }
       if (existing.active) return existing;
       const readyReg = await Promise.race([
         navigator.serviceWorker.ready,
@@ -240,13 +259,24 @@ export async function getPushServiceWorkerRegistration(
   }
 
   try {
-    const reg = await navigator.serviceWorker.register('/sw-notifications.js', { scope: '/' });
+    const reg = await navigator.serviceWorker.register(primarySwUrl, {
+      scope: '/',
+      updateViaCache: 'none',
+    });
     const readyReg = await Promise.race([
       navigator.serviceWorker.ready,
       new Promise<null>((resolve) => window.setTimeout(() => resolve(null), timeoutMs)),
     ]);
     return readyReg || reg;
   } catch {
+    if (primarySwUrl !== '/sw-notifications.js') {
+      try {
+        const reg = await navigator.serviceWorker.register('/sw-notifications.js', { scope: '/' });
+        return reg;
+      } catch {
+        return null;
+      }
+    }
     return null;
   }
 }

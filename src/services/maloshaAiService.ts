@@ -1,4 +1,9 @@
 import type { User } from 'firebase/auth';
+import type {
+  NoteQuizMatchPair,
+  NoteQuizQuestion,
+  NoteQuizQuestionType,
+} from '../types';
 import {
   getRelevantDavidMaloshaSnippet,
   isDavidMaloshaKnowledgeQuery,
@@ -839,18 +844,41 @@ export function isLikelyEnglishNewsItem(item: DailyNewsItem): boolean {
   return (enHits >= 2 && enHits > swHits) || (enHits >= 1 && swHits === 0);
 }
 
+function stripSpeechMarkupForDetection(raw: string): string {
+  return String(raw || '')
+    .replace(/\[\[QUIZ(?::[^\]]+)?\]\]/gi, ' ')
+    .replace(/\[(?:color|bg)=[^\]]+\]|\[\/(?:color|bg)\]/gi, ' ')
+    .replace(/@\[[^\]]+\]\([^)]+\)/g, ' ')
+    .replace(/\[video:[^\]]+\]/gi, ' ')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/^\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-*:?\s*\|?\s*$/gm, ' ')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, ' ')
+    .replace(/[*_~|#>`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function detectSpokenLanguageClient(text: string, hint: 'sw' | 'en' = 'sw'): 'sw' | 'en' {
-  const clean = (text || '').toLowerCase();
+  const clean = stripSpeechMarkupForDetection(text).toLowerCase();
+  if (!clean) return hint;
+
   const swWords =
     clean.match(
-      /\b(na|ya|wa|za|kwa|katika|kuwa|kwamba|hiyo|hii|hizi|hizo|yake|wake|lake|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|habari|tafadhali|asante|karibu|serikali|watu|mpya|walimu|mwalimu|elimu|shule|chuo|mwaka|leo|jana|kesho|nchini|dunia|taarifa|mambo|muhimu|kutokana|kuhusu|maelezo|jibu|mfano|ndiyo|hapana|sasa|hapa|yako|wako|zetu|wetu|bado|vizuri|zaidi|michezo|tanzania|kiswahili|unaweza|tunaweza|inategemea|sababu)\b/g
+      /\b(na|ya|wa|za|la|cha|vya|kwa|katika|kuwa|kwamba|hiyo|hii|hizi|hizo|hili|hilo|hiki|hivi|hawa|haya|ule|ile|zile|wale|yale|yake|wake|lake|chake|vyake|zake|yangu|wangu|langu|changu|vyangu|zangu|yako|wako|lako|chako|zako|yetu|wetu|letu|chetu|vyetu|zetu|yenu|wenu|lenu|chenu|zenu|yao|wao|lao|chao|vyao|zao|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|kama|hivyo|ndivyo|habari|tafadhali|asante|karibu|serikali|watu|mtu|mpya|walimu|mwalimu|elimu|shule|chuo|mwaka|leo|jana|kesho|nchini|dunia|taarifa|mambo|jambo|kitu|vitu|muhimu|kutokana|kuhusu|maelezo|muhtasari|jibu|mfano|ndiyo|hapana|sasa|hapa|pale|kule|huko|humu|ndani|nje|juu|chini|mbele|nyuma|bado|tayari|vizuri|zaidi|kabisa|halisi|sanifu|michezo|tanzania|kiswahili|unaweza|tunaweza|naweza|wanaweza|anaweza|inategemea|sababu|maana|ajili|bila|pamoja|peke|kila|baadhi|yote|wote|zote|lote|chote|vyote|mengi|wengi|nyingi|kubwa|ndogo|nzuri|mbaya|njema|salama|amani|furaha|shukrani|shukurani|maombi|ibada|mahubiri|somo|masomo|kikao|maazimio|ajenda|mwenyekiti|katibu|mhubiri|mungu|bwana|yesu|neno|biblia|andiko|familia|nyumbani|kazini|rafiki|ndugu|kazi|maisha|mpango|mipango|malengo|lengo|tarehe|siku|wiki|mwezi|asubuhi|mchana|jioni|usiku|fedha|pesa|biashara|mradi|tatizo|changamoto|suluhisho|hatua|kwanza|pili|tatu|mwisho|kichwa|dayari|kumbukumbu|ambapo|ambaye|ambao|ambayo|ambazo|ambacho|ambavyo|ambalo|mimi|wewe|yeye|sisi|ninyi|nina|tuna|wana|ana|una|kina|vina|lina|yana|kuna|hakuna|nilikuwa|tulikuwa|walikuwa|alikuwa|ilikuwa|zilikuwa|kilikuwa|amekuwa|wamekuwa|tumekuwa|nimekuwa|imekuwa|atakuwa|watakuwa|tutakuwa|nitakuwa|itakuwa|nimefanya|tumefanya|walifanya|alifanya|kufanya|kusema|kwenda|kuja|kuona|kujua|kupata|kutoa|kuomba|kushukuru|kusoma|kuandika|kujifunza|kufundisha|kusikiliza|kuanza|kumaliza|kuendelea|kuamini|kutaka|kupenda|kuweza|hadi|mpaka|tangu|kisha|halafu|basi|ndipo|tena|niko|tuko|yuko|sija|basi|karibuni|nimeamka|nikaenda|nikafanya|tulifanya|tulijadili)\b/g
     ) || [];
   const enWords =
     clean.match(
-      /\b(the|and|for|with|that|this|these|those|from|have|has|had|are|was|were|will|would|could|should|about|into|over|after|before|between|new|how|why|what|when|where|which|their|your|our|more|than|its|not|but|can|now|year|people|because|therefore|example|summary|please|thank|hello|english|explain|answer|steps|however|although|through)\b/g
+      /\b(the|and|for|with|that|this|these|those|from|have|has|had|are|was|were|will|would|could|should|about|into|over|after|before|between|how|why|what|when|where|which|their|your|our|more|than|its|not|but|can|people|because|therefore|example|summary|please|thank|hello|english|explain|answer|steps|however|although|through|they|them|there|here|been|being|make|made|also|very|much|some|such|each|other|only|just|should|might|must)\b/g
     ) || [];
-  if (swWords.length >= enWords.length + 2) return 'sw';
-  if (enWords.length >= swWords.length + 2) return 'en';
+
+  if (swWords.length >= 2 && enWords.length === 0) return 'sw';
+  if (swWords.length >= 2 && swWords.length * 1.4 >= enWords.length) return 'sw';
+  if (enWords.length >= 3 && swWords.length === 0) return 'en';
+  if (enWords.length >= swWords.length * 2 + 2) return 'en';
   if (swWords.length > enWords.length) return 'sw';
   if (enWords.length > swWords.length) return 'en';
   return hint;
@@ -864,11 +892,18 @@ export interface MaloshaSpeechResult {
 
 export function prepareSpeechTextClient(raw: string, targetLang: 'sw' | 'en'): string {
   let text = String(raw || '')
-    .replace(/```[\s\S]*?```/g, targetLang === 'sw' ? ' ' : ' ')
+    .replace(/\[\[QUIZ(?::[^\]]+)?\]\]/gi, ' ')
+    .replace(/\[(?:color|bg)=[^\]]+\]|\[\/(?:color|bg)\]/gi, '')
+    .replace(/@\[video\|([^\]]+)\]\([^)]+\)/gi, ' ')
+    .replace(/@\[[^\]]+\]\([^)]+\)/g, ' ')
+    .replace(/\[video:[^\]]+\]/gi, ' ')
+    .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
     .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/^\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-*:?\s*\|?\s*$/gm, ' ')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, ' ')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/^\s*[-*•]\s+/gm, '')
     .replace(/^\s*\d+\.\s+/gm, '')
@@ -886,11 +921,17 @@ export function prepareSpeechTextClient(raw: string, targetLang: 'sw' | 'en'): s
       .replace(/\bBw\./gi, 'Bwana')
       .replace(/\bBi\./gi, 'Bibi')
       .replace(/\bProf\./gi, 'Profesa')
+      .replace(/\bn\.k\./gi, 'na kadhalika')
+      .replace(/\bmf\./gi, 'mfano')
+      .replace(/\bk\.m\./gi, 'kwa mfano')
+      .replace(/\bS\.L\.P\.?/gi, 'Sanduku la Posta')
+      .replace(/\bTZS\b/gi, 'shilingi za Tanzania')
+      .replace(/\bsh\./gi, 'shilingi')
       .replace(/\bTz\b/gi, 'Tanzania')
       .replace(/\bTZ\b/g, 'Tanzania')
       .replace(/\bkm\b/gi, 'kilomita');
   }
-  return text;
+  return text.replace(/(\.\s*){2,}/g, '. ').trim();
 }
 
 export function splitSpeechSegmentsClient(raw: string, maxLen = 165): string[] {
@@ -946,11 +987,12 @@ export function splitSpeechSegmentsClient(raw: string, maxLen = 165): string[] {
 }
 
 export function buildPublicTtsUrls(text: string, targetLang: 'sw' | 'en'): string[] {
-  const cleaned = prepareSpeechTextClient(text, targetLang).slice(0, 6000);
-  const segments = splitSpeechSegmentsClient(cleaned, 165).slice(0, 40);
+  const cleaned = prepareSpeechTextClient(text, targetLang).slice(0, 8000);
+  const segments = splitSpeechSegmentsClient(cleaned, 155).slice(0, 55);
+  const tl = targetLang === 'en' ? 'en-GB' : 'sw-TZ';
   return segments.map(
     (seg) =>
-      `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${targetLang}&ttsspeed=0.95&q=${encodeURIComponent(seg)}`
+      `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${tl}&ttsspeed=0.95&q=${encodeURIComponent(seg)}`
   );
 }
 
@@ -984,8 +1026,8 @@ export async function synthesizeMaloshaSpeech(
         : detectSpokenLanguageClient(clean, 'sw');
   const styleInstruction =
     targetLang === 'sw'
-      ? 'Mzungumzaji mzawa wa Tanzania anayesoma Kiswahili sanifu kwa lafudhi halisi ya Tanzania (Dar es Salaam na Zanzibar), sauti safi, tulivu, changamfu na yenye matamshi sahihi ya Kiswahili bila lafudhi ya Kiingereza.'
-      : 'Clear, articulate Standard English narrator speaking naturally with crisp pronunciation and warm, steady pacing.';
+      ? 'Mzungumzaji mwanamke mzawa wa Tanzania anayesoma Kiswahili sanifu kwa lafudhi halisi ya Tanzania (Dar es Salaam na Zanzibar), sauti safi, tulivu, changamfu na yenye matamshi sahihi ya Kiswahili bila lafudhi ya Kiingereza.'
+      : 'Warm, articulate female Standard English narrator speaking naturally with crisp pronunciation and calm, steady pacing.';
 
   const parseTtsResponse = async (resp: Response): Promise<MaloshaSpeechResult | null> => {
     if (!resp.ok) return null;
@@ -1017,7 +1059,7 @@ export async function synthesizeMaloshaSpeech(
     text: clean.slice(0, 2200),
     lang: preferredLang,
     languageCode: targetLang === 'en' ? 'en-US' : 'sw-TZ',
-    voice: targetLang === 'en' ? 'Puck' : 'Kore',
+    voice: 'Kore',
     style: styleInstruction,
   });
 
@@ -2771,5 +2813,301 @@ export function startBackgroundAiRequest({
       });
     }
   })();
+}
+
+// =========================================================================
+// M-Ai Quiz & Question Generator (Multiple Choice, Matching & Short Answer)
+// =========================================================================
+
+export interface GeneratedQuizDraftInput {
+  noteTitle?: string;
+  noteBody?: string;
+  questionType: 'mixed' | NoteQuizQuestionType;
+  count: number;
+  marksPerQuestion: number;
+  language: 'auto' | 'sw' | 'en';
+  topicHint?: string;
+  user?: User | null;
+}
+
+function shufflePoolAvoidingIdentity(values: string[]): string[] {
+  const arr = [...values];
+  if (arr.length < 2) return arr;
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  const sameOrder = arr.every((v, idx) => v === values[idx]);
+  if (sameOrder && arr.length >= 2) {
+    const first = arr.shift()!;
+    arr.push(first);
+  }
+  return arr;
+}
+
+function stripInlineTokensForQuiz(raw: string): string {
+  return (raw || '')
+    .replace(/\[\[QUIZ(?::[^\]]+)?\]\]/gi, ' ')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+    .replace(/\[video:[^\]]+\]/gi, ' ')
+    .replace(/\[color=[^\]]+\]|\[\/color\]/gi, '')
+    .replace(/\[bg=[^\]]+\]|\[\/bg\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeGeneratedQuizQuestions(
+  rawList: unknown[],
+  defaultMarks = 5
+): NoteQuizQuestion[] {
+  const out: NoteQuizQuestion[] = [];
+  const stamp = Date.now();
+  const safeDefaultMarks = Math.max(1, Math.min(100, Math.round(defaultMarks || 5)));
+
+  for (let i = 0; i < Math.min(rawList.length, 15); i += 1) {
+    const item = rawList[i] as Record<string, unknown> | null;
+    if (!item || typeof item !== 'object') continue;
+    const rawPrompt = typeof item.prompt === 'string' ? item.prompt.trim() : '';
+    if (!rawPrompt) continue;
+
+    const type: NoteQuizQuestionType =
+      item.type === 'matching' || item.type === 'short_answer' || item.type === 'multiple_choice'
+        ? item.type
+        : 'multiple_choice';
+    const marksNum = Number(item.marks ?? safeDefaultMarks);
+    const marks =
+      Number.isFinite(marksNum) && marksNum > 0
+        ? Math.min(100, Math.round(marksNum))
+        : safeDefaultMarks;
+    const id = `q_ai_${stamp}_${i}_${Math.random().toString(36).slice(2, 5)}`;
+
+    if (type === 'multiple_choice') {
+      const options = (Array.isArray(item.options) ? item.options : [])
+        .map((o) => String(o || '').trim())
+        .filter(Boolean)
+        .slice(0, 6);
+      if (options.length < 2) continue;
+      const idx = Math.floor(Number(item.correctOptionIndex ?? 0));
+      const correctOptionIndex = idx >= 0 && idx < options.length ? idx : 0;
+      out.push({
+        id,
+        type: 'multiple_choice',
+        prompt: rawPrompt.slice(0, 580),
+        marks,
+        options,
+        correctOptionIndex,
+      });
+    } else if (type === 'matching') {
+      const rawPairs = Array.isArray(item.matchPairs) ? item.matchPairs : [];
+      const matchPairs: NoteQuizMatchPair[] = rawPairs
+        .map((p, pIdx) => {
+          if (!p || typeof p !== 'object') return null;
+          const rec = p as Record<string, unknown>;
+          const left = String(rec.left || '').trim();
+          const right = String(rec.right || '').trim();
+          if (!left || !right) return null;
+          return {
+            id: `p_ai_${stamp}_${i}_${pIdx}`,
+            left: left.slice(0, 175),
+            right: right.slice(0, 175),
+          };
+        })
+        .filter((p): p is NoteQuizMatchPair => Boolean(p))
+        .slice(0, 8);
+      if (matchPairs.length < 2) continue;
+
+      const usedRights = new Set(matchPairs.map((p) => p.right.toLowerCase()));
+      const matchDistractors = (Array.isArray(item.matchDistractors) ? item.matchDistractors : [])
+        .map((d) => String(d || '').trim().slice(0, 175))
+        .filter((d) => Boolean(d) && !usedRights.has(d.toLowerCase()))
+        .slice(0, 4);
+
+      const orderedRightPool: string[] = [];
+      const seenPool = new Set<string>();
+      for (const p of matchPairs) {
+        const key = p.right.toLowerCase();
+        if (!seenPool.has(key)) {
+          seenPool.add(key);
+          orderedRightPool.push(p.right);
+        }
+      }
+      for (const d of matchDistractors) {
+        const key = d.toLowerCase();
+        if (!seenPool.has(key)) {
+          seenPool.add(key);
+          orderedRightPool.push(d);
+        }
+      }
+      const matchListB = shufflePoolAvoidingIdentity(orderedRightPool);
+      out.push({
+        id,
+        type: 'matching',
+        prompt: rawPrompt.slice(0, 580),
+        marks,
+        matchPairs,
+        ...(matchDistractors.length > 0 ? { matchDistractors } : {}),
+        matchListB,
+      });
+    } else {
+      const acceptableAnswers = (
+        Array.isArray(item.acceptableAnswers) ? item.acceptableAnswers : []
+      )
+        .map((a) => String(a || '').trim().slice(0, 280))
+        .filter(Boolean)
+        .slice(0, 6);
+      const explanationKeywords = (
+        Array.isArray(item.explanationKeywords) ? item.explanationKeywords : []
+      )
+        .map((k) => String(k || '').trim().slice(0, 75))
+        .filter(Boolean)
+        .slice(0, 8);
+      const rubricHint =
+        typeof item.rubricHint === 'string' ? item.rubricHint.trim().slice(0, 200) : '';
+      if (acceptableAnswers.length === 0 && explanationKeywords.length === 0 && !rubricHint) {
+        continue;
+      }
+      out.push({
+        id,
+        type: 'short_answer',
+        prompt: rawPrompt.slice(0, 580),
+        marks,
+        acceptableAnswers: acceptableAnswers.length > 0 ? acceptableAnswers : explanationKeywords.slice(0, 2),
+        explanationKeywords,
+        ...(rubricHint ? { rubricHint } : {}),
+      });
+    }
+  }
+  return out;
+}
+
+export async function generateQuizQuestionsWithAi(
+  input: GeneratedQuizDraftInput
+): Promise<NoteQuizQuestion[]> {
+  const cleanTitle = (input.noteTitle || '').trim().slice(0, 300);
+  const cleanBody = stripInlineTokensForQuiz(input.noteBody || '').slice(0, 6500);
+  const cleanHint = (input.topicHint || '').trim().slice(0, 600);
+  const count = Math.max(1, Math.min(12, Math.round(input.count || 5)));
+  const marks = Math.max(1, Math.min(100, Math.round(input.marksPerQuestion || 5)));
+
+  if (!cleanTitle && !cleanBody && !cleanHint) {
+    throw new Error('Andika notes au mada kwanza ili M-Ai itunge maswali.');
+  }
+
+  let idToken = '';
+  if (input.user) {
+    try {
+      idToken = await input.user.getIdToken();
+    } catch {
+      // Optional for local server endpoint
+    }
+  }
+
+  // 1) Try local/Node Express endpoint first when not on static Firebase Hosting
+  if (!isFirebaseHostingDomain()) {
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+      if (idToken) headers.Authorization = `Bearer ${idToken}`;
+      const resp = await fetchWithTimeout(
+        '/api/malosha-ai/generate-quiz',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            noteTitle: cleanTitle,
+            noteBody: cleanBody,
+            questionType: input.questionType,
+            count,
+            marksPerQuestion: marks,
+            language: input.language,
+            topicHint: cleanHint,
+          }),
+        },
+        42000
+      );
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      if (resp.ok && !ct.includes('text/html')) {
+        const data = (await resp.json()) as { questions?: unknown[] };
+        const parsed = normalizeGeneratedQuizQuestions(data.questions || [], marks);
+        if (parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Fall through to M-Ai chat JSON generation
+    }
+  }
+
+  // 2) Firebase Hosting / Cloudflare Worker path via sendMaloshaAiMessage
+  if (!input.user) {
+    throw new Error('Tafadhali ingia kwenye akaunti yako kwanza ili M-Ai itunge maswali.');
+  }
+
+  const langDirective =
+    input.language === 'en'
+      ? 'Write ALL questions, options, matching pairs, and answers in Standard English.'
+      : input.language === 'sw'
+        ? 'Andika maswali yote, machaguo, kuoanisha na majibu kwa Kiswahili sanifu.'
+        : 'Match the exact language of the notes (Swahili if Swahili, English if English).';
+
+  const typeDirective =
+    input.questionType === 'multiple_choice'
+      ? `Generate ${count} "multiple_choice" questions with 4 options and correctOptionIndex (0-3).`
+      : input.questionType === 'matching'
+        ? `Generate ${count} NECTA-style "matching" questions, each with 4 to 5 matchPairs ({left, right}) and 1-2 matchDistractors.`
+        : input.questionType === 'short_answer'
+          ? `Generate ${count} "short_answer" questions, each with acceptableAnswers, explanationKeywords, and rubricHint.`
+          : `Generate ${count} mixed questions combining "multiple_choice", "matching" (4-5 pairs + 1-2 distractors), and "short_answer".`;
+
+  const prompt = [
+    `Return ONLY valid JSON with format {"questions":[...]} — NO markdown explanation, NO greeting.`,
+    langDirective,
+    typeDirective,
+    `Each question object must use "marks": ${marks} and fields:`,
+    `- multiple_choice: {"type":"multiple_choice","prompt":"...","marks":${marks},"options":["...","...","...","..."],"correctOptionIndex":0}`,
+    `- matching: {"type":"matching","prompt":"...","marks":${marks},"matchPairs":[{"left":"...","right":"..."}],"matchDistractors":["..."]}`,
+    `- short_answer: {"type":"short_answer","prompt":"...","marks":${marks},"acceptableAnswers":["..."],"explanationKeywords":["..."],"rubricHint":"..."}`,
+    cleanHint ? `Focus instruction: ${cleanHint}` : '',
+    cleanTitle ? `Title: ${cleanTitle}` : '',
+    cleanBody ? `Notes:\n${cleanBody.slice(0, 6500)}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const res = await sendMaloshaAiMessage({
+    message: prompt,
+    history: [],
+    attachments: [],
+    user: input.user,
+    responseMode: 'standard',
+  });
+
+  const rawText = (res.text || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const firstBrace = rawText.indexOf('{');
+  const lastBrace = rawText.lastIndexOf('}');
+  const jsonSlice =
+    firstBrace >= 0 && lastBrace > firstBrace ? rawText.slice(firstBrace, lastBrace + 1) : rawText;
+
+  let rawQuestions: unknown[] = [];
+  try {
+    const parsed = JSON.parse(jsonSlice) as { questions?: unknown[] } | unknown[];
+    rawQuestions = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.questions)
+        ? parsed.questions
+        : [];
+  } catch {
+    throw new Error('M-Ai haikutoa muundo sahihi wa maswali. Tafadhali bonyeza jaribu tena.');
+  }
+
+  const normalized = normalizeGeneratedQuizQuestions(rawQuestions, marks);
+  if (normalized.length === 0) {
+    throw new Error('Hakuna maswali yaliyoweza kutengenezwa kutoka kwenye notes hizi.');
+  }
+  return normalized;
 }
 

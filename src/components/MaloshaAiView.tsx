@@ -43,6 +43,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { useMaloshaSpeech } from '../hooks/useMaloshaSpeech';
 import {
   MaloshaAiAttachmentMeta,
   MaloshaAiConversation,
@@ -50,7 +51,6 @@ import {
   MaloshaAiMessage,
   MaloshaAiResponseMode,
   MaloshaAiUserMemory,
-  buildPublicTtsUrls,
   checkMaloshaAiHealth,
   clearAiUserMemory,
   createAiConversation,
@@ -63,16 +63,13 @@ import {
   isAiConvPending,
   loadAiConversations,
   loadAiUserMemory,
-  prepareSpeechTextClient,
   readStoredAiResponseMode,
   saveAiConversations,
   sortConversations,
-  splitSpeechSegmentsClient,
   startBackgroundAiRequest,
   stopBackgroundAiRequest,
   subscribeAiCompletion,
   subscribeAiUpdates,
-  synthesizeMaloshaSpeech,
   writeStoredAiResponseMode,
 } from '../services/maloshaAiService';
 import {
@@ -771,8 +768,17 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   const [historySearch, setHistorySearch] = useState('');
   const [isListeningVoice, setIsListeningVoice] = useState(false);
   const [voiceRecordSec, setVoiceRecordSec] = useState(0);
-  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
-  const [loadingSpeakMsgId, setLoadingSpeakMsgId] = useState<string | null>(null);
+
+  const {
+    speakingId: speakingMsgId,
+    loadingSpeakId: loadingSpeakMsgId,
+    toggleSpeak,
+    stopSpeaking: stopSpeechPlayback,
+  } = useMaloshaSpeech({
+    user,
+    defaultLang: lang === 'en' ? 'en' : 'sw',
+    onError: (msg) => onToast?.(msg, 'error'),
+  });
 
   const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -786,12 +792,6 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   const voiceTimerRef = useRef<number | null>(null);
   const voiceStartMsRef = useRef<number>(0);
   const voiceActionRef = useRef<'attach' | 'send' | 'cancel'>('attach');
-  const speechAudioRef = useRef<HTMLAudioElement | null>(null);
-  const sharedSpeechAudioRef = useRef<HTMLAudioElement | null>(null);
-  const ttsFrameRef = useRef<HTMLIFrameElement | null>(null);
-  const preloadSpeechAudioRef = useRef<HTMLAudioElement | null>(null);
-  const speechSessionRef = useRef<number>(0);
-  const ttsBlobCacheRef = useRef<Map<string, string[]>>(new Map());
 
   const cleanupVoiceResources = useCallback(() => {
     if (voiceTimerRef.current !== null) {
@@ -812,62 +812,9 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     audioChunksRef.current = [];
   }, []);
 
-  const stopSpeechPlayback = useCallback(() => {
-    speechSessionRef.current += 1;
-    if (speechAudioRef.current) {
-      try {
-        speechAudioRef.current.pause();
-        speechAudioRef.current.onended = null;
-        speechAudioRef.current.onerror = null;
-        speechAudioRef.current.onplaying = null;
-        if (
-          speechAudioRef.current === sharedSpeechAudioRef.current ||
-          speechAudioRef.current.id === 'malosha-ai-tts-audio'
-        ) {
-          speechAudioRef.current.removeAttribute('src');
-          speechAudioRef.current.load();
-        } else {
-          speechAudioRef.current.src = '';
-        }
-      } catch {
-        // ignore audio stop error
-      }
-      speechAudioRef.current = null;
-    }
-    if (preloadSpeechAudioRef.current) {
-      try {
-        preloadSpeechAudioRef.current.pause();
-        preloadSpeechAudioRef.current.removeAttribute('src');
-      } catch {
-        // ignore preload stop error
-      }
-      preloadSpeechAudioRef.current = null;
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore synthesis cancel failure
-      }
-    }
-    setSpeakingMsgId(null);
-    setLoadingSpeakMsgId(null);
-  }, []);
-
   useEffect(() => {
-    const cacheMap = ttsBlobCacheRef.current;
     return () => {
       stopSpeechPlayback();
-      cacheMap.forEach((urls) => {
-        urls.forEach((u) => {
-          try {
-            URL.revokeObjectURL(u);
-          } catch {
-            // ignore
-          }
-        });
-      });
-      cacheMap.clear();
       voiceActionRef.current = 'cancel';
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         try {
@@ -1566,379 +1513,17 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   };
 
   const handleToggleSpeakMessage = async (msg: MaloshaAiMessage) => {
-    if (speakingMsgId === msg.id || loadingSpeakMsgId === msg.id) {
-      stopSpeechPlayback();
-      return;
-    }
-    stopSpeechPlayback();
-    const sessionId = speechSessionRef.current;
-
     const spokenText = stripMarkdownToPlainText(msg.content)
       .replace(/https?:\/\/\S+/gi, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 8000);
     if (!spokenText) return;
-
     const detectedLang = detectSpokenLanguageClient(
       spokenText,
       lang === 'en' ? 'en' : 'sw'
     );
-
-    const getNoReferrerPlayer = (): HTMLAudioElement => {
-      try {
-        const doc = ttsFrameRef.current?.contentDocument;
-        if (doc && doc.body) {
-          let meta = doc.head?.querySelector('meta[name="referrer"]');
-          if (!meta && doc.head) {
-            meta = doc.createElement('meta');
-            meta.setAttribute('name', 'referrer');
-            meta.setAttribute('content', 'no-referrer');
-            doc.head.appendChild(meta);
-          }
-          let el = doc.getElementById('malosha-ai-tts-audio') as HTMLAudioElement | null;
-          if (!el) {
-            el = doc.createElement('audio');
-            el.id = 'malosha-ai-tts-audio';
-            el.preload = 'auto';
-            el.setAttribute('playsinline', '');
-            el.setAttribute('referrerpolicy', 'no-referrer');
-            doc.body.appendChild(el);
-          }
-          return el;
-        }
-      } catch {
-        // Fallback to parent audio element
-      }
-      const fallback = sharedSpeechAudioRef.current || new Audio();
-      fallback.setAttribute('referrerpolicy', 'no-referrer');
-      fallback.preload = 'auto';
-      return fallback;
-    };
-
-    const getOrCreatePlayer = (useNoReferrer: boolean): HTMLAudioElement => {
-      if (useNoReferrer) return getNoReferrerPlayer();
-      const el = sharedSpeechAudioRef.current || new Audio();
-      el.preload = 'auto';
-      return el;
-    };
-
-    const base64ToBlobUrl = (base64: string, mimeType: string): string => {
-      const binStr = window.atob(base64);
-      const len = binStr.length;
-      const bytes = new Uint8Array(len);
-      for (let i = 0; i < len; i += 1) {
-        bytes[i] = binStr.charCodeAt(i);
-      }
-      const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
-      return URL.createObjectURL(blob);
-    };
-
-    const playSingleUrl = (
-      url: string,
-      useNoReferrer: boolean,
-      onFirstStart?: () => void
-    ): Promise<boolean> =>
-      new Promise<boolean>((resolve) => {
-        if (speechSessionRef.current !== sessionId) {
-          resolve(false);
-          return;
-        }
-        const audio = getOrCreatePlayer(useNoReferrer);
-        speechAudioRef.current = audio;
-        let settled = false;
-        let started = false;
-        const done = (ok: boolean) => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(startTimer);
-          audio.onended = null;
-          audio.onerror = null;
-          audio.onplaying = null;
-          resolve(ok);
-        };
-        const startTimer = window.setTimeout(() => {
-          if (!started && audio.paused) {
-            done(false);
-          }
-        }, 12000);
-
-        audio.onplaying = () => {
-          started = true;
-          window.clearTimeout(startTimer);
-          if (speechSessionRef.current === sessionId) {
-            setLoadingSpeakMsgId(null);
-            setSpeakingMsgId(msg.id);
-            onFirstStart?.();
-          }
-        };
-        audio.onended = () => done(true);
-        audio.onerror = () => done(false);
-        audio.src = url;
-        audio.load();
-        const playPromise = audio.play();
-        if (playPromise && typeof playPromise.then === 'function') {
-          playPromise
-            .then(() => {
-              started = true;
-              window.clearTimeout(startTimer);
-              if (speechSessionRef.current === sessionId) {
-                setLoadingSpeakMsgId(null);
-                setSpeakingMsgId(msg.id);
-                onFirstStart?.();
-              }
-            })
-            .catch(() => done(false));
-        }
-      });
-
-    const playUrlSequence = async (
-      urls: string[],
-      useNoReferrer: boolean
-    ): Promise<{ playedAny: boolean; completedAll: boolean }> => {
-      if (!urls.length) return { playedAny: false, completedAll: false };
-      let playedAny = false;
-      for (let i = 0; i < urls.length; i += 1) {
-        if (speechSessionRef.current !== sessionId) {
-          return { playedAny, completedAll: false };
-        }
-        if (useNoReferrer && i + 1 < urls.length) {
-          try {
-            const doc = ttsFrameRef.current?.contentDocument;
-            if (doc && doc.body) {
-              let pre = doc.getElementById('malosha-ai-tts-preload') as HTMLAudioElement | null;
-              if (!pre) {
-                pre = doc.createElement('audio');
-                pre.id = 'malosha-ai-tts-preload';
-                pre.preload = 'auto';
-                pre.setAttribute('referrerpolicy', 'no-referrer');
-                doc.body.appendChild(pre);
-              }
-              pre.src = urls[i + 1];
-              preloadSpeechAudioRef.current = pre;
-            }
-          } catch {
-            // ignore preload errors
-          }
-        }
-        const ok = await playSingleUrl(urls[i], useNoReferrer, () => {
-          playedAny = true;
-        });
-        if (!ok) {
-          return { playedAny, completedAll: false };
-        }
-      }
-      return { playedAny, completedAll: true };
-    };
-
-    const findMatchingDeviceVoice = (): SpeechSynthesisVoice | null => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
-      const voices = window.speechSynthesis.getVoices();
-      if (!voices.length) return null;
-      if (detectedLang === 'sw') {
-        return (
-          voices.find((v) => v.lang.toLowerCase().startsWith('sw-tz')) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith('sw-ke')) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith('sw')) ||
-          voices.find((v) => /swahili|kiswahili|tanzania|kenya/i.test(v.name)) ||
-          null
-        );
-      }
-      return (
-        voices.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith('en-us')) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith('en')) ||
-        voices[0] ||
-        null
-      );
-    };
-
-    const waitForVoicesReady = async (): Promise<SpeechSynthesisVoice | null> => {
-      const immediate = findMatchingDeviceVoice();
-      if (immediate) return immediate;
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
-      if (window.speechSynthesis.getVoices().length > 0) return null;
-      return new Promise<SpeechSynthesisVoice | null>((resolve) => {
-        let done = false;
-        const finish = () => {
-          if (done) return;
-          done = true;
-          window.clearTimeout(timer);
-          resolve(findMatchingDeviceVoice());
-        };
-        const timer = window.setTimeout(finish, 300);
-        window.speechSynthesis.addEventListener?.('voiceschanged', finish, { once: true });
-      });
-    };
-
-    const playChunkedWebSpeech = (preferred: SpeechSynthesisVoice | null): boolean => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-        return false;
-      }
-      const cleaned = prepareSpeechTextClient(spokenText, detectedLang);
-      const chunks = splitSpeechSegmentsClient(cleaned, 165);
-      if (!chunks.length) return false;
-
-      try {
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.resume?.();
-
-        let idx = 0;
-        const speakNext = () => {
-          if (speechSessionRef.current !== sessionId) return;
-          if (idx >= chunks.length) {
-            setSpeakingMsgId((cur) => (cur === msg.id ? null : cur));
-            setLoadingSpeakMsgId((cur) => (cur === msg.id ? null : cur));
-            return;
-          }
-          const utterance = new SpeechSynthesisUtterance(chunks[idx]);
-          idx += 1;
-          if (preferred) utterance.voice = preferred;
-          utterance.lang = preferred?.lang || (detectedLang === 'sw' ? 'sw-TZ' : 'en-US');
-          utterance.rate = 0.96;
-          utterance.onstart = () => {
-            if (speechSessionRef.current === sessionId) {
-              setLoadingSpeakMsgId(null);
-              setSpeakingMsgId(msg.id);
-            }
-          };
-          utterance.onend = () => {
-            if (speechSessionRef.current === sessionId) {
-              speakNext();
-            }
-          };
-          utterance.onerror = () => {
-            if (speechSessionRef.current === sessionId) {
-              setSpeakingMsgId((cur) => (cur === msg.id ? null : cur));
-              setLoadingSpeakMsgId((cur) => (cur === msg.id ? null : cur));
-            }
-          };
-          setLoadingSpeakMsgId(null);
-          setSpeakingMsgId(msg.id);
-          window.speechSynthesis.speak(utterance);
-        };
-
-        speakNext();
-        return true;
-      } catch {
-        return false;
-      }
-    };
-
-    const finishWithStateReset = () => {
-      if (speechSessionRef.current === sessionId) {
-        setLoadingSpeakMsgId(null);
-        setSpeakingMsgId(null);
-        speechAudioRef.current = null;
-      }
-    };
-
-    // Cached neural TTS audio URLs from earlier play in this session
-    const cacheKey = `${msg.id}:${detectedLang}`;
-    const cachedUrls = ttsBlobCacheRef.current.get(cacheKey);
-    if (cachedUrls && cachedUrls.length > 0) {
-      setLoadingSpeakMsgId(msg.id);
-      const cachedResult = await playUrlSequence(cachedUrls, false);
-      if (cachedResult.playedAny || speechSessionRef.current !== sessionId) {
-        finishWithStateReset();
-        return;
-      }
-    }
-
-    setLoadingSpeakMsgId(msg.id);
-
-    // Tier 1: Authentic Tanzanian Kiswahili Sanifu / Standard English Neural Voice (Gemini sw-TZ Kore)
-    // Tries same-origin /api/malosha-ai/tts first, then Cloudflare Worker /tts with Firebase ID token on Firebase Hosting
-    const neuralChunks = splitSpeechSegmentsClient(spokenText, 1150).slice(0, 8);
-    if (neuralChunks.length > 0) {
-      try {
-        const firstRes = await synthesizeMaloshaSpeech(neuralChunks[0], detectedLang, user);
-        if (speechSessionRef.current !== sessionId) return;
-
-        if (firstRes && firstRes.audioBase64) {
-          const collectedUrls: string[] = [
-            base64ToBlobUrl(firstRes.audioBase64, firstRes.mimeType),
-          ];
-          let nextPromise =
-            neuralChunks.length > 1
-              ? synthesizeMaloshaSpeech(neuralChunks[1], detectedLang, user)
-              : null;
-          let playedAny = false;
-
-          for (let i = 0; i < neuralChunks.length; i += 1) {
-            if (speechSessionRef.current !== sessionId) return;
-            let currentUrl = collectedUrls[i];
-            if (!currentUrl && nextPromise) {
-              const resolved = await nextPromise;
-              if (speechSessionRef.current !== sessionId) return;
-              if (!resolved?.audioBase64) break;
-              currentUrl = base64ToBlobUrl(resolved.audioBase64, resolved.mimeType);
-              collectedUrls[i] = currentUrl;
-            }
-            if (!currentUrl) break;
-
-            if (i + 1 < neuralChunks.length && i > 0) {
-              nextPromise = synthesizeMaloshaSpeech(neuralChunks[i + 1], detectedLang, user);
-            } else if (i + 1 >= neuralChunks.length) {
-              nextPromise = null;
-            }
-
-            const ok = await playSingleUrl(currentUrl, false, () => {
-              playedAny = true;
-            });
-            if (!ok || speechSessionRef.current !== sessionId) break;
-          }
-
-          if (collectedUrls.length === neuralChunks.length) {
-            ttsBlobCacheRef.current.set(cacheKey, collectedUrls);
-          }
-          if (playedAny) {
-            finishWithStateReset();
-            return;
-          }
-        }
-      } catch {
-        // Fall through cleanly to Tier 2 device Tanzanian/Swahili voice
-      }
-    }
-
-    if (speechSessionRef.current !== sessionId) return;
-
-    // Tier 2: Prefer real device-installed East African Kiswahili (sw-TZ / sw-KE) voice on Android/iOS
-    const deviceVoice = await waitForVoicesReady();
-    if (speechSessionRef.current !== sessionId) return;
-    if (deviceVoice) {
-      const startedNative = playChunkedWebSpeech(deviceVoice);
-      if (startedNative) return;
-    }
-
-    if (speechSessionRef.current !== sessionId) return;
-
-    // Tier 3: Zero-backend MP3 fallback only when neither neural TTS nor a local Swahili voice is present
-    const publicMp3Urls = buildPublicTtsUrls(spokenText, detectedLang);
-    if (publicMp3Urls.length > 0) {
-      const publicResult = await playUrlSequence(publicMp3Urls, true);
-      if (speechSessionRef.current !== sessionId) return;
-      if (publicResult.playedAny) {
-        finishWithStateReset();
-        return;
-      }
-    }
-
-    if (speechSessionRef.current !== sessionId) return;
-
-    // Final attempt with any browser voice before reporting error
-    const startedAny = playChunkedWebSpeech(null);
-    if (!startedAny) {
-      finishWithStateReset();
-      onToast?.(
-        tr(
-          'Imeshindikana kusoma kwa sauti kwa sasa. Tafadhali jaribu tena.',
-          'Unable to play voice readout right now. Please try again.'
-        ),
-        'error'
-      );
-    }
+    await toggleSpeak(msg.id, spokenText, detectedLang);
   };
 
   const stopVoiceNoteRecording = (action: 'attach' | 'send' | 'cancel') => {
@@ -3631,25 +3216,6 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
         initialImageUrl={studioImageUrl}
         onClose={() => setStudioOpen(false)}
         onToast={onToast}
-      />
-      {/* Persistent hidden audio element for reliable cross-device TTS playback */}
-      <audio
-        ref={sharedSpeechAudioRef}
-        preload="auto"
-        playsInline
-        className="hidden"
-        aria-hidden="true"
-      />
-      {/* Hidden same-origin no-referrer frame so static-hosted MP3 TTS omits Referer header */}
-      <iframe
-        ref={ttsFrameRef}
-        title="M-Ai Audio Engine"
-        sandbox="allow-same-origin"
-        referrerPolicy="no-referrer"
-        srcDoc='<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"></head><body></body></html>'
-        className="hidden"
-        aria-hidden="true"
-        tabIndex={-1}
       />
     </div>
   );

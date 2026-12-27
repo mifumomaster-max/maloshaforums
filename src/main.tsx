@@ -54,7 +54,7 @@ if (typeof window !== 'undefined' && 'caches' in window) {
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
     void navigator.serviceWorker
-      .register('/sw.js', { scope: '/' })
+      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
       .then((reg) => {
         void reg.update().catch(() => {});
       })

@@ -7,6 +7,7 @@ import {
   FileDown,
   GalleryVerticalEnd,
   LayoutGrid,
+  Loader2,
   Lock,
   Maximize2,
   Minimize2,
@@ -14,9 +15,12 @@ import {
   Palette,
   Presentation,
   Unlock,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import { useMaloshaSpeech } from '../../hooks/useMaloshaSpeech';
 import {
   MchartNote,
   NotePptxThemeId,
@@ -243,7 +247,7 @@ export const PptxSlideDeckViewer: React.FC<PptxSlideDeckViewerProps> = ({
   onOpenPdf,
   onChangeTheme,
 }) => {
-  const { tr } = useLanguage();
+  const { tr, lang } = useLanguage();
   const [currentSlideIdx, setCurrentSlideIdx] = useState(0);
   const [layoutMode, setLayoutMode] = useState<'vertical' | 'single'>('vertical');
   const [showControlMenu, setShowControlMenu] = useState(false);
@@ -256,6 +260,16 @@ export const PptxSlideDeckViewer: React.FC<PptxSlideDeckViewerProps> = ({
     sanitizeNotePptxTheme(note.pptxTheme)
   );
 
+  const {
+    speakingId: speakingSlideId,
+    loadingSpeakId: loadingSpeakSlideId,
+    toggleSpeak: toggleSpeakSlide,
+    stopSpeaking: stopSlideSpeech,
+  } = useMaloshaSpeech({
+    user: currentUser,
+    defaultLang: lang === 'en' ? 'en' : 'sw',
+  });
+
   useEffect(() => {
     setPreviewThemeId(sanitizeNotePptxTheme(note.pptxTheme));
   }, [note.id, note.pptxTheme]);
@@ -266,7 +280,12 @@ export const PptxSlideDeckViewer: React.FC<PptxSlideDeckViewerProps> = ({
     setShowOverviewGrid(false);
     setShowThemePicker(false);
     setLockNotice(null);
-  }, [note.id]);
+    stopSlideSpeech();
+  }, [note.id, stopSlideSpeech]);
+
+  useEffect(() => {
+    stopSlideSpeech();
+  }, [currentSlideIdx, stopSlideSpeech]);
 
   useEffect(() => {
     if (!showControlMenu) return;
@@ -592,6 +611,67 @@ export const PptxSlideDeckViewer: React.FC<PptxSlideDeckViewerProps> = ({
     >
       {/* Minimal Hidden-Controls Corner Trigger so reading canvas stays spacious and uncluttered */}
       <div className="flex items-center justify-end gap-1.5 px-2.5 sm:px-0">
+        {(() => {
+          const slideSpeechText =
+            layoutMode === 'vertical'
+              ? deckSlides
+                  .slice(0, maxUnlockedSlideIdx + 1)
+                  .filter((s) => s.kind === 'cover' || s.kind === 'content')
+                  .map((s) =>
+                    s.kind === 'cover'
+                      ? [note.title, note.subtitle].filter(Boolean).join('. ')
+                      : [s.sectionTitle, s.markdown].filter(Boolean).join('. ')
+                  )
+                  .join('. ')
+              : activeSlide?.kind === 'cover'
+                ? [note.title, note.subtitle].filter(Boolean).join('. ')
+                : activeSlide?.kind === 'content'
+                  ? [activeSlide.sectionTitle, activeSlide.markdown].filter(Boolean).join('. ')
+                  : '';
+          if (!slideSpeechText.trim()) return null;
+          const slideSpeakKey =
+            layoutMode === 'vertical'
+              ? `pptx-all-${note.id}`
+              : `pptx-${note.id}-${activeSlide?.id || safeIdx}`;
+          const isSpeakingThis = speakingSlideId === slideSpeakKey;
+          const isLoadingThis = loadingSpeakSlideId === slideSpeakKey;
+          return (
+            <button
+              type="button"
+              onClick={() => void toggleSpeakSlide(slideSpeakKey, slideSpeechText, 'auto')}
+              aria-label={
+                isSpeakingThis
+                  ? tr('Simamisha kusoma', 'Stop reading aloud')
+                  : tr('Sikiliza slaidi', 'Listen to slide')
+              }
+              className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold transition-colors ${
+                isExpandedDeck
+                  ? isSpeakingThis
+                    ? 'border-rose-400/60 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                    : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
+                  : isSpeakingThis
+                    ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                    : 'border-[#075E54]/30 bg-emerald-50 text-[#075E54] shadow-2xs hover:bg-emerald-100'
+              }`}
+            >
+              {isLoadingThis ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : isSpeakingThis ? (
+                <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {isLoadingThis
+                  ? tr('Inasoma...', 'Loading...')
+                  : isSpeakingThis
+                    ? tr('Simamisha', 'Stop')
+                    : tr('Sikiliza', 'Listen')}
+              </span>
+            </button>
+          );
+        })()}
+
         {isExpandedDeck && (
           <button
             type="button"

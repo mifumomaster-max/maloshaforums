@@ -31,6 +31,7 @@ import {
   Type,
   Underline,
 } from 'lucide-react';
+import { User } from 'firebase/auth';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   deriveCloudinaryVideoThumbnail,
@@ -96,6 +97,7 @@ type FocusedFieldRef =
   | { kind: 'block'; blockIdx: number; subIdx?: number };
 
 interface LiveReadingNoteEditorProps {
+  user?: User | null;
   title: string;
   titleAlign: NoteTitleAlign;
   subtitle: string;
@@ -164,6 +166,7 @@ const AutoGrowTextarea: React.FC<
 };
 
 export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
+  user = null,
   title,
   titleAlign,
   subtitle,
@@ -1358,6 +1361,8 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
         >
           <NoteQuizBuilderPanel
             compact
+            user={user}
+            noteTitle={title}
             value={quiz}
             onChange={onChangeQuiz}
             prerequisiteNoteId={prerequisiteNoteId}

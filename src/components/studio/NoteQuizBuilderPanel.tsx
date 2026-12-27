@@ -1,8 +1,12 @@
 import React, { useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   ArrowDown,
   ArrowUp,
+  Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardList,
   GraduationCap,
   ImagePlus,
@@ -16,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { uploadImageToCloudinary } from '../../services/cloudinaryService';
+import { generateQuizQuestionsWithAi } from '../../services/maloshaAiService';
 import {
   MchartNote,
   NoteQuizAssessmentRole,
@@ -178,6 +183,8 @@ function parseVerticalMatchingPaste(
 }
 
 interface NoteQuizBuilderPanelProps {
+  user?: User | null;
+  noteTitle?: string;
   value: NoteQuizConfig | null;
   onChange: (next: NoteQuizConfig | null) => void;
   prerequisiteNoteId: string;
@@ -268,6 +275,8 @@ function makeQuestionTemplate(type: NoteQuizQuestionType): NoteQuizQuestion {
 }
 
 export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
+  user = null,
+  noteTitle = '',
   value,
   onChange,
   prerequisiteNoteId,
@@ -290,6 +299,17 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
   const [matchPasteOpenByQId, setMatchPasteOpenByQId] = useState<Record<string, boolean>>({});
   const [matchPasteLeftByQId, setMatchPasteLeftByQId] = useState<Record<string, string>>({});
   const [matchPasteRightByQId, setMatchPasteRightByQId] = useState<Record<string, string>>({});
+  const [aiGenOpen, setAiGenOpen] = useState(false);
+  const [aiGenType, setAiGenType] = useState<'mixed' | NoteQuizQuestionType>('mixed');
+  const [aiGenCount, setAiGenCount] = useState<number>(5);
+  const [aiGenMarks, setAiGenMarks] = useState<number>(5);
+  const [aiGenLang, setAiGenLang] = useState<'auto' | 'sw' | 'en'>('auto');
+  const [aiTopicHint, setAiTopicHint] = useState('');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiSuccessMsg, setAiSuccessMsg] = useState<string | null>(null);
+  const [aiDraftQuestions, setAiDraftQuestions] = useState<NoteQuizQuestion[]>([]);
+  const [aiSelectedIds, setAiSelectedIds] = useState<Set<string>>(new Set());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingUploadQIdRef = useRef<string | null>(null);
 
@@ -469,6 +489,111 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
     }
   };
 
+  const handleRunAiQuestionGenerator = async () => {
+    if (aiGenerating) return;
+    setAiGenerating(true);
+    setAiError(null);
+    setAiSuccessMsg(null);
+    try {
+      const generated = await generateQuizQuestionsWithAi({
+        noteTitle,
+        noteBody,
+        questionType: aiGenType,
+        count: aiGenCount,
+        marksPerQuestion: aiGenMarks,
+        language: aiGenLang,
+        topicHint: aiTopicHint,
+        user,
+      });
+      setAiDraftQuestions(generated);
+      setAiSelectedIds(new Set(generated.map((q) => q.id)));
+    } catch (err) {
+      setAiError(
+        err instanceof Error
+          ? err.message
+          : tr('Imeshindikana kutunga maswali kwa sasa.', 'Could not generate questions right now.')
+      );
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
+  const embedAiQuestionsDirectly = (
+    itemsToEmbed: NoteQuizQuestion[],
+    insertInlineIntoNotes = false
+  ) => {
+    if (itemsToEmbed.length === 0) return;
+
+    const cleanPlaceholder = (qs: NoteQuizQuestion[]) =>
+      qs.length === 1 &&
+      !qs[0].prompt.trim() &&
+      !(qs[0].options || []).some((o) => o.trim()) &&
+      !(qs[0].matchPairs || []).some((p) => p.left.trim() || p.right.trim())
+        ? []
+        : qs;
+
+    let targetCheckpointId = activeCheckpoint?.id || '';
+    if (!quiz || checkpoints.length === 0) {
+      const fresh = createEmptyQuizConfig();
+      const firstChk = fresh.checkpoints![0];
+      targetCheckpointId = firstChk.id;
+      const total = itemsToEmbed.reduce((sum, q) => sum + (Number(q.marks) || 0), 0);
+      const updatedChk: NoteQuizCheckpoint = {
+        ...firstChk,
+        questions: itemsToEmbed,
+        passMarks: Math.max(1, Math.ceil(total * 0.5)),
+      };
+      onChange({
+        ...fresh,
+        enabled: true,
+        questions: itemsToEmbed,
+        passMarks: updatedChk.passMarks,
+        checkpoints: [updatedChk],
+      });
+      selectCheckpoint(firstChk.id);
+    } else {
+      updateActiveCheckpoint((chk) => {
+        const baseQs = cleanPlaceholder(chk.questions);
+        const hadOnlyEmpty = baseQs.length === 0;
+        const nextQuestions = [...baseQs, ...itemsToEmbed];
+        const nextTotal = nextQuestions.reduce((sum, q) => sum + (Number(q.marks) || 0), 0);
+        const nextPass = hadOnlyEmpty
+          ? Math.max(1, Math.ceil(nextTotal * 0.5))
+          : chk.passMarks > nextTotal
+            ? nextTotal
+            : chk.passMarks || Math.ceil(nextTotal * 0.5);
+        return {
+          ...chk,
+          questions: nextQuestions,
+          passMarks: nextPass,
+        };
+      }, true);
+    }
+
+    if (insertInlineIntoNotes && targetCheckpointId && onInsertCheckpointAtCursor && !hasInlineMarkerInBody) {
+      onInsertCheckpointAtCursor(targetCheckpointId);
+    }
+
+    const embeddedIdSet = new Set(itemsToEmbed.map((q) => q.id));
+    setAiDraftQuestions((prev) => prev.filter((q) => !embeddedIdSet.has(q.id)));
+    setAiSelectedIds((prev) => {
+      const next = new Set(prev);
+      embeddedIdSet.forEach((id) => next.delete(id));
+      return next;
+    });
+    setAiSuccessMsg(
+      insertInlineIntoNotes
+        ? tr(
+            `Maswali ${itemsToEmbed.length} yamepachikwa moja kwa moja ndani ya notes na kituoni!`,
+            `${itemsToEmbed.length} question(s) embedded directly into notes & quiz!`
+          )
+        : tr(
+            `Maswali ${itemsToEmbed.length} yamepachikwa moja kwa moja bila kupest!`,
+            `${itemsToEmbed.length} question(s) embedded directly!`
+          )
+    );
+  };
+
   const currentRole: NoteQuizAssessmentRole = quiz?.assessmentRole || 'ca_exercise';
 
   const handleChangeAssessmentRole = (nextRole: NoteQuizAssessmentRole) => {
@@ -629,6 +754,21 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setAiGenOpen((v) => !v)}
+            aria-expanded={aiGenOpen}
+            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-extrabold transition-colors ${
+              aiGenOpen
+                ? 'border-[#0E2640] bg-[#0E2640] text-[#25D366]'
+                : 'border-emerald-300 bg-emerald-50 text-[#075E54] hover:bg-emerald-100'
+            }`}
+          >
+            <Bot className="h-3.5 w-3.5" />
+            <span>{tr('Tunga na M-Ai (Pachika)', 'M-Ai Question Builder')}</span>
+            {aiGenOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+
+          <button
+            type="button"
             onClick={handleToggleEnabled}
             className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-extrabold transition-colors ${
               quiz?.enabled
@@ -647,6 +787,314 @@ export const NoteQuizBuilderPanel: React.FC<NoteQuizBuilderPanelProps> = ({
           </button>
         </div>
       </div>
+
+      {/* M-Ai Automatic Quiz / Matching / Short-Answer Studio (1-Click Direct Embed without copy-pasting) */}
+      {aiGenOpen && (
+        <div className="space-y-3 rounded-xl border-2 border-[#075E54]/30 bg-gradient-to-br from-emerald-50/80 via-white to-sky-50/60 p-3 shadow-xs">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#075E54] text-white">
+                <Sparkles className="h-4 w-4 text-amber-300" />
+              </div>
+              <div>
+                <h5 className="text-xs font-extrabold text-[#0E2640]">
+                  {tr(
+                    'M-Ai Mtunzi wa Maswali Kutoka Kwenye Notes (Pachika Moja Kwa Moja)',
+                    'M-Ai Question Generator From Notes (1-Click Embed)'
+                  )}
+                </h5>
+                <p className="text-[11px] text-slate-600">
+                  {tr(
+                    'M-Ai itasoma notes zako na kutunga maswali ya Kuchagua (A–D), Kuoanisha (NECTA List A & B), au Kujieleza kisha uyapachike moja kwa moja bila kupest.',
+                    'M-Ai reads your notes and crafts Multiple Choice, Matching (List A & B), or Short Answer questions ready to embed in one click.'
+                  )}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAiGenOpen(false)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100"
+              aria-label={tr('Funga', 'Close')}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                {tr('Aina ya Maswali', 'Question Type')}
+              </label>
+              <select
+                value={aiGenType}
+                onChange={(e) => setAiGenType(e.target.value as 'mixed' | NoteQuizQuestionType)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:border-[#075E54]"
+              >
+                <option value="mixed">{tr('Mchanganyiko (Yote)', 'Mixed (All Types)')}</option>
+                <option value="multiple_choice">{tr('Machaguo (A, B, C, D)', 'Multiple Choice')}</option>
+                <option value="matching">{tr('Kuoanisha (List A & B)', 'Matching Items')}</option>
+                <option value="short_answer">{tr('Kujieleza (Short Answer)', 'Short Answer')}</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                {tr('Idadi ya Maswali', 'Count')}
+              </label>
+              <select
+                value={aiGenCount}
+                onChange={(e) => setAiGenCount(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:border-[#075E54]"
+              >
+                {[2, 3, 5, 8, 10].map((n) => (
+                  <option key={n} value={n}>
+                    {n} {tr('maswali', 'questions')}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                {tr('Alama / Swali', 'Marks Each')}
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={aiGenMarks}
+                onChange={(e) => setAiGenMarks(Math.max(1, Number(e.target.value || 5)))}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-800 outline-none focus:border-[#075E54]"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                {tr('Lugha', 'Language')}
+              </label>
+              <select
+                value={aiGenLang}
+                onChange={(e) => setAiGenLang(e.target.value as 'auto' | 'sw' | 'en')}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none focus:border-[#075E54]"
+              >
+                <option value="auto">{tr('Kama Notes (Otomatiki)', 'Match Notes (Auto)')}</option>
+                <option value="sw">{tr('Kiswahili Sanifu', 'Kiswahili')}</option>
+                <option value="en">{tr('Standard English', 'English')}</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              type="text"
+              value={aiTopicHint}
+              onChange={(e) => setAiTopicHint(e.target.value)}
+              placeholder={tr(
+                'Maelekezo ya hiari (mfano: Tunga maswali magumu ya kipengele cha 2, au mada bila notes...)',
+                'Optional prompt / focus (e.g. Focus on section 2, NECTA level, or topic if notes are empty...)'
+              )}
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#075E54]"
+            />
+            <button
+              type="button"
+              disabled={aiGenerating}
+              onClick={() => void handleRunAiQuestionGenerator()}
+              className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#075E54] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-[#064E46] disabled:opacity-60"
+            >
+              {aiGenerating ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>{tr('M-Ai Inatunga...', 'Generating...')}</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  <span>{tr('Tunga Maswali Sasa', 'Generate Questions')}</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {aiError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {aiError}
+            </div>
+          )}
+
+          {aiSuccessMsg && (
+            <div className="rounded-lg border border-emerald-300 bg-emerald-100/80 px-3 py-2 text-xs font-bold text-[#075E54]">
+              {aiSuccessMsg}
+            </div>
+          )}
+
+          {aiDraftQuestions.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-extrabold text-[#0E2640]">
+                    {tr(
+                      `Maswali Yaliyotungwa (${aiDraftQuestions.length})`,
+                      `Generated Drafts (${aiDraftQuestions.length})`
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (aiSelectedIds.size === aiDraftQuestions.length) {
+                        setAiSelectedIds(new Set());
+                      } else {
+                        setAiSelectedIds(new Set(aiDraftQuestions.map((q) => q.id)));
+                      }
+                    }}
+                    className="text-[11px] font-bold text-[#075E54] hover:underline"
+                  >
+                    {aiSelectedIds.size === aiDraftQuestions.length
+                      ? tr('Ondoa Chaguo Zote', 'Deselect All')
+                      : tr('Chagua Yote', 'Select All')}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={aiSelectedIds.size === 0}
+                    onClick={() => {
+                      const picked = aiDraftQuestions.filter((q) => aiSelectedIds.has(q.id));
+                      embedAiQuestionsDirectly(picked, false);
+                    }}
+                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-[#0E2640] px-3 py-1 text-[11px] font-extrabold text-white shadow-2xs hover:bg-[#163658] disabled:opacity-45"
+                  >
+                    <Plus className="h-3.5 w-3.5 text-[#25D366]" />
+                    <span>
+                      {tr(
+                        `Pachika Yaliyochaguliwa (${aiSelectedIds.size})`,
+                        `Embed Selected (${aiSelectedIds.size})`
+                      )}
+                    </span>
+                  </button>
+
+                  {onInsertCheckpointAtCursor && (
+                    <button
+                      type="button"
+                      disabled={aiSelectedIds.size === 0}
+                      onClick={() => {
+                        const picked = aiDraftQuestions.filter((q) => aiSelectedIds.has(q.id));
+                        embedAiQuestionsDirectly(picked, true);
+                      }}
+                      className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#075E54] bg-emerald-50 px-3 py-1 text-[11px] font-extrabold text-[#075E54] hover:bg-emerald-100 disabled:opacity-45"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>{tr('Pachika Ndani ya Notes', 'Embed Inline in Notes')}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                {aiDraftQuestions.map((dq, dIdx) => {
+                  const isPicked = aiSelectedIds.has(dq.id);
+                  return (
+                    <div
+                      key={dq.id}
+                      className={`rounded-lg border p-2.5 text-xs transition-colors ${
+                        isPicked
+                          ? 'border-[#075E54]/45 bg-emerald-50/40'
+                          : 'border-slate-200 bg-slate-50/70 opacity-75'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2">
+                          <input
+                            type="checkbox"
+                            checked={isPicked}
+                            onChange={(e) => {
+                              const next = new Set(aiSelectedIds);
+                              if (e.target.checked) next.add(dq.id);
+                              else next.delete(dq.id);
+                              setAiSelectedIds(next);
+                            }}
+                            className="mt-0.5 h-4 w-4 shrink-0 accent-[#075E54]"
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-[#0E2640] px-1.5 py-0.5 text-[10px] font-extrabold text-white uppercase">
+                                {dq.type === 'multiple_choice'
+                                  ? tr('Chaguo', 'MC')
+                                  : dq.type === 'matching'
+                                    ? tr('Oanisha', 'Match')
+                                    : tr('Jieleza', 'Short')}
+                              </span>
+                              <span className="font-mono text-[10px] font-bold text-[#075E54]">
+                                {dq.marks} marks
+                              </span>
+                              <span className="font-bold text-[#0E2640]">
+                                {dIdx + 1}. {dq.prompt}
+                              </span>
+                            </div>
+
+                            {dq.type === 'multiple_choice' && dq.options && (
+                              <div className="grid grid-cols-1 gap-1 pl-1 text-[11px] text-slate-700 sm:grid-cols-2">
+                                {dq.options.map((opt, oIdx) => (
+                                  <div
+                                    key={oIdx}
+                                    className={
+                                      oIdx === dq.correctOptionIndex
+                                        ? 'font-bold text-[#075E54]'
+                                        : 'text-slate-600'
+                                    }
+                                  >
+                                    {String.fromCharCode(65 + oIdx)}. {opt}{' '}
+                                    {oIdx === dq.correctOptionIndex ? '✓' : ''}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {dq.type === 'matching' && dq.matchPairs && (
+                              <div className="space-y-0.5 pl-1 text-[11px] text-slate-700">
+                                {dq.matchPairs.map((pair, pIdx) => (
+                                  <div key={pair.id}>
+                                    <span className="font-semibold text-[#0E2640]">
+                                      {ROMAN_NUMERALS[pIdx] || pIdx + 1}. {pair.left}
+                                    </span>{' '}
+                                    → <span className="text-[#075E54]">{pair.right}</span>
+                                  </div>
+                                ))}
+                                {dq.matchDistractors && dq.matchDistractors.length > 0 && (
+                                  <div className="text-[10px] text-slate-500 italic">
+                                    {tr('Vivurugaji (Distractors):', 'Distractors:')}{' '}
+                                    {dq.matchDistractors.join(', ')}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {dq.type === 'short_answer' && (
+                              <div className="pl-1 text-[11px] text-[#075E54]">
+                                <span className="font-bold">{tr('Jibu:', 'Answer:')}</span>{' '}
+                                {(dq.acceptableAnswers || []).join(' / ')}
+                              </div>
+                            )}
+                          </div>
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() => embedAiQuestionsDirectly([dq], false)}
+                          className="shrink-0 rounded-md border border-[#075E54] bg-white px-2 py-1 text-[10px] font-extrabold text-[#075E54] hover:bg-emerald-50"
+                        >
+                          {tr('+ Pachika', '+ Embed')}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {uploadError && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">

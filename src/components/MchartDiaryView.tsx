@@ -56,10 +56,17 @@ import {
   Unlock,
   User as UserIcon,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { useLanguage } from '../context/LanguageContext';
+import { useMaloshaSpeech } from '../hooks/useMaloshaSpeech';
+import {
+  detectSpokenLanguageClient,
+  prepareSpeechTextClient,
+} from '../services/maloshaAiService';
 import {
   downloadChatAttachmentFile,
   optimizeCloudinaryPhotoUrl,
@@ -468,8 +475,19 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
   onBack,
   onToast,
 }) => {
-  const { tr } = useLanguage();
+  const { tr, lang } = useLanguage();
   const uid = user?.uid || '';
+
+  const {
+    speakingId: speakingDiaryId,
+    loadingSpeakId: loadingSpeakDiaryId,
+    toggleSpeak: toggleSpeakDiary,
+    stopSpeaking: stopDiarySpeech,
+  } = useMaloshaSpeech({
+    user,
+    defaultLang: lang === 'en' ? 'en' : 'sw',
+    onError: (msg) => onToast(msg, 'error'),
+  });
 
   const [entries, setEntries] = useState<DiaryEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -707,6 +725,10 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
     () => entries.find((e) => e.id === selectedEntryId) || null,
     [entries, selectedEntryId]
   );
+
+  useEffect(() => {
+    stopDiarySpeech();
+  }, [liveSelectedEntry?.id, stopDiarySpeech]);
 
   const uniqueFolders = useMemo(() => {
     const map = new Map<string, number>();
@@ -2784,6 +2806,72 @@ export const MchartDiaryView: React.FC<MchartDiaryViewProps> = ({
                 </button>
               ))}
             </div>
+
+            {(() => {
+              const diaryRawParts = [
+                liveSelectedEntry.title,
+                liveSelectedEntry.subtitle,
+                liveSelectedEntry.body,
+                ...liveSelectedEntry.checklist.map((c) => c.text),
+              ].filter((s) => typeof s === 'string' && s.trim().length > 0);
+              const diarySpeechRaw = diaryRawParts.join('. ');
+              if (!diarySpeechRaw.trim()) return null;
+
+              const cleanedBodyForLang = prepareSpeechTextClient(
+                liveSelectedEntry.body || '',
+                'sw'
+              );
+              const cleanedFullForLang = prepareSpeechTextClient(diarySpeechRaw, 'sw');
+              if (!cleanedFullForLang.trim()) return null;
+
+              const diarySpeechLang = detectSpokenLanguageClient(
+                cleanedBodyForLang.length >= 12 ? cleanedBodyForLang : cleanedFullForLang,
+                lang === 'en' ? 'en' : 'sw'
+              );
+              const cleanedDiarySpeechText = prepareSpeechTextClient(
+                diarySpeechRaw,
+                diarySpeechLang
+              );
+              const isSpeakingEntry = speakingDiaryId === liveSelectedEntry.id;
+              const isLoadingEntry = loadingSpeakDiaryId === liveSelectedEntry.id;
+              return (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void toggleSpeakDiary(
+                      liveSelectedEntry.id,
+                      cleanedDiarySpeechText,
+                      diarySpeechLang
+                    )
+                  }
+                  aria-label={
+                    isSpeakingEntry
+                      ? tr('Simamisha kusoma', 'Stop reading aloud')
+                      : tr('Sikiliza maelezo', 'Listen to entry')
+                  }
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold whitespace-nowrap transition-colors ${
+                    isSpeakingEntry
+                      ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                      : 'border-[#075E54]/30 bg-emerald-50 text-[#075E54] hover:bg-emerald-100'
+                  }`}
+                >
+                  {isLoadingEntry ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#075E54]" aria-hidden="true" />
+                  ) : isSpeakingEntry ? (
+                    <VolumeX className="h-3.5 w-3.5 text-rose-600" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                  )}
+                  <span>
+                    {isLoadingEntry
+                      ? tr('Inasoma...', 'Loading...')
+                      : isSpeakingEntry
+                        ? tr('Simamisha', 'Stop')
+                        : tr('Sikiliza', 'Listen')}
+                  </span>
+                </button>
+              );
+            })()}
           </div>
 
           <div className="relative">

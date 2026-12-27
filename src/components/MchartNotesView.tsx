@@ -52,12 +52,15 @@ import {
   Sparkles,
   Trash2,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { collection, doc, getDocs, limit, onSnapshot, query } from 'firebase/firestore';
 import { db, isFirestoreQuotaCooldownActive, isQuotaExceededError, markFirestoreQuotaExceeded } from '../firebase';
 import { useLanguage } from '../context/LanguageContext';
+import { useMaloshaSpeech } from '../hooks/useMaloshaSpeech';
 import {
   NotePdfUploadResult,
   uploadNotePdfToCloudinary,
@@ -527,7 +530,17 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   onSignIn,
   onToast,
 }) => {
-  const { tr, formatTime } = useLanguage();
+  const { tr, lang, formatTime } = useLanguage();
+  const {
+    speakingId: speakingNoteId,
+    loadingSpeakId: loadingSpeakNoteId,
+    toggleSpeak: toggleSpeakNote,
+    stopSpeaking: stopNoteSpeech,
+  } = useMaloshaSpeech({
+    user,
+    defaultLang: lang === 'en' ? 'en' : 'sw',
+    onError: (msg) => onToast(msg, 'error'),
+  });
   const [notesSettings, setNotesSettings] = useState<MchartNotesSettings>(() =>
     readCachedMchartNotesSettings()
   );
@@ -1247,6 +1260,10 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     setReaderMoreMenuOpen(false);
     setQuickThemeMenuOpen(false);
   }, [selectedNote?.id]);
+
+  useEffect(() => {
+    stopNoteSpeech();
+  }, [selectedNote?.id, liveEditMode, stopNoteSpeech]);
 
   useEffect(() => {
     if (!readerMoreMenuOpen && !quickThemeMenuOpen) return;
@@ -4252,6 +4269,26 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     const hideNotesBehindGate = Boolean(
       lockedForViewer || levelPayGate.isBlocked || blockedByPrereq || blockedAtStart
     );
+    const unlockedReadableText = (() => {
+      if (hideNotesBehindGate || isPdfOnly || isQuizOnly || liveEditMode) return '';
+      const parts: string[] = [];
+      if (liveSelectedNote.title?.trim()) parts.push(liveSelectedNote.title.trim());
+      if (liveSelectedNote.subtitle?.trim()) parts.push(liveSelectedNote.subtitle.trim());
+      for (let segIdx = 0; segIdx < segmentsList.length; segIdx += 1) {
+        const seg = segmentsList[segIdx];
+        if (seg.kind === 'text') {
+          if (seg.body.trim()) parts.push(seg.body.trim());
+        } else if (seg.kind === 'checkpoint') {
+          const segPassed =
+            canSkipQuizGate ||
+            (!loadingNoteAttempt && isCheckpointPassed(seg.checkpoint, activeNoteAttempt, activeQuiz));
+          const blocksForward =
+            !segPassed && (segIdx < segmentsList.length - 1 || seg.checkpoint.placement !== 'end');
+          if (blocksForward) break;
+        }
+      }
+      return parts.join('\n\n').trim();
+    })();
     const activeTitleAlign = sanitizeNoteTitleAlign(
       liveEditMode ? liveEditTitleAlign : liveSelectedNote.titleAlign
     );
@@ -4332,6 +4369,49 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                 </button>
               </>
             )}
+
+            {!isPptxView &&
+              !hideNotesBehindGate &&
+              !isPdfOnly &&
+              !isQuizOnly &&
+              !liveEditMode &&
+              unlockedReadableText.length > 0 && (() => {
+                const isSpeakingThis = speakingNoteId === liveSelectedNote.id;
+                const isLoadingThis = loadingSpeakNoteId === liveSelectedNote.id;
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void toggleSpeakNote(liveSelectedNote.id, unlockedReadableText, 'auto')
+                    }
+                    aria-label={
+                      isSpeakingThis
+                        ? tr('Simamisha kusoma', 'Stop reading aloud')
+                        : tr('Sikiliza notes', 'Listen to notes')
+                    }
+                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                      isSpeakingThis
+                        ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                        : 'border-[#075E54]/30 bg-emerald-50 text-[#075E54] hover:bg-emerald-100'
+                    }`}
+                  >
+                    {isLoadingThis ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#075E54]" aria-hidden="true" />
+                    ) : isSpeakingThis ? (
+                      <VolumeX className="h-3.5 w-3.5 text-rose-600" aria-hidden="true" />
+                    ) : (
+                      <Volume2 className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                    )}
+                    <span>
+                      {isLoadingThis
+                        ? tr('Inasoma...', 'Loading...')
+                        : isSpeakingThis
+                          ? tr('Simamisha', 'Stop')
+                          : tr('Sikiliza', 'Listen')}
+                    </span>
+                  </button>
+                );
+              })()}
 
             {/* Quick Reading Themes Popover Button (Visible for all users) */}
             <div ref={quickThemeMenuRef} className="relative">
@@ -5142,6 +5222,7 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               </div>
             ) : liveEditMode && canManageNote(liveSelectedNote) ? (
               <LiveReadingNoteEditor
+                user={user}
                 title={liveEditTitle}
                 titleAlign={liveEditTitleAlign}
                 subtitle={liveEditSubtitle}
@@ -6717,6 +6798,8 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
               {/* Interactive Gated Quiz & Prerequisite Builder (Available for ALL accounts) */}
               <div ref={composerQuizPanelRef}>
                 <NoteQuizBuilderPanel
+                  user={user}
+                  noteTitle={titleInput}
                   value={quizConfigInput}
                   onChange={setQuizConfigInput}
                   prerequisiteNoteId={prerequisiteNoteIdInput}

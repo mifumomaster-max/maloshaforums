@@ -2257,17 +2257,27 @@ async function startServer() {
   >();
 
   const detectSpeechLanguage = (text: string, hint?: string): 'sw' | 'en' => {
-    const clean = text.toLowerCase();
+    const clean = String(text || '')
+      .replace(/\[\[QUIZ(?::[^\]]+)?\]\]/gi, ' ')
+      .replace(/\[(?:color|bg)=[^\]]+\]|\[\/(?:color|bg)\]/gi, ' ')
+      .replace(/@\[[^\]]+\]\([^)]+\)/g, ' ')
+      .replace(/\[video:[^\]]+\]/gi, ' ')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+      .replace(/https?:\/\/\S+/gi, ' ')
+      .toLowerCase();
     const swWords =
       clean.match(
-        /\b(na|ya|wa|za|kwa|katika|kuwa|kwamba|hiyo|hii|hizi|hizo|yake|wake|lake|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|habari|tafadhali|asante|karibu|serikali|watu|mpya|walimu|mwalimu|elimu|shule|chuo|mwaka|leo|jana|kesho|nchini|dunia|taarifa|mambo|muhimu|kutokana|kuhusu|maelezo|jibu|mfano|ndiyo|hapana|sasa|hapa|yako|wako|zetu|wetu|bado|vizuri|zaidi|michezo|tanzania|kiswahili|unaweza|tunaweza|inategemea|sababu)\b/g
+        /\b(na|ya|wa|za|la|cha|vya|kwa|katika|kuwa|kwamba|hiyo|hii|hizi|hizo|hili|hilo|hiki|hivi|hawa|haya|ule|ile|zile|wale|yale|yake|wake|lake|chake|vyake|zake|yangu|wangu|langu|changu|vyangu|zangu|yako|wako|lako|chako|zako|yetu|wetu|letu|chetu|vyetu|zetu|yenu|wenu|lenu|chenu|zenu|yao|wao|lao|chao|vyao|zao|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|kama|hivyo|ndivyo|habari|tafadhali|asante|karibu|serikali|watu|mtu|mpya|walimu|mwalimu|elimu|shule|chuo|mwaka|leo|jana|kesho|nchini|dunia|taarifa|mambo|jambo|kitu|vitu|muhimu|kutokana|kuhusu|maelezo|muhtasari|jibu|mfano|ndiyo|hapana|sasa|hapa|pale|kule|huko|humu|ndani|nje|juu|chini|mbele|nyuma|bado|tayari|vizuri|zaidi|kabisa|halisi|sanifu|michezo|tanzania|kiswahili|unaweza|tunaweza|naweza|wanaweza|anaweza|inategemea|sababu|maana|ajili|bila|pamoja|peke|kila|baadhi|yote|wote|zote|lote|chote|vyote|mengi|wengi|nyingi|kubwa|ndogo|nzuri|mbaya|njema|salama|amani|furaha|shukrani|shukurani|maombi|ibada|mahubiri|somo|masomo|kikao|maazimio|ajenda|mwenyekiti|katibu|mhubiri|mungu|bwana|yesu|neno|biblia|andiko|familia|nyumbani|kazini|rafiki|ndugu|kazi|maisha|mpango|mipango|malengo|lengo|tarehe|siku|wiki|mwezi|asubuhi|mchana|jioni|usiku|fedha|pesa|biashara|mradi|tatizo|changamoto|suluhisho|hatua|kwanza|pili|tatu|mwisho|kichwa|dayari|kumbukumbu|ambapo|ambaye|ambao|ambayo|ambazo|ambacho|ambavyo|ambalo|mimi|wewe|yeye|sisi|ninyi|nina|tuna|wana|ana|una|kina|vina|lina|yana|kuna|hakuna|nilikuwa|tulikuwa|walikuwa|alikuwa|ilikuwa|zilikuwa|kilikuwa|amekuwa|wamekuwa|tumekuwa|nimekuwa|imekuwa|atakuwa|watakuwa|tutakuwa|nitakuwa|itakuwa|nimefanya|tumefanya|walifanya|alifanya|kufanya|kusema|kwenda|kuja|kuona|kujua|kupata|kutoa|kuomba|kushukuru|kusoma|kuandika|kujifunza|kufundisha|kusikiliza|kuanza|kumaliza|kuendelea|kuamini|kutaka|kupenda|kuweza|hadi|mpaka|tangu|kisha|halafu|basi|ndipo|tena|niko|tuko|yuko|sija|karibuni|nimeamka|nikaenda|nikafanya|tulifanya|tulijadili)\b/g
       ) || [];
     const enWords =
       clean.match(
-        /\b(the|and|for|with|that|this|these|those|from|have|has|had|are|was|were|will|would|could|should|about|into|over|after|before|between|new|how|why|what|when|where|which|their|your|our|more|than|its|not|but|can|now|year|people|because|therefore|example|summary|please|thank|hello|english|explain|answer|steps|however|although|through)\b/g
+        /\b(the|and|for|with|that|this|these|those|from|have|has|had|are|was|were|will|would|could|should|about|into|over|after|before|between|how|why|what|when|where|which|their|your|our|more|than|its|not|but|can|people|because|therefore|example|summary|please|thank|hello|english|explain|answer|steps|however|although|through|they|them|there|here|been|being|make|made|also|very|much|some|such|each|other|only|just|might|must)\b/g
       ) || [];
-    if (swWords.length >= enWords.length + 2) return 'sw';
-    if (enWords.length >= swWords.length + 2) return 'en';
+    if (swWords.length >= 2 && enWords.length === 0) return 'sw';
+    if (swWords.length >= 2 && swWords.length * 1.4 >= enWords.length) return 'sw';
+    if (enWords.length >= 3 && swWords.length === 0) return 'en';
+    if (enWords.length >= swWords.length * 2 + 2) return 'en';
     if (swWords.length > enWords.length) return 'sw';
     if (enWords.length > swWords.length) return 'en';
     return hint === 'en' ? 'en' : 'sw';
@@ -2275,11 +2285,18 @@ async function startServer() {
 
   const prepareTextForSpeech = (raw: string, targetLang: 'sw' | 'en'): string => {
     let text = String(raw || '')
-      .replace(/```[\s\S]*?```/g, targetLang === 'sw' ? ' (kodi imeambatanishwa) ' : ' (code snippet attached) ')
+      .replace(/\[\[QUIZ(?::[^\]]+)?\]\]/gi, ' ')
+      .replace(/\[(?:color|bg)=[^\]]+\]|\[\/(?:color|bg)\]/gi, '')
+      .replace(/@\[video\|([^\]]+)\]\([^)]+\)/gi, ' ')
+      .replace(/@\[[^\]]+\]\([^)]+\)/g, ' ')
+      .replace(/\[video:[^\]]+\]/gi, ' ')
+      .replace(/```[\s\S]*?```/g, ' ')
       .replace(/`([^`]+)`/g, '$1')
       .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
       .replace(/https?:\/\/\S+/gi, ' ')
+      .replace(/^\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-*:?\s*\|?\s*$/gm, ' ')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, ' ')
       .replace(/^#{1,6}\s+/gm, '')
       .replace(/^\s*[-*•]\s+/gm, '')
       .replace(/^\s*\d+\.\s+/gm, '')
@@ -2297,12 +2314,18 @@ async function startServer() {
         .replace(/\bBw\./gi, 'Bwana')
         .replace(/\bBi\./gi, 'Bibi')
         .replace(/\bProf\./gi, 'Profesa')
+        .replace(/\bn\.k\./gi, 'na kadhalika')
+        .replace(/\bmf\./gi, 'mfano')
+        .replace(/\bk\.m\./gi, 'kwa mfano')
+        .replace(/\bS\.L\.P\.?/gi, 'Sanduku la Posta')
+        .replace(/\bTZS\b/gi, 'shilingi za Tanzania')
+        .replace(/\bsh\./gi, 'shilingi')
         .replace(/\bTz\b/gi, 'Tanzania')
         .replace(/\bTZ\b/g, 'Tanzania')
         .replace(/\bkm\b/gi, 'kilomita');
     }
 
-    return text.slice(0, 2200).trim();
+    return text.replace(/(\.\s*){2,}/g, '. ').slice(0, 2200).trim();
   };
 
   app.post('/api/malosha-ai/tts', express.json({ limit: '48kb' }), async (req, res) => {
@@ -2317,7 +2340,12 @@ async function startServer() {
       return;
     }
 
-    const detectedLang = detectSpeechLanguage(rawText, hint === 'auto' ? 'sw' : hint);
+    const detectedLang: 'sw' | 'en' =
+      hint === 'sw'
+        ? 'sw'
+        : hint === 'en'
+          ? 'en'
+          : detectSpeechLanguage(rawText, 'sw');
     const spokenText = prepareTextForSpeech(rawText, detectedLang);
     if (!spokenText) {
       res.status(400).json({ error: 'Hakuna maandishi halali ya kusoma.' });
@@ -2338,9 +2366,9 @@ async function startServer() {
     const synthesizeOnce = async (langCode: string) => {
       const styleInstruction =
         detectedLang === 'sw'
-          ? 'Mzungumzaji mzawa wa Tanzania anayesoma Kiswahili sanifu kwa lafudhi halisi ya Tanzania (Dar es Salaam na Zanzibar), sauti safi, tulivu, changamfu na yenye matamshi sahihi ya Kiswahili bila lafudhi ya Kiingereza.'
-          : 'Clear, articulate Standard English narrator speaking naturally with crisp pronunciation and warm, steady pacing.';
-      const voiceName = detectedLang === 'sw' ? 'Kore' : 'Puck';
+          ? 'Mzungumzaji mwanamke mzawa wa Tanzania anayesoma Kiswahili sanifu kwa lafudhi halisi ya Tanzania (Dar es Salaam na Zanzibar), sauti safi, tulivu, changamfu na yenye matamshi sahihi ya Kiswahili bila lafudhi ya Kiingereza.'
+          : 'Warm, articulate female Standard English narrator speaking naturally with crisp pronunciation and calm, steady pacing.';
+      const voiceName = 'Kore';
       const interaction = await Promise.race([
         audioAi.interactions.create({
           model: 'gemini-3.8-flash-lite-tts',
@@ -2547,6 +2575,224 @@ async function startServer() {
     } catch {
       res.status(200).json({ title: rawTitle, summary: rawSummary });
     }
+  });
+
+  // --- M-Ai Interactive Note/Exam Quiz Question Generator (Multiple Choice, Matching & Short Answer) ---
+  app.post('/api/malosha-ai/generate-quiz', express.json({ limit: '140kb' }), async (req, res) => {
+    const noteTitle = typeof req.body?.noteTitle === 'string' ? req.body.noteTitle.trim().slice(0, 300) : '';
+    const noteBody = typeof req.body?.noteBody === 'string' ? req.body.noteBody.trim().slice(0, 6500) : '';
+    const topicHint = typeof req.body?.topicHint === 'string' ? req.body.topicHint.trim().slice(0, 600) : '';
+    const rawType = req.body?.questionType;
+    const questionType: 'mixed' | 'multiple_choice' | 'matching' | 'short_answer' =
+      rawType === 'multiple_choice' || rawType === 'matching' || rawType === 'short_answer'
+        ? rawType
+        : 'mixed';
+    const count = Math.max(1, Math.min(12, Math.round(Number(req.body?.count) || 5)));
+    const marksPerQuestion = Math.max(1, Math.min(100, Math.round(Number(req.body?.marksPerQuestion) || 5)));
+    const language = req.body?.language === 'en' ? 'en' : req.body?.language === 'sw' ? 'sw' : 'auto';
+
+    if (!noteTitle && !noteBody && !topicHint) {
+      res.status(400).json({ error: 'Andika notes au mada kwanza ili M-Ai itunge maswali.' });
+      return;
+    }
+
+    const langRule =
+      language === 'en'
+        ? 'Write all questions, choices, matching items, and answer keys in clear Standard English.'
+        : language === 'sw'
+          ? 'Andika maswali yote, machaguo, kuoanisha na majibu kwa Kiswahili sanifu na fasaha.'
+          : 'Match the language of the provided notes (Swahili if notes are Swahili, English if notes are English).';
+
+    const typeRule =
+      questionType === 'multiple_choice'
+        ? `Generate exactly ${count} concise "multiple_choice" questions. Each MUST have 4 distinct options and 0-based correctOptionIndex (0..3).`
+        : questionType === 'matching'
+          ? `Generate exactly ${count} NECTA-style "matching" questions. Each MUST have 4 to 5 "matchPairs" ({ left, right }) plus 1 to 2 plausible "matchDistractors".`
+          : questionType === 'short_answer'
+            ? `Generate exactly ${count} "short_answer" questions. Each MUST include concise "acceptableAnswers" (1-3 items), "explanationKeywords" (2-4 items), and a brief "rubricHint".`
+            : `Generate ${count} varied concise questions mixing "multiple_choice", "matching" (at least 1 with 4 matchPairs and 1-2 matchDistractors), and "short_answer".`;
+
+    const promptText = [
+      `Create structured academic quiz questions directly grounded in the study material below.`,
+      langRule,
+      typeRule,
+      `Assign marks: ${marksPerQuestion} per question.`,
+      topicHint ? `Focus instruction: ${topicHint}` : '',
+      noteTitle ? `Lesson Title: ${noteTitle}` : '',
+      noteBody ? `Lesson Notes:\n${noteBody}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const extractJsonQuestions = (rawText: string): unknown[] => {
+      const cleaned = rawText
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const firstBrace = cleaned.indexOf('{');
+      const lastBrace = cleaned.lastIndexOf('}');
+      const firstBracket = cleaned.indexOf('[');
+      const lastBracket = cleaned.lastIndexOf(']');
+      const slice =
+        firstBrace >= 0 && lastBrace > firstBrace
+          ? cleaned.slice(firstBrace, lastBrace + 1)
+          : firstBracket >= 0 && lastBracket > firstBracket
+            ? cleaned.slice(firstBracket, lastBracket + 1)
+            : cleaned;
+      const parsed = JSON.parse(slice) as { questions?: unknown[] } | unknown[];
+      if (Array.isArray(parsed)) return parsed;
+      if (parsed && Array.isArray(parsed.questions)) return parsed.questions;
+      return [];
+    };
+
+    const runGeminiQuizPass = async (withSchema: boolean): Promise<unknown[]> => {
+      if (!geminiAi) return [];
+      const interaction = await runWithTimeout(
+        geminiAi.interactions.create({
+          model: 'gemini-helium',
+          input: withSchema
+            ? promptText
+            : `${promptText}\n\nReturn ONLY raw valid JSON {"questions":[...]} with no extra text.`,
+          system_instruction:
+            'You are an expert Tanzanian & international curriculum assessment designer (NECTA & university standards). Return ONLY valid JSON matching the requested schema.',
+          generation_config: { thinking_level: 'minimal' },
+          ...(withSchema
+            ? {
+                response_format: {
+                  type: 'text',
+                  mime_type: 'application/json',
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      questions: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          properties: {
+                            type: {
+                              type: 'string',
+                              enum: ['multiple_choice', 'matching', 'short_answer'],
+                            },
+                            prompt: { type: 'string' },
+                            marks: { type: 'number' },
+                            options: { type: 'array', items: { type: 'string' } },
+                            correctOptionIndex: { type: 'integer' },
+                            matchPairs: {
+                              type: 'array',
+                              items: {
+                                type: 'object',
+                                properties: {
+                                  left: { type: 'string' },
+                                  right: { type: 'string' },
+                                },
+                                required: ['left', 'right'],
+                              },
+                            },
+                            matchDistractors: { type: 'array', items: { type: 'string' } },
+                            acceptableAnswers: { type: 'array', items: { type: 'string' } },
+                            explanationKeywords: { type: 'array', items: { type: 'string' } },
+                            rubricHint: { type: 'string' },
+                          },
+                          required: ['type', 'prompt'],
+                        },
+                      },
+                    },
+                    required: ['questions'],
+                  },
+                },
+              }
+            : {}),
+          store: false,
+        }),
+        18000
+      );
+      const outText = (interaction.output_text || '').trim();
+      return extractJsonQuestions(outText);
+    };
+
+    if (geminiAi) {
+      try {
+        const questions = await runGeminiQuizPass(true);
+        if (questions.length > 0) {
+          res.status(200).json({ questions });
+          return;
+        }
+      } catch {
+        try {
+          const retryQuestions = await runGeminiQuizPass(false);
+          if (retryQuestions.length > 0) {
+            res.status(200).json({ questions: retryQuestions });
+            return;
+          }
+        } catch {
+          // Quietly continue to Cloudflare Worker fallback when Gemini is slow/unavailable
+        }
+      }
+    }
+
+    // Fallback: Cloudflare Worker when user auth header is provided
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    if (authHeader) {
+      try {
+        const workerResp = await fetch(`${MALOSHA_AI_WORKER_URL}/`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: authHeader,
+          },
+          body: JSON.stringify({
+            message: `${promptText.slice(0, 3200)}\n\nReturn ONLY raw JSON object {"questions":[...]}. No markdown or extra words.`,
+            stream: false,
+          }),
+          signal: AbortSignal.timeout(20000),
+        });
+        if (workerResp.ok) {
+          const rawBody = await workerResp.text();
+          let rawReply = rawBody;
+          if (rawBody.includes('data:')) {
+            const sseTokens: string[] = [];
+            for (const line of rawBody.split('\n')) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const payloadStr = trimmed.slice(5).trim();
+              if (!payloadStr || payloadStr === '[DONE]') continue;
+              try {
+                const evt = JSON.parse(payloadStr) as { token?: string; text?: string; reply?: string };
+                if (typeof evt.token === 'string') sseTokens.push(evt.token);
+                else if (typeof evt.text === 'string') sseTokens.push(evt.text);
+                else if (typeof evt.reply === 'string') sseTokens.push(evt.reply);
+              } catch {
+                sseTokens.push(payloadStr);
+              }
+            }
+            if (sseTokens.length > 0) rawReply = sseTokens.join('');
+          } else {
+            try {
+              const data = JSON.parse(rawBody) as { reply?: string; text?: string; questions?: unknown[] };
+              if (Array.isArray(data.questions) && data.questions.length > 0) {
+                res.status(200).json({ questions: data.questions });
+                return;
+              }
+              rawReply = data.reply || data.text || rawBody;
+            } catch {
+              // Keep rawReply as plain text
+            }
+          }
+          const questions = extractJsonQuestions(rawReply);
+          if (questions.length > 0) {
+            res.status(200).json({ questions });
+            return;
+          }
+        }
+      } catch {
+        // Ignore worker fallback error
+      }
+    }
+
+    res.status(502).json({
+      error: 'Imeshindikana kutunga maswali kwa sasa. Tafadhali jaribu tena.',
+    });
   });
 
   // --- M-Ai Multi-Region Live News + Real HD Event Image Feed (for Kijiweni & Makala Auto-Publisher) ---

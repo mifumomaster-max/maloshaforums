@@ -71,10 +71,7 @@ export function usePWAInstall() {
   });
   const [isInstalled, setIsInstalled] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    if (checkStandalone()) return true;
-    // If browser already fired beforeinstallprompt, app is guaranteed not installed
-    if (window.__deferredPWAPrompt) return false;
-    return readPersistedInstalledFlag();
+    return checkStandalone();
   });
   const [isIOS] = useState<boolean>(() => checkIsIOS());
   const [isMobile] = useState<boolean>(() => checkIsMobile());
@@ -84,6 +81,8 @@ export function usePWAInstall() {
     if (checkStandalone()) {
       writePersistedInstalledFlag(true);
       setIsInstalled(true);
+    } else if (readPersistedInstalledFlag()) {
+      writePersistedInstalledFlag(false);
     }
 
     const syncFromWindow = () => {
