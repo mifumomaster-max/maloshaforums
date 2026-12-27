@@ -82,6 +82,11 @@ import {
   setPendingStudioMakalaImportId,
 } from '../utils/studioMakalaBridge';
 import {
+  StudioShareCaptionLength,
+  buildStudioSocialCaption,
+  normalizeStudioShareUrl,
+} from '../utils/studioSocialShare';
+import {
   LikedKijiweniStudioPost,
   consumePendingStudioKijiweniImport,
   fetchImageBlobForCanvas,
@@ -1205,7 +1210,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
   onNavigateBoard,
   onToast,
 }) => {
-  const { tr } = useLanguage();
+  const { tr, lang } = useLanguage();
   const accountScope = resolveStudioAccountScope(userUid);
   const posterDraftKey = `${POSTER_DRAFT_KEY_V3_PREFIX}__${accountScope}`;
   const posterVideoBlobKey = `${POSTER_VIDEO_BLOB_KEY_V2_PREFIX}__${accountScope}`;
@@ -1572,6 +1577,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     listLikedKijiweniPostsForStudio(userUid)
   );
   const [importingKijiweniId, setImportingKijiweniId] = useState<string | null>(null);
+  const [shareCaptionLength, setShareCaptionLength] = useState<StudioShareCaptionLength>('long');
   const [shareModalData, setShareModalData] = useState<{
     open: boolean;
     previewUrl: string;
@@ -1579,6 +1585,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     fileName: string;
     caption: string;
     shareUrl: string;
+    captionLength: StudioShareCaptionLength;
   }>({
     open: false,
     previewUrl: '',
@@ -1586,6 +1593,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     fileName: 'malosha-poster.png',
     caption: '',
     shareUrl: 'https://maloshaforums.web.app',
+    captionLength: 'long',
   });
   const pendingKijiweniImportRef = useRef<LikedKijiweniStudioPost | null>(
     consumePendingStudioKijiweniImport(userUid)
@@ -6293,29 +6301,71 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     }
   };
 
-  const buildSocialShareCaption = (includeUrl = true): string => {
-    const chosenTitle = postTitle.trim() || headline.trim();
-    const rawBody = postBody.trim() || buildAutoTopBody(false);
-    const chosenBody = deduplicateStudioBody(chosenTitle, rawBody);
-    const prefix = showRibbon ? `${ribbonText.trim().toUpperCase() || 'BREAKING NEWS'}: ` : '';
-    const headlineLine = `${prefix}${chosenTitle}`.trim();
-    const linkUrl = footerLink.trim() || 'https://maloshaforums.web.app';
-    const hasLinkAlready =
-      chosenBody.includes(linkUrl) || headlineLine.includes(linkUrl);
-    const parts = [
-      headlineLine,
-      chosenBody,
-      includeUrl && !hasLinkAlready ? linkUrl : '',
-    ].filter(Boolean);
-    return parts.join('\n\n');
+  const resolveActiveShareUrl = (): string => {
+    const origin =
+      typeof window !== 'undefined' &&
+      /^https?:\/\//i.test(window.location.origin) &&
+      !window.location.hostname.includes('localhost') &&
+      !window.location.hostname.includes('127.0.0.1')
+        ? window.location.origin
+        : 'https://maloshaforums.web.app';
+    if (publishedResult?.topicId) {
+      return publishedResult.board === 'Makala'
+        ? `${origin}/m/${publishedResult.topicId}`
+        : `${origin}/?mada=${publishedResult.topicId}`;
+    }
+    return normalizeStudioShareUrl(footerLink.trim() || 'https://maloshaforums.web.app');
   };
 
-  const handleCopyShareCaption = async () => {
+  const buildSocialShareCaption = (
+    includeUrl = true,
+    lengthOverride?: StudioShareCaptionLength,
+    maxChars?: number
+  ): string => {
+    const chosenTitle = postTitle.trim() || buildAutoTopTitle() || headline.trim();
+    const rawBody = postBody.trim() || buildAutoTopBody(true);
+    const shareUrl = resolveActiveShareUrl();
+    const isQuote = posterTemplate === 'quote_editorial';
+    const isDocLetter = isDocumentLetterTemplate(posterTemplate);
+
+    return buildStudioSocialCaption({
+      title: chosenTitle,
+      subheadline: isQuote ? '' : subheadline.trim(),
+      body: isDocLetter
+        ? postBody.trim() || docConfig.bodyText.trim() || rawBody
+        : rawBody,
+      ribbonText: showRibbon ? ribbonText.trim() : '',
+      showRibbon,
+      locationTag: locationTag.trim(),
+      bylineText: bylineText.trim() || docConfig.signerName.trim(),
+      quoteText: isQuote ? headline.trim() : '',
+      quoteAuthor: isQuote ? [bylineText.trim() || docConfig.signerName.trim(), subheadline.trim()].filter(Boolean).join(', ') : '',
+      xCardBody: xCard.enabled ? xCard.body.trim() : '',
+      xCardAuthor: xCard.enabled ? xCard.displayName.trim() : '',
+      rawTags: postTagsRaw,
+      categoryOrBoard: publishBoard,
+      shareUrl,
+      lang: lang === 'en' ? 'en' : 'sw',
+      length: lengthOverride ?? shareCaptionLength,
+      includeUrl,
+      ...(maxChars ? { maxChars } : {}),
+    });
+  };
+
+  const handleCopyShareCaption = async (overrideText?: string) => {
     try {
-      await navigator.clipboard.writeText(buildSocialShareCaption(true));
+      const textToCopy = (overrideText ?? buildSocialShareCaption(true, shareCaptionLength)).trim();
+      await navigator.clipboard.writeText(textToCopy);
       setCopiedCaption(true);
       window.setTimeout(() => setCopiedCaption(false), 2000);
-      onToast(tr('Maelezo ya kushare yamenakiliwa.', 'Share caption copied.'));
+      onToast(
+        tr(
+          shareCaptionLength === 'short'
+            ? 'Ujumbe mfupi (pamoja na link na hashtags) umenakiliwa!'
+            : 'Ujumbe mrefu wa kisomi (pamoja na link na hashtags) umenakiliwa!',
+          'Share caption, link and hashtags copied!'
+        )
+      );
     } catch {
       onToast(tr('Imeshindwa kunakili maelezo.', 'Failed to copy caption.'), 'error');
     }
@@ -6363,7 +6413,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     captionText: string,
     shareUrl: string
   ): string => {
-    const cleanUrl = (shareUrl || 'https://maloshaforums.web.app').trim();
+    const cleanUrl = normalizeStudioShareUrl(shareUrl);
     const cleanCaption = captionText.trim();
     if (platform === 'facebook') {
       return `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(cleanUrl)}&quote=${encodeURIComponent(cleanCaption)}`;
@@ -6371,7 +6421,17 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     if (platform === 'whatsapp') {
       return `https://wa.me/?text=${encodeURIComponent(cleanCaption)}`;
     }
-    return `https://twitter.com/intent/tweet?text=${encodeURIComponent(cleanCaption.slice(0, 230))}&url=${encodeURIComponent(cleanUrl)}`;
+    const xText = buildSocialShareCaption(false, 'short', 235);
+    return `https://twitter.com/intent/tweet?text=${encodeURIComponent(xText)}&url=${encodeURIComponent(cleanUrl)}`;
+  };
+
+  const handleSwitchShareModalCaptionLength = (nextLen: StudioShareCaptionLength) => {
+    setShareCaptionLength(nextLen);
+    setShareModalData((prev) => ({
+      ...prev,
+      captionLength: nextLen,
+      caption: buildSocialShareCaption(true, nextLen),
+    }));
   };
 
   const handleOpenSocialShareModal = async () => {
@@ -6380,8 +6440,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       const blob = await exportPosterBlob(exportScale);
       const fileName = makeSafeFileName('png');
       const previewUrl = URL.createObjectURL(blob);
-      const caption = buildSocialShareCaption(true);
-      const shareUrl = footerLink.trim() || 'https://maloshaforums.web.app';
+      const shareUrl = resolveActiveShareUrl();
+      const caption = buildSocialShareCaption(true, shareCaptionLength);
 
       await saveStudioMakalaSnapshot(
         {
@@ -6409,6 +6469,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           fileName,
           caption,
           shareUrl,
+          captionLength: shareCaptionLength,
         };
       });
     } catch (err) {
@@ -11400,10 +11461,36 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs">
-              <span className="truncate text-slate-600">
-                {tr('Shiriki Picha + Maneno + Link:', 'Share Image + Text + Link:')}
-              </span>
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-700">
+                  {tr('Shiriki Picha + Ujumbe wa Kisomi + Link:', 'Share Image + Editorial Caption + Link:')}
+                </span>
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5" role="group" aria-label={tr('Urefu wa ujumbe', 'Caption length')}>
+                  <button
+                    type="button"
+                    onClick={() => setShareCaptionLength('short')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                      shareCaptionLength === 'short'
+                        ? 'bg-[#0E2640] text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {tr('Mfupi', 'Short')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShareCaptionLength('long')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                      shareCaptionLength === 'long'
+                        ? 'bg-[#0E2640] text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {tr('Mrefu', 'Long')}
+                  </button>
+                </div>
+              </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
@@ -11417,14 +11504,16 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                 <a
                   href={buildShareModalHref(
                     'whatsapp',
-                    buildSocialShareCaption(true),
-                    footerLink.trim() || 'https://maloshaforums.web.app'
+                    buildSocialShareCaption(true, shareCaptionLength),
+                    resolveActiveShareUrl()
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() => {
                     if (navigator.clipboard?.writeText) {
-                      void navigator.clipboard.writeText(buildSocialShareCaption(true)).catch(() => {});
+                      void navigator.clipboard
+                        .writeText(buildSocialShareCaption(true, shareCaptionLength))
+                        .catch(() => {});
                     }
                   }}
                   className="inline-flex min-h-[36px] items-center rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
@@ -11434,8 +11523,8 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                 <a
                   href={buildShareModalHref(
                     'x',
-                    buildSocialShareCaption(false),
-                    footerLink.trim() || 'https://maloshaforums.web.app'
+                    buildSocialShareCaption(false, 'short', 235),
+                    resolveActiveShareUrl()
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -11453,7 +11542,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                   ) : (
                     <Copy className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
                   )}
-                  <span>{copiedCaption ? tr('Imenakiliwa', 'Copied') : tr('Nakili', 'Copy')}</span>
+                  <span>{copiedCaption ? tr('Imenakiliwa', 'Copied') : tr('Nakili Ujumbe', 'Copy Caption')}</span>
                 </button>
               </div>
             </div>
@@ -11472,10 +11561,10 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
               <div className="min-w-0">
                 <h3 className="truncate font-display text-sm font-extrabold text-[#0E2640]">
-                  {tr('Shiriki Poster (Picha + Maneno + Link)', 'Share Poster (Image + Text + Link)')}
+                  {tr('Shiriki Poster (Picha + Ujumbe + Link)', 'Share Poster (Image + Caption + Link)')}
                 </h3>
                 <p className="truncate text-[11px] text-slate-500">
-                  {tr('Tuma Facebook, WhatsApp au X pamoja na maelezo na link.', 'Post image, caption and link to Facebook, WhatsApp or X.')}
+                  {tr('Chagua ujumbe mfupi au mrefu wenye hashtags na link ya Malosha Forums.', 'Choose short or long editorial caption with hashtags and Malosha Forums link.')}
                 </p>
               </div>
               <button
@@ -11498,23 +11587,64 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                   <img
                     src={shareModalData.previewUrl}
                     alt={headline || 'Malosha Studio Poster'}
-                    className="mx-auto max-h-56 w-auto object-contain"
+                    className="mx-auto max-h-52 w-auto object-contain"
                   />
                 </div>
               )}
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700">
-                  {tr('Maneno & Link ya Kushare (Hariri ukitaka)', 'Share Text & Link (Editable)')}
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-[11px] font-bold text-slate-700">
+                    {tr('Ujumbe wa Kisomi, Link & Hashtags (Hariri ukitaka)', 'Editorial Caption, Link & Hashtags (Editable)')}
+                  </label>
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5" role="group" aria-label={tr('Chagua mtindo wa ujumbe', 'Select caption length')}>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchShareModalCaptionLength('short')}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                        shareModalData.captionLength === 'short'
+                          ? 'bg-[#0E2640] text-white shadow-2xs'
+                          : 'text-slate-600 hover:bg-white/70'
+                      }`}
+                    >
+                      {tr('Ujumbe Mfupi', 'Short')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchShareModalCaptionLength('long')}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                        shareModalData.captionLength === 'long'
+                          ? 'bg-[#0E2640] text-white shadow-2xs'
+                          : 'text-slate-600 hover:bg-white/70'
+                      }`}
+                    >
+                      {tr('Ujumbe Mrefu', 'Long')}
+                    </button>
+                  </div>
+                </div>
                 <textarea
-                  rows={4}
+                  rows={8}
                   value={shareModalData.caption}
                   onChange={(e) =>
                     setShareModalData((prev) => ({ ...prev, caption: e.target.value }))
                   }
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 text-xs leading-relaxed text-slate-900 focus:border-[#1877F2] focus:bg-white focus:outline-none"
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-slate-50 p-3 text-xs leading-relaxed text-slate-900 focus:border-[#1877F2] focus:bg-white focus:outline-none"
                 />
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span>{tr(`${shareModalData.caption.length} herufi`, `${shareModalData.caption.length} chars`)}</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyShareCaption(shareModalData.caption)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-bold text-[#0E2640] hover:bg-slate-50"
+                  >
+                    {copiedCaption ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                    )}
+                    <span>{copiedCaption ? tr('Imenakiliwa!', 'Copied!') : tr('Nakili Ujumbe', 'Copy Caption')}</span>
+                  </button>
+                </div>
               </div>
 
               <button

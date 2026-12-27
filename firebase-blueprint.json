@@ -1450,6 +1450,24 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["kind", "board", "publisherUid", "dayKey", "createdAt"]
+    },
+    "MaloshaAiConversation": {
+      "title": "MaloshaAiConversation",
+      "description": "Owner-only persistent M-Ai chat conversation history stored under users/{userId}/ai_conversations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 120 },
+        "messages": { "type": "array", "description": "Up to 120 sanitized chat turns (no base64 attachments)." },
+        "pinned": { "type": "boolean" },
+        "messageCount": { "type": "integer" },
+        "createdAtMs": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "messages", "pinned", "messageCount", "createdAtMs", "updatedAtMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1484,6 +1502,10 @@
     "/users/{userId}/group_memberships/{groupId}": {
       "schema": { "$ref": "#/entities/UserGroupMembershipIndex" },
       "description": "Per-user group membership list supporting active/left state and hide/delete from list."
+    },
+    "/users/{userId}/ai_conversations/{convId}": {
+      "schema": { "$ref": "#/entities/MaloshaAiConversation" },
+      "description": "Strictly owner-only persistent M-Ai chat history synced across devices and browser sessions."
     },
     "/usernames/{username}": {
       "schema": { "$ref": "#/entities/UsernameRecord" },

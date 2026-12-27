@@ -64,6 +64,16 @@ function checkIsMobile(): boolean {
   return /android|iphone|ipad|ipod|mobile/i.test(window.navigator.userAgent);
 }
 
+function checkIsAndroidInAppBrowser(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator.userAgent || '';
+  if (!/android/i.test(ua)) return false;
+  return (
+    /; wv\)/i.test(ua) ||
+    /\b(FBAN|FBAV|Instagram|WhatsApp|Telegram|Line|MicroMessenger)\b/i.test(ua)
+  );
+}
+
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -75,6 +85,7 @@ export function usePWAInstall() {
   });
   const [isIOS] = useState<boolean>(() => checkIsIOS());
   const [isMobile] = useState<boolean>(() => checkIsMobile());
+  const [isAndroidInAppBrowser] = useState<boolean>(() => checkIsAndroidInAppBrowser());
   const [installing, setInstalling] = useState(false);
 
   useEffect(() => {
@@ -150,15 +161,18 @@ export function usePWAInstall() {
         setInstalling(true);
         await promptPromise;
         const { outcome } = await promptEvent.userChoice;
+        // BeforeInstallPromptEvent is single-use regardless of outcome — always clear it
+        setDeferredPrompt(null);
+        window.__deferredPWAPrompt = null;
         if (outcome === 'accepted') {
           writePersistedInstalledFlag(true);
           setIsInstalled(true);
-          setDeferredPrompt(null);
-          window.__deferredPWAPrompt = null;
           window.dispatchEvent(new CustomEvent('malosha-pwa-installed'));
         }
         return outcome;
       } catch {
+        setDeferredPrompt(null);
+        window.__deferredPWAPrompt = null;
         return 'unavailable';
       } finally {
         setInstalling(false);
@@ -188,20 +202,28 @@ export function usePWAInstall() {
     try {
       await promptEvent.prompt();
       const { outcome } = await promptEvent.userChoice;
+      setDeferredPrompt(null);
+      window.__deferredPWAPrompt = null;
       if (outcome === 'accepted') {
         writePersistedInstalledFlag(true);
         setIsInstalled(true);
-        setDeferredPrompt(null);
-        window.__deferredPWAPrompt = null;
         window.dispatchEvent(new CustomEvent('malosha-pwa-installed'));
       }
       return outcome;
     } catch {
+      setDeferredPrompt(null);
+      window.__deferredPWAPrompt = null;
       return 'unavailable';
     } finally {
       setInstalling(false);
     }
   }, [deferredPrompt]);
+
+  const openInChrome = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const hostAndPath = `${window.location.host}${window.location.pathname}${window.location.search}`;
+    window.location.href = `intent://${hostAndPath}#Intent;scheme=https;package=com.android.chrome;end`;
+  }, []);
 
   const dismissPrompt = useCallback(() => {
     // No permanent dismissal: banner component handles brief snooze and reminds again until installed
@@ -216,9 +238,11 @@ export function usePWAInstall() {
     isInstalled,
     isIOS,
     isMobile,
+    isAndroidInAppBrowser,
     isDismissed: false,
     installing,
     install,
+    openInChrome,
     dismissPrompt,
   };
 }

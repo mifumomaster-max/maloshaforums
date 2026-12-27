@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, X } from 'lucide-react';
+import { Download, ExternalLink, X } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 
 interface PWAInstallBannerProps {
@@ -7,12 +7,14 @@ interface PWAInstallBannerProps {
   isInstallable: boolean;
   isIOS: boolean;
   isMobile: boolean;
+  isAndroidInAppBrowser?: boolean;
   isDismissed: boolean;
   installing: boolean;
   splashReady: boolean;
   externalGuideOpen: boolean;
   onCloseExternalGuide: () => void;
   onInstall: () => Promise<'accepted' | 'dismissed' | 'unavailable'>;
+  onOpenInChrome?: () => void;
   onDismiss: () => void;
   onToast: (message: string, kind?: 'success' | 'error') => void;
 }
@@ -20,11 +22,13 @@ interface PWAInstallBannerProps {
 export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
   isInstalled,
   isInstallable,
+  isAndroidInAppBrowser = false,
   installing,
   splashReady,
   externalGuideOpen,
   onCloseExternalGuide,
   onInstall,
+  onOpenInChrome,
   onDismiss,
   onToast,
 }) => {
@@ -32,9 +36,11 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
   const [bannerVisible, setBannerVisible] = useState(false);
   const [snoozedUntil, setSnoozedUntil] = useState<number>(0);
 
-  // Show direct install banner only when the browser exposes native one-tap installation
+  const canShowChromeHandoff = !isInstallable && isAndroidInAppBrowser && Boolean(onOpenInChrome);
+
+  // Show banner only for native one-tap installation or Android in-app WebView handoff to Chrome
   useEffect(() => {
-    if (isInstalled || !splashReady || !isInstallable) {
+    if (isInstalled || !splashReady || (!isInstallable && !canShowChromeHandoff)) {
       setBannerVisible(false);
       return;
     }
@@ -47,7 +53,7 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
     }, delayMs);
 
     return () => window.clearTimeout(timer);
-  }, [isInstalled, splashReady, isInstallable, snoozedUntil]);
+  }, [isInstalled, splashReady, isInstallable, canShowChromeHandoff, snoozedUntil]);
 
   // Never display an "Add to Home Screen" instructional modal — close any external guide request cleanly
   useEffect(() => {
@@ -63,6 +69,10 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
   };
 
   const handleInstallClick = async () => {
+    if (canShowChromeHandoff && onOpenInChrome) {
+      onOpenInChrome();
+      return;
+    }
     const outcome = await onInstall();
     if (outcome === 'accepted') {
       setBannerVisible(false);
@@ -109,10 +119,15 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
             {tr('Sakinisha App ya Malosha', 'Install Malosha App')}
           </p>
           <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-slate-600">
-            {tr(
-              'Bonyeza Sakinisha uweke app ya Malosha moja kwa moja kwenye simu yako.',
-              'Tap Install to install Malosha Forums directly on your device.'
-            )}
+            {canShowChromeHandoff
+              ? tr(
+                  'Fungua kwenye Chrome usakinishe app moja kwa moja kwenye simu yako.',
+                  'Open in Chrome to install the standalone app directly on your device.'
+                )
+              : tr(
+                  'Bonyeza Sakinisha uweke app ya Malosha moja kwa moja kwenye simu yako.',
+                  'Tap Install to install Malosha Forums directly on your device.'
+                )}
           </p>
         </div>
 
@@ -123,11 +138,17 @@ export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
             onClick={handleInstallClick}
             className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#0E2640] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#163A5F] active:scale-[0.98] disabled:opacity-60 whitespace-nowrap"
           >
-            <Download className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+            {canShowChromeHandoff ? (
+              <ExternalLink className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+            ) : (
+              <Download className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+            )}
             <span>
-              {installing
-                ? tr('Inasakinisha...', 'Installing...')
-                : tr('Sakinisha', 'Install')}
+              {canShowChromeHandoff
+                ? tr('Fungua Chrome', 'Open Chrome')
+                : installing
+                  ? tr('Inasakinisha...', 'Installing...')
+                  : tr('Sakinisha', 'Install')}
             </span>
           </button>
 

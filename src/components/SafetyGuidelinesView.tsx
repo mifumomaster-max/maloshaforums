@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   EmailAuthProvider,
   linkWithCredential,
@@ -130,33 +130,34 @@ import { MemberIdCard } from './MemberIdCard';
 import { MemberIdVerifier } from './MemberIdVerifier';
 import { OwnerEditableIdCard } from './OwnerEditableIdCard';
 import { OwnerPrivatePhotoVault } from './OwnerPrivatePhotoVault';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { VerificationBadge } from './VerificationBadge';
 
-const BreakingNewsPosterStudio = lazy(() =>
+const BreakingNewsPosterStudio = lazyWithRetry(() =>
   import('./BreakingNewsPosterStudio').then((m) => ({ default: m.BreakingNewsPosterStudio }))
 );
-const EditorialCartoonStudio = lazy(() =>
+const EditorialCartoonStudio = lazyWithRetry(() =>
   import('./EditorialCartoonStudio').then((m) => ({ default: m.EditorialCartoonStudio }))
 );
-const HeaderThemeStudio = lazy(() =>
+const HeaderThemeStudio = lazyWithRetry(() =>
   import('./HeaderThemeStudio').then((m) => ({ default: m.HeaderThemeStudio }))
 );
-const ModerationView = lazy(() =>
+const ModerationView = lazyWithRetry(() =>
   import('./ModerationView').then((m) => ({ default: m.ModerationView }))
 );
-const TrainingCertificateStudio = lazy(() =>
+const TrainingCertificateStudio = lazyWithRetry(() =>
   import('./TrainingCertificateStudio').then((m) => ({ default: m.TrainingCertificateStudio }))
 );
-const OwnerBusinessAdsManager = lazy(() =>
+const OwnerBusinessAdsManager = lazyWithRetry(() =>
   import('./OwnerBusinessAdsManager').then((m) => ({ default: m.OwnerBusinessAdsManager }))
 );
-const OwnerStatisticsPanel = lazy(() =>
+const OwnerStatisticsPanel = lazyWithRetry(() =>
   import('./OwnerStatisticsPanel').then((m) => ({ default: m.OwnerStatisticsPanel }))
 );
-const KijiweniAppearanceStudio = lazy(() =>
+const KijiweniAppearanceStudio = lazyWithRetry(() =>
   import('./KijiweniAppearanceStudio').then((m) => ({ default: m.KijiweniAppearanceStudio }))
 );
-const StudentProgressPanel = lazy(() =>
+const StudentProgressPanel = lazyWithRetry(() =>
   import('./studio/StudentProgressPanel').then((m) => ({ default: m.StudentProgressPanel }))
 );
 

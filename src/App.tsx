@@ -1,4 +1,4 @@
-import React, { type ComponentType, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ArrowUp, Ban, Bell, Lock, LogOut, ShieldAlert, Unlock, X } from 'lucide-react';
 import {
   User,
@@ -231,64 +231,15 @@ import {
 } from './utils/instantCache';
 import { sanitizeNotePptxTheme } from './utils/pptxThemes';
 
-const CHUNK_RELOAD_GUARD_KEY = 'malosha_chunk_reload_at_v1';
-
-function isChunkLoadError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err || '');
-  const low = msg.toLowerCase();
-  return (
-    low.includes('failed to fetch dynamically imported module') ||
-    low.includes('importing a module script failed') ||
-    low.includes('error loading dynamically imported module') ||
-    low.includes('loading chunk') ||
-    low.includes('loading css chunk')
-  );
-}
+import {
+  lazyWithRetry,
+  triggerGuardedChunkReload,
+} from './utils/lazyWithRetry';
 
 if (typeof window !== 'undefined') {
   window.addEventListener('vite:preloadError', (event) => {
     event.preventDefault();
-    try {
-      const lastReload = Number(window.sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY) || '0');
-      if (!Number.isFinite(lastReload) || Date.now() - lastReload > 15000) {
-        window.sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(Date.now()));
-        window.location.reload();
-      }
-    } catch {
-      // Ignore sessionStorage restrictions
-    }
-  });
-}
-
-function lazyWithRetry<T extends ComponentType<any>>(
-  loader: () => Promise<{ default: T }>
-) {
-  return lazy(async () => {
-    let lastError: unknown;
-    const retryDelays = [400, 1000];
-    for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
-      try {
-        return await loader();
-      } catch (err) {
-        lastError = err;
-        if (!isChunkLoadError(err) || attempt === retryDelays.length) break;
-        await new Promise((r) => setTimeout(r, retryDelays[attempt]));
-      }
-    }
-    if (typeof window !== 'undefined' && isChunkLoadError(lastError)) {
-      try {
-        const lastReload = Number(window.sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY) || '0');
-        if (!Number.isFinite(lastReload) || Date.now() - lastReload > 15000) {
-          window.sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(Date.now()));
-          window.location.reload();
-          // Keep promise pending briefly so ErrorBoundary doesn't flash during reload
-          await new Promise((r) => setTimeout(r, 4000));
-        }
-      } catch {
-        // Ignore sessionStorage restrictions
-      }
-    }
-    throw lastError;
+    triggerGuardedChunkReload();
   });
 }
 
@@ -10267,12 +10218,14 @@ function ForumShell() {
         isInstallable={pwa.isInstallable}
         isIOS={pwa.isIOS}
         isMobile={pwa.isMobile}
+        isAndroidInAppBrowser={pwa.isAndroidInAppBrowser}
         isDismissed={pwa.isDismissed}
         installing={pwa.installing}
         splashReady={appReady}
         externalGuideOpen={installGuideOpen}
         onCloseExternalGuide={() => setInstallGuideOpen(false)}
         onInstall={pwa.install}
+        onOpenInChrome={pwa.openInChrome}
         onDismiss={pwa.dismissPrompt}
         onToast={showToast}
       />

@@ -52,9 +52,11 @@ import {
   MaloshaAiResponseMode,
   MaloshaAiUserMemory,
   checkMaloshaAiHealth,
+  clearAllAiConversationsInFirestore,
   clearAiUserMemory,
   createAiConversation,
   createAiMessage,
+  deleteAiConversationFromFirestore,
   deriveConversationTitle,
   detectSpokenLanguageClient,
   getActiveAiJobConvIds,
@@ -70,6 +72,8 @@ import {
   stopBackgroundAiRequest,
   subscribeAiCompletion,
   subscribeAiUpdates,
+  syncAiConversationsFromFirestore,
+  upsertAiConversationToFirestore,
   writeStoredAiResponseMode,
 } from '../services/maloshaAiService';
 import {
@@ -887,6 +891,20 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     setPendingConvIds(activeIds);
     setActiveConvId(activeIds[0] || loaded[0]?.id || null);
     setStreamingState(null);
+
+    if (!uid) return;
+    let cancelled = false;
+    void syncAiConversationsFromFirestore(uid).then((synced) => {
+      if (cancelled) return;
+      setConversations(synced);
+      setActiveConvId((prev) => {
+        if (prev && synced.some((c) => c.id === prev)) return prev;
+        return activeIds[0] || synced[0]?.id || null;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [uid]);
 
   // Subscribe to background job updates — NEVER abort running requests on unmount!
@@ -1246,7 +1264,11 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
       const next = sortConversations(
         prev.map((c) => (c.id === convId ? { ...c, pinned: !c.pinned } : c))
       );
-      if (uid) saveAiConversations(uid, next);
+      if (uid) {
+        saveAiConversations(uid, next);
+        const updated = next.find((c) => c.id === convId);
+        if (updated) void upsertAiConversationToFirestore(uid, updated);
+      }
       return next;
     });
     const target = conversations.find((c) => c.id === convId);
@@ -1262,7 +1284,10 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     stopBackgroundAiRequest(convId);
     setConversations((prev) => {
       const next = prev.filter((c) => c.id !== convId);
-      if (uid) saveAiConversations(uid, next);
+      if (uid) {
+        saveAiConversations(uid, next);
+        void deleteAiConversationFromFirestore(uid, convId);
+      }
       if (activeConvId === convId) {
         setActiveConvId(next[0]?.id || null);
       }
@@ -1275,7 +1300,10 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   const handleClearAllConversations = () => {
     pendingConvIds.forEach((id) => stopBackgroundAiRequest(id));
     setConversations([]);
-    if (uid) saveAiConversations(uid, []);
+    if (uid) {
+      saveAiConversations(uid, []);
+      void clearAllAiConversationsInFirestore(uid);
+    }
     setActiveConvId(null);
     setPosterStudioMsgId(null);
     setMenuOpen(false);
@@ -1411,6 +1439,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
       nextHistory = [];
       const nextList = sortConversations([fresh, ...loadAiConversations(uid)]);
       saveAiConversations(uid, nextList);
+      void upsertAiConversationToFirestore(uid, fresh, true);
       setConversations(nextList);
       setActiveConvId(convId);
     } else if (appendUserMessage) {
@@ -1433,6 +1462,8 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
         })
       );
       saveAiConversations(uid, nextList);
+      const updatedConv = nextList.find((c) => c.id === convId);
+      if (updatedConv) void upsertAiConversationToFirestore(uid, updatedConv);
       setConversations(nextList);
     } else {
       convTitle =
@@ -1477,7 +1508,11 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
           ? { ...c, messages: msgs.slice(0, lastUserIdx + 1) }
           : c
       );
-      if (uid) saveAiConversations(uid, next);
+      if (uid) {
+        saveAiConversations(uid, next);
+        const trimmed = next.find((c) => c.id === activeConversation.id);
+        if (trimmed) void upsertAiConversationToFirestore(uid, trimmed);
+      }
       return next;
     });
     void dispatchMessage(

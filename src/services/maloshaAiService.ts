@@ -1,4 +1,18 @@
 import type { User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   NoteQuizMatchPair,
   NoteQuizQuestion,
@@ -868,7 +882,7 @@ export function detectSpokenLanguageClient(text: string, hint: 'sw' | 'en' = 'sw
 
   const swWords =
     clean.match(
-      /\b(na|ya|wa|za|la|cha|vya|kwa|katika|kuwa|kwamba|hiyo|hii|hizi|hizo|hili|hilo|hiki|hivi|hawa|haya|ule|ile|zile|wale|yale|yake|wake|lake|chake|vyake|zake|yangu|wangu|langu|changu|vyangu|zangu|yako|wako|lako|chako|zako|yetu|wetu|letu|chetu|vyetu|zetu|yenu|wenu|lenu|chenu|zenu|yao|wao|lao|chao|vyao|zao|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|kama|hivyo|ndivyo|habari|tafadhali|asante|karibu|serikali|watu|mtu|mpya|walimu|mwalimu|elimu|shule|chuo|mwaka|leo|jana|kesho|nchini|dunia|taarifa|mambo|jambo|kitu|vitu|muhimu|kutokana|kuhusu|maelezo|muhtasari|jibu|mfano|ndiyo|hapana|sasa|hapa|pale|kule|huko|humu|ndani|nje|juu|chini|mbele|nyuma|bado|tayari|vizuri|zaidi|kabisa|halisi|sanifu|michezo|tanzania|kiswahili|unaweza|tunaweza|naweza|wanaweza|anaweza|inategemea|sababu|maana|ajili|bila|pamoja|peke|kila|baadhi|yote|wote|zote|lote|chote|vyote|mengi|wengi|nyingi|kubwa|ndogo|nzuri|mbaya|njema|salama|amani|furaha|shukrani|shukurani|maombi|ibada|mahubiri|somo|masomo|kikao|maazimio|ajenda|mwenyekiti|katibu|mhubiri|mungu|bwana|yesu|neno|biblia|andiko|familia|nyumbani|kazini|rafiki|ndugu|kazi|maisha|mpango|mipango|malengo|lengo|tarehe|siku|wiki|mwezi|asubuhi|mchana|jioni|usiku|fedha|pesa|biashara|mradi|tatizo|changamoto|suluhisho|hatua|kwanza|pili|tatu|mwisho|kichwa|dayari|kumbukumbu|ambapo|ambaye|ambao|ambayo|ambazo|ambacho|ambavyo|ambalo|mimi|wewe|yeye|sisi|ninyi|nina|tuna|wana|ana|una|kina|vina|lina|yana|kuna|hakuna|nilikuwa|tulikuwa|walikuwa|alikuwa|ilikuwa|zilikuwa|kilikuwa|amekuwa|wamekuwa|tumekuwa|nimekuwa|imekuwa|atakuwa|watakuwa|tutakuwa|nitakuwa|itakuwa|nimefanya|tumefanya|walifanya|alifanya|kufanya|kusema|kwenda|kuja|kuona|kujua|kupata|kutoa|kuomba|kushukuru|kusoma|kuandika|kujifunza|kufundisha|kusikiliza|kuanza|kumaliza|kuendelea|kuamini|kutaka|kupenda|kuweza|hadi|mpaka|tangu|kisha|halafu|basi|ndipo|tena|niko|tuko|yuko|sija|basi|karibuni|nimeamka|nikaenda|nikafanya|tulifanya|tulijadili)\b/g
+      /\b(na|ya|wa|za|la|cha|vya|kwa|katika|kuwa|kwamba|hiyo|hii|hizi|hizo|hili|hilo|hiki|hivi|hawa|haya|ule|ile|zile|wale|yale|yake|wake|lake|chake|vyake|zake|yangu|wangu|langu|changu|vyangu|zangu|yako|wako|lako|chako|zako|yetu|wetu|letu|chetu|vyetu|zetu|yenu|wenu|lenu|chenu|zenu|yao|wao|lao|chao|vyao|zao|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|kama|hivyo|ndivyo|habari|tafadhali|asante|karibu|serikali|watu|mtu|mpya|walimu|mwalimu|elimu|shule|shuleni|kanisani|msikitini|chuo|mwaka|leo|jana|kesho|nchini|dunia|taarifa|mambo|jambo|kitu|vitu|muhimu|kutokana|kuhusu|maelezo|muhtasari|jibu|mfano|ndiyo|ndio|hapana|sasa|hapa|pale|kule|huko|humu|ndani|nje|juu|chini|mbele|nyuma|bado|tayari|vizuri|zaidi|kabisa|halisi|sanifu|michezo|tanzania|kiswahili|unaweza|tunaweza|naweza|wanaweza|anaweza|inategemea|sababu|maana|ajili|bila|pamoja|peke|kila|baadhi|yote|wote|zote|lote|chote|vyote|mengi|wengi|nyingi|kubwa|ndogo|nzuri|mbaya|njema|salama|amani|furaha|shukrani|shukurani|maombi|ibada|mahubiri|somo|masomo|kikao|maazimio|ajenda|mwenyekiti|katibu|mhubiri|mungu|bwana|yesu|neno|biblia|andiko|familia|nyumbani|kazini|rafiki|ndugu|kazi|maisha|mpango|mipango|malengo|lengo|tarehe|siku|wiki|mwezi|asubuhi|mchana|jioni|usiku|fedha|pesa|biashara|mradi|tatizo|changamoto|suluhisho|hatua|kwanza|pili|tatu|mwisho|kichwa|dayari|kumbukumbu|ambapo|ambaye|ambao|ambayo|ambazo|ambacho|ambavyo|ambalo|mimi|wewe|yeye|sisi|ninyi|nina|tuna|wana|ana|una|kina|vina|lina|yana|kuna|hakuna|nilikuwa|tulikuwa|walikuwa|alikuwa|ilikuwa|zilikuwa|kilikuwa|amekuwa|wamekuwa|tumekuwa|nimekuwa|imekuwa|atakuwa|watakuwa|tutakuwa|nitakuwa|itakuwa|nimefanya|tumefanya|walifanya|alifanya|kufanya|kusema|kwenda|kuja|kuona|kujua|kupata|kutoa|kuomba|kushukuru|kusoma|kuandika|kujifunza|kufundisha|kusikiliza|kuanza|kumaliza|kuendelea|kuamini|kutaka|kupenda|kuweza|hadi|mpaka|tangu|kisha|halafu|basi|ndipo|tena|niko|tuko|yuko|nipo|upo|tupo|wapo|yupo|sija|karibuni|nimeamka|nimeenda|nilienda|tulienda|walienda|alienda|nikaenda|nikafanya|tulifanya|tulijadili|ninapenda|naomba|nashukuru|jumatatu|jumanne|jumatano|alhamisi|ijumaa|jumamosi|jumapili|januari|februari|machi|aprili|mei|juni|julai|agosti|septemba|oktoba|novemba|desemba)\b/g
     ) || [];
   const enWords =
     clean.match(
@@ -987,12 +1001,12 @@ export function splitSpeechSegmentsClient(raw: string, maxLen = 165): string[] {
 }
 
 export function buildPublicTtsUrls(text: string, targetLang: 'sw' | 'en'): string[] {
-  const cleaned = prepareSpeechTextClient(text, targetLang).slice(0, 8000);
-  const segments = splitSpeechSegmentsClient(cleaned, 155).slice(0, 55);
+  const cleaned = prepareSpeechTextClient(text, targetLang).slice(0, 12000);
+  const segments = splitSpeechSegmentsClient(cleaned, 155).slice(0, 80);
   const tl = targetLang === 'en' ? 'en-GB' : 'sw-TZ';
   return segments.map(
     (seg) =>
-      `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${tl}&ttsspeed=0.95&q=${encodeURIComponent(seg)}`
+      `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${tl}&ttsspeed=1&q=${encodeURIComponent(seg)}`
   );
 }
 
@@ -1013,10 +1027,16 @@ function arrayBufferToBase64Client(buffer: ArrayBuffer): string {
 export async function synthesizeMaloshaSpeech(
   text: string,
   preferredLang: 'sw' | 'en' | 'auto' = 'auto',
-  user?: User | null
+  _user?: User | null
 ): Promise<MaloshaSpeechResult | null> {
   const clean = text.trim();
   if (!clean) return null;
+
+  // On static Firebase Hosting domains there is no same-origin /api/malosha-ai/tts endpoint,
+  // so return null immediately and let useMaloshaSpeech play clean female sw-TZ / en-GB TTS directly.
+  if (isFirebaseHostingDomain()) {
+    return null;
+  }
 
   const targetLang: 'sw' | 'en' =
     preferredLang === 'en'
@@ -1057,58 +1077,30 @@ export async function synthesizeMaloshaSpeech(
 
   const payload = JSON.stringify({
     text: clean.slice(0, 2200),
-    lang: preferredLang,
+    lang: targetLang,
     languageCode: targetLang === 'en' ? 'en-US' : 'sw-TZ',
     voice: 'Kore',
     style: styleInstruction,
   });
 
-  // 1) Try same-origin Express backend first (Gemini Tanzanian Kiswahili Sanifu neural TTS)
-  if (!isFirebaseHostingDomain()) {
-    try {
-      const resp = await fetchWithTimeout(
-        '/api/malosha-ai/tts',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json, audio/*' },
-          body: payload,
-        },
-        23000
-      );
-      const parsed = await parseTtsResponse(resp);
-      if (parsed) return parsed;
-    } catch {
-      // Fall through to Cloudflare Worker /tts
-    }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return null;
   }
 
-  // 2) Try Cloudflare Worker /tts with Firebase ID token (for Firebase Hosting & fallback)
   try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json, audio/*',
-    };
-    if (user) {
-      try {
-        const token = await user.getIdToken();
-        if (token) headers.Authorization = `Bearer ${token}`;
-      } catch {
-        // Proceed without token if unavailable
-      }
-    }
-    const workerResp = await fetchWithTimeout(
-      `${MALOSHA_AI_WORKER_URL}/tts`,
+    const resp = await fetchWithTimeout(
+      '/api/malosha-ai/tts',
       {
         method: 'POST',
-        headers,
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, audio/*' },
         body: payload,
       },
-      20000
+      12000
     );
-    const parsedWorker = await parseTtsResponse(workerResp);
-    if (parsedWorker) return parsedWorker;
+    const parsed = await parseTtsResponse(resp);
+    if (parsed) return parsed;
   } catch {
-    // Worker /tts not enabled yet or offline
+    // Fall through cleanly to clean female sw-TZ / en-GB TTS
   }
 
   return null;
@@ -1443,6 +1435,219 @@ export function saveAiConversations(
     } catch {
       // Ignore quota exhaustion
     }
+  }
+}
+
+const MAX_FIRESTORE_MESSAGES_JSON_BYTES = 700_000;
+const MAX_FIRESTORE_MESSAGE_CONTENT_CHARS = 16_000;
+
+function sanitizeMessagesForFirestore(messages: MaloshaAiMessage[]): MaloshaAiMessage[] {
+  const cleaned: MaloshaAiMessage[] = messages
+    .slice(-120)
+    .filter((m) => m && typeof m.id === 'string' && (m.role === 'user' || m.role === 'assistant'))
+    .map((m) => {
+      const safeImageUrl =
+        typeof m.imageUrl === 'string' &&
+        /^https:\/\//i.test(m.imageUrl) &&
+        m.imageUrl.length <= 500
+          ? m.imageUrl
+          : undefined;
+      const safeAttachments = Array.isArray(m.attachments) && m.attachments.length > 0
+        ? m.attachments.slice(0, 6).map((a) => ({
+            kind: a.kind,
+            name: String(a.name || '').slice(0, 140),
+            mimeType: String(a.mimeType || '').slice(0, 80),
+            size: Number.isFinite(a.size) ? Math.max(0, Math.round(a.size)) : 0,
+          }))
+        : undefined;
+      const base: MaloshaAiMessage = {
+        id: m.id.slice(0, 128),
+        role: m.role,
+        content: String(m.content || '').slice(0, MAX_FIRESTORE_MESSAGE_CONTENT_CHARS),
+        createdAt: Number.isFinite(m.createdAt) ? Math.round(m.createdAt) : Date.now(),
+      };
+      if (m.error) base.error = true;
+      if (safeImageUrl) base.imageUrl = safeImageUrl;
+      if (safeAttachments) base.attachments = safeAttachments;
+      return base;
+    });
+
+  // Ensure document payload comfortably stays under Firestore 1 MiB limit
+  let serializedLen = JSON.stringify(cleaned).length;
+  while (cleaned.length > 1 && serializedLen > MAX_FIRESTORE_MESSAGES_JSON_BYTES) {
+    cleaned.shift();
+    serializedLen = JSON.stringify(cleaned).length;
+  }
+  return cleaned;
+}
+
+const persistedAiConvIdsByUid = new Map<string, Set<string>>();
+
+function getPersistedIdSet(uid: string): Set<string> {
+  let set = persistedAiConvIdsByUid.get(uid);
+  if (!set) {
+    set = new Set<string>();
+    persistedAiConvIdsByUid.set(uid, set);
+  }
+  return set;
+}
+
+export async function upsertAiConversationToFirestore(
+  uid: string | null,
+  conv: MaloshaAiConversation,
+  isDefinitelyNew = false
+): Promise<void> {
+  if (!uid || !conv?.id || !/^[a-zA-Z0-9_-]{1,128}$/.test(conv.id)) return;
+  const path = `users/${uid}/ai_conversations/${conv.id}`;
+  const docRef = doc(db, 'users', uid, 'ai_conversations', conv.id);
+  const safeMessages = sanitizeMessagesForFirestore(conv.messages || []);
+  const safeTitle = (conv.title || 'Mazungumzo mapya').slice(0, 120);
+  const createdAtMs = Number.isFinite(conv.createdAt) ? Math.round(conv.createdAt) : Date.now();
+  const updatedAtMs = Number.isFinite(conv.updatedAt) ? Math.round(conv.updatedAt) : Date.now();
+  const pinned = Boolean(conv.pinned);
+  const known = getPersistedIdSet(uid);
+
+  try {
+    if (known.has(conv.id) && !isDefinitelyNew) {
+      try {
+        await updateDoc(docRef, {
+          title: safeTitle,
+          messages: safeMessages,
+          pinned,
+          messageCount: safeMessages.length,
+          updatedAtMs,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch {
+        // Fall through to setDoc if doc doesn't exist remotely yet
+      }
+    }
+    await setDoc(docRef, {
+      id: conv.id,
+      ownerId: uid,
+      title: safeTitle,
+      messages: safeMessages,
+      pinned,
+      messageCount: safeMessages.length,
+      createdAtMs,
+      updatedAtMs,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    known.add(conv.id);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteAiConversationFromFirestore(
+  uid: string | null,
+  convId: string
+): Promise<void> {
+  if (!uid || !convId || !/^[a-zA-Z0-9_-]{1,128}$/.test(convId)) return;
+  const path = `users/${uid}/ai_conversations/${convId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'ai_conversations', convId));
+    getPersistedIdSet(uid).delete(convId);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function clearAllAiConversationsInFirestore(uid: string | null): Promise<void> {
+  if (!uid) return;
+  const colPath = `users/${uid}/ai_conversations`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'ai_conversations'),
+      where('ownerId', '==', uid),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    getPersistedIdSet(uid).clear();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, colPath);
+  }
+}
+
+export async function syncAiConversationsFromFirestore(
+  uid: string | null
+): Promise<MaloshaAiConversation[]> {
+  const localList = loadAiConversations(uid);
+  if (!uid) return localList;
+  const colPath = `users/${uid}/ai_conversations`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'ai_conversations'),
+      where('ownerId', '==', uid),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    const known = getPersistedIdSet(uid);
+    const mergedMap = new Map<string, MaloshaAiConversation>();
+
+    for (const d of snap.docs) {
+      const data = d.data() as Record<string, unknown>;
+      const id = typeof data.id === 'string' && data.id ? data.id : d.id;
+      const title = typeof data.title === 'string' ? data.title : 'Mazungumzo mapya';
+      const rawMessages = Array.isArray(data.messages) ? (data.messages as MaloshaAiMessage[]) : [];
+      const createdAtMs =
+        typeof data.createdAtMs === 'number' && Number.isFinite(data.createdAtMs)
+          ? data.createdAtMs
+          : Date.now();
+      const updatedAtMs =
+        typeof data.updatedAtMs === 'number' && Number.isFinite(data.updatedAtMs)
+          ? data.updatedAtMs
+          : createdAtMs;
+      known.add(id);
+      mergedMap.set(id, {
+        id,
+        title,
+        messages: rawMessages.filter(
+          (m) => m && !(m.role === 'assistant' && isCorruptedIndexHtmlMessage(m.content || ''))
+        ),
+        createdAt: createdAtMs,
+        updatedAt: updatedAtMs,
+        pinned: Boolean(data.pinned),
+      });
+    }
+
+    const toUpload: MaloshaAiConversation[] = [];
+    for (const localConv of localList) {
+      if (!localConv?.id || !localConv.messages?.length) continue;
+      const remote = mergedMap.get(localConv.id);
+      if (!remote) {
+        mergedMap.set(localConv.id, localConv);
+        toUpload.push(localConv);
+      } else if (
+        localConv.updatedAt > remote.updatedAt ||
+        localConv.messages.length > remote.messages.length
+      ) {
+        mergedMap.set(localConv.id, localConv);
+        toUpload.push(localConv);
+      }
+    }
+
+    const finalSorted = sortConversations(Array.from(mergedMap.values())).slice(
+      0,
+      MAX_STORED_CONVERSATIONS
+    );
+    saveAiConversations(uid, finalSorted);
+
+    // Backfill any local-only or newer conversations silently into Firestore
+    for (const conv of toUpload.slice(0, 15)) {
+      void upsertAiConversationToFirestore(uid, conv, !known.has(conv.id));
+    }
+
+    return finalSorted;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, colPath);
+    return localList;
   }
 }
 
@@ -2713,6 +2918,10 @@ function appendMessageToStoredConversation(
         ...current,
       ]);
   saveAiConversations(uid, updated);
+  const savedConv = updated.find((c) => c.id === convId);
+  if (savedConv) {
+    void upsertAiConversationToFirestore(uid, savedConv, !exists);
+  }
 }
 
 export function startBackgroundAiRequest({

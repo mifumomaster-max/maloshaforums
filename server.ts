@@ -2255,6 +2255,7 @@ async function startServer() {
     string,
     { audioBase64: string; mimeType: string; language: 'sw' | 'en'; at: number }
   >();
+  let geminiTtsCooldownUntil = 0;
 
   const detectSpeechLanguage = (text: string, hint?: string): 'sw' | 'en' => {
     const clean = String(text || '')
@@ -2268,7 +2269,7 @@ async function startServer() {
       .toLowerCase();
     const swWords =
       clean.match(
-        /\b(na|ya|wa|za|la|cha|vya|kwa|katika|kuwa|kwamba|hiyo|hii|hizi|hizo|hili|hilo|hiki|hivi|hawa|haya|ule|ile|zile|wale|yale|yake|wake|lake|chake|vyake|zake|yangu|wangu|langu|changu|vyangu|zangu|yako|wako|lako|chako|zako|yetu|wetu|letu|chetu|vyetu|zetu|yenu|wenu|lenu|chenu|zenu|yao|wao|lao|chao|vyao|zao|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|kama|hivyo|ndivyo|habari|tafadhali|asante|karibu|serikali|watu|mtu|mpya|walimu|mwalimu|elimu|shule|chuo|mwaka|leo|jana|kesho|nchini|dunia|taarifa|mambo|jambo|kitu|vitu|muhimu|kutokana|kuhusu|maelezo|muhtasari|jibu|mfano|ndiyo|hapana|sasa|hapa|pale|kule|huko|humu|ndani|nje|juu|chini|mbele|nyuma|bado|tayari|vizuri|zaidi|kabisa|halisi|sanifu|michezo|tanzania|kiswahili|unaweza|tunaweza|naweza|wanaweza|anaweza|inategemea|sababu|maana|ajili|bila|pamoja|peke|kila|baadhi|yote|wote|zote|lote|chote|vyote|mengi|wengi|nyingi|kubwa|ndogo|nzuri|mbaya|njema|salama|amani|furaha|shukrani|shukurani|maombi|ibada|mahubiri|somo|masomo|kikao|maazimio|ajenda|mwenyekiti|katibu|mhubiri|mungu|bwana|yesu|neno|biblia|andiko|familia|nyumbani|kazini|rafiki|ndugu|kazi|maisha|mpango|mipango|malengo|lengo|tarehe|siku|wiki|mwezi|asubuhi|mchana|jioni|usiku|fedha|pesa|biashara|mradi|tatizo|changamoto|suluhisho|hatua|kwanza|pili|tatu|mwisho|kichwa|dayari|kumbukumbu|ambapo|ambaye|ambao|ambayo|ambazo|ambacho|ambavyo|ambalo|mimi|wewe|yeye|sisi|ninyi|nina|tuna|wana|ana|una|kina|vina|lina|yana|kuna|hakuna|nilikuwa|tulikuwa|walikuwa|alikuwa|ilikuwa|zilikuwa|kilikuwa|amekuwa|wamekuwa|tumekuwa|nimekuwa|imekuwa|atakuwa|watakuwa|tutakuwa|nitakuwa|itakuwa|nimefanya|tumefanya|walifanya|alifanya|kufanya|kusema|kwenda|kuja|kuona|kujua|kupata|kutoa|kuomba|kushukuru|kusoma|kuandika|kujifunza|kufundisha|kusikiliza|kuanza|kumaliza|kuendelea|kuamini|kutaka|kupenda|kuweza|hadi|mpaka|tangu|kisha|halafu|basi|ndipo|tena|niko|tuko|yuko|sija|karibuni|nimeamka|nikaenda|nikafanya|tulifanya|tulijadili)\b/g
+        /\b(na|ya|wa|za|la|cha|vya|kwa|katika|kuwa|kwamba|hiyo|hii|hizi|hizo|hili|hilo|hiki|hivi|hawa|haya|ule|ile|zile|wale|yale|yake|wake|lake|chake|vyake|zake|yangu|wangu|langu|changu|vyangu|zangu|yako|wako|lako|chako|zako|yetu|wetu|letu|chetu|vyetu|zetu|yenu|wenu|lenu|chenu|zenu|yao|wao|lao|chao|vyao|zao|kutoka|baada|kabla|kwenye|sana|pia|lakini|au|ikiwa|kama|hivyo|ndivyo|habari|tafadhali|asante|karibu|serikali|watu|mtu|mpya|walimu|mwalimu|elimu|shule|shuleni|kanisani|msikitini|chuo|mwaka|leo|jana|kesho|nchini|dunia|taarifa|mambo|jambo|kitu|vitu|muhimu|kutokana|kuhusu|maelezo|muhtasari|jibu|mfano|ndiyo|ndio|hapana|sasa|hapa|pale|kule|huko|humu|ndani|nje|juu|chini|mbele|nyuma|bado|tayari|vizuri|zaidi|kabisa|halisi|sanifu|michezo|tanzania|kiswahili|unaweza|tunaweza|naweza|wanaweza|anaweza|inategemea|sababu|maana|ajili|bila|pamoja|peke|kila|baadhi|yote|wote|zote|lote|chote|vyote|mengi|wengi|nyingi|kubwa|ndogo|nzuri|mbaya|njema|salama|amani|furaha|shukrani|shukurani|maombi|ibada|mahubiri|somo|masomo|kikao|maazimio|ajenda|mwenyekiti|katibu|mhubiri|mungu|bwana|yesu|neno|biblia|andiko|familia|nyumbani|kazini|rafiki|ndugu|kazi|maisha|mpango|mipango|malengo|lengo|tarehe|siku|wiki|mwezi|asubuhi|mchana|jioni|usiku|fedha|pesa|biashara|mradi|tatizo|changamoto|suluhisho|hatua|kwanza|pili|tatu|mwisho|kichwa|dayari|kumbukumbu|ambapo|ambaye|ambao|ambayo|ambazo|ambacho|ambavyo|ambalo|mimi|wewe|yeye|sisi|ninyi|nina|tuna|wana|ana|una|kina|vina|lina|yana|kuna|hakuna|nilikuwa|tulikuwa|walikuwa|alikuwa|ilikuwa|zilikuwa|kilikuwa|amekuwa|wamekuwa|tumekuwa|nimekuwa|imekuwa|atakuwa|watakuwa|tutakuwa|nitakuwa|itakuwa|nimefanya|tumefanya|walifanya|alifanya|kufanya|kusema|kwenda|kuja|kuona|kujua|kupata|kutoa|kuomba|kushukuru|kusoma|kuandika|kujifunza|kufundisha|kusikiliza|kuanza|kumaliza|kuendelea|kuamini|kutaka|kupenda|kuweza|hadi|mpaka|tangu|kisha|halafu|basi|ndipo|tena|niko|tuko|yuko|nipo|upo|tupo|wapo|yupo|sija|karibuni|nimeamka|nimeenda|nilienda|tulienda|walienda|alienda|nikaenda|nikafanya|tulifanya|tulijadili|ninapenda|naomba|nashukuru|jumatatu|jumanne|jumatano|alhamisi|ijumaa|jumamosi|jumapili|januari|februari|machi|aprili|mei|juni|julai|agosti|septemba|oktoba|novemba|desemba)\b/g
       ) || [];
     const enWords =
       clean.match(
@@ -2328,15 +2329,117 @@ async function startServer() {
     return text.replace(/(\.\s*){2,}/g, '. ').slice(0, 2200).trim();
   };
 
+  const splitServerTtsSegments = (raw: string, maxLen = 160): string[] => {
+    const clean = (raw || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return [];
+    if (clean.length <= maxLen) return [clean];
+    const parts = clean.split(/(?<=[.!?;,])\s+/);
+    const out: string[] = [];
+    let cur = '';
+    for (const part of parts) {
+      const p = part.trim();
+      if (!p) continue;
+      if (p.length > maxLen) {
+        if (cur) {
+          out.push(cur);
+          cur = '';
+        }
+        const words = p.split(/\s+/);
+        let wBuf = '';
+        for (const w of words) {
+          if (!w) continue;
+          if (w.length > maxLen) {
+            if (wBuf) {
+              out.push(wBuf);
+              wBuf = '';
+            }
+            for (let i = 0; i < w.length; i += maxLen) {
+              out.push(w.slice(i, i + maxLen));
+            }
+          } else if (wBuf && wBuf.length + 1 + w.length > maxLen) {
+            out.push(wBuf);
+            wBuf = w;
+          } else {
+            wBuf = wBuf ? `${wBuf} ${w}` : w;
+          }
+        }
+        if (wBuf) out.push(wBuf);
+      } else if (cur && cur.length + 1 + p.length > maxLen) {
+        out.push(cur);
+        cur = p;
+      } else {
+        cur = cur ? `${cur} ${p}` : p;
+      }
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+
+  const stripLeadingId3v2 = (buf: Buffer): Buffer => {
+    if (
+      buf.length >= 10 &&
+      buf[0] === 0x49 &&
+      buf[1] === 0x44 &&
+      buf[2] === 0x33
+    ) {
+      const size =
+        ((buf[6] & 0x7f) << 21) |
+        ((buf[7] & 0x7f) << 14) |
+        ((buf[8] & 0x7f) << 7) |
+        (buf[9] & 0x7f);
+      const total = 10 + size;
+      if (total < buf.length) {
+        return buf.subarray(total);
+      }
+    }
+    return buf;
+  };
+
+  const synthesizeGoogleTranslateTtsServer = async (
+    spokenText: string,
+    targetLang: 'sw' | 'en'
+  ): Promise<{ audioBase64: string; mimeType: string }> => {
+    const tl = targetLang === 'en' ? 'en-GB' : 'sw-TZ';
+    const segments = splitServerTtsSegments(spokenText, 160).slice(0, 16);
+    if (!segments.length) {
+      throw new Error('No TTS segments');
+    }
+    const buffers: Buffer[] = [];
+    for (let i = 0; i < segments.length; i += 1) {
+      const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${tl}&ttsspeed=1&q=${encodeURIComponent(segments[i])}`;
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          Accept: 'audio/mpeg, audio/*;q=0.9, */*;q=0.5',
+        },
+        signal: AbortSignal.timeout(9000),
+      });
+      if (!resp.ok) {
+        throw new Error(`Fallback TTS HTTP ${resp.status}`);
+      }
+      const arr = await resp.arrayBuffer();
+      let buf: Buffer = Buffer.from(arr);
+      if (i > 0) {
+        buf = stripLeadingId3v2(buf);
+      }
+      if (buf.length < 128) {
+        throw new Error('Fallback TTS empty audio');
+      }
+      buffers.push(buf);
+    }
+    return {
+      audioBase64: Buffer.concat(buffers).toString('base64'),
+      mimeType: 'audio/mpeg',
+    };
+  };
+
   app.post('/api/malosha-ai/tts', express.json({ limit: '48kb' }), async (req, res) => {
     const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     const hint = req.body?.lang === 'en' ? 'en' : req.body?.lang === 'sw' ? 'sw' : 'auto';
     if (!rawText) {
       res.status(400).json({ error: 'Hakuna maandishi ya kusoma.' });
-      return;
-    }
-    if (!audioAi) {
-      res.status(503).json({ error: 'Huduma ya sauti ya M-Ai haijaunganishwa bado.' });
       return;
     }
 
@@ -2364,6 +2467,9 @@ async function startServer() {
     }
 
     const synthesizeOnce = async (langCode: string) => {
+      if (!audioAi) {
+        throw new Error('Gemini audio client unavailable');
+      }
       const styleInstruction =
         detectedLang === 'sw'
           ? 'Mzungumzaji mwanamke mzawa wa Tanzania anayesoma Kiswahili sanifu kwa lafudhi halisi ya Tanzania (Dar es Salaam na Zanzibar), sauti safi, tulivu, changamfu na yenye matamshi sahihi ya Kiswahili bila lafudhi ya Kiingereza.'
@@ -2394,7 +2500,7 @@ async function startServer() {
             ],
           },
         }),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('TTS timeout')), 22000)),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('TTS timeout')), 10000)),
       ]);
 
       const obj = interaction as unknown as {
@@ -2413,42 +2519,60 @@ async function startServer() {
       if (!audioBase64) {
         throw new Error('Empty TTS audio response');
       }
-      // Wrap raw PCM (e.g. audio/L16;rate=24000) into a standard RIFF/WAV container for browser <audio>
+      // Wrap raw PCM (e.g. audio/L16;rate=24000) into a standard RIFF/WAV container only when not already RIFF
       const lowerMime = mimeType.toLowerCase();
       if (lowerMime.includes('l16') || lowerMime.includes('pcm')) {
-        const rateMatch = lowerMime.match(/rate=(\d+)/);
-        const sampleRate = rateMatch ? Math.max(8000, Math.min(48000, Number(rateMatch[1]))) : 24000;
         const pcmBytes = Buffer.from(audioBase64, 'base64');
-        const wavHeader = Buffer.alloc(44);
-        wavHeader.write('RIFF', 0);
-        wavHeader.writeUInt32LE(36 + pcmBytes.length, 4);
-        wavHeader.write('WAVE', 8);
-        wavHeader.write('fmt ', 12);
-        wavHeader.writeUInt32LE(16, 16); // PCM chunk size
-        wavHeader.writeUInt16LE(1, 20); // PCM format
-        wavHeader.writeUInt16LE(1, 22); // mono
-        wavHeader.writeUInt32LE(sampleRate, 24);
-        wavHeader.writeUInt32LE(sampleRate * 2, 28); // byte rate (16-bit mono)
-        wavHeader.writeUInt16LE(2, 32); // block align
-        wavHeader.writeUInt16LE(16, 34); // bits per sample
-        wavHeader.write('data', 36);
-        wavHeader.writeUInt32LE(pcmBytes.length, 40);
-        audioBase64 = Buffer.concat([wavHeader, pcmBytes]).toString('base64');
-        mimeType = 'audio/wav';
+        const alreadyRiff =
+          pcmBytes.length >= 12 &&
+          pcmBytes.toString('ascii', 0, 4) === 'RIFF' &&
+          pcmBytes.toString('ascii', 8, 12) === 'WAVE';
+        if (alreadyRiff) {
+          mimeType = 'audio/wav';
+        } else {
+          const rateMatch = lowerMime.match(/rate=(\d+)/);
+          const sampleRate = rateMatch ? Math.max(8000, Math.min(48000, Number(rateMatch[1]))) : 24000;
+          const wavHeader = Buffer.alloc(44);
+          wavHeader.write('RIFF', 0);
+          wavHeader.writeUInt32LE(36 + pcmBytes.length, 4);
+          wavHeader.write('WAVE', 8);
+          wavHeader.write('fmt ', 12);
+          wavHeader.writeUInt32LE(16, 16); // PCM chunk size
+          wavHeader.writeUInt16LE(1, 20); // PCM format
+          wavHeader.writeUInt16LE(1, 22); // mono
+          wavHeader.writeUInt32LE(sampleRate, 24);
+          wavHeader.writeUInt32LE(sampleRate * 2, 28); // byte rate (16-bit mono)
+          wavHeader.writeUInt16LE(2, 32); // block align
+          wavHeader.writeUInt16LE(16, 34); // bits per sample
+          wavHeader.write('data', 36);
+          wavHeader.writeUInt32LE(pcmBytes.length, 40);
+          audioBase64 = Buffer.concat([wavHeader, pcmBytes]).toString('base64');
+          mimeType = 'audio/wav';
+        }
       }
       return { audioBase64, mimeType };
     };
 
     try {
-      let generated: { audioBase64: string; mimeType: string };
-      if (detectedLang === 'sw') {
+      let generated: { audioBase64: string; mimeType: string } | null = null;
+      const canTryGemini = Boolean(audioAi) && Date.now() >= geminiTtsCooldownUntil;
+
+      if (canTryGemini) {
         try {
-          generated = await synthesizeOnce('sw-TZ');
-        } catch {
-          generated = await synthesizeOnce('sw');
+          generated = await synthesizeOnce(detectedLang === 'sw' ? 'sw-TZ' : 'en-US');
+        } catch (gemErr) {
+          const msg = gemErr instanceof Error ? gemErr.message : String(gemErr || '');
+          const isQuota = /429|resource_exhausted|quota|rate.?limit/i.test(msg);
+          geminiTtsCooldownUntil = Date.now() + (isQuota ? 6 * 60 * 60 * 1000 : 90 * 1000);
+          console.warn(
+            `M-Ai Gemini TTS unavailable (${isQuota ? 'quota cooldown 6h' : 'cooldown 90s'}), using sw-TZ/en-GB cloud fallback:`,
+            msg.slice(0, 180)
+          );
         }
-      } else {
-        generated = await synthesizeOnce('en-US');
+      }
+
+      if (!generated) {
+        generated = await synthesizeGoogleTranslateTtsServer(spokenText, detectedLang);
       }
 
       if (ttsAudioCache.size >= 80) {

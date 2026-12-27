@@ -214,6 +214,25 @@ service cloud.firestore {
         && data.enabled is bool;
     }
 
+    function isValidAiConversation(data, convId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'messages', 'pinned',
+          'messageCount', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'messages', 'pinned',
+          'messageCount', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == convId && data.id.matches('^[a-zA-Z0-9_\\-]+$') && data.id.size() >= 1 && data.id.size() <= 128
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() <= 120
+        && data.messages is list && data.messages.size() <= 120
+        && data.pinned is bool
+        && data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 120
+        && data.createdAtMs is int && data.createdAtMs >= 0
+        && data.updatedAtMs is int && data.updatedAtMs >= 0;
+    }
+
     // 2.5 Test Connection Ping
     match /test/{docId} {
       allow read: if true;
@@ -387,6 +406,35 @@ service cloud.firestore {
             (isActiveChatGroupMember(groupId) && chatGroupAllowsAddMembers(groupId) && incoming().role == 'member')
           );
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(groupId) && (isOwner(userId) || isChatGroupAdmin(groupId));
+      }
+
+      // Owner-only persistent M-Ai chat conversations
+      match /ai_conversations/{convId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(convId) && isOwner(userId);
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(convId)
+          && convId.matches('^[a-zA-Z0-9_\\-]+$')
+          && isOwner(userId)
+          && isValidAiConversation(incoming(), convId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(convId)
+          && convId.matches('^[a-zA-Z0-9_\\-]+$')
+          && isOwner(userId)
+          && isValidAiConversation(incoming(), convId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdAtMs == existing().createdAtMs
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'messages', 'pinned', 'messageCount', 'updatedAtMs', 'updatedAt'
+          ]);
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(convId) && isOwner(userId);
       }
     }
 

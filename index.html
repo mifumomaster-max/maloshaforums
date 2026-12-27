@@ -63,6 +63,10 @@
         window.__deferredPWAPrompt = e;
         window.dispatchEvent(new CustomEvent('malosha-pwa-prompt-ready'));
       });
+      window.addEventListener('appinstalled', function () {
+        window.__deferredPWAPrompt = null;
+        window.dispatchEvent(new CustomEvent('malosha-pwa-installed'));
+      });
     </script>
 
     <!-- Instant Pre-React Splash Screen Styles (Prevents Blank Page on Open) -->

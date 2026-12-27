@@ -75,6 +75,7 @@ import {
   saveStudioMakalaSnapshot,
   setPendingStudioMakalaImportId,
 } from '../utils/studioMakalaBridge';
+import { buildStudioSocialCaption } from '../utils/studioSocialShare';
 import {
   Primitive3DKind,
   buildFull2DSceneTo3D,
@@ -232,7 +233,7 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
   onToast,
   defaultSignature = 'Mchoraji',
 }) => {
-  const { tr } = useLanguage();
+  const { tr, lang } = useLanguage();
 
   // Studio Theme (Light + Dark scoped inside Studio)
   const [studioTheme, setStudioTheme] = useState<StudioThemeMode>(() => getSavedStudioTheme());
@@ -2761,15 +2762,41 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
     try {
       const blob = await exportSnapshotToRasterBlob(snap, cachesRef.current, { format: 'png', scale: 1, quality: 0.9 });
       const file = new File([blob], `malosha-art-${Date.now()}.png`, { type: 'image/png' });
+      const bubbleQuote = currentFrame.bubbles
+        .map((b) => b.text.trim())
+        .filter(Boolean)
+        .join(' / ');
+      const shareUrl = publishedTopicId
+        ? snap.publishBoard === 'Makala'
+          ? `https://maloshaforums.web.app/m/${publishedTopicId}`
+          : `https://maloshaforums.web.app/?mada=${publishedTopicId}`
+        : 'https://maloshaforums.web.app';
+      const editorialCaption = buildStudioSocialCaption({
+        title: snap.postTitle.trim() || activeProject.title || tr('Sanaa Kutoka Malosha Studio', 'Created with Malosha Studio'),
+        body: snap.postCaption.trim() || bubbleQuote,
+        rawTags: snap.postTagsRaw,
+        categoryOrBoard: snap.publishBoard || 'Sanaa',
+        shareUrl,
+        lang: lang === 'en' ? 'en' : 'sw',
+        length: 'long',
+      });
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(editorialCaption).catch(() => {});
+      }
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({
           title: snap.postTitle || activeProject.title,
-          text: snap.postCaption || tr('Tazama ubunifu huu kutoka Malosha Studio!', 'Check out this artwork!'),
+          text: editorialCaption,
           files: [file],
         });
       } else {
         triggerDownloadBlob(blob, 'malosha-studio-art.png');
-        onToast(tr('Picha imepakuliwa tayari kwa kushiriki!', 'Image downloaded ready to share!'));
+        onToast(
+          tr(
+            'Picha imepakuliwa na ujumbe wenye link + hashtags umenakiliwa!',
+            'Artwork downloaded and editorial caption + link + hashtags copied!'
+          )
+        );
       }
     } catch {
       onToast(tr('Imeshindwa kushiriki.', 'Share cancelled.'));

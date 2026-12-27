@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import {
   buildPublicTtsUrls,
   detectSpokenLanguageClient,
+  isStaticHostingForTts,
   prepareSpeechTextClient,
   splitSpeechSegmentsClient,
   synthesizeMaloshaSpeech,
@@ -115,14 +116,32 @@ export function useMaloshaSpeech({
     }
     const iframe = document.createElement('iframe');
     iframe.title = 'Malosha Audio Engine';
-    iframe.setAttribute('sandbox', 'allow-same-origin');
+    iframe.setAttribute('allow', 'autoplay');
     iframe.setAttribute('referrerpolicy', 'no-referrer');
     iframe.setAttribute('aria-hidden', 'true');
     iframe.tabIndex = -1;
-    iframe.style.display = 'none';
-    iframe.srcdoc =
-      '<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"></head><body></body></html>';
+    iframe.style.position = 'fixed';
+    iframe.style.left = '-9999px';
+    iframe.style.top = '-9999px';
+    iframe.style.width = '1px';
+    iframe.style.height = '1px';
+    iframe.style.opacity = '0.001';
+    iframe.style.pointerEvents = 'none';
+    iframe.style.border = '0';
+    iframe.src = 'about:blank';
     document.body.appendChild(iframe);
+    try {
+      const doc = iframe.contentDocument;
+      if (doc) {
+        doc.open();
+        doc.write(
+          '<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"></head><body></body></html>'
+        );
+        doc.close();
+      }
+    } catch {
+      // Ignore document write errors
+    }
     hiddenFrameRef.current = iframe;
     return iframe;
   }, []);
@@ -330,10 +349,9 @@ export function useMaloshaSpeech({
           audio.onerror = () => finish(false);
 
           try {
-            audio.pause();
+            audio.defaultPlaybackRate = 1;
+            audio.playbackRate = 1;
             audio.src = url;
-            audio.currentTime = 0;
-            audio.load();
             const p = audio.play();
             if (p && typeof p.then === 'function') {
               p.then(() => {
@@ -571,8 +589,40 @@ export function useMaloshaSpeech({
 
       setLoadingSpeakId(itemId);
 
+      // On static Firebase Hosting, immediately play clean female sw-TZ / en-GB cloud TTS
+      // with zero async delay before audio.play() so mobile gesture activation stays intact.
+      if (isStaticHostingForTts()) {
+        const publicUrls = buildPublicTtsUrls(spokenText, detectedLang);
+        if (publicUrls.length > 0) {
+          const publicRes = await playUrlSequence(publicUrls, true);
+          if (sessionRef.current !== sessionId) return;
+          if (publicRes.playedAny) {
+            resetStates();
+            return;
+          }
+        }
+        if (sessionRef.current !== sessionId) return;
+        const offlineVoice = await waitForDeviceVoice();
+        if (sessionRef.current !== sessionId) return;
+        if (offlineVoice) {
+          const offlineOk = await playChunkedWebSpeech(offlineVoice);
+          if (sessionRef.current !== sessionId) return;
+          if (offlineOk) {
+            resetStates();
+            return;
+          }
+        }
+        resetStates();
+        onErrorRef.current?.(
+          detectedLang === 'en'
+            ? 'Unable to play voice readout right now. Please try again.'
+            : 'Imeshindikana kusoma kwa sauti kwa sasa. Tafadhali jaribu tena.'
+        );
+        return;
+      }
+
       // Tier 1: Gemini Neural Female Tanzanian Kiswahili Sanifu (sw-TZ Kore) / Standard English (Kore)
-      // Same-origin /api/malosha-ai/tts in dev/Node, Worker /tts in static Firebase Hosting
+      // Same-origin /api/malosha-ai/tts in dev/Node
       const neuralChunks = splitSpeechSegmentsClient(spokenText, 460).slice(0, 24);
       const resolveChunkLang = (chunkText: string): 'sw' | 'en' => {
         if (preferredLang === 'sw' || preferredLang === 'en') {
@@ -669,21 +719,8 @@ export function useMaloshaSpeech({
 
       if (sessionRef.current !== sessionId) return;
 
-      // Tier 2A: Only use device speechSynthesis ahead of cloud sw-TZ audio if it is a verified female natural voice
-      const deviceVoice = await waitForDeviceVoice();
-      if (sessionRef.current !== sessionId) return;
-      if (deviceVoice && isVerifiedFemaleDeviceVoice(deviceVoice, detectedLang)) {
-        const playedWebSpeech = await playChunkedWebSpeech(deviceVoice);
-        if (sessionRef.current !== sessionId) return;
-        if (playedWebSpeech) {
-          resetStates();
-          return;
-        }
-      }
-
-      if (sessionRef.current !== sessionId) return;
-
-      // Tier 3: Clean sequential no-referrer female MP3 playback (tl=sw-TZ for Kiswahili Sanifu, tl=en-GB female for English)
+      // Tier 2: Clean sequential no-referrer female cloud MP3 playback (tl=sw-TZ for Kiswahili Sanifu, tl=en-GB female for English)
+      // Always runs BEFORE device speechSynthesis so voices never degrade to robotic/male OS voices after hosting.
       const publicUrls = buildPublicTtsUrls(spokenText, detectedLang);
       if (publicUrls.length > 0) {
         const publicRes = await playUrlSequence(publicUrls, true);
@@ -696,7 +733,18 @@ export function useMaloshaSpeech({
 
       if (sessionRef.current !== sessionId) return;
 
-      // Tier 2B: Last offline resort if both Gemini neural TTS and cloud sw-TZ stream failed
+      // Tier 3: Offline device speechSynthesis fallback only if both Gemini neural TTS and cloud sw-TZ/en-GB stream failed
+      const deviceVoice = await waitForDeviceVoice();
+      if (sessionRef.current !== sessionId) return;
+      if (deviceVoice && isVerifiedFemaleDeviceVoice(deviceVoice, detectedLang)) {
+        const playedWebSpeech = await playChunkedWebSpeech(deviceVoice);
+        if (sessionRef.current !== sessionId) return;
+        if (playedWebSpeech) {
+          resetStates();
+          return;
+        }
+      }
+      if (sessionRef.current !== sessionId) return;
       if (deviceVoice) {
         const finalOk = await playChunkedWebSpeech(deviceVoice);
         if (sessionRef.current !== sessionId) return;

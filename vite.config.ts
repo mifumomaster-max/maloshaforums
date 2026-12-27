@@ -10,15 +10,8 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        strategies: 'injectManifest',
-        srcDir: 'public',
-        filename: 'sw.js',
-        injectRegister: null,
         registerType: 'autoUpdate',
-        injectManifest: {
-          injectionPoint: undefined,
-          minify: false,
-        },
+        injectRegister: null,
         includeAssets: [
           'favicon.ico',
           'apple-touch-icon.png',
@@ -27,11 +20,10 @@ export default defineConfig(() => {
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
           'sw-notifications.js',
-          'sw.js',
         ],
         manifest: {
           id: '/',
-          name: 'Malosha Forums — Jukwaa la Mijadala',
+          name: 'Malosha Forums',
           short_name: 'Mforum',
           description:
             'Mfumo wa kisasa wa mijadala, fursa za ajira, na habari za jamii unaofanya kazi kama app ya simu.',
@@ -43,22 +35,6 @@ export default defineConfig(() => {
           scope: '/',
           lang: 'sw',
           categories: ['social', 'news', 'community'],
-          share_target: {
-            action: '/share-target',
-            method: 'POST',
-            enctype: 'multipart/form-data',
-            params: {
-              title: 'title',
-              text: 'text',
-              url: 'url',
-              files: [
-                {
-                  name: 'media',
-                  accept: ['image/*', 'image/jpeg', 'image/png', 'image/webp', 'image/gif'],
-                },
-              ],
-            },
-          },
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -77,6 +53,55 @@ export default defineConfig(() => {
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
+            },
+          ],
+        },
+        workbox: {
+          importScripts: ['/sw-notifications.js'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
+          globIgnores: [
+            '**/assets/aistudio/**',
+            '**/makala-covers/**',
+            '**/makala_*.jpg',
+            '**/pdf.worker*',
+            '**/EditorialCartoonStudio*',
+            '**/vendor-pdfjs*',
+            '**/vendor-jspdf*',
+          ],
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//, /^\/share-target/, /^\/__/],
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+          runtimeCaching: [
+            {
+              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'google-fonts-cache',
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gstatic-fonts-cache',
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
             },
           ],
         },

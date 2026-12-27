@@ -1,4 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
+import { isChunkLoadError, triggerGuardedChunkReload } from '../utils/lazyWithRetry';
 
 interface Props {
   children: ReactNode;
@@ -32,11 +33,7 @@ export class ErrorBoundary extends Component<Props, State> {
     } catch {
       if (error.message) {
         const low = error.message.toLowerCase();
-        if (
-          low.includes('failed to fetch dynamically imported module') ||
-          low.includes('importing a module script failed') ||
-          low.includes('loading chunk')
-        ) {
+        if (isChunkLoadError(error)) {
           readable =
             'Mabadiliko mapya yamepakiwa au mtandao ulikatika kwa muda. Bonyeza Pakia Upya kuendelea.';
         } else if (low.includes('internal assertion failed') || low.includes('unexpected state')) {
@@ -51,23 +48,8 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('ErrorBoundary caught error:', error, errorInfo);
-    const low = (error?.message || '').toLowerCase();
-    if (
-      typeof window !== 'undefined' &&
-      (low.includes('failed to fetch dynamically imported module') ||
-        low.includes('importing a module script failed') ||
-        low.includes('loading chunk'))
-    ) {
-      try {
-        const key = 'malosha_eb_chunk_reload_at_v1';
-        const last = Number(window.sessionStorage.getItem(key) || '0');
-        if (!Number.isFinite(last) || Date.now() - last > 15000) {
-          window.sessionStorage.setItem(key, String(Date.now()));
-          window.location.reload();
-        }
-      } catch {
-        // Ignore sessionStorage restrictions
-      }
+    if (isChunkLoadError(error)) {
+      triggerGuardedChunkReload();
     }
   }
 

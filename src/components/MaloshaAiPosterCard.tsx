@@ -24,6 +24,7 @@ import {
   readImageAttachment,
   renderPosterToCanvas,
 } from '../utils/maloshaAiExports';
+import { buildStudioSocialCaption } from '../utils/studioSocialShare';
 
 interface MaloshaAiPosterCardProps {
   sourceKey?: string;
@@ -73,7 +74,7 @@ export const MaloshaAiPosterCard: React.FC<MaloshaAiPosterCardProps> = ({
   onClose,
   onToast,
 }) => {
-  const { tr } = useLanguage();
+  const { tr, lang } = useLanguage();
   const [spec, setSpec] = useState<PosterSpec>(initialSpec);
   const [editing, setEditing] = useState(true);
   const [highlightsText, setHighlightsText] = useState(initialSpec.highlights.join('\n'));
@@ -158,9 +159,24 @@ export const MaloshaAiPosterCard: React.FC<MaloshaAiPosterCardProps> = ({
       );
       if (!blob) return;
       const file = new File([blob], 'malosha-poster.png', { type: 'image/png' });
+      const shareCaption = buildStudioSocialCaption({
+        title: isSocialMode ? spec.authorName || spec.title : spec.title,
+        subheadline: spec.subtitle,
+        quoteText: isSocialMode ? spec.quoteText : '',
+        quoteAuthor: isSocialMode ? spec.authorName : '',
+        highlights: spec.highlights,
+        categoryOrBoard: 'Makala',
+        shareUrl: 'https://maloshaforums.web.app',
+        lang: lang === 'en' ? 'en' : 'sw',
+        length: 'long',
+      });
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(shareCaption).catch(() => {});
+      }
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({
           title: isSocialMode ? spec.authorName || 'Malosha Poster' : spec.title,
+          text: shareCaption,
           files: [file],
         });
       } else {
