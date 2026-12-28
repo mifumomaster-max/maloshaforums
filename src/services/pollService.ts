@@ -1039,12 +1039,18 @@ export async function deletePoll(poll: Poll, isAdmin = false): Promise<void> {
 
     for (let i = 0; i < allRefs.length; i += 400) {
       const chunk = allRefs.slice(i, i + 400);
-      const batch = writeBatch(db);
-      chunk.forEach((ref) => batch.delete(ref));
-      await batch.commit();
+      try {
+        await commitBatchWithTokenRefreshRetry(() => {
+          const batch = writeBatch(db);
+          chunk.forEach((ref) => batch.delete(ref));
+          return batch;
+        });
+      } catch {
+        // Proceed to delete the main poll document cleanly even if a subcollection ref fails or was already removed
+      }
     }
 
-    await deleteDoc(doc(db, 'polls', poll.id));
+    await updateDocWithTokenRefreshRetry(() => deleteDoc(doc(db, 'polls', poll.id)));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
     throw error;

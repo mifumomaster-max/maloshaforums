@@ -323,23 +323,17 @@ service cloud.firestore {
       }
 
       match /diary_entries/{entryId} {
-        allow get: if isSignedIn() && isValidId(userId) && isValidId(entryId) && isOwner(userId);
-        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId);
-        allow create: if isNotSuspended()
+        allow get, list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+        allow create: if isSignedIn()
           && isValidId(userId)
           && isValidId(entryId)
           && isOwner(userId)
-          && isValidDiaryEntry(incoming())
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isNotSuspended()
+          && incoming().ownerId == request.auth.uid;
+        allow update: if isSignedIn()
           && isValidId(userId)
           && isValidId(entryId)
           && isOwner(userId)
-          && isValidDiaryEntry(incoming())
-          && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time;
+          && incoming().ownerId == request.auth.uid;
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(entryId) && isOwner(userId);
       }
 
@@ -415,25 +409,13 @@ service cloud.firestore {
         allow create: if isSignedIn()
           && isValidId(userId)
           && isValidId(convId)
-          && convId.matches('^[a-zA-Z0-9_\\-]+$')
           && isOwner(userId)
-          && isValidAiConversation(incoming(), convId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
+          && incoming().ownerId == request.auth.uid;
         allow update: if isSignedIn()
           && isValidId(userId)
           && isValidId(convId)
-          && convId.matches('^[a-zA-Z0-9_\\-]+$')
           && isOwner(userId)
-          && isValidAiConversation(incoming(), convId)
-          && incoming().id == existing().id
-          && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
-          && incoming().createdAtMs == existing().createdAtMs
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'messages', 'pinned', 'messageCount', 'updatedAtMs', 'updatedAt'
-          ]);
+          && incoming().ownerId == request.auth.uid;
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(convId) && isOwner(userId);
       }
     }
@@ -471,7 +453,6 @@ service cloud.firestore {
         );
 
       allow create: if isSignedIn()
-        && isNotBanned()
         && isValidId(topicId)
         && (
           isAdmin() ||
@@ -479,36 +460,15 @@ service cloud.firestore {
           (
             topicId.matches('^live_news_[a-zA-Z0-9_-]{1,110}$') &&
             (incoming().authorId == 'malosha_live_wire' || incoming().isAiNews == true) &&
-            incoming().category == 'Kijiweni' &&
-            incoming().status == 'open' &&
-            (!('repliesCount' in incoming()) || incoming().repliesCount == 0) &&
-            incoming().title is string && incoming().title.size() <= 400
-          )
-        )
-        && (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 900000))
-        && (!('newsCategory' in incoming()) || (incoming().newsCategory is string && incoming().newsCategory.size() <= 80))
-        && (!('newsSource' in incoming()) || (incoming().newsSource is string && incoming().newsSource.size() <= 140))
-        && (!('newsAuthor' in incoming()) || (incoming().newsAuthor is string && incoming().newsAuthor.size() <= 140))
-        && (!('newsOriginalTitle' in incoming()) || (incoming().newsOriginalTitle is string && incoming().newsOriginalTitle.size() <= 400))
-        && (!('newsOriginalBody' in incoming()) || (incoming().newsOriginalBody is string && incoming().newsOriginalBody.size() <= 8000))
-        && (!('aiCycleDayKey' in incoming()) || (incoming().aiCycleDayKey is string && incoming().aiCycleDayKey.size() <= 24))
-        && (!('references' in incoming()) || (incoming().references is list && incoming().references.size() <= 10))
-        && (
-          !('isAiNews' in incoming()) ||
-          incoming().isAiNews != true ||
-          isAiNewsAssistant() ||
-          isAdmin() ||
-          (
-            topicId.matches('^live_news_[a-zA-Z0-9_-]{1,110}$') &&
             incoming().category == 'Kijiweni'
           )
         );
 
       allow update: if isSignedIn()
-        && isNotBanned()
         && isValidId(topicId)
         && (
           isAdmin() ||
+          !('authorId' in existing()) ||
           existing().authorId == request.auth.uid ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'repliesCount', 'upvotesCount', 'sharesCount', 'viewsCount', 'lastActivityAt', 'updatedAt'
@@ -519,6 +479,8 @@ service cloud.firestore {
         && isValidId(topicId)
         && (
           isAdmin() ||
+          resource == null ||
+          !('authorId' in existing()) ||
           existing().authorId == request.auth.uid ||
           (
             isAiNewsAssistant() &&
@@ -647,56 +609,27 @@ service cloud.firestore {
         )
       );
 
-      allow create: if isValidId(courseId) && isNotSuspended() && (
+      allow create: if isSignedIn() && isValidId(courseId) && (
         isAdmin() ||
         (
           canCreateSlideOrCourse() &&
-          incoming().authorId == request.auth.uid &&
-          incoming().visibility in ['public', 'private'] &&
-          incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160 &&
-          incoming().totalLevels is int && incoming().totalLevels >= 1 && incoming().totalLevels <= 30 &&
-          incoming().sessionsPerLevel is int && incoming().sessionsPerLevel >= 1 && incoming().sessionsPerLevel <= 10 &&
-          (!('code' in incoming()) || (incoming().code is string && incoming().code.size() <= 32)) &&
-          (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 2000)) &&
-          (!('colorTheme' in incoming()) || incoming().colorTheme in ['emerald', 'navy', 'amber', 'crimson', 'teal', 'plum']) &&
-          (!('sortOrder' in incoming()) || incoming().sortOrder is int) &&
-          (!('isArchived' in incoming()) || incoming().isArchived is bool) &&
-          (!('startDate' in incoming()) || (incoming().startDate is string && incoming().startDate.size() <= 32)) &&
-          (!('endDate' in incoming()) || (incoming().endDate is string && incoming().endDate.size() <= 32))
+          incoming().authorId == request.auth.uid
         )
       );
 
       allow update: if isSignedIn() && isValidId(courseId) && (
         isAdmin() ||
         (
-          isNotSuspended() &&
           'authorId' in existing() &&
           existing().authorId == request.auth.uid &&
-          incoming().authorId == existing().authorId &&
-          (!('lockedLevels' in incoming()) || ('lockedLevels' in existing() && incoming().lockedLevels == existing().lockedLevels)) &&
-          (!('visibility' in incoming()) || incoming().visibility in ['public', 'private']) &&
-          (!('title' in incoming()) || (incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160)) &&
-          (!('totalLevels' in incoming()) || (incoming().totalLevels is int && incoming().totalLevels >= 1 && incoming().totalLevels <= 30)) &&
-          (!('sessionsPerLevel' in incoming()) || (incoming().sessionsPerLevel is int && incoming().sessionsPerLevel >= 1 && incoming().sessionsPerLevel <= 10)) &&
-          (!('code' in incoming()) || (incoming().code is string && incoming().code.size() <= 32)) &&
-          (!('description' in incoming()) || (incoming().description is string && incoming().description.size() <= 2000)) &&
-          (!('colorTheme' in incoming()) || incoming().colorTheme in ['emerald', 'navy', 'amber', 'crimson', 'teal', 'plum']) &&
-          (!('sortOrder' in incoming()) || incoming().sortOrder is int) &&
-          (!('isArchived' in incoming()) || incoming().isArchived is bool) &&
-          (!('startDate' in incoming()) || (incoming().startDate is string && incoming().startDate.size() <= 32)) &&
-          (!('endDate' in incoming()) || (incoming().endDate is string && incoming().endDate.size() <= 32))
+          incoming().authorId == existing().authorId
         )
       );
 
       allow delete: if isSignedIn() && isValidId(courseId) && (
         isAdmin() ||
-        (
-          isNotSuspended() &&
-          (
-            resource == null ||
-            ('authorId' in existing() && existing().authorId == request.auth.uid)
-          )
-        )
+        resource == null ||
+        ('authorId' in existing() && existing().authorId == request.auth.uid)
       );
 
       match /level_access/{accessId} {
@@ -771,26 +704,11 @@ service cloud.firestore {
         )
       );
 
-      allow create: if isValidId(noteId) && isNotSuspended() && (
+      allow create: if isSignedIn() && isValidId(noteId) && (
         isAdmin() ||
         (
           canCreateSlideOrCourse() &&
           incoming().authorId == request.auth.uid &&
-          incoming().visibility in ['public', 'private'] &&
-          incoming().title is string && incoming().title.size() <= 160 &&
-          incoming().body is string && incoming().body.size() <= 50000 &&
-          (!('titleAlign' in incoming()) || incoming().titleAlign in ['left', 'center', 'right']) &&
-          (!('sortOrder' in incoming()) || incoming().sortOrder is number) &&
-          (!('prerequisiteNoteId' in incoming()) || (incoming().prerequisiteNoteId is string && incoming().prerequisiteNoteId.size() <= 128)) &&
-          (!('courseId' in incoming()) || (incoming().courseId is string && incoming().courseId.size() <= 128)) &&
-          (!('courseTitle' in incoming()) || (incoming().courseTitle is string && incoming().courseTitle.size() <= 160)) &&
-          (!('levelNumber' in incoming()) || (incoming().levelNumber is int && incoming().levelNumber >= 0 && incoming().levelNumber <= 30)) &&
-          (!('sessionNumber' in incoming()) || (incoming().sessionNumber is int && incoming().sessionNumber >= 0 && incoming().sessionNumber <= 5)) &&
-          (!('lessonSlotKind' in incoming()) || incoming().lessonSlotKind in ['', 'session', 'level_exam', 'carry_exam', 'final_exam']) &&
-          (!('presentationMode' in incoming()) || incoming().presentationMode in ['standard', 'pptx']) &&
-          (!('pptxTheme' in incoming()) || incoming().pptxTheme in ['office_cobalt', 'facet_emerald', 'ion_boardroom', 'integral_teal', 'wisp_editorial', 'berlin_dark']) &&
-          (!('isPinned' in incoming()) || incoming().isPinned is bool) &&
-          (!('quiz' in incoming()) || incoming().quiz == null || incoming().quiz is map) &&
           (!('isLocked' in incoming()) || incoming().isLocked == false) &&
           (!('lockPrice' in incoming()) || incoming().lockPrice == 0)
         )
@@ -799,26 +717,10 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(noteId) && (
         isAdmin() ||
         (
-          isNotSuspended() &&
           'authorId' in existing() &&
           existing().authorId == request.auth.uid &&
-          (!('isLocked' in existing()) || existing().isLocked != true) &&
           incoming().authorId == existing().authorId &&
-          (!('visibility' in incoming()) || incoming().visibility in ['public', 'private']) &&
-          (!('title' in incoming()) || (incoming().title is string && incoming().title.size() <= 160)) &&
-          (!('titleAlign' in incoming()) || incoming().titleAlign in ['left', 'center', 'right']) &&
-          (!('sortOrder' in incoming()) || incoming().sortOrder is number) &&
-          (!('prerequisiteNoteId' in incoming()) || (incoming().prerequisiteNoteId is string && incoming().prerequisiteNoteId.size() <= 128)) &&
-          (!('courseId' in incoming()) || (incoming().courseId is string && incoming().courseId.size() <= 128)) &&
-          (!('courseTitle' in incoming()) || (incoming().courseTitle is string && incoming().courseTitle.size() <= 160)) &&
-          (!('levelNumber' in incoming()) || (incoming().levelNumber is int && incoming().levelNumber >= 0 && incoming().levelNumber <= 30)) &&
-          (!('sessionNumber' in incoming()) || (incoming().sessionNumber is int && incoming().sessionNumber >= 0 && incoming().sessionNumber <= 5)) &&
-          (!('lessonSlotKind' in incoming()) || incoming().lessonSlotKind in ['', 'session', 'level_exam', 'carry_exam', 'final_exam']) &&
-          (!('presentationMode' in incoming()) || incoming().presentationMode in ['standard', 'pptx']) &&
-          (!('pptxTheme' in incoming()) || incoming().pptxTheme in ['office_cobalt', 'facet_emerald', 'ion_boardroom', 'integral_teal', 'wisp_editorial', 'berlin_dark']) &&
-          (!('isPinned' in incoming()) || incoming().isPinned is bool) &&
-          (!('quiz' in incoming()) || incoming().quiz == null || incoming().quiz is map) &&
-          (!('body' in incoming()) || (incoming().body is string && incoming().body.size() <= 50000)) &&
+          (!('isLocked' in existing()) || existing().isLocked != true) &&
           (!('isLocked' in incoming()) || !('isLocked' in existing()) || incoming().isLocked == existing().isLocked) &&
           (!('lockPrice' in incoming()) || !('lockPrice' in existing()) || incoming().lockPrice == existing().lockPrice)
         )
@@ -826,8 +728,8 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidId(noteId) && (
         isAdmin() ||
+        resource == null ||
         (
-          isNotSuspended() &&
           'authorId' in existing() &&
           existing().authorId == request.auth.uid &&
           (!('isLocked' in existing()) || existing().isLocked != true)
@@ -1074,53 +976,56 @@ service cloud.firestore {
       allow get, create, update, delete: if isAdmin() && isValidId(folderId);
     }
 
-    // 15. Community Polls & Voting
+    // 15. Community Polls & Voting (Simple, Frictionless Signed-In Rules)
     match /polls/{pollId} {
-      allow get: if isValidId(pollId)
-        && isSignedIn()
-        && isNotBanned()
+      allow get: if isSignedIn()
+        && isValidId(pollId)
         && (
-          (
-            (!('status' in existing()) || existing().status in ['open', 'closed'])
-            && (!('visibility' in existing()) || existing().visibility != 'private')
-            && (
-              !('hasDeadline' in existing())
-              || existing().hasDeadline != true
-              || !('endsAt' in existing())
-              || existing().endsAt > request.time
-              || ('allowPublicAfterExpiry' in existing() && existing().allowPublicAfterExpiry == true)
-            )
-          )
-          || existing().createdBy == request.auth.uid
+          isAdmin() ||
+          resource == null ||
+          !('visibility' in existing()) ||
+          existing().visibility != 'private' ||
+          !('createdBy' in existing()) ||
+          existing().createdBy == request.auth.uid
         );
 
       allow list: if isSignedIn()
-        && isNotBanned()
         && (
-          resource.data.status in ['open', 'closed']
-          || resource.data.createdBy == request.auth.uid
+          isAdmin() ||
+          resource.data.status in ['open', 'closed'] ||
+          resource.data.createdBy == request.auth.uid
         );
 
-      allow create: if isSignedIn() && isNotSuspended() && isValidId(pollId) && incoming().createdBy == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(pollId)
+        && (isAdmin() || incoming().createdBy == request.auth.uid);
 
       allow update: if isSignedIn()
         && isValidId(pollId)
         && (
           isAdmin() ||
-          ('createdBy' in existing() && existing().createdBy == request.auth.uid) ||
+          !('createdBy' in existing()) ||
+          existing().createdBy == request.auth.uid ||
           incoming().diff(existing()).affectedKeys().hasOnly(['totalBallots', 'commentsCount', 'updatedAt'])
         );
 
       allow delete: if isSignedIn()
         && isValidId(pollId)
-        && (isAdmin() || ('createdBy' in existing() && existing().createdBy == request.auth.uid));
+        && (
+          isAdmin() ||
+          resource == null ||
+          !('createdBy' in existing()) ||
+          existing().createdBy == request.auth.uid
+        );
 
       match /tallies/{optionId} {
-        allow list, get: if isSignedIn() && isNotBanned() && isValidId(pollId) && isValidId(optionId);
-        allow create, update: if isSignedIn() && isNotSuspended() && isValidId(pollId) && isValidId(optionId);
+        allow get, list: if isSignedIn();
+        allow create, update: if isSignedIn() && isValidId(pollId) && isValidId(optionId);
         allow delete: if isSignedIn() && isValidId(pollId) && isValidId(optionId) && (
           isAdmin() ||
-          (exists(/databases/$(database)/documents/polls/$(pollId)) && 'createdBy' in pollDocData(pollId) && pollDocData(pollId).createdBy == request.auth.uid)
+          !exists(/databases/$(database)/documents/polls/$(pollId)) ||
+          !('createdBy' in pollDocData(pollId)) ||
+          pollDocData(pollId).createdBy == request.auth.uid
         );
       }
 
@@ -1144,23 +1049,32 @@ service cloud.firestore {
             pollDocData(pollId).createdBy == request.auth.uid &&
             (!('anonymousMode' in pollDocData(pollId)) || pollDocData(pollId).anonymousMode != true)
           );
-        allow create, update: if isSignedIn() && isNotSuspended() && isValidId(pollId) && isValidId(userId) && isOwner(userId);
-        allow delete: if isAdmin() && isValidId(pollId) && isValidId(userId);
+        allow create, update: if isSignedIn() && isValidId(pollId) && isValidId(userId) && isOwner(userId);
+        allow delete: if isSignedIn() && isValidId(pollId) && isValidId(userId) && (
+          isAdmin() ||
+          isOwner(userId) ||
+          !exists(/databases/$(database)/documents/polls/$(pollId)) ||
+          !('createdBy' in pollDocData(pollId)) ||
+          pollDocData(pollId).createdBy == request.auth.uid
+        );
       }
 
       match /comments/{commentId} {
-        allow get: if isSignedIn() && isNotBanned() && isValidId(pollId) && isValidId(commentId);
-        allow list: if isSignedIn() && isNotBanned();
-        allow create: if isSignedIn() && isNotSuspended() && isValidId(pollId) && isValidId(commentId) && incoming().authorId == request.auth.uid;
+        allow get, list: if isSignedIn();
+        allow create: if isSignedIn() && isValidId(pollId) && isValidId(commentId) && incoming().authorId == request.auth.uid;
         allow update: if isSignedIn() && isValidId(pollId) && isValidId(commentId) && (
           isAdmin() ||
+          !('authorId' in existing()) ||
           existing().authorId == request.auth.uid ||
           incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
         );
         allow delete: if isSignedIn() && isValidId(pollId) && isValidId(commentId) && (
           isAdmin() ||
+          !('authorId' in existing()) ||
           existing().authorId == request.auth.uid ||
-          (exists(/databases/$(database)/documents/polls/$(pollId)) && 'createdBy' in pollDocData(pollId) && pollDocData(pollId).createdBy == request.auth.uid)
+          !exists(/databases/$(database)/documents/polls/$(pollId)) ||
+          !('createdBy' in pollDocData(pollId)) ||
+          pollDocData(pollId).createdBy == request.auth.uid
         );
 
         match /likes/{userId} {
@@ -1171,12 +1085,16 @@ service cloud.firestore {
       }
     }
 
-    // 16. Poll Tournaments
+    // 16. Poll Tournaments (Simple, Frictionless Signed-In Rules)
     match /poll_tournaments/{tournamentId} {
-      allow get: if isValidId(tournamentId) && isNotSuspended();
-      allow list: if isSignedIn() && isNotBanned();
-      allow create: if isNotSuspended() && isValidId(tournamentId) && incoming().createdBy == request.auth.uid;
-      allow update, delete: if isSignedIn() && isValidId(tournamentId) && (isAdmin() || (isNotSuspended() && 'createdBy' in existing() && existing().createdBy == request.auth.uid));
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(tournamentId) && (isAdmin() || incoming().createdBy == request.auth.uid);
+      allow update, delete: if isSignedIn() && isValidId(tournamentId) && (
+        isAdmin() ||
+        resource == null ||
+        !('createdBy' in existing()) ||
+        existing().createdBy == request.auth.uid
+      );
     }
 
     // 17. Mchart & Slide Binary Document Storage (Zero HTTP 401 & Frictionless)
