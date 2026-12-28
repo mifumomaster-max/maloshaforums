@@ -5687,7 +5687,15 @@ function ForumShell() {
       setLoadingLiveNews(false);
       return;
     }
-    void syncLivePublicNews(false, false);
+    let cancelled = false;
+    void whenFirestoreConnected.then(() => {
+      if (!cancelled) {
+        void syncLivePublicNews(false, false);
+      }
+    });
+    const earlyPollTimer = window.setTimeout(() => {
+      void syncLivePublicNews(true, true);
+    }, 15 * 1000);
     const intervalId = window.setInterval(() => {
       void syncLivePublicNews(true, true);
     }, 30 * 1000);
@@ -5719,6 +5727,8 @@ function ForumShell() {
     };
     document.addEventListener('visibilitychange', handleVisibilityResume);
     return () => {
+      cancelled = true;
+      window.clearTimeout(earlyPollTimer);
       window.clearInterval(intervalId);
       window.clearInterval(midnightWatcherId);
       document.removeEventListener('visibilitychange', handleVisibilityResume);

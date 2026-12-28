@@ -16,6 +16,7 @@ import {
   Firestore,
   FirestoreSettings,
   doc,
+  enableNetwork,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
@@ -76,13 +77,11 @@ async function clearStaleFirestoreIndexedDb(): Promise<void> {
 }
 
 function createFirestoreInstance(): Firestore {
-  const settings: FirestoreSettings = {
+  const settings = {
     localCache: memoryLocalCache(),
     experimentalAutoDetectLongPolling: true,
-    experimentalLongPollingOptions: {
-      timeoutSeconds: 20,
-    },
-  };
+    useFetchStreams: false,
+  } as FirestoreSettings;
 
   try {
     return initializeFirestore(app, settings, firebaseConfig.firestoreDatabaseId);
@@ -94,7 +93,9 @@ function createFirestoreInstance(): Firestore {
 export const db = createFirestoreInstance();
 
 if (typeof window !== 'undefined') {
-  void clearStaleFirestoreIndexedDb();
+  window.addEventListener('online', () => {
+    void enableNetwork(db).catch(() => {});
+  });
 }
 
 let recoveryPromise: Promise<void> | null = null;
@@ -448,6 +449,19 @@ async function testConnection() {
   }
 
   try {
+    // Wait briefly for Firebase Auth persistence to settle so Firestore doesn't open
+    // an anonymous Listen stream at t=0 only to tear it down milliseconds later on login restore.
+    await Promise.race([
+      auth.authStateReady(),
+      new Promise<void>((resolve) => {
+        if (typeof window !== 'undefined') {
+          window.setTimeout(resolve, 1500);
+        } else {
+          resolve();
+        }
+      }),
+    ]).catch(() => {});
+
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     const errMsg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
