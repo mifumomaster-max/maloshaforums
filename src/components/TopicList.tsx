@@ -57,7 +57,7 @@ import {
 } from '../utils/kijiweniNewsPrefs';
 import { sortTopicsList } from '../utils/topicSort';
 import { enqueueBackgroundImagePreload } from '../utils/imagePreloader';
-import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
+import { FEED_CLOUDINARY_WIDTH, optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import {
   AppModuleId,
   isModuleEnabled,
@@ -653,32 +653,32 @@ export const TopicList: React.FC<TopicListProps> = ({
   }, [effectiveCategory, sortMode, onChangeSort]);
 
   useEffect(() => {
-    if (effectiveCategory !== 'Kijiweni' || filteredTopics.length === 0) return;
+    if (effectiveCategory !== 'Kijiweni' || paginatedTopics.length === 0) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
     const canProxy = !(host.endsWith('.web.app') || host.endsWith('.firebaseapp.com'));
     const urlsToWarm: string[] = [];
-    for (const post of filteredTopics) {
-      if (urlsToWarm.length >= 48) break;
+    for (const post of paginatedTopics.slice(0, 8)) {
+      if (urlsToWarm.length >= 8) break;
       const postImages =
         Array.isArray(post.images) && post.images.length > 0
           ? post.images
           : post.coverImage
             ? [post.coverImage]
             : [];
-      for (const rawUrl of postImages) {
-        if (urlsToWarm.length >= 48) break;
-        if (canProxy && rawUrl && /^https?:\/\//i.test(rawUrl) && !rawUrl.includes('res.cloudinary.com')) {
-          urlsToWarm.push(`/api/news-image-proxy?url=${encodeURIComponent(rawUrl)}`);
-        } else {
-          const optimized = optimizeCloudinaryUrl(rawUrl, 1600, { quality: 'ultra' });
-          if (optimized) urlsToWarm.push(optimized);
-        }
+      const firstUrl = postImages[0];
+      if (!firstUrl) continue;
+      if (canProxy && /^https?:\/\//i.test(firstUrl) && !firstUrl.includes('res.cloudinary.com')) {
+        urlsToWarm.push(`/api/news-image-proxy?url=${encodeURIComponent(firstUrl)}`);
+      } else {
+        const optimized = optimizeCloudinaryUrl(firstUrl, FEED_CLOUDINARY_WIDTH, { quality: 'good' });
+        if (optimized) urlsToWarm.push(optimized);
       }
     }
     if (urlsToWarm.length > 0) {
       enqueueBackgroundImagePreload(urlsToWarm);
     }
-  }, [effectiveCategory, filteredTopics]);
+  }, [effectiveCategory, paginatedTopics]);
 
   const remainingTopicsCount = Math.max(0, filteredTopics.length - paginatedTopics.length);
   const reachedGateCap =

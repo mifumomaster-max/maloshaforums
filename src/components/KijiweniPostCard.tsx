@@ -308,11 +308,15 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
     () => readCachedKijiweniNewsTranslation(userUid, post.id)
   );
   const [showingOriginalEn, setShowingOriginalEn] = useState(false);
-  const autoTranslatedIdsRef = useRef<Set<string>>(new Set());
+  const [allImagesFailed, setAllImagesFailed] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const cardArticleRef = useRef<HTMLElement>(null);
   const localViewTrackedRef = useRef(false);
   const typingUsers = getTopicCommentTypingUsers(post.id);
+
+  useEffect(() => {
+    setAllImagesFailed(false);
+  }, [post.id, post.coverImage]);
 
   useEffect(() => {
     setLiveRepliesCount(null);
@@ -539,34 +543,8 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   );
   const postLooksEnglish = postBodyIsEnglish;
 
-  // Auto-translate any older English AI news post to Swahili first on mount (cached in localStorage)
-  useEffect(() => {
-    if (!postLooksEnglish || savedTranslation || autoTranslatedIdsRef.current.has(post.id)) return;
-    autoTranslatedIdsRef.current.add(post.id);
-    let cancelled = false;
-    setTranslatingNews(true);
-    void translateNewsItemToSwahili({ title: post.title, summary: post.body })
-      .then((translated) => {
-        if (cancelled) return;
-        const entry: CachedSwahiliNewsTranslation = {
-          title: translated.title || post.title,
-          summary: translated.summary || post.body,
-          showingSw: true,
-          translatedAt: Date.now(),
-        };
-        setSavedTranslation(entry);
-        writeCachedKijiweniNewsTranslation(userUid, post.id, entry);
-      })
-      .catch(() => {
-        // Fallback gently to manual button if network failed
-      })
-      .finally(() => {
-        if (!cancelled) setTranslatingNews(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [postLooksEnglish, savedTranslation, post.id, post.title, post.body, userUid]);
+  // Note: newest English news items are already pre-translated inside aiAutoPublishService.ts.
+  // Avoid firing one HTTP translation call per mounted card on scroll (prevents mobile overheating).
 
   const showingSw = hasStoredOriginalEn
     ? !showingOriginalEn
@@ -988,6 +966,11 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   const NewsCatIcon = newsCatVisual.Icon;
   const primaryRef = newsReferences[0];
 
+  // Never show live syndicated AI news posts without a valid loaded photo
+  if ((isLiveSyndicatedPost || post.isAiNews) && (albumImages.length === 0 || allImagesFailed)) {
+    return null;
+  }
+
   return (
     <article
       ref={cardArticleRef}
@@ -1104,15 +1087,16 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
               images={albumImages}
               altBase={activeTitle.trim() || tr('Picha ya habari', 'News photo')}
               initialPreviewLimit={6}
-              priorityLoad
-              eagerLoad
-              eagerImageCount={Math.max(1, eagerImageCount ?? 1)}
+              priorityLoad={priorityLoad}
+              eagerLoad={Boolean(priorityLoad)}
+              eagerImageCount={priorityLoad ? Math.max(1, eagerImageCount ?? 1) : 0}
               hdCleanMode
               flushEdge
               kijiweniAppearance={activeAppearance}
               enableDoubleTapLike={!(isSuspended && !isAdmin)}
               enableWatermarkedDownload={false}
               onToast={onToast}
+              onAllImagesFailed={() => setAllImagesFailed(true)}
               onDoubleTapLike={() => {
                 if (isSuspended && !isAdmin) return;
                 if (!hasVoted) {

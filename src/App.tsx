@@ -6,7 +6,7 @@ import {
   signOut,
   updateProfile,
 } from 'firebase/auth';
-import { subscribeAiCompletion } from './services/maloshaAiService';
+import { hasValidNewsImageUrl, subscribeAiCompletion } from './services/maloshaAiService';
 import {
   DocumentData,
   QueryDocumentSnapshot,
@@ -1254,6 +1254,7 @@ function ForumShell() {
     const cached = initialCachedLiveNewsRef.current || [];
     const reg = readDeletedAiRegistry(initialHydratedUid);
     return cached.filter((it) => {
+      if (!hasValidNewsImageUrl(it.imageUrl)) return false;
       const tid = buildLiveNewsTopicId(it.link || it.id, it.originalTitle || it.title);
       return !isRawAiNewsItemDeletedOrHidden(it, tid, reg);
     });
@@ -1274,6 +1275,10 @@ function ForumShell() {
   const [focusNewPostsSignal, setFocusNewPostsSignal] = useState(0);
   const liveNewsSeenIdsRef = useRef<Set<string>>(new Set());
   const liveNewsInitializedRef = useRef(false);
+  const liveNewsSyncInFlightRef = useRef(false);
+  const lastLiveNewsSyncAtRef = useRef(0);
+  const liveNewsRawItemsCountRef = useRef(0);
+  const firestoreAiNewsTodayCountRef = useRef(0);
   const initialKijiweniXSeededRef = useRef(false);
   const kijiweniXAckMsRef = useRef<number>(
     readStoredNumber(scopedStorageKey(KIJIWENI_X_ACK_MS_KEY, initialHydratedUid), 0)
@@ -2371,6 +2376,45 @@ function ForumShell() {
     tr,
   ]);
 
+  // Memoize cycle day separately so 30s nowTickMs updates never re-run headline deduplication across 600 items
+  const activeCycleDayKey = getAiNewsCycleDayKey(nowTickMs);
+
+  // Count fresh AI/Kijiweni posts already persisted in Firestore (with Cloudinary links) for today's cycle
+  const firestoreAiNewsTodayCount = useMemo(() => {
+    let count = 0;
+    for (const item of baseTopics) {
+      if (deletedTopicIds.has(item.id)) continue;
+      if (isTopicExpiredAtMidnight30(item, nowTickMs)) continue;
+      if (item.isAiNews || item.newsSource) count += 1;
+    }
+    return count;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseTopics, deletedTopicIds, activeCycleDayKey]);
+
+  useEffect(() => {
+    firestoreAiNewsTodayCountRef.current = firestoreAiNewsTodayCount;
+  }, [firestoreAiNewsTodayCount]);
+
+  // Firestore + Cloudinary First: once today's database has >= 5 AI news posts, stop merging direct external RSS/AI items
+  const liveNewsBaseTopics = useMemo(() => {
+    if (firestoreAiNewsTodayCount >= 5) return [];
+    if (liveNewsRawItems.length === 0) return [];
+    const firestoreAiOnly = baseTopics.filter(
+      (item) =>
+        !deletedTopicIds.has(item.id) &&
+        (item.isAiNews || item.newsSource) &&
+        !isTopicExpiredAtMidnight30(item, nowTickMs)
+    );
+    return buildLiveNewsTopicsFromFeed(
+      liveNewsRawItems,
+      firestoreAiOnly,
+      900,
+      user?.uid || null
+    );
+    // Intentionally keyed on activeCycleDayKey instead of raw nowTickMs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firestoreAiNewsTodayCount, liveNewsRawItems, baseTopics, deletedTopicIds, activeCycleDayKey, user?.uid]);
+
   const topics = useMemo(() => {
     const includeOlder =
       (activeTab === 'kijiweni' || activeTab === 'all' || sortMode === 'oldest' || sortMode === 'mixed') &&
@@ -2435,12 +2479,7 @@ function ForumShell() {
           repliesCount: nextReplies,
         };
       });
-    const liveSyndicated = buildLiveNewsTopicsFromFeed(
-      liveNewsRawItems,
-      filteredByCycle,
-      600,
-      user?.uid || null
-    ).map((item) => {
+    const liveSyndicated = liveNewsBaseTopics.map((item) => {
       const nextUpvotes = Math.max(item.upvotesCount || 0, liveNewsLikesSet.has(item.id) ? 1 : 0);
       const nextShares = Math.max(item.sharesCount || 0, liveNewsSharesMap[item.id] || 0);
       const nextReplies = Math.max(item.repliesCount || 0, liveNewsRepliesMap[item.id] || 0);
@@ -2485,7 +2524,7 @@ function ForumShell() {
       return visibleMerged.filter((item) => normalizeBoardCategory(item.category) === 'Kijiweni');
     }
     return visibleMerged;
-  }, [baseTopics, olderArchiveTopics, popularArchiveTopics, deletedTopicIds, hiddenAiTopicIds, deletedAiRevision, activeTab, sortMode, isSuspended, isBanned, nowTickMs, liveNewsRawItems, liveNewsLikesSet, liveNewsSharesMap, liveNewsRepliesMap, user?.uid, kijiweniLikesVersion]);
+  }, [baseTopics, olderArchiveTopics, popularArchiveTopics, deletedTopicIds, hiddenAiTopicIds, deletedAiRevision, activeTab, sortMode, isSuspended, isBanned, nowTickMs, liveNewsBaseTopics, liveNewsLikesSet, liveNewsSharesMap, liveNewsRepliesMap, user?.uid, kijiweniLikesVersion]);
 
   const patchTopicCountsInState = useCallback(
     (topicId: string, updater: (item: Topic) => Topic) => {
@@ -2574,7 +2613,7 @@ function ForumShell() {
     }
 
     const TOPICS_CACHE_TTL_MS = 12 * 60 * 1000;
-    const PUBLIC_PAGE_SIZE = 8;
+    const PUBLIC_PAGE_SIZE = 24;
     const cache = topicsBoardCacheRef.current;
     const uid = user.uid;
     const cacheExpired = cache.uid !== uid || Date.now() - cache.ts >= TOPICS_CACHE_TTL_MS;
@@ -5490,7 +5529,7 @@ function ForumShell() {
           isSuspended: false,
           isBanned: false,
           manualBoard: board,
-          batchCount: board === 'Kijiweni' ? 4 : 1,
+          batchCount: board === 'Kijiweni' ? 10 : 1,
         });
         if (res.status === 'published') {
           const publishedCount =
@@ -5601,8 +5640,139 @@ function ForumShell() {
     [showToast]
   );
 
+  // Real-time lightweight Kijiweni listener (limit 15) so readers see newly published Firestore+Cloudinary news every minute
+  useEffect(() => {
+    if (
+      !authReady ||
+      !user ||
+      isBanned ||
+      !hasKijiweniModule ||
+      activeTab !== 'kijiweni' ||
+      isFirestoreQuotaCooldownActive()
+    ) {
+      return;
+    }
+
+    let initialized = false;
+    const seenIds = new Set<string>();
+    const liveQuery = query(
+      collection(db, 'topics'),
+      where('status', 'in', ['open', 'locked']),
+      orderBy('createdAt', 'desc'),
+      limit(15)
+    );
+
+    const unsubscribe = onSnapshot(
+      liveQuery,
+      (snap) => {
+        const nowMs = Date.now();
+        const incoming = snap.docs
+          .map((d) => mapTopicSnapshotDoc(d))
+          .filter(
+            (item) =>
+              !deletedTopicIdsRef.current.has(item.id) &&
+              item.status !== 'archived' &&
+              item.status !== 'private' &&
+              !isTopicExpiredAtMidnight30(item, nowMs)
+          );
+
+        const newlyArrivedAi: Topic[] = [];
+        for (const item of incoming) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            if (initialized && (item.isAiNews || item.newsSource)) {
+              newlyArrivedAi.push(item);
+            }
+          }
+        }
+        const wasInitialized = initialized;
+        initialized = true;
+
+        if (incoming.length === 0) return;
+
+        // Merge into board cache without dropping older scrolled pages
+        const cache = topicsBoardCacheRef.current;
+        const cacheMap = new Map(cache.publicTopics.map((t) => [t.id, t]));
+        let cacheChanged = false;
+        for (const item of incoming) {
+          if (!cacheMap.has(item.id)) {
+            cacheMap.set(item.id, item);
+            cacheChanged = true;
+          }
+        }
+        if (cacheChanged) {
+          cache.publicTopics = Array.from(cacheMap.values()).sort((a, b) => {
+            const msA = a.createdAt ? a.createdAt.toMillis() : nowMs;
+            const msB = b.createdAt ? b.createdAt.toMillis() : nowMs;
+            return msB - msA;
+          });
+        }
+
+        if (cacheChanged || !wasInitialized) {
+          setBaseTopics((prev) => {
+            const byId = new Map(prev.map((t) => [t.id, t]));
+            let added = 0;
+            for (const item of incoming) {
+              if (!byId.has(item.id)) {
+                byId.set(item.id, item);
+                added += 1;
+              }
+            }
+            if (added === 0) return prev;
+            const next = Array.from(byId.values()).sort((a, b) => {
+              const msA = a.createdAt ? a.createdAt.toMillis() : nowMs;
+              const msB = b.createdAt ? b.createdAt.toMillis() : nowMs;
+              return msB - msA;
+            });
+            writeCachedTopics(next);
+            return next;
+          });
+        }
+
+        if (newlyArrivedAi.length > 0) {
+          pushXNewPostNotice(
+            newlyArrivedAi.map((it) => ({
+              id: it.id,
+              authorName: it.newsSource || it.authorName || 'Habari',
+              authorPhoto: it.coverImage || it.images?.[0] || '',
+              timestampMs: it.createdAt ? it.createdAt.toMillis() : nowMs,
+            }))
+          );
+          announceFreshAiNews(newlyArrivedAi.length, newlyArrivedAi[0]?.title);
+        }
+      },
+      (err) => {
+        if (isQuotaExceededError(err)) {
+          markFirestoreQuotaExceeded(err);
+        }
+      }
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [
+    authReady,
+    user?.uid,
+    isBanned,
+    hasKijiweniModule,
+    activeTab,
+    pushXNewPostNotice,
+    announceFreshAiNews,
+  ]);
+
   const syncLivePublicNews = useCallback(
     async (forceRefresh = false, announceNew = true) => {
+      if (liveNewsSyncInFlightRef.current) return 0;
+      if (!forceRefresh && firestoreAiNewsTodayCountRef.current >= 5) {
+        setLoadingLiveNews(false);
+        return 0;
+      }
+      if (!forceRefresh && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return 0;
+      }
+      liveNewsSyncInFlightRef.current = true;
+      lastLiveNewsSyncAtRef.current = Date.now();
       try {
         const currentCycleDay = getAiNewsCycleDayKey();
         if (lastKnownCycleDayRef.current !== currentCycleDay) {
@@ -5618,7 +5788,7 @@ function ForumShell() {
         }
 
         const fetchedItems = await fetchLiveAutopublishNews(forceRefresh);
-        const { mergedPool } = mergeIntoDailyNewsPool(fetchedItems || [], currentCycleDay, 620);
+        const { mergedPool } = mergeIntoDailyNewsPool(fetchedItems || [], currentCycleDay, 900);
         const sourceItems = mergedPool.length > 0 ? mergedPool : fetchedItems || [];
         if (sourceItems.length === 0) return 0;
 
@@ -5627,6 +5797,7 @@ function ForumShell() {
         const newlyArrived: AutopublishNewsItem[] = [];
         const incomingKeys = new Set<string>();
         for (const it of sourceItems) {
+          if (!hasValidNewsImageUrl(it.imageUrl)) continue;
           const topicId = buildLiveNewsTopicId(it.link || it.id, it.originalTitle || it.title);
           if (isRawAiNewsItemDeletedOrHidden(it, topicId, deletedAiReg)) continue;
           visibleItems.push(it);
@@ -5641,8 +5812,11 @@ function ForumShell() {
           liveNewsInitializedRef.current = true;
         }
         liveNewsSeenIdsRef.current = new Set([...liveNewsSeenIdsRef.current, ...incomingKeys]);
-        setLiveNewsRawItems(visibleItems);
-        setNowTickMs(Date.now());
+        if (newlyArrived.length > 0 || visibleItems.length !== liveNewsRawItemsCountRef.current) {
+          liveNewsRawItemsCountRef.current = visibleItems.length;
+          setLiveNewsRawItems(visibleItems);
+          setNowTickMs(Date.now());
+        }
 
         if (announceNew && newlyArrived.length > 0) {
           const newCount = newlyArrived.length;
@@ -5662,13 +5836,14 @@ function ForumShell() {
       } catch {
         return 0;
       } finally {
+        liveNewsSyncInFlightRef.current = false;
         setLoadingLiveNews(false);
       }
     },
     [pushXNewPostNotice, applyPurgedTopicIdsToState, announceFreshAiNews]
   );
 
-  // Continuous live news feed monitoring (every 30s active + minute alerts, plus immediate 00:30 AM EAT wipe)
+  // Mobile-friendly live news monitoring (2-minute visible interval, throttled focus resume, plus 00:30 AM EAT wipe)
   useEffect(() => {
     if (!authReady) return;
     if (!hasKijiweniModule) {
@@ -5693,12 +5868,11 @@ function ForumShell() {
         void syncLivePublicNews(false, false);
       }
     });
-    const earlyPollTimer = window.setTimeout(() => {
-      void syncLivePublicNews(true, true);
-    }, 15 * 1000);
     const intervalId = window.setInterval(() => {
-      void syncLivePublicNews(true, true);
-    }, 30 * 1000);
+      if (document.visibilityState === 'visible') {
+        void syncLivePublicNews(false, true);
+      }
+    }, 120 * 1000);
     const midnightWatcherId = window.setInterval(() => {
       const cycleNow = getAiNewsCycleDayKey();
       if (lastKnownCycleDayRef.current !== cycleNow) {
@@ -5707,6 +5881,7 @@ function ForumShell() {
         applyPurgedTopicIdsToState([]);
         liveNewsSeenIdsRef.current = new Set();
         liveNewsInitializedRef.current = false;
+        liveNewsRawItemsCountRef.current = 0;
         setLiveNewsRawItems([]);
         setLiveNewsBannerCount(0);
         setXNewPostsBanner(null);
@@ -5719,16 +5894,18 @@ function ForumShell() {
         }
         void syncLivePublicNews(true, true);
       }
-    }, 15 * 1000);
+    }, 60 * 1000);
     const handleVisibilityResume = () => {
-      if (document.visibilityState === 'visible') {
-        void syncLivePublicNews(true, true);
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - lastLiveNewsSyncAtRef.current >= 90 * 1000
+      ) {
+        void syncLivePublicNews(false, true);
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityResume);
     return () => {
       cancelled = true;
-      window.clearTimeout(earlyPollTimer);
       window.clearInterval(intervalId);
       window.clearInterval(midnightWatcherId);
       document.removeEventListener('visibilitychange', handleVisibilityResume);
@@ -5772,7 +5949,7 @@ function ForumShell() {
             isSuspended,
             isBanned,
             manualBoard: 'Kijiweni',
-            batchCount: 5,
+            batchCount: 10,
           });
           if (res.status === 'published') {
             topicsBoardCacheRef.current.ts = 0;

@@ -889,7 +889,7 @@ export const TopicDetail: React.FC<TopicDetailProps> = ({
                   {topic.coverImage && !coverFailed && (
                     <figure className="-mx-3.5 my-4 overflow-hidden border-y border-slate-200 bg-slate-100 sm:-mx-8 sm:my-6">
                       <img
-                        src={optimizeCloudinaryUrl(resolveMakalaCover(topic.coverImage), 1440, { quality: 'ultra' })}
+                        src={optimizeCloudinaryUrl(resolveMakalaCover(topic.coverImage), 960, { quality: 'good' })}
                         alt={topic.title}
                         loading={isKijiweni ? 'eager' : 'lazy'}
                         decoding="async"

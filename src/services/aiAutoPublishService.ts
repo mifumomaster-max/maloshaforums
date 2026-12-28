@@ -15,6 +15,7 @@ import {
 } from './maloshaAiService';
 import { Timestamp } from 'firebase/firestore';
 import { publishAutopilotTopicAtomic } from './forumService';
+import { mirrorRemoteNewsImageToCloudinary } from './cloudinaryService';
 import { getAiNewsCycleDayKey, getAiNewsCycleStartMs } from '../utils/kijiweniNewsPrefs';
 
 export type NewsRegion = 'tanzania' | 'africa' | 'world';
@@ -55,11 +56,13 @@ export interface AutopublishRunResult {
   results?: AutopublishRunResult[];
 }
 
-const NEWS_CACHE_KEY = 'malosha_ai_autonews_cache_v8';
-const DAILY_POOL_STORAGE_PREFIX = 'malosha_daily_news_pool_v3:';
+const NEWS_CACHE_KEY = 'malosha_ai_autonews_cache_v9';
+const DAILY_POOL_STORAGE_PREFIX = 'malosha_daily_news_pool_v4:';
 const URL_SW_TR_CACHE_KEY = 'malosha_ai_url_sw_tr_cache_v1';
 const LOCAL_COOLDOWN_KEY = 'malosha_ai_autorun_cooldown_v2';
 const RSS2JSON_ROTATION_KEY = 'malosha_ai_rss2json_rot_v1';
+const failedTranslateUrls = new Set<string>();
+let activeLiveNewsFetchPromise: Promise<AutopublishNewsItem[]> | null = null;
 
 function isItemInActiveCycle(
   item: Pick<AutopublishNewsItem, 'publishedAt'>,
@@ -147,12 +150,17 @@ async function preTranslateEnglishFeedItemsClient(
   items: AutopublishNewsItem[]
 ): Promise<AutopublishNewsItem[]> {
   if (!Array.isArray(items) || items.length === 0) return items;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    return applyCachedTranslationsToFeedItems(items);
+  }
   const cache = readUrlSwCache();
   const working = applyCachedTranslationsToFeedItems(items);
   const targets = working
     .map((item, idx) => ({ item, idx }))
     .filter(({ item }) => {
       if (item.originalTitle) return false;
+      const canon = canonicalizeUrl(item.link || item.id);
+      if (canon && (cache[canon]?.title || failedTranslateUrls.has(canon))) return false;
       return isLikelyEnglishNewsItem({
         id: item.id,
         title: item.title,
@@ -163,17 +171,18 @@ async function preTranslateEnglishFeedItemsClient(
         publishedAt: item.publishedAt,
       });
     })
-    .slice(0, 18);
+    .slice(0, 6);
 
   if (targets.length === 0) return working;
 
   const out = [...working];
   let cacheChanged = false;
-  const batchSize = 6;
+  const batchSize = 2;
   for (let i = 0; i < targets.length; i += batchSize) {
     const batch = targets.slice(i, i + batchSize);
     await Promise.all(
       batch.map(async ({ item, idx }) => {
+        const canon = canonicalizeUrl(item.link || item.id);
         try {
           const origTitle = item.title;
           const origSummary = item.summary;
@@ -191,7 +200,6 @@ async function preTranslateEnglishFeedItemsClient(
               title: nextTitle,
               summary: nextSummary,
             };
-            const canon = canonicalizeUrl(item.link || item.id);
             if (canon) {
               cache[canon] = {
                 title: nextTitle,
@@ -202,9 +210,11 @@ async function preTranslateEnglishFeedItemsClient(
               };
               cacheChanged = true;
             }
+          } else if (canon) {
+            failedTranslateUrls.add(canon);
           }
         } catch {
-          // keep original item if translation engine temporarily unavailable
+          if (canon) failedTranslateUrls.add(canon);
         }
       })
     );
@@ -215,19 +225,26 @@ async function preTranslateEnglishFeedItemsClient(
 
 let bgTranslateRunning = false;
 function scheduleBgTranslateEnglishFeedItems(items: AutopublishNewsItem[]): void {
-  if (typeof window === 'undefined' || bgTranslateRunning || !Array.isArray(items) || items.length === 0) {
+  if (
+    typeof window === 'undefined' ||
+    bgTranslateRunning ||
+    !Array.isArray(items) ||
+    items.length === 0 ||
+    (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+  ) {
     return;
   }
   bgTranslateRunning = true;
   window.setTimeout(() => {
     void (async () => {
       try {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         const cache = readUrlSwCache();
         const targets = items
           .filter((item) => {
             if (item.originalTitle) return false;
             const canon = canonicalizeUrl(item.link || item.id);
-            if (canon && cache[canon]?.title) return false;
+            if (canon && (cache[canon]?.title || failedTranslateUrls.has(canon))) return false;
             return isLikelyEnglishNewsItem({
               id: item.id,
               title: item.title,
@@ -238,14 +255,16 @@ function scheduleBgTranslateEnglishFeedItems(items: AutopublishNewsItem[]): void
               publishedAt: item.publishedAt,
             });
           })
-          .slice(0, 28);
+          .slice(0, 6);
         if (targets.length === 0) return;
 
         let changed = false;
-        for (let i = 0; i < targets.length; i += 4) {
-          const batch = targets.slice(i, i + 4);
+        for (let i = 0; i < targets.length; i += 2) {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') break;
+          const batch = targets.slice(i, i + 2);
           await Promise.all(
             batch.map(async (item) => {
+              const canon = canonicalizeUrl(item.link || item.id);
               try {
                 const origTitle = item.title;
                 const origSummary = item.summary;
@@ -256,7 +275,6 @@ function scheduleBgTranslateEnglishFeedItems(items: AutopublishNewsItem[]): void
                 const nextTitle = (tr.title || '').trim() || origTitle;
                 const nextSummary = (tr.summary || '').trim() || origSummary;
                 if (nextTitle !== origTitle || nextSummary !== origSummary) {
-                  const canon = canonicalizeUrl(item.link || item.id);
                   if (canon) {
                     cache[canon] = {
                       title: nextTitle,
@@ -267,9 +285,11 @@ function scheduleBgTranslateEnglishFeedItems(items: AutopublishNewsItem[]): void
                     };
                     changed = true;
                   }
+                } else if (canon) {
+                  failedTranslateUrls.add(canon);
                 }
               } catch {
-                // ignore individual translation errors
+                if (canon) failedTranslateUrls.add(canon);
               }
             })
           );
@@ -279,7 +299,7 @@ function scheduleBgTranslateEnglishFeedItems(items: AutopublishNewsItem[]): void
         bgTranslateRunning = false;
       }
     })();
-  }, 1500);
+  }, 4000);
 }
 
 function isFirebaseHostingDomain(): boolean {
@@ -464,7 +484,13 @@ async function fetchRssFeedBrowserFallback(
           publishedAt: it.pubDate || new Date().toISOString(),
         };
       })
-      .filter((it) => it.title.length >= 10 && it.link.startsWith('http') && isItemInActiveCycle(it));
+      .filter(
+        (it) =>
+          it.title.length >= 10 &&
+          it.link.startsWith('http') &&
+          Boolean(it.imageUrl) &&
+          isItemInActiveCycle(it)
+      );
   } catch {
     return [];
   }
@@ -597,14 +623,15 @@ async function fetchWpJsonFeed(
       const media = raw._embedded?.['wp:featuredmedia']?.[0];
       const mediaUrl =
         media?.media_details?.sizes?.large?.source_url ||
+        media?.media_details?.sizes?.medium_large?.source_url ||
         media?.media_details?.sizes?.full?.source_url ||
         media?.source_url ||
-        media?.media_details?.sizes?.medium_large?.source_url ||
         '';
       const imageUrl =
         normalizeImageCandidate(mediaUrl) ||
         extractInlineImgFromHtml(rawContent) ||
         extractInlineImgFromHtml(rawExcerpt);
+      if (!imageUrl) continue;
       const author = stripHtmlSummary(raw._embedded?.author?.[0]?.name || '', 60).replace(/\n+/g, ' ');
       const beat = classifySmartBeat(title, summary, defaultBeat, region);
       out.push({
@@ -661,6 +688,8 @@ async function fetchEspnNewsFeed(
       const bestImg = (a.images || [])
         .filter((im) => typeof im?.url === 'string' && im.url.startsWith('http'))
         .sort((x, y) => (y.width || 0) - (x.width || 0))[0]?.url;
+      const imageUrl = normalizeImageCandidate(bestImg);
+      if (!imageUrl) continue;
       const summary = stripHtmlSummary(a.description || '', 1100);
       out.push({
         id: `espn-${source.toLowerCase().replace(/\s+/g, '-')}-${a.id || out.length}`,
@@ -671,7 +700,7 @@ async function fetchEspnNewsFeed(
         ...(a.byline ? { author: stripHtmlSummary(a.byline, 60) } : {}),
         region: 'world',
         beat: 'Michezo',
-        imageUrl: normalizeImageCandidate(bestImg),
+        imageUrl,
         publishedAt: publishedAt || new Date().toISOString(),
       });
     }
@@ -742,6 +771,7 @@ async function fetchDirectXmlRssFeed(
         }
       }
       const imageUrl = normalizeImageCandidate(imgRaw) || extractInlineImgFromHtml(descRaw);
+      if (!imageUrl) continue;
       const author = stripHtmlSummary(
         node.getElementsByTagName('dc:creator')[0]?.textContent ||
           node.querySelector('author name, author')?.textContent ||
@@ -804,7 +834,8 @@ async function fetchSpaceflightNewsApi(
         beat: 'Ugunduzi' as NewsBeat,
         imageUrl: normalizeImageCandidate(r.image_url),
         publishedAt: r.published_at || new Date().toISOString(),
-      }));
+      }))
+      .filter((it) => Boolean(it.imageUrl));
   } catch {
     return [];
   }
@@ -846,51 +877,8 @@ async function fetchDevToTechApi(limit = 35): Promise<AutopublishNewsItem[]> {
         beat: 'Teknolojia' as NewsBeat,
         imageUrl: normalizeImageCandidate(a.cover_image || a.social_image),
         publishedAt: a.published_at || new Date().toISOString(),
-      }));
-  } catch {
-    return [];
-  }
-}
-
-async function fetchHackerNewsStories(limit = 45): Promise<AutopublishNewsItem[]> {
-  try {
-    const resp = await fetchWithTimeout(
-      `https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=${limit}`,
-      { method: 'GET', headers: { Accept: 'application/json' } },
-      6000
-    );
-    if (!resp.ok) return [];
-    const data = (await resp.json()) as {
-      hits?: Array<{
-        objectID?: string;
-        title?: string;
-        url?: string;
-        created_at?: string;
-        points?: number;
-        num_comments?: number;
-        author?: string;
-      }>;
-    };
-    if (!Array.isArray(data.hits)) return [];
-    const cycleStartMs = getAiNewsCycleStartMs();
-    return data.hits
-      .filter((h) => h?.title && h.title.trim().length >= 16 && h?.url && h.url.startsWith('http'))
-      .filter((h) => !h.created_at || isItemInActiveCycle({ publishedAt: h.created_at }, cycleStartMs))
-      .map((h) => {
-        const title = stripHtmlSummary(h.title || '', 180).replace(/\n+/g, ' ');
-        return {
-          id: `hn-${h.objectID || Math.random().toString(36).slice(2, 8)}`,
-          title,
-          summary: `${title} — ${h.points ?? 0} kura, ${h.num_comments ?? 0} maoni kwenye mjadala wa teknolojia duniani (Hacker News).`,
-          link: (h.url || '').trim(),
-          source: 'Hacker News',
-          ...(h.author ? { author: h.author } : {}),
-          region: 'world' as NewsRegion,
-          beat: 'Teknolojia' as NewsBeat,
-          imageUrl: '',
-          publishedAt: h.created_at || new Date().toISOString(),
-        };
-      });
+      }))
+      .filter((it) => Boolean(it.imageUrl));
   } catch {
     return [];
   }
@@ -1018,12 +1006,11 @@ async function fetchDirectCorsHostedNews(): Promise<AutopublishNewsItem[]> {
     () => fetchSpaceflightNewsApi('https://api.spaceflightnewsapi.net/v4/articles/', 50),
     () => fetchSpaceflightNewsApi('https://api.spaceflightnewsapi.net/v4/blogs/', 25),
     () => fetchDevToTechApi(35),
-    () => fetchHackerNewsStories(45),
     () => rss2JsonTask,
   ];
 
   const allBatches: AutopublishNewsItem[][] = [];
-  const concurrency = 8;
+  const concurrency = 4;
   for (let i = 0; i < tasks.length; i += concurrency) {
     const chunk = tasks.slice(i, i + concurrency);
     const settled = await Promise.all(chunk.map((fn) => fn()));
@@ -1031,19 +1018,21 @@ async function fetchDirectCorsHostedNews(): Promise<AutopublishNewsItem[]> {
   }
 
   const seen = new Set<string>();
-  const seenHeadlines: string[] = [];
+  const dedupeIndex = createHeadlineDedupeIndex();
   const merged: AutopublishNewsItem[] = [];
   const maxLen = Math.max(...allBatches.map((b) => b.length), 0);
   for (let i = 0; i < maxLen; i += 1) {
     for (const batch of allBatches) {
       const it = batch[i];
       if (!it || !it.title || !it.link) continue;
+      const validImg = normalizeImageCandidate(it.imageUrl);
+      if (!validImg) continue;
       const canon = canonicalizeUrl(it.link);
       if (!canon || seen.has(canon)) continue;
-      if (seenHeadlines.some((t) => areHeadlinesDuplicate(t, it.title))) continue;
+      if (dedupeIndex.isDuplicate(it.title)) continue;
       seen.add(canon);
-      seenHeadlines.push(it.title);
-      merged.push(it);
+      dedupeIndex.add(it.title);
+      merged.push(validImg === it.imageUrl ? it : { ...it, imageUrl: validImg });
     }
   }
   return merged;
@@ -1057,8 +1046,14 @@ export function readCachedLiveAutopublishNews(): AutopublishNewsItem[] {
     const parsed = JSON.parse(raw) as { expiresAt?: number; items?: AutopublishNewsItem[] };
     const cycleStartMs = getAiNewsCycleStartMs();
     if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
-      const freshOnly = parsed.items.filter((it) => isItemInActiveCycle(it, cycleStartMs));
-      return applyCachedTranslationsToFeedItems(freshOnly);
+      const freshWithPhotos: AutopublishNewsItem[] = [];
+      for (const it of parsed.items) {
+        if (!isItemInActiveCycle(it, cycleStartMs)) continue;
+        const img = normalizeImageCandidate(it.imageUrl);
+        if (!img) continue;
+        freshWithPhotos.push(img === it.imageUrl ? it : { ...it, imageUrl: img });
+      }
+      return applyCachedTranslationsToFeedItems(freshWithPhotos);
     }
   } catch {
     // ignore storage errors
@@ -1094,9 +1089,11 @@ export async function fetchLiveAutopublishNews(forceRefresh = false): Promise<Au
       if (raw) {
         const parsed = JSON.parse(raw) as { expiresAt: number; items: AutopublishNewsItem[] };
         const freshCached = Array.isArray(parsed?.items)
-          ? parsed.items.filter((it) => isItemInActiveCycle(it, cycleStartMs))
+          ? parsed.items.filter(
+              (it) => isItemInActiveCycle(it, cycleStartMs) && Boolean(normalizeImageCandidate(it.imageUrl))
+            )
           : [];
-        if (parsed && Date.now() < parsed.expiresAt && freshCached.length >= 60) {
+        if (parsed && Date.now() < parsed.expiresAt && freshCached.length >= 40) {
           const applied = applyCachedTranslationsToFeedItems(freshCached);
           scheduleBgTranslateEnglishFeedItems(applied);
           return applied;
@@ -1107,70 +1104,88 @@ export async function fetchLiveAutopublishNews(forceRefresh = false): Promise<Au
     }
   }
 
-  let items: AutopublishNewsItem[] = [];
+  // Reuse any in-flight request so concurrent callers never double-hammer external feeds on mobile
+  if (activeLiveNewsFetchPromise) {
+    return activeLiveNewsFetchPromise;
+  }
 
-  if (!isFirebaseHostingDomain()) {
+  activeLiveNewsFetchPromise = (async () => {
     try {
-      const resp = await fetchWithTimeout(
-        `/api/malosha-ai/news-feed${forceRefresh ? '?refresh=1' : ''}`,
-        { method: 'GET', headers: { Accept: 'application/json' } },
-        12000
-      );
-      const ct = resp.headers.get('content-type') || '';
-      const raw = await resp.text();
-      if (resp.ok && !isHtmlSpaPayload(raw, ct)) {
-        const parsed = JSON.parse(raw) as { items?: AutopublishNewsItem[] };
-        if (Array.isArray(parsed.items) && parsed.items.length > 0) {
-          items = parsed.items;
+      let items: AutopublishNewsItem[] = [];
+
+      if (!isFirebaseHostingDomain()) {
+        try {
+          const resp = await fetchWithTimeout(
+            `/api/malosha-ai/news-feed${forceRefresh ? '?refresh=1' : ''}`,
+            { method: 'GET', headers: { Accept: 'application/json' } },
+            12000
+          );
+          const ct = resp.headers.get('content-type') || '';
+          const raw = await resp.text();
+          if (resp.ok && !isHtmlSpaPayload(raw, ct)) {
+            const parsed = JSON.parse(raw) as { items?: AutopublishNewsItem[] };
+            if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+              items = parsed.items.filter((it) => Boolean(normalizeImageCandidate(it.imageUrl)));
+            }
+          }
+        } catch {
+          // fall through to direct CORS news aggregator immediately
         }
       }
-    } catch {
-      // fall through to direct CORS news aggregator immediately
-    }
-  }
 
-  if (items.length < 100) {
-    const directItems = await fetchDirectCorsHostedNews();
-    if (items.length === 0) {
-      items = directItems;
-    } else if (directItems.length > 0) {
-      const seen = new Set(items.map((x) => canonicalizeUrl(x.link)));
-      for (const d of directItems) {
-        const canon = canonicalizeUrl(d.link);
-        if (canon && !seen.has(canon)) {
-          seen.add(canon);
-          items.push(d);
+      if (items.length < 100) {
+        const directItems = await fetchDirectCorsHostedNews();
+        if (items.length === 0) {
+          items = directItems;
+        } else if (directItems.length > 0) {
+          const seen = new Set(items.map((x) => canonicalizeUrl(x.link)));
+          for (const d of directItems) {
+            const canon = canonicalizeUrl(d.link);
+            if (canon && !seen.has(canon)) {
+              seen.add(canon);
+              items.push(d);
+            }
+          }
         }
       }
-    }
-  }
 
-  if (items.length > 0) {
-    items = items
-      .filter((it) => isItemInActiveCycle(it, cycleStartMs))
-      .sort((a, b) => {
-        const ta = Date.parse(a.publishedAt || '') || 0;
-        const tb = Date.parse(b.publishedAt || '') || 0;
-        return tb - ta;
-      });
-    items = await preTranslateEnglishFeedItemsClient(items);
-    scheduleBgTranslateEnglishFeedItems(items);
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(
-          NEWS_CACHE_KEY,
-          JSON.stringify({
-            expiresAt: Date.now() + 25 * 1000,
-            items: items.slice(0, 620).map(compactItemForPool),
-          })
-        );
-      } catch {
-        // ignore storage quota
+      if (items.length > 0) {
+        const cleanItems: AutopublishNewsItem[] = [];
+        for (const it of items) {
+          if (!isItemInActiveCycle(it, cycleStartMs)) continue;
+          const img = normalizeImageCandidate(it.imageUrl);
+          if (!img) continue;
+          cleanItems.push(img === it.imageUrl ? it : { ...it, imageUrl: img });
+        }
+        items = cleanItems.sort((a, b) => {
+          const ta = Date.parse(a.publishedAt || '') || 0;
+          const tb = Date.parse(b.publishedAt || '') || 0;
+          return tb - ta;
+        });
+        items = await preTranslateEnglishFeedItemsClient(items);
+        scheduleBgTranslateEnglishFeedItems(items);
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem(
+              NEWS_CACHE_KEY,
+              JSON.stringify({
+                expiresAt: Date.now() + 90 * 1000,
+                items: items.slice(0, 900).map(compactItemForPool),
+              })
+            );
+          } catch {
+            // ignore storage quota
+          }
+        }
       }
-    }
-  }
 
-  return items;
+      return items;
+    } finally {
+      activeLiveNewsFetchPromise = null;
+    }
+  })();
+
+  return activeLiveNewsFetchPromise;
 }
 
 export function clearStaleDailyNewsPools(activeCycleKey = getAiNewsCycleDayKey()): void {
@@ -1183,8 +1198,10 @@ export function clearStaleDailyNewsPools(activeCycleKey = getAiNewsCycleDayKey()
         k &&
         ((k.startsWith(DAILY_POOL_STORAGE_PREFIX) && !k.endsWith(`:${activeCycleKey}`)) ||
           k.startsWith('malosha_daily_news_pool_v2:') ||
+          k.startsWith('malosha_daily_news_pool_v3:') ||
           k === 'malosha_ai_autonews_cache_v6' ||
-          k === 'malosha_ai_autonews_cache_v7')
+          k === 'malosha_ai_autonews_cache_v7' ||
+          k === 'malosha_ai_autonews_cache_v8')
       ) {
         keysToRemove.push(k);
       }
@@ -1204,7 +1221,14 @@ export function readDailyNewsPool(cycleDayKey = getAiNewsCycleDayKey()): Autopub
     const parsed = JSON.parse(raw) as AutopublishNewsItem[];
     if (!Array.isArray(parsed) || parsed.length === 0) return [];
     const cycleStartMs = getAiNewsCycleStartMs();
-    return applyCachedTranslationsToFeedItems(parsed.filter((it) => isItemInActiveCycle(it, cycleStartMs)));
+    const valid: AutopublishNewsItem[] = [];
+    for (const it of parsed) {
+      if (!isItemInActiveCycle(it, cycleStartMs)) continue;
+      const img = normalizeImageCandidate(it.imageUrl);
+      if (!img) continue;
+      valid.push(img === it.imageUrl ? it : { ...it, imageUrl: img });
+    }
+    return applyCachedTranslationsToFeedItems(valid);
   } catch {
     return [];
   }
@@ -1219,61 +1243,56 @@ export function mergeIntoDailyNewsPool(
   const cycleStartMs = getAiNewsCycleStartMs();
   const existingPool = readDailyNewsPool(cycleDayKey);
   const existingUrls = new Set<string>();
-  const existingTitles: string[] = [];
-  for (const ex of existingPool) {
-    if (!isItemInActiveCycle(ex, cycleStartMs)) continue;
-    const canon = canonicalizeUrl(ex.link || ex.id);
-    if (canon) existingUrls.add(canon);
-    if (ex.title) existingTitles.push(ex.title);
-    if (ex.originalTitle) existingTitles.push(ex.originalTitle);
-  }
-
+  const dedupeIndex = createHeadlineDedupeIndex();
   const existingByUrl = new Map<string, AutopublishNewsItem>();
   for (const ex of existingPool) {
     if (!isItemInActiveCycle(ex, cycleStartMs)) continue;
-    const canon = canonicalizeUrl(ex.link || ex.id);
-    if (canon) existingByUrl.set(canon, ex);
+    const validImg = normalizeImageCandidate(ex.imageUrl);
+    if (!validImg) continue;
+    const normalizedEx = validImg === ex.imageUrl ? ex : { ...ex, imageUrl: validImg };
+    const canon = canonicalizeUrl(normalizedEx.link || normalizedEx.id);
+    if (canon) {
+      existingUrls.add(canon);
+      existingByUrl.set(canon, normalizedEx);
+    }
+    if (normalizedEx.title) dedupeIndex.add(normalizedEx.title);
+    if (normalizedEx.originalTitle) dedupeIndex.add(normalizedEx.originalTitle);
   }
 
+  let metaUpdated = false;
   const addedItems: AutopublishNewsItem[] = [];
   for (const item of incomingItems || []) {
     if (!item?.title || !item?.link) continue;
     if (!isItemInActiveCycle(item, cycleStartMs)) continue;
-    const compact = compactItemForPool(item);
+    const validImg = normalizeImageCandidate(item.imageUrl);
+    if (!validImg) continue;
+    const compact = compactItemForPool(validImg === item.imageUrl ? item : { ...item, imageUrl: validImg });
     const canon = canonicalizeUrl(compact.link || compact.id);
     if (canon && existingByUrl.has(canon)) {
       const prev = existingByUrl.get(canon)!;
-      if ((!prev.imageUrl && compact.imageUrl) || (compact.originalTitle && !prev.originalTitle)) {
+      if (compact.originalTitle && !prev.originalTitle) {
         existingByUrl.set(canon, {
           ...prev,
-          ...(compact.imageUrl ? { imageUrl: compact.imageUrl } : {}),
-          ...(compact.originalTitle
-            ? {
-                title: compact.title,
-                summary: compact.summary || prev.summary,
-                originalTitle: compact.originalTitle,
-                originalSummary: compact.originalSummary || prev.originalSummary,
-              }
-            : {}),
+          title: compact.title,
+          summary: compact.summary || prev.summary,
+          originalTitle: compact.originalTitle,
+          originalSummary: compact.originalSummary || prev.originalSummary,
         });
+        metaUpdated = true;
       }
       continue;
     }
     if (canon && existingUrls.has(canon)) continue;
     const candidateTitle = compact.originalTitle || compact.title;
-    if (
-      existingTitles.some(
-        (et) => areHeadlinesDuplicate(et, compact.title) || areHeadlinesDuplicate(et, candidateTitle)
-      )
-    ) {
+    if (dedupeIndex.isDuplicate(compact.title) || (candidateTitle !== compact.title && dedupeIndex.isDuplicate(candidateTitle))) {
       continue;
     }
     if (canon) {
       existingUrls.add(canon);
       existingByUrl.set(canon, compact);
     }
-    existingTitles.push(compact.title);
-    if (compact.originalTitle) existingTitles.push(compact.originalTitle);
+    dedupeIndex.add(compact.title);
+    if (compact.originalTitle) dedupeIndex.add(compact.originalTitle);
     addedItems.push(compact);
   }
 
@@ -1285,7 +1304,8 @@ export function mergeIntoDailyNewsPool(
     })
     .slice(0, maxPoolSize);
 
-  if (typeof window !== 'undefined') {
+  // Skip expensive JSON.stringify + localStorage write when nothing changed
+  if ((addedItems.length > 0 || metaUpdated) && typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(
         `${DAILY_POOL_STORAGE_PREFIX}${cycleDayKey}`,
@@ -1364,6 +1384,41 @@ function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
   return union === 0 ? 0 : intersection / union;
 }
 
+function createHeadlineDedupeIndex(maxTokenHistory = 1200) {
+  const exactSet = new Set<string>();
+  const tokenHistory: Array<Set<string>> = [];
+  return {
+    add(title: string) {
+      const norm = normalizeHeadlineForDedupe(title);
+      if (norm.length >= 14) exactSet.add(norm);
+      const tok = tokenizeHeadline(title);
+      if (tok.size >= 3) {
+        if (tokenHistory.length >= maxTokenHistory) tokenHistory.shift();
+        tokenHistory.push(tok);
+      }
+    },
+    isDuplicate(title: string): boolean {
+      const norm = normalizeHeadlineForDedupe(title);
+      if (norm.length >= 14 && exactSet.has(norm)) return true;
+      const tok = tokenizeHeadline(title);
+      if (tok.size < 3) return false;
+      for (let i = tokenHistory.length - 1; i >= 0; i -= 1) {
+        const other = tokenHistory[i];
+        if (jaccardSimilarity(tok, other) >= 0.44) return true;
+        const minSize = Math.min(tok.size, other.size);
+        if (minSize >= 4) {
+          let overlap = 0;
+          tok.forEach((w) => {
+            if (other.has(w)) overlap += 1;
+          });
+          if (overlap / minSize >= 0.65) return true;
+        }
+      }
+      return false;
+    },
+  };
+}
+
 function areHeadlinesDuplicate(titleA: string, titleB: string): boolean {
   const normA = normalizeHeadlineForDedupe(titleA);
   const normB = normalizeHeadlineForDedupe(titleB);
@@ -1436,7 +1491,7 @@ function markLocalLedgerEntries(ids: Array<string | undefined>): void {
       }
     }
     if (!changed) return;
-    window.localStorage.setItem(LOCAL_LEDGER_KEY, JSON.stringify(current.slice(-500)));
+    window.localStorage.setItem(LOCAL_LEDGER_KEY, JSON.stringify(current.slice(-1500)));
   } catch {
     // ignore storage errors
   }
@@ -1468,7 +1523,7 @@ function markLocalTitleHistory(titles: Array<string | undefined>): void {
       }
     }
     if (!changed) return;
-    window.localStorage.setItem(LOCAL_TITLE_HISTORY_KEY, JSON.stringify(current.slice(-500)));
+    window.localStorage.setItem(LOCAL_TITLE_HISTORY_KEY, JSON.stringify(current.slice(-1500)));
   } catch {
     // ignore storage errors
   }
@@ -1598,7 +1653,7 @@ async function callMaloshaWorkerForComposition(user: User, prompt: string): Prom
   let resp = await fetchWithTimeout(
     targetUrl,
     { method: 'POST', headers, body: JSON.stringify(payload) },
-    6500
+    4200
   );
   let ct = resp.headers.get('content-type') || '';
   let raw = await resp.text();
@@ -1606,7 +1661,7 @@ async function callMaloshaWorkerForComposition(user: User, prompt: string): Prom
     resp = await fetchWithTimeout(
       `${MALOSHA_AI_WORKER_URL}/`,
       { method: 'POST', headers, body: JSON.stringify(payload) },
-      6500
+      4200
     );
     ct = resp.headers.get('content-type') || '';
     raw = await resp.text();
@@ -2084,7 +2139,8 @@ function pickFreshCandidate(
   localLedger: Set<string>,
   excludeUrls: Set<string>,
   excludeTitles: string[],
-  excludeBeats?: Set<string>
+  excludeBeats?: Set<string>,
+  dedupeIndex?: ReturnType<typeof createHeadlineDedupeIndex>
 ): { item: AutopublishNewsItem; articleLedgerId: string } | null {
   const lastSrc = getLastPublishedSource();
   const nowMs = Date.now();
@@ -2144,7 +2200,9 @@ function pickFreshCandidate(
     if (excludeUrls.has(canon)) return false;
     const ledgerId = buildArticleLedgerId(candidate, targetBoard);
     if (localLedger.has(ledgerId)) return false;
-    if (excludeTitles.some((existing) => areHeadlinesDuplicate(existing, candidate.title))) {
+    if (dedupeIndex) {
+      if (dedupeIndex.isDuplicate(candidate.title)) return false;
+    } else if (excludeTitles.some((existing) => areHeadlinesDuplicate(existing, candidate.title))) {
       return false;
     }
     return true;
@@ -2165,12 +2223,7 @@ function pickFreshCandidate(
     return { item: candidate, articleLedgerId: buildArticleLedgerId(candidate, targetBoard) };
   }
 
-  // Final fallback across any fresh candidate so Kijiweni never stalls when RSS images are unavailable
-  for (const candidate of rankedCandidates) {
-    if (!isFreshItem(candidate)) continue;
-    return { item: candidate, articleLedgerId: buildArticleLedgerId(candidate, targetBoard) };
-  }
-
+  // Strictly require a real photo so AI never writes image-less Kijiweni/Makala posts into Firestore
   return null;
 }
 
@@ -2205,10 +2258,26 @@ async function publishBoardItem(params: {
 
   try {
     if (targetBoard === 'Kijiweni') {
-      const [verifiedPhotoUrl, draft] = await Promise.all([
-        chosenItem.imageUrl ? verifyRealNewsImageInBrowser(chosenItem.imageUrl) : Promise.resolve(''),
+      if (!chosenItem.imageUrl) {
+        markLocalLedgerEntries([articleLedgerId]);
+        return {
+          status: 'skipped',
+          board: 'Kijiweni',
+          reason: 'Habari hii haina picha halali.',
+        };
+      }
+      const [cloudinaryPhotoUrl, draft] = await Promise.all([
+        mirrorRemoteNewsImageToCloudinary(chosenItem.imageUrl),
         composeKijiweniNewsDraft(user, chosenItem),
       ]);
+      if (!cloudinaryPhotoUrl) {
+        markLocalLedgerEntries([articleLedgerId]);
+        return {
+          status: 'skipped',
+          board: 'Kijiweni',
+          reason: 'Picha imeshindwa kuhifadhiwa Cloudinary.',
+        };
+      }
 
       const topicId = await publishAutopilotTopicAtomic({
         user,
@@ -2218,12 +2287,8 @@ async function publishBoardItem(params: {
           body: draft.body,
           category: 'Kijiweni',
           tags: draft.tags,
-          ...(verifiedPhotoUrl
-            ? {
-                coverImage: verifiedPhotoUrl,
-                images: [verifiedPhotoUrl],
-              }
-            : {}),
+          coverImage: cloudinaryPhotoUrl,
+          images: [cloudinaryPhotoUrl],
           isAiNews: true,
           newsCategory: chosenItem.beat,
           newsSource: chosenItem.source,
@@ -2234,6 +2299,7 @@ async function publishBoardItem(params: {
           aiCycleDayKey: cycleDayKey,
           references: [{ label: chosenItem.source, url: chosenItem.link }],
         },
+        deterministicId: `${articleLedgerId}_${dayKey.replace(/-/g, '')}`,
         articleLedgerId,
         slotLedgerId,
         dayKey,
@@ -2252,14 +2318,17 @@ async function publishBoardItem(params: {
         board: 'Kijiweni',
         topicId,
         title: draft.title,
-        hasImage: Boolean(verifiedPhotoUrl),
+        hasImage: true,
       };
     }
 
-    const [verifiedPhotoUrl, makalaDraft] = await Promise.all([
-      chosenItem.imageUrl ? verifyRealNewsImageInBrowser(chosenItem.imageUrl) : Promise.resolve(''),
+    const [cloudinaryPhotoUrl, makalaDraft] = await Promise.all([
+      chosenItem.imageUrl
+        ? mirrorRemoteNewsImageToCloudinary(chosenItem.imageUrl)
+        : Promise.resolve(''),
       composeMakalaArticleDraft(user, chosenItem),
     ]);
+    const verifiedPhotoUrl = cloudinaryPhotoUrl;
     const makalaCover = pickMakalaCoverForSection(makalaDraft.section, verifiedPhotoUrl);
 
     const topicId = await publishAutopilotTopicAtomic({
@@ -2279,6 +2348,7 @@ async function publishBoardItem(params: {
         aiCycleDayKey: cycleDayKey,
         references: [{ label: chosenItem.source, url: chosenItem.link }],
       },
+      deterministicId: `${articleLedgerId}_${dayKey.replace(/-/g, '')}`,
       articleLedgerId,
       slotLedgerId,
       dayKey,
@@ -2359,6 +2429,9 @@ export async function runAutopublishCycle(params: {
   }
 
   if (!isManual) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return { status: 'skipped', reason: 'Programu imefichwa kwa sasa.' };
+    }
     if (isFirestoreQuotaCooldownActive()) {
       return { status: 'skipped', reason: 'Kikomo cha hifadhidata kinapumzika kwa muda.' };
     }
@@ -2382,11 +2455,11 @@ export async function runAutopublishCycle(params: {
     dueBoards.push({
       board: manualBoard,
       slotLedgerId: undefined,
-      count: Math.max(1, Math.min(12, batchCount ?? (manualBoard === 'Kijiweni' ? 8 : 1))),
+      count: Math.max(1, Math.min(15, batchCount ?? (manualBoard === 'Kijiweni' ? 10 : 1))),
     });
   } else {
     const kijiweniIntervalMin = Math.max(1, Math.min(60, settings.intervalMinutes || 1));
-    const kijiweniMaxPerDay = Math.max(20, Math.min(600, settings.maxKijiweniPerDay || 600));
+    const kijiweniMaxPerDay = Math.max(20, Math.min(1000, settings.maxKijiweniPerDay || 800));
     const kijiweniAdminOff = Boolean(settings.updatedBy) && (!settings.enabled || !settings.kijiweniEnabled);
 
     if (!kijiweniAdminOff) {
@@ -2394,14 +2467,16 @@ export async function runAutopublishCycle(params: {
       const todayCount = getLocalDailyBoardCount(cycleDayKey, 'Kijiweni');
       const slotIndex = Math.floor(minuteOfDay / kijiweniIntervalMin);
       const candidateSlotId = `slot_kj_${cycleDayKey}_${slotIndex}`;
+      // Allow 3s timer-jitter grace so 1-minute cadence never skips a cycle
       if (
-        elapsed >= kijiweniIntervalMin * 60 * 1000 &&
+        elapsed >= Math.max(0, kijiweniIntervalMin * 60 * 1000 - 3000) &&
         todayCount < kijiweniMaxPerDay &&
         !localLedger.has(candidateSlotId)
       ) {
         const remaining = kijiweniMaxPerDay - todayCount;
-        const defaultBatch = kijiweniMaxPerDay >= 200 ? 10 : 5;
-        const desired = Math.min(remaining, Math.max(1, batchCount ?? defaultBatch));
+        // 10 posts/min via parallel waves of 4 => 600+ unique Firestore+Cloudinary posts in ~60 min
+        const defaultBatch = 10;
+        const desired = Math.min(remaining, Math.max(1, Math.min(12, batchCount ?? defaultBatch)));
         dueBoards.push({ board: 'Kijiweni', slotLedgerId: candidateSlotId, count: desired });
       }
     }
@@ -2413,7 +2488,7 @@ export async function runAutopublishCycle(params: {
       const slotIndex = Math.floor(minuteOfDay / makalaIntervalMin);
       const candidateSlotId = `slot_mk_${cycleDayKey}_${slotIndex}`;
       if (
-        elapsed >= makalaIntervalMin * 60 * 1000 &&
+        elapsed >= Math.max(0, makalaIntervalMin * 60 * 1000 - 3000) &&
         todayCount < settings.maxMakalaPerDay &&
         !localLedger.has(candidateSlotId)
       ) {
@@ -2436,6 +2511,10 @@ export async function runAutopublishCycle(params: {
   // Deduplicate strictly against loaded Firestore topics + persistent local title/URL history
   const usedUrlsThisCycle = new Set<string>();
   const usedTitlesThisCycle: string[] = [...readLocalTitleHistory()];
+  const dedupeIndex = createHeadlineDedupeIndex(1200);
+  for (const existingTitle of usedTitlesThisCycle) {
+    dedupeIndex.add(existingTitle);
+  }
   for (const t of existingTopics) {
     if (!t.isAiNews && !t.newsSource) continue;
     for (const u of extractUrlsFromText(t.body || '')) {
@@ -2444,28 +2523,51 @@ export async function runAutopublishCycle(params: {
     for (const ref of t.references || []) {
       if (ref.url) usedUrlsThisCycle.add(canonicalizeUrl(ref.url));
     }
-    if (t.title) usedTitlesThisCycle.push(t.title);
-    if (t.newsOriginalTitle) usedTitlesThisCycle.push(t.newsOriginalTitle);
+    if (t.title) {
+      usedTitlesThisCycle.push(t.title);
+      dedupeIndex.add(t.title);
+    }
+    if (t.newsOriginalTitle) {
+      usedTitlesThisCycle.push(t.newsOriginalTitle);
+      dedupeIndex.add(t.newsOriginalTitle);
+    }
   }
 
   const runResults: AutopublishRunResult[] = [];
   const usedBeatsThisCycle = new Set<string>();
+  const PUBLISH_WAVE_CONCURRENCY = 4;
 
   for (const target of dueBoards) {
     let publishedForTarget = 0;
     let attempts = 0;
-    const maxAttempts = target.count * 2 + 2;
+    const maxAttempts = target.count * 3 + 4;
     while (publishedForTarget < target.count && attempts < maxAttempts) {
-      attempts += 1;
-      const picked = pickFreshCandidate(
-        newsItems,
-        target.board,
-        localLedger,
-        usedUrlsThisCycle,
-        usedTitlesThisCycle,
-        target.board === 'Kijiweni' ? usedBeatsThisCycle : undefined
+      const waveSize = Math.min(
+        PUBLISH_WAVE_CONCURRENCY,
+        target.count - publishedForTarget,
+        maxAttempts - attempts
       );
-      if (!picked) {
+      const wave: Array<{ item: AutopublishNewsItem; articleLedgerId: string }> = [];
+      for (let w = 0; w < waveSize; w += 1) {
+        attempts += 1;
+        const picked = pickFreshCandidate(
+          newsItems,
+          target.board,
+          localLedger,
+          usedUrlsThisCycle,
+          usedTitlesThisCycle,
+          target.board === 'Kijiweni' ? usedBeatsThisCycle : undefined,
+          dedupeIndex
+        );
+        if (!picked) break;
+        usedUrlsThisCycle.add(canonicalizeUrl(picked.item.link));
+        usedTitlesThisCycle.push(picked.item.title);
+        dedupeIndex.add(picked.item.title);
+        usedBeatsThisCycle.add(picked.item.beat);
+        wave.push(picked);
+      }
+
+      if (wave.length === 0) {
         if (publishedForTarget === 0 && runResults.length === 0) {
           runResults.push({
             status: 'skipped',
@@ -2476,25 +2578,38 @@ export async function runAutopublishCycle(params: {
         break;
       }
 
-      usedUrlsThisCycle.add(canonicalizeUrl(picked.item.link));
-      usedTitlesThisCycle.push(picked.item.title);
-      usedBeatsThisCycle.add(picked.item.beat);
-      const res = await publishBoardItem({
-        user,
-        authorDisplayName,
-        targetBoard: target.board,
-        chosenItem: picked.item,
-        articleLedgerId: picked.articleLedgerId,
-        slotLedgerId: publishedForTarget === target.count - 1 ? target.slotLedgerId : undefined,
-        dayKey: cycleDayKey,
-        isManual,
-      });
-      if (res.status === 'published') {
-        publishedForTarget += 1;
-        if (res.title) usedTitlesThisCycle.push(res.title);
-        runResults.push(res);
-      } else if (res.status === 'error') {
-        runResults.push(res);
+      const settled = await Promise.all(
+        wave.map((picked, idx) =>
+          publishBoardItem({
+            user,
+            authorDisplayName,
+            targetBoard: target.board,
+            chosenItem: picked.item,
+            articleLedgerId: picked.articleLedgerId,
+            slotLedgerId:
+              idx === wave.length - 1 && publishedForTarget + wave.length >= target.count
+                ? target.slotLedgerId
+                : undefined,
+            dayKey: cycleDayKey,
+            isManual,
+          })
+        )
+      );
+
+      for (const res of settled) {
+        if (res.status === 'published') {
+          publishedForTarget += 1;
+          if (res.title) {
+            usedTitlesThisCycle.push(res.title);
+            dedupeIndex.add(res.title);
+          }
+          runResults.push(res);
+        } else if (res.status === 'error') {
+          runResults.push(res);
+        }
+      }
+      if (publishedForTarget > 0 && target.slotLedgerId) {
+        markLocalLedgerEntries([target.slotLedgerId]);
       }
     }
   }
@@ -2524,7 +2639,7 @@ export function buildLiveNewsTopicsFromFeed(
   if (!Array.isArray(items) || items.length === 0) return [];
 
   const existingUrls = new Set<string>();
-  const existingTitlesList: string[] = [];
+  const dedupeIndex = createHeadlineDedupeIndex();
 
   for (const t of existingFirestoreTopics) {
     if (!t.isAiNews && !t.newsSource) continue;
@@ -2534,9 +2649,9 @@ export function buildLiveNewsTopicsFromFeed(
     for (const ref of t.references || []) {
       if (ref.url) existingUrls.add(canonicalizeUrl(ref.url));
     }
-    if (t.title && t.title.trim().length >= 10) existingTitlesList.push(t.title.trim());
+    if (t.title && t.title.trim().length >= 10) dedupeIndex.add(t.title.trim());
     if (t.newsOriginalTitle && t.newsOriginalTitle.trim().length >= 10) {
-      existingTitlesList.push(t.newsOriginalTitle.trim());
+      dedupeIndex.add(t.newsOriginalTitle.trim());
     }
   }
 
@@ -2544,12 +2659,11 @@ export function buildLiveNewsTopicsFromFeed(
   const cycleDayKey = getAiNewsCycleDayKey(nowMs);
   const cycleStartMs = getAiNewsCycleStartMs(nowMs);
   const seenUrls = new Set<string>();
-  const seenTitlesList: string[] = [];
   const result: Topic[] = [];
 
-  // Prioritize newest items first across all beats (Tanzania sports first within ties)
+  // Prioritize newest items with real valid photos first across all beats
   const ranked = [...items]
-    .filter((it) => isItemInActiveCycle(it, cycleStartMs))
+    .filter((it) => isItemInActiveCycle(it, cycleStartMs) && Boolean(normalizeImageCandidate(it.imageUrl)))
     .sort((a, b) => {
       const ta = Date.parse(a.publishedAt || '') || 0;
       const tb = Date.parse(b.publishedAt || '') || 0;
@@ -2564,6 +2678,8 @@ export function buildLiveNewsTopicsFromFeed(
 
   for (const item of ranked) {
     if (!item?.title || !item?.link) continue;
+    const safeImg = normalizeImageCandidate(item.imageUrl);
+    if (!safeImg) continue;
     if (item.beat === 'Michezo') {
       if (item.region === 'tanzania') {
         if (tzSportsCount >= 160) continue;
@@ -2573,10 +2689,7 @@ export function buildLiveNewsTopicsFromFeed(
     }
     const canonUrl = canonicalizeUrl(item.link);
     if (existingUrls.has(canonUrl) || seenUrls.has(canonUrl)) continue;
-    if (
-      existingTitlesList.some((et) => areHeadlinesDuplicate(et, item.title)) ||
-      seenTitlesList.some((st) => areHeadlinesDuplicate(st, item.title))
-    ) {
+    if (dedupeIndex.isDuplicate(item.title)) {
       continue;
     }
 
@@ -2588,13 +2701,12 @@ export function buildLiveNewsTopicsFromFeed(
     if (pubMs < cycleStartMs) continue;
 
     seenUrls.add(canonUrl);
-    seenTitlesList.push(item.title);
+    dedupeIndex.add(item.title);
     if (item.beat === 'Michezo') {
       if (item.region === 'tanzania') tzSportsCount += 1;
       else intlSportsCount += 1;
     }
 
-    const safeImg = normalizeImageCandidate(item.imageUrl);
     const cleanSummary = (item.summary || item.title)
       .replace(/\r\n/g, '\n')
       .replace(/\n{3,}/g, '\n\n')

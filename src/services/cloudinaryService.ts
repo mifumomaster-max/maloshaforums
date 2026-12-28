@@ -33,9 +33,11 @@ export function getCloudinaryConfig(): {
   };
 }
 
+export const FEED_CLOUDINARY_WIDTH = 640;
+
 export function optimizeCloudinaryUrl(
   url?: string,
-  width = 720,
+  width = FEED_CLOUDINARY_WIDTH,
   options?: { quality?: 'ultra' | 'good' | 'eco' }
 ): string {
   if (!url) return '';
@@ -53,9 +55,9 @@ export function optimizeCloudinaryUrl(
   const tier = options?.quality ?? (width <= 240 ? 'eco' : 'good');
   const qFlag =
     tier === 'ultra'
-      ? 'q_auto:best,dpr_auto,fl_progressive'
+      ? 'q_auto:good,fl_progressive'
       : tier === 'good'
-        ? 'q_auto:good,dpr_auto,fl_progressive'
+        ? 'q_auto:eco,fl_progressive'
         : 'q_auto:eco';
   return `${trimmed.slice(0, idx + marker.length)}f_auto,${qFlag},w_${width},c_limit/${after}`;
 }
@@ -1523,6 +1525,118 @@ export async function downloadWatermarkedPhoto(
     a.click();
     a.remove();
   }
+}
+
+const remoteNewsMirrorCache = new Map<string, string>();
+const remoteNewsMirrorFailed = new Set<string>();
+
+/**
+ * Mirrors an external HTTPS news photo into the app's Cloudinary account so readers load
+ * fast, optimized CDN images instead of hotlinking external publisher sites.
+ * Returns a `https://res.cloudinary.com/...` URL (<= 500 chars), or '' if upload fails.
+ */
+export async function mirrorRemoteNewsImageToCloudinary(
+  remoteUrl: string
+): Promise<string> {
+  const clean = (remoteUrl || '').trim();
+  if (!clean || !clean.startsWith('https://')) return '';
+  if (clean.startsWith('https://res.cloudinary.com/')) {
+    return clean.slice(0, 500);
+  }
+  const cached = remoteNewsMirrorCache.get(clean);
+  if (cached) return cached;
+  if (remoteNewsMirrorFailed.has(clean)) return '';
+
+  const { cloudName, uploadPreset, configured } = getCloudinaryConfig();
+  if (!configured) return '';
+
+  const rememberSuccess = (secureUrl: string): string => {
+    const finalUrl = secureUrl.trim().slice(0, 500);
+    if (!finalUrl.startsWith('https://res.cloudinary.com/')) return '';
+    if (remoteNewsMirrorCache.size > 1200) remoteNewsMirrorCache.clear();
+    remoteNewsMirrorCache.set(clean, finalUrl);
+    return finalUrl;
+  };
+
+  // Path 1: Ask Cloudinary directly to fetch & store the remote HTTPS image (works on Firebase Hosting & dev)
+  try {
+    const formData = new FormData();
+    formData.append('file', clean);
+    formData.append('upload_preset', uploadPreset);
+    const resp = await fetch(
+      `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`,
+      {
+        method: 'POST',
+        body: formData,
+        signal:
+          typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(8500)
+            : undefined,
+      }
+    );
+    if (resp.ok) {
+      const data = (await resp.json().catch(() => ({}))) as {
+        secure_url?: string;
+        width?: number;
+        height?: number;
+      };
+      const hasUsableDims =
+        (!data.width || data.width >= 140) && (!data.height || data.height >= 90);
+      if (data.secure_url && hasUsableDims) {
+        const stored = rememberSuccess(data.secure_url);
+        if (stored) return stored;
+      }
+    }
+  } catch {
+    // Fall through to proxy/CORS blob download fallback
+  }
+
+  // Path 2: Download bytes via same-origin proxy (when not on Firebase Hosting) or direct CORS, compress, then upload
+  const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+  const isHosting = host.endsWith('.web.app') || host.endsWith('.firebaseapp.com');
+  const downloadCandidates = isHosting
+    ? [clean]
+    : [`/api/news-image-proxy?url=${encodeURIComponent(clean)}`, clean];
+
+  for (const candidateUrl of downloadCandidates) {
+    try {
+      const imgResp = await fetch(candidateUrl, {
+        method: 'GET',
+        ...(candidateUrl.startsWith('/api/') ? {} : { mode: 'cors', credentials: 'omit' }),
+        signal:
+          typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(6000)
+            : undefined,
+      });
+      if (!imgResp.ok) continue;
+      const blob = await imgResp.blob();
+      if (!blob || blob.size < 2048 || blob.size > MAX_IMAGE_BYTES) continue;
+      const mime = (blob.type || '').toLowerCase();
+      if (!mime.startsWith('image/') || mime.includes('svg')) continue;
+      const normalizedType = mime === 'image/jpg' ? 'image/jpeg' : mime;
+      const ext =
+        normalizedType === 'image/png'
+          ? 'png'
+          : normalizedType === 'image/webp'
+            ? 'webp'
+            : normalizedType === 'image/gif'
+              ? 'gif'
+              : 'jpg';
+      const rawFile = new File([blob], `malosha-news-${Date.now()}.${ext}`, {
+        type: ALLOWED_IMAGE_TYPES.has(normalizedType) ? normalizedType : 'image/jpeg',
+      });
+      const prepared = await prepareCompactFeedPhotoFile(rawFile);
+      const uploadedUrl = await uploadImageToCloudinary(prepared);
+      const stored = rememberSuccess(uploadedUrl);
+      if (stored) return stored;
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  if (remoteNewsMirrorFailed.size > 1200) remoteNewsMirrorFailed.clear();
+  remoteNewsMirrorFailed.add(clean);
+  return '';
 }
 
 

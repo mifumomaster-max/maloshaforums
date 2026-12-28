@@ -12,7 +12,7 @@ import {
   Play,
   X,
 } from 'lucide-react';
-import { optimizeCloudinaryUrl } from '../services/cloudinaryService';
+import { FEED_CLOUDINARY_WIDTH, optimizeCloudinaryUrl } from '../services/cloudinaryService';
 import { useLanguage } from '../context/LanguageContext';
 import { KijiweniAppearanceSettings } from '../types';
 import {
@@ -41,6 +41,7 @@ interface OrderedPhotoAlbumProps {
   flushEdge?: boolean;
   kijiweniAppearance?: KijiweniAppearanceSettings;
   onToast?: (message: string, kind?: 'success' | 'error') => void;
+  onAllImagesFailed?: () => void;
 }
 
 interface FloatingHeart {
@@ -72,6 +73,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   flushEdge = false,
   kijiweniAppearance,
   onToast,
+  onAllImagesFailed,
 }) => {
   const { tr } = useLanguage();
   const isEdgeHero = flushTop || flushEdge;
@@ -102,8 +104,8 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     return true;
   });
   const [isPausedByPointer, setIsPausedByPointer] = useState(false);
-  const firstFeedUrl = optimizeCloudinaryUrl(images[0] || '', 1600, {
-    quality: 'ultra',
+  const firstFeedUrl = optimizeCloudinaryUrl(images[0] || '', FEED_CLOUDINARY_WIDTH, {
+    quality: 'good',
   });
   const [hasEnteredViewport, setHasEnteredViewport] = useState(
     () =>
@@ -150,7 +152,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
           nearObserver.disconnect();
         }
       },
-      { rootMargin: '240px 0px' }
+      { rootMargin: '480px 0px' }
     );
     nearObserver.observe(el);
 
@@ -522,6 +524,18 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
       markImageLoaded(activeStageIdx, el);
     }
   }, [hasEnteredViewport, total, activeStageIdx, activeStageAttemptKey, loadedUrls]);
+  // Notify parent when every photo in this post truly failed to load
+  const notifiedAllFailedRef = useRef(false);
+  useEffect(() => {
+    notifiedAllFailedRef.current = false;
+  }, [imagesSignature]);
+  useEffect(() => {
+    if (total > 0 && failedUrls.size >= total && !notifiedAllFailedRef.current) {
+      notifiedAllFailedRef.current = true;
+      onAllImagesFailed?.();
+    }
+  }, [total, failedUrls.size, onAllImagesFailed]);
+
   useEffect(() => {
     if (
       !hasEnteredViewport ||
@@ -533,7 +547,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     }
     const timer = window.setTimeout(() => {
       handleImageLoadError(activeStageOrigUrl, activeStageIdx);
-    }, 3500);
+    }, 9000);
     return () => window.clearTimeout(timer);
   }, [
     hasEnteredViewport,
@@ -573,8 +587,8 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     const singleImgSrc = resolveDisplaySrc(
       images[0],
       0,
-      1600,
-      'ultra'
+      FEED_CLOUDINARY_WIDTH,
+      'good'
     );
     const singleLoaded = loadedUrls.has(0);
     const showSingleBlur = !isEdgeHero && singleLoaded && shouldRenderAmbienceCanvas(0);
@@ -627,14 +641,14 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                     ref={singleImgRef}
                     src={singleImgSrc}
                     alt={singleLoaded ? altBase : ''}
-                    loading={hdCleanMode || isEdgeHero || effectiveEagerCount > 0 ? 'eager' : 'lazy'}
-                    fetchPriority={priorityLoad || hdCleanMode || isEdgeHero ? 'high' : 'auto'}
+                    loading={priorityLoad || eagerLoad || effectiveEagerCount > 0 ? 'eager' : 'lazy'}
+                    fetchPriority={priorityLoad ? 'high' : 'auto'}
                     decoding="async"
                     referrerPolicy="no-referrer"
                     onLoad={(e) => markImageLoaded(0, e.currentTarget)}
                     onError={() => handleImageLoadError(images[0], 0)}
                     className={`${getStageImgClass(0, false)} ${
-                      singleLoaded ? 'opacity-100 transition-opacity duration-150' : 'min-h-[160px] bg-slate-50/60 opacity-0'
+                      singleLoaded ? 'opacity-100 transition-opacity duration-100' : 'min-h-[160px] bg-slate-50/60 opacity-0'
                     }`}
                   />
                 </div>
@@ -820,7 +834,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                   {hasEnteredViewport ? (
                     <img
                       ref={slideImgRef}
-                      src={resolveDisplaySrc(currentSlideUrl, safeSlideIndex, 1600, 'ultra')}
+                      src={resolveDisplaySrc(currentSlideUrl, safeSlideIndex, FEED_CLOUDINARY_WIDTH, 'good')}
                       alt={loadedUrls.has(safeSlideIndex) ? `${altBase} #${safeSlideIndex + 1}` : ''}
                       loading={safeSlideIndex < effectiveEagerCount ? 'eager' : 'lazy'}
                       fetchPriority={priorityLoad ? 'high' : 'auto'}
@@ -830,7 +844,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                       onError={() => handleImageLoadError(currentSlideUrl, safeSlideIndex)}
                       className={`${getStageImgClass(safeSlideIndex, true)} ${
                         loadedUrls.has(safeSlideIndex)
-                          ? 'opacity-100 transition-opacity duration-150'
+                          ? 'opacity-100 transition-opacity duration-100'
                           : 'min-h-[160px] bg-slate-50/60 opacity-0'
                       }`}
                     />

@@ -6634,7 +6634,7 @@ function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined):
       data.maxKijiweniPerDay,
       DEFAULT_AI_AUTOPILOT_SETTINGS.maxKijiweniPerDay,
       0,
-      600
+      1000
     ),
     maxMakalaPerDay: clampInt(
       data.maxMakalaPerDay,
@@ -6781,6 +6781,7 @@ export async function publishAutopilotTopicAtomic(params: {
   user: User;
   displayName: string;
   input: CreateTopicInput;
+  deterministicId?: string;
   articleLedgerId?: string;
   slotLedgerId?: string;
   dayKey?: string;
@@ -6792,6 +6793,7 @@ export async function publishAutopilotTopicAtomic(params: {
     user,
     displayName,
     input,
+    deterministicId,
     suppressErrorLog = false,
     ignoreQuotaCooldown = false,
   } = params;
@@ -6802,11 +6804,11 @@ export async function publishAutopilotTopicAtomic(params: {
   const body = sanitizeTextInput(input.body, input.category === 'Makala' ? 900000 : 8000);
   const cleanImages = Array.isArray(input.images)
     ? input.images
-        .map((url) => sanitizeTextInput(url, 1800))
+        .map((url) => sanitizeTextInput(url, 500))
         .filter((url) => url.length >= 10 && url.startsWith('https://'))
         .slice(0, 12)
     : [];
-  const rawCover = input.coverImage ? sanitizeTextInput(input.coverImage, 1800) : '';
+  const rawCover = input.coverImage ? sanitizeTextInput(input.coverImage, 500) : '';
   const coverImage = rawCover || cleanImages[0] || '';
   const tags = input.tags.map((t) => sanitizeTextInput(t, 30)).filter(Boolean).slice(0, 5);
   const board: 'Kijiweni' | 'Makala' = input.category === 'Makala' ? 'Makala' : 'Kijiweni';
@@ -6867,11 +6869,30 @@ export async function publishAutopilotTopicAtomic(params: {
   if (cleanRefs.length > 0) topicPayload.references = cleanRefs;
 
   let createdTopicId = '';
+  const safeDeterministicId =
+    typeof deterministicId === 'string' && /^[a-zA-Z0-9_-]{8,110}$/.test(deterministicId)
+      ? deterministicId
+      : '';
   try {
-    // Zero-read, single-write publish: AI does not read topics, user profile, or ledger docs
-    const createdRef = await addDoc(collection(db, 'topics'), topicPayload);
-    createdTopicId = createdRef.id;
+    if (safeDeterministicId) {
+      // Atomic database-level dedupe: prevents duplicates across tabs, devices, or cleared caches
+      const topicRef = doc(db, 'topics', safeDeterministicId);
+      await runTransaction(db, async (tx) => {
+        const existingSnap = await tx.get(topicRef);
+        if (existingSnap.exists()) {
+          throw new Error('AUTOPUBLISH_ALREADY_EXISTS');
+        }
+        tx.set(topicRef, topicPayload);
+      });
+      createdTopicId = safeDeterministicId;
+    } else {
+      const createdRef = await addDoc(collection(db, 'topics'), topicPayload);
+      createdTopicId = createdRef.id;
+    }
   } catch (error) {
+    if (error instanceof Error && error.message === 'AUTOPUBLISH_ALREADY_EXISTS') {
+      throw error;
+    }
     if (isQuotaExceededError(error)) {
       markFirestoreQuotaExceeded(error);
       throw new Error('AUTOPUBLISH_QUOTA_COOLDOWN');
@@ -6949,6 +6970,8 @@ export async function purgeExpiredAiNewsAtMidnight30(
     try {
       window.localStorage.removeItem('malosha_ai_autonews_cache_v6');
       window.localStorage.removeItem('malosha_ai_autonews_cache_v7');
+      window.localStorage.removeItem('malosha_ai_autonews_cache_v8');
+      window.localStorage.removeItem('malosha_ai_autonews_cache_v9');
       window.localStorage.removeItem('malosha_ai_posted_titles_v1');
       window.localStorage.removeItem('malosha_ai_local_ledger_v1');
       const keysToRemove: string[] = [];
@@ -6956,7 +6979,9 @@ export async function purgeExpiredAiNewsAtMidnight30(
         const k = window.localStorage.key(i);
         if (
           k &&
-          (k.startsWith('malosha_daily_news_pool_v2:') || k.startsWith('malosha_daily_news_pool_v3:')) &&
+          (k.startsWith('malosha_daily_news_pool_v2:') ||
+            k.startsWith('malosha_daily_news_pool_v3:') ||
+            k.startsWith('malosha_daily_news_pool_v4:')) &&
           !k.endsWith(`:${currentCycle}`)
         ) {
           keysToRemove.push(k);

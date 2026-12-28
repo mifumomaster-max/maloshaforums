@@ -2500,7 +2500,7 @@ export const DEFAULT_AI_AUTOPILOT_SETTINGS: AiAutopilotSettings = {
   makalaEnabled: false,
   intervalMinutes: 1,
   makalaIntervalMinutes: 360,
-  maxKijiweniPerDay: 600,
+  maxKijiweniPerDay: 800,
   maxMakalaPerDay: 4,
   allowedUids: [],
   blockedUids: [],

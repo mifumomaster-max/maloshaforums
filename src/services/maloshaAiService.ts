@@ -298,14 +298,25 @@ export function upgradeNewsImageToHd(rawUrl?: string | null): string | undefined
     lower.includes('feedburner') ||
     lower.includes('gravatar.com') ||
     lower.includes('pixel') ||
+    lower.includes('spacer.') ||
+    lower.includes('blank.gif') ||
     lower.includes('1x1') ||
     lower.endsWith('.svg') ||
     lower.endsWith('.ico') ||
+    lower.includes('.svg?') ||
     lower.includes('favicon') ||
     lower.includes('apple-touch-icon') ||
+    lower.includes('site-icon') ||
     lower.includes('default-thumb') ||
     lower.includes('default_thumb') ||
-    lower.includes('placeholder')
+    lower.includes('default-image') ||
+    lower.includes('placeholder') ||
+    lower.includes('logo-default') ||
+    lower.includes('no-image') ||
+    lower.includes('noimage') ||
+    lower.includes('tw_fallback') ||
+    lower.includes('brand-logo') ||
+    lower.includes('brand_logo')
   ) {
     return undefined;
   }
@@ -331,36 +342,26 @@ export function upgradeNewsImageToHd(rawUrl?: string | null): string | undefined
       // ignore
     }
   }
-  // Blogger / Michuzi thumbnails -> s1600 HD
+  // Blogger / Michuzi thumbnails -> s1200 HD (fast on mobile without huge PNGs)
   if (lower.includes('bp.blogspot.com/') || lower.includes('blogger.googleusercontent.com/')) {
     clean = clean
-      .replace(/\/s\d+(?:-c|-h\d+|-rw)?\//i, '/s1600/')
-      .replace(/\/w\d+-h\d+(?:-[a-z-]+)?\//i, '/s1600/')
-      .replace(/=s\d+(?:-[a-z-]+)?$/i, '=s1600')
-      .replace(/=w\d+-h\d+(?:-[a-z-]+)?$/i, '=s1600');
+      .replace(/\/s\d+(?:-c|-h\d+|-rw)?\//i, '/s1200/')
+      .replace(/\/w\d+-h\d+(?:-[a-z-]+)?\//i, '/s1200/')
+      .replace(/=s\d+(?:-[a-z-]+)?$/i, '=s1200')
+      .replace(/=w\d+-h\d+(?:-[a-z-]+)?$/i, '=s1200');
   }
-  // Upgrade small CDN query params (?w=300, ?width=480, ?resize=...) safely
-  try {
-    const u = new URL(clean);
-    let mutated = false;
-    for (const key of ['w', 'width']) {
-      const val = u.searchParams.get(key);
-      if (val && /^\d+$/.test(val) && Number(val) < 1000) {
-        u.searchParams.set(key, '1400');
-        mutated = true;
-      }
-    }
-    if (u.searchParams.has('resize') || u.searchParams.has('fit')) {
-      u.searchParams.delete('resize');
-      u.searchParams.delete('fit');
-      u.searchParams.delete('h');
-      mutated = true;
-    }
-    if (mutated) clean = u.toString();
-  } catch {
-    // Keep clean string as-is
-  }
+  // Preserve query parameters on WordPress Jetpack (i*.wp.com), ESPN, signed CDNs & unknown hosts
+  // so valid article images never break with HTTP 400/403/404 on Firebase Hosting.
   return clean;
+}
+
+export function hasValidNewsImageUrl(rawUrl?: string | null): boolean {
+  const upgraded = upgradeNewsImageToHd(rawUrl);
+  if (!upgraded || !upgraded.startsWith('https://') || upgraded.length > 1500) return false;
+  if (/(bbci\.co\.uk\/news\/special\/|tw_fallback|brand[-_]?logo|data:image\/svg)/i.test(upgraded)) {
+    return false;
+  }
+  return true;
 }
 
 function isUsableNewsImageUrl(url?: string | null): string | undefined {
