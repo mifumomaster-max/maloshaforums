@@ -190,6 +190,10 @@ import {
   computeTextareaSelectionAnchor,
 } from './studio/SelectionFloatingFormatToolbar';
 import { StudentProgressPanel } from './studio/StudentProgressPanel';
+import {
+  editSlideSelectionWithAi,
+  type SlideAiPresetAction,
+} from '../services/maloshaAiService';
 
 type NoteFileFilter = 'all' | 'pinned' | 'private' | 'code' | 'pdf' | 'archived';
 
@@ -674,6 +678,13 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
     useState<FloatingSelectionAnchor | null>(null);
   const composerLastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const composerSuppressFloatingUntilRef = useRef<number>(0);
+  const composerSelectionSnapRef = useRef<{
+    start: number;
+    end: number;
+    selectedText: string;
+  } | null>(null);
+  const [composerAiBusy, setComposerAiBusy] = useState(false);
+  const [composerAiPrevText, setComposerAiPrevText] = useState<string | null>(null);
   const [inlineMediaPicker, setInlineMediaPicker] = useState<{
     target: 'composer' | 'live';
     atIndex: number;
@@ -1829,12 +1840,18 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
       setComposerFloatingAnchor(null);
       return;
     }
-    const slice = el.value.slice(start, end).trim();
+    const rawSlice = el.value.slice(start, end);
+    const slice = rawSlice.trim();
     if (!slice) {
       setSelectedWordCount(0);
       setComposerFloatingAnchor(null);
       return;
     }
+    composerSelectionSnapRef.current = {
+      start,
+      end,
+      selectedText: rawSlice,
+    };
     setSelectedWordCount(slice.split(/\s+/).filter(Boolean).length);
     if (!highlightToolbarEnabled) {
       setComposerFloatingAnchor(null);
@@ -1849,6 +1866,69 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
   const dismissComposerFloatingToolbar = () => {
     composerSuppressFloatingUntilRef.current = Date.now() + 280;
     setComposerFloatingAnchor(null);
+  };
+
+  const handleComposerAiTransformSelection = async (
+    instruction: string,
+    presetAction: SlideAiPresetAction = 'custom'
+  ) => {
+    const snap = composerSelectionSnapRef.current;
+    if (!snap || !snap.selectedText.trim() || composerAiBusy) return;
+    const { start, end, selectedText } = snap;
+    setComposerAiBusy(true);
+    try {
+      const replacement = await editSlideSelectionWithAi({
+        selectedText,
+        instruction,
+        presetAction,
+        noteTitle: titleInput,
+        contextBefore: rawText.slice(Math.max(0, start - 200), start),
+        contextAfter: rawText.slice(end, Math.min(rawText.length, end + 200)),
+        user,
+      });
+      setComposerAiPrevText(rawText);
+      const nextBody = `${rawText.slice(0, start)}${replacement}${rawText.slice(end)}`;
+      setRawText(nextBody);
+      setShowPreview(false);
+      composerSelectionSnapRef.current = {
+        start,
+        end: start + replacement.length,
+        selectedText: replacement,
+      };
+      const el = noteBodyTextareaRef.current;
+      if (el) {
+        restoreTextareaSelectionAndScroll(
+          el,
+          start,
+          start + replacement.length,
+          captureTextareaScrollSnapshot(el)
+        );
+      }
+      dismissComposerFloatingToolbar();
+      onToast(
+        tr(
+          'M-Ai imehariri sehemu uliyoichagua vizuri!',
+          'M-Ai formatted your highlighted section!'
+        )
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : tr('Imeshindikana kuhariri na M-Ai kwa sasa.', 'Failed to edit selection with M-Ai.'),
+        'error'
+      );
+    } finally {
+      setComposerAiBusy(false);
+    }
+  };
+
+  const handleComposerUndoAi = () => {
+    if (composerAiPrevText === null) return;
+    setRawText(composerAiPrevText);
+    setComposerAiPrevText(null);
+    dismissComposerFloatingToolbar();
+    onToast(tr('Mabadiliko ya M-Ai yamerudishwa.', 'M-Ai edit undone.'));
   };
 
   const syncSelectionStatsRef = useRef(syncSelectionStats);
@@ -6662,6 +6742,11 @@ export const MchartNotesView: React.FC<MchartNotesViewProps> = ({
                     onOpenInlineMedia={() => handleOpenInlineMediaFor('composer')}
                     onInsertQuizHere={handleInsertQuizHereInComposer}
                     onAutoFormat={handleAutoFormatNote}
+                    selectedTextPreview={composerSelectionSnapRef.current?.selectedText || ''}
+                    onAiTransformSelection={handleComposerAiTransformSelection}
+                    aiBusy={composerAiBusy}
+                    canUndoAi={composerAiPrevText !== null}
+                    onUndoAi={handleComposerUndoAi}
                     onClose={dismissComposerFloatingToolbar}
                     showCodeAction
                     showDividerAction

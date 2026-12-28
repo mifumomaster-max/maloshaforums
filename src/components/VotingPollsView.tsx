@@ -130,6 +130,7 @@ import {
   readCachedPollTournaments,
   writeCachedPollTournaments,
 } from '../utils/instantCache';
+import { generateMpollWithAi } from '../services/maloshaAiService';
 
 interface VotingPollsViewProps {
   polls: Poll[];
@@ -1026,7 +1027,7 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
   onOpenTournamentStudio,
   onToast,
 }) => {
-  const { tr } = useLanguage();
+  const { lang, tr } = useLanguage();
   const isEdit = Boolean(editingPoll);
 
   const initialStyle: PollStyle = editingPoll?.pollStyle || 'local_govt';
@@ -1105,6 +1106,8 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
   const [customDurationUnit, setCustomDurationUnit] = useState<DurationUnit>('minutes');
   const [activeDurationPresetKey, setActiveDurationPresetKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [aiPollPrompt, setAiPollPrompt] = useState('');
+  const [aiPollGenerating, setAiPollGenerating] = useState(false);
 
   const fileInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
   const questionImgInputRef = useRef<HTMLInputElement | null>(null);
@@ -1315,6 +1318,74 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
     setActiveDurationPresetKey(presetKey || null);
   };
 
+  const handleGeneratePollWithAi = async (customTopic?: string) => {
+    const topic = (customTopic ?? aiPollPrompt).trim();
+    if (!topic) {
+      onToast(
+        tr(
+          'Andika mada ya kura kwanza (mf. Uchaguzi wa Rais wa Chuo au Je, tuongeze muda wa masomo?)',
+          'Enter a poll topic first (e.g. Student Council President election).'
+        ),
+        'error'
+      );
+      return;
+    }
+    if (customTopic !== undefined) {
+      setAiPollPrompt(topic);
+    }
+    setAiPollGenerating(true);
+    try {
+      const draft = await generateMpollWithAi({
+        prompt: topic,
+        user,
+        language: lang === 'en' ? 'en' : 'sw',
+      });
+      setPollStyle(draft.pollStyle);
+      setThemeColor(getDefaultThemeForStyle(draft.pollStyle));
+      setCategory(draft.category);
+      setQuestionType(draft.questionType);
+      if (draft.maxChoices && draft.maxChoices >= 1) {
+        setMaxChoices(draft.maxChoices);
+      }
+      setQuestion(draft.question);
+      setInstitutionName(draft.institutionName || '');
+      setDescription(draft.description || '');
+      if (draft.questionType === 'open_opinion') {
+        setOptions([]);
+        setAllowComments(true);
+      } else if (draft.options.length >= 2) {
+        setOptions(
+          draft.options.map((opt, idx) => ({
+            id: `opt_${Date.now().toString(36)}_${idx + 1}`,
+            label: opt.label,
+            subtitle: opt.subtitle || '',
+            positionTitle: opt.positionTitle || '',
+            color: OPTION_COLORS[idx % OPTION_COLORS.length],
+          }))
+        );
+      }
+      if (draft.suggestedDurationHours && draft.suggestedDurationHours >= 1) {
+        applyDeadlineDuration(draft.suggestedDurationHours, 'hours');
+      }
+      onToast(
+        tr(
+          'M-Ai imetunga swali la kura, maelezo na machaguo yote! Angalia kisha bonyeza Chapisha Mpoll.',
+          'M-Ai generated the entire poll, description, and options! Review and tap Publish.'
+        ),
+        'success'
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : tr('Imeshindikana kutunga kura na M-Ai kwa sasa.', 'Failed to draft poll with M-Ai.'),
+        'error'
+      );
+    } finally {
+      setAiPollGenerating(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (question.trim().length < 1) {
@@ -1495,6 +1566,103 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
+        {/* M-Ai One-Tap Full Poll Composer */}
+        <section className="bg-gradient-to-r from-[#0A2540] via-[#0E3156] to-[#13426F] text-white border-y border-x-0 border-[#1D4E89] p-3.5 sm:px-6 sm:py-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-8 h-8 rounded-xl bg-amber-400/20 border border-amber-300/40 flex items-center justify-center shrink-0">
+                <Sparkles size={16} className="text-amber-300" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-xs sm:text-sm font-extrabold tracking-tight text-white">
+                  {tr('Tunga Kura Yote na M-Ai (Bonyeza Post Tu)', 'Compose Full Poll with M-Ai')}
+                </h3>
+                <p className="text-[11px] text-sky-100/90">
+                  {tr(
+                    'Eleza wazo lako kwa sentensi fupi — M-Ai itajaza swali, maelezo, muda, na machaguo yote papo hapo.',
+                    'Describe your poll idea — M-Ai fills question, description, deadline, and options automatically.'
+                  )}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={aiPollPrompt}
+              onChange={(e) => setAiPollPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleGeneratePollWithAi();
+                }
+              }}
+              placeholder={tr(
+                'Mfano: Uchaguzi wa Rais wa Serikali ya Wanafunzi Chuo cha TIA au Je, mechi ya Jumapili nani atashinda?',
+                'e.g. Student union president election or Best programming language for beginners...'
+              )}
+              className="flex-1 min-w-0 rounded-xl border border-white/25 bg-white px-3 py-2 text-xs sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-300"
+            />
+            <button
+              type="button"
+              disabled={aiPollGenerating}
+              onClick={() => void handleGeneratePollWithAi()}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0A2540] px-4 py-2 text-xs sm:text-sm font-extrabold shadow-xs transition-colors disabled:opacity-60 shrink-0"
+            >
+              {aiPollGenerating ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <Sparkles size={15} />
+              )}
+              <span>
+                {aiPollGenerating
+                  ? tr('Inatunga...', 'Composing...')
+                  : tr('Tunga na M-Ai', 'Draft with M-Ai')}
+              </span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-bold text-sky-200 uppercase tracking-wider">
+              {tr('Mifano:', 'Ideas:')}
+            </span>
+            {[
+              {
+                label: tr('Uchaguzi wa Shule / Chuo', 'College Election'),
+                prompt: tr(
+                  'Uchaguzi wa Mwenyekiti wa Serikali ya Wanafunzi Chuo Kikuu mwaka 2026',
+                  '2026 University Student Council Chairperson Election'
+                ),
+              },
+              {
+                label: tr('Serikali za Mitaa', 'Local Govt Poll'),
+                prompt: tr(
+                  'Kipaumbele kipi kianze kutekelezwa katika Mtaa wetu: Maji safi, Barabara za lami, au Taa za barabarani?',
+                  'Which community priority should start first: Clean water, Paved roads, or Street lights?'
+                ),
+              },
+              {
+                label: tr('Maoni ya Jamii / Michezo', 'Community & Sports Debate'),
+                prompt: tr(
+                  'Nani ataibuka bingwa wa Ligi Kuu ya NBC Tanzania msimu huu na kwa nini?',
+                  'Who will win the NBC Premier League title this season?'
+                ),
+              },
+            ].map((idea) => (
+              <button
+                key={idea.label}
+                type="button"
+                disabled={aiPollGenerating}
+                onClick={() => void handleGeneratePollWithAi(idea.prompt)}
+                className="rounded-lg border border-white/25 bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-bold text-white transition-colors disabled:opacity-50"
+              >
+                + {idea.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
         {/* Step 1: Choose Poll Format, Quick Blueprints & Distinct Color Theme */}
         <section className="bg-white border-y border-x-0 border-slate-200 rounded-none p-3.5 sm:px-6 sm:py-5 space-y-4 text-[#0F172A]">
           <div className="flex flex-wrap items-center justify-between gap-2">

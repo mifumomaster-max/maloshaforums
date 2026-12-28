@@ -67,6 +67,10 @@ import {
   SelectionFloatingFormatToolbar,
   computeTextareaSelectionAnchor,
 } from './SelectionFloatingFormatToolbar';
+import {
+  editSlideSelectionWithAi,
+  type SlideAiPresetAction,
+} from '../../services/maloshaAiService';
 
 const PUNCTUATION_SYMBOLS = [
   '.', ',', ';', ':', '?', '!', '…', '—', '–',
@@ -219,6 +223,19 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
   const quizDrawerRef = useRef<HTMLDivElement>(null);
 
   const fieldElementsRef = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const selectionSnapRef = useRef<{
+    fieldRef: FocusedFieldRef;
+    start: number;
+    end: number;
+    selectedText: string;
+    fullValue: string;
+  } | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiUndoSnapshot, setAiUndoSnapshot] = useState<{
+    title: string;
+    subtitle: string;
+    body: string;
+  } | null>(null);
 
   // Sync external body updates (Auto-Format, Table/Media modals, Raw edit) back into blocks
   useEffect(() => {
@@ -277,9 +294,37 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
       setFloatingAnchor(null);
       return;
     }
-    const sel = el.value.slice(start, end).trim();
+    const rawSlice = el.value.slice(start, end);
+    const sel = rawSlice.trim();
     const wc = sel ? sel.split(/\s+/).filter(Boolean).length : 0;
     setSelectedWordCount(wc);
+    if (sel) {
+      const matchedEntry = Object.entries(fieldElementsRef.current).find(([, node]) => node === el);
+      let resolvedRef: FocusedFieldRef | null = focusedField;
+      if (matchedEntry) {
+        const key = matchedEntry[0];
+        if (key === 'title') resolvedRef = { kind: 'title' };
+        else if (key === 'subtitle') resolvedRef = { kind: 'subtitle' };
+        else if (key === 'raw') resolvedRef = { kind: 'raw' };
+        else if (key.startsWith('block-')) {
+          const [, bStr, sStr] = key.split('-');
+          resolvedRef = {
+            kind: 'block',
+            blockIdx: Number(bStr) || 0,
+            subIdx: Number(sStr) || 0,
+          };
+        }
+      }
+      if (resolvedRef) {
+        selectionSnapRef.current = {
+          fieldRef: resolvedRef,
+          start,
+          end,
+          selectedText: rawSlice,
+          fullValue: el.value,
+        };
+      }
+    }
     if (!highlightToolbarEnabled) {
       setFloatingAnchor(null);
       return;
@@ -375,6 +420,72 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
       next[ref.blockIdx] = { ...blk, code: nextValue };
     }
     commitBlocks(next);
+  };
+
+  const handleLiveAiTransformSelection = async (
+    instruction: string,
+    presetAction: SlideAiPresetAction = 'custom'
+  ) => {
+    const snap = selectionSnapRef.current;
+    if (!snap || !snap.selectedText.trim() || aiBusy) return;
+    const { fieldRef, start, end, selectedText, fullValue } = snap;
+    setAiBusy(true);
+    try {
+      const replacement = await editSlideSelectionWithAi({
+        selectedText,
+        instruction,
+        presetAction,
+        noteTitle: title,
+        contextBefore: fullValue.slice(Math.max(0, start - 180), start),
+        contextAfter: fullValue.slice(end, Math.min(fullValue.length, end + 180)),
+        user,
+      });
+
+      setAiUndoSnapshot({ title, subtitle, body });
+      const nextVal = `${fullValue.slice(0, start)}${replacement}${fullValue.slice(end)}`;
+
+      const containsBlockSyntax =
+        fieldRef.kind === 'block' &&
+        (replacement.includes('\n') || /^(#{2,3}\s+|[-*•]\s+|\d+\.\s+|>\s+|\|)/m.test(replacement));
+
+      if (containsBlockSyntax) {
+        const nextBlocks = [...blocks];
+        const blk = nextBlocks[fieldRef.blockIdx];
+        if (blk && (blk.type === 'paragraph' || blk.type === 'h2' || blk.type === 'h3')) {
+          const parsedSubBlocks = parseNoteBlocks(nextVal);
+          if (parsedSubBlocks.length > 0) {
+            nextBlocks.splice(fieldRef.blockIdx, 1, ...parsedSubBlocks);
+            commitBlocks(nextBlocks);
+          } else {
+            applyValueToFieldRef(fieldRef, nextVal);
+          }
+        } else {
+          applyValueToFieldRef(fieldRef, nextVal);
+        }
+      } else {
+        applyValueToFieldRef(fieldRef, nextVal);
+      }
+
+      const key = getFieldKey(fieldRef);
+      if (key && !containsBlockSyntax) {
+        focusFieldSoon(key, start, start + replacement.length);
+      }
+      dismissFloatingToolbar();
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleLiveUndoAi = () => {
+    if (!aiUndoSnapshot) return;
+    onChangeTitle(aiUndoSnapshot.title);
+    onChangeSubtitle(aiUndoSnapshot.subtitle);
+    onChangeBody(aiUndoSnapshot.body);
+    const parsed = parseNoteBlocks(aiUndoSnapshot.body);
+    setBlocks(parsed.length > 0 ? parsed : [{ type: 'paragraph', text: '' }]);
+    lastSerializedRef.current = aiUndoSnapshot.body;
+    setAiUndoSnapshot(null);
+    dismissFloatingToolbar();
   };
 
   const handleApplyInlineFormat = (action: MakalaFormatAction, fallbackSample: string) => {
@@ -696,6 +807,11 @@ export const LiveReadingNoteEditor: React.FC<LiveReadingNoteEditorProps> = ({
         onOpenInlineMedia={() => onOpenInlineMediaAtOffset(getOffsetAfterActiveBlock())}
         onInsertQuizHere={() => insertQuizCheckpointAfter(activeBlockIdx)}
         onAutoFormat={onAutoFormat}
+        selectedTextPreview={selectionSnapRef.current?.selectedText || ''}
+        onAiTransformSelection={handleLiveAiTransformSelection}
+        aiBusy={aiBusy}
+        canUndoAi={aiUndoSnapshot !== null}
+        onUndoAi={handleLiveUndoAi}
         onClose={dismissFloatingToolbar}
         showCodeAction
         showDividerAction

@@ -14,9 +14,12 @@ import {
   Italic,
   List,
   ListOrdered,
+  Loader2,
   Minus,
   Palette,
   Quote,
+  RotateCcw,
+  Send,
   Sparkles,
   Table,
   Type,
@@ -24,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import type { SlideAiPresetAction } from '../../services/maloshaAiService';
 import {
   MAKALA_HIGHLIGHT_COLORS,
   MAKALA_TEXT_COLORS,
@@ -162,6 +166,14 @@ interface SelectionFloatingFormatToolbarProps {
   onOpenTableBuilder?: () => void;
   onInsertQuizHere?: () => void;
   onAutoFormat?: () => void;
+  selectedTextPreview?: string;
+  onAiTransformSelection?: (
+    instruction: string,
+    presetAction?: SlideAiPresetAction
+  ) => Promise<void>;
+  aiBusy?: boolean;
+  canUndoAi?: boolean;
+  onUndoAi?: () => void;
   onClose: () => void;
   showCodeAction?: boolean;
   showDividerAction?: boolean;
@@ -179,6 +191,11 @@ export const SelectionFloatingFormatToolbar: React.FC<
   onOpenTableBuilder,
   onInsertQuizHere,
   onAutoFormat,
+  selectedTextPreview = '',
+  onAiTransformSelection,
+  aiBusy = false,
+  canUndoAi = false,
+  onUndoAi,
   onClose,
   showCodeAction = true,
   showDividerAction = true,
@@ -187,7 +204,13 @@ export const SelectionFloatingFormatToolbar: React.FC<
   const { tr } = useLanguage();
   const panelRef = useRef<HTMLDivElement>(null);
   const [coords, setCoords] = useState<{ left: number; top: number }>({ left: 12, top: 80 });
-  const [subTray, setSubTray] = useState<'none' | 'symbols' | 'colors' | 'case'>('none');
+  const [subTray, setSubTray] = useState<'none' | 'symbols' | 'colors' | 'case' | 'ai'>('none');
+  const [aiPrompt, setAiPrompt] = useState('');
+
+  useEffect(() => {
+    setSubTray('none');
+    setAiPrompt('');
+  }, [anchor?.signature]);
 
   useLayoutEffect(() => {
     if (!anchor || typeof window === 'undefined') return;
@@ -226,8 +249,12 @@ export const SelectionFloatingFormatToolbar: React.FC<
       if (panelRef.current && target && panelRef.current.contains(target)) {
         return;
       }
-      // If user clicked outside textarea and outside toolbar, collapse gracefully
-      if (target instanceof HTMLElement && target.tagName !== 'TEXTAREA') {
+      // If user clicked outside textarea/toolbar (unless AI input inside panel), collapse gracefully
+      if (
+        target instanceof HTMLElement &&
+        target.tagName !== 'TEXTAREA' &&
+        !(panelRef.current && panelRef.current.contains(target))
+      ) {
         onClose();
       }
     };
@@ -501,6 +528,41 @@ export const SelectionFloatingFormatToolbar: React.FC<
             </button>
           )}
 
+          {onAiTransformSelection && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setSubTray((t) => (t === 'ai' ? 'none' : 'ai'))}
+              className={`inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                subTray === 'ai'
+                  ? 'border-[#0A2540] bg-[#0A2540] text-amber-300'
+                  : 'border-amber-300 bg-gradient-to-r from-amber-50 to-emerald-50 text-[#0A2540] hover:border-[#0A2540]'
+              }`}
+            >
+              {aiBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-500" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+              )}
+              <span>M-Ai</span>
+            </button>
+          )}
+
+          {canUndoAi && onUndoAi && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onUndoAi();
+              }}
+              title={tr('Rudisha mabadiliko ya M-Ai', 'Undo M-Ai edit')}
+              className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>{tr('Rudisha', 'Undo')}</span>
+            </button>
+          )}
+
           {onAutoFormat && (
             <button
               type="button"
@@ -513,6 +575,103 @@ export const SelectionFloatingFormatToolbar: React.FC<
             </button>
           )}
         </div>
+
+        {/* Expanded Sub-Tray: M-Ai Selection Editor */}
+        {subTray === 'ai' && onAiTransformSelection && (
+          <div className="space-y-2 rounded-xl border border-[#0A2540]/20 bg-slate-50/95 p-2.5">
+            {selectedTextPreview && (
+              <p className="truncate rounded-md bg-white px-2 py-1 text-[10px] font-medium text-slate-500 border border-slate-200">
+                “{selectedTextPreview.trim().slice(0, 90)}”
+              </p>
+            )}
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  {
+                    preset: 'bullets' as SlideAiPresetAction,
+                    label: tr('• Bullet', '• Bullets'),
+                    instr: tr('Weka maneno haya kama orodha ya bullet (- ) yenye mpangilio mzuri.', 'Convert this highlighted text into clean bullet points.'),
+                  },
+                  {
+                    preset: 'heading' as SlideAiPresetAction,
+                    label: tr('H2 Kichwa', 'H2 Title'),
+                    instr: tr('Badili maneno haya kuwa kichwa kikuu (## ) chenye mvuto.', 'Format as a clear H2 slide heading (## ).'),
+                  },
+                  {
+                    preset: 'color' as SlideAiPresetAction,
+                    label: tr('Rangi', 'Color'),
+                    instr: tr('Weka rangi nzuri ya kitaaluma ([color=#B80000]...[/color]) kwa maneno muhimu.', 'Highlight key words with clean color emphasis tags.'),
+                  },
+                  {
+                    preset: 'center' as SlideAiPresetAction,
+                    label: tr('Katikati', 'Center'),
+                    instr: tr('Panga maandishi haya katikati ([align=center]...[/align]).', 'Center-align this text using [align=center]...[/align].'),
+                  },
+                  {
+                    preset: 'polish' as SlideAiPresetAction,
+                    label: tr('Panga Kisomi', 'Polish'),
+                    instr: tr('Sahihisha, panga sentensi vizuri na uboreshe mtiririko wa kitaaluma.', 'Polish grammar, clarity, and scholarly flow cleanly.'),
+                  },
+                  {
+                    preset: 'table' as SlideAiPresetAction,
+                    label: tr('Jedwali', 'Table'),
+                    instr: tr('Geuza maneno haya kuwa jedwali safi la markdown.', 'Convert this selection into a clean markdown table.'),
+                  },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.preset}
+                  type="button"
+                  disabled={aiBusy}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => void onAiTransformSelection(item.instr, item.preset)}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10.5px] font-bold text-[#0E2640] hover:border-[#075E54] hover:bg-emerald-50 disabled:opacity-50"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              className="flex items-center gap-1.5"
+              onMouseDown={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <input
+                type="text"
+                value={aiPrompt}
+                disabled={aiBusy}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                onMouseDown={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && aiPrompt.trim() && !aiBusy) {
+                    e.preventDefault();
+                    void onAiTransformSelection(aiPrompt.trim(), 'custom');
+                  }
+                }}
+                placeholder={tr(
+                  'Agiza AI: mf. weka bullet, rangi nyekundu, kichwa, kati...',
+                  'Tell AI: e.g. make bullets, color red, center, polish...'
+                )}
+                className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-900 placeholder:text-slate-400 focus:border-[#0A2540] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={aiBusy || !aiPrompt.trim()}
+                onClick={() => void onAiTransformSelection(aiPrompt.trim(), 'custom')}
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0A2540] px-2.5 text-[11px] font-bold text-white hover:bg-[#133A63] disabled:opacity-45"
+              >
+                {aiBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                <span>{tr('Tuma', 'Apply')}</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Expanded Sub-Tray: Full Punctuation & Academic Symbols */}
         {subTray === 'symbols' && onInsertSymbol && (

@@ -1,6 +1,10 @@
 import { User } from 'firebase/auth';
 import {
+  DocumentData,
   DocumentReference,
+  Query,
+  QueryDocumentSnapshot,
+  QuerySnapshot,
   Timestamp,
   addDoc,
   arrayRemove,
@@ -19,6 +23,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
@@ -104,6 +109,7 @@ import {
 import {
   extractCloudinaryUrlsFromTopic,
   getAiNewsCycleDayKey,
+  getAiNewsCycleStartMs,
   getLastPurgedAiNewsCycle,
   isTopicExpiredAtMidnight30,
   markAiNewsCyclePurged,
@@ -6617,7 +6623,7 @@ function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined):
       data.makalaEnabled !== undefined
         ? Boolean(data.makalaEnabled)
         : DEFAULT_AI_AUTOPILOT_SETTINGS.makalaEnabled,
-    intervalMinutes: clampInt(data.intervalMinutes, DEFAULT_AI_AUTOPILOT_SETTINGS.intervalMinutes, 5, 1440),
+    intervalMinutes: clampInt(data.intervalMinutes, DEFAULT_AI_AUTOPILOT_SETTINGS.intervalMinutes, 1, 1440),
     makalaIntervalMinutes: clampInt(
       data.makalaIntervalMinutes,
       DEFAULT_AI_AUTOPILOT_SETTINGS.makalaIntervalMinutes,
@@ -6628,7 +6634,7 @@ function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined):
       data.maxKijiweniPerDay,
       DEFAULT_AI_AUTOPILOT_SETTINGS.maxKijiweniPerDay,
       0,
-      30
+      600
     ),
     maxMakalaPerDay: clampInt(
       data.maxMakalaPerDay,
@@ -6914,23 +6920,52 @@ async function requestCloudinaryCleanup(user: User, urls: string[]): Promise<voi
 
 /**
  * Clears ALL expired Kijiweni posts (both member posts and AI Habari za Leo) plus any AI cycle news
- * whose cycle day key has passed 00:30 AM EAT ("saa sita na nusu usiku") from Firestore & Cloudinary
- * to save Spark Plan reads/writes and Cloudinary storage.
+ * whose cycle day key or timestamps precede 00:30 AM EAT ("saa sita na nusu usiku") from Firestore & Cloudinary
+ * so expired posts are completely deleted and never reappear.
  * Non-AI Makala articles and Fursa listings are never touched.
  */
 export async function purgeExpiredAiNewsAtMidnight30(
   topicsInMemory: Topic[],
   user: User | null,
-  isAdmin: boolean
+  isAdmin: boolean,
+  options?: { forceScan?: boolean; onPurgedIds?: (ids: string[]) => void }
 ): Promise<number> {
   if (!user || (!isAdmin && !isAiNewsAssistantEmail(user.email))) return 0;
   if (isFirestoreQuotaCooldownActive()) return 0;
 
-  const currentCycle = getAiNewsCycleDayKey();
-  const expiredInMemory = topicsInMemory.filter((t) => isTopicExpiredAtMidnight30(t));
+  const nowMs = Date.now();
+  const currentCycle = getAiNewsCycleDayKey(nowMs);
+  const cycleStartMs = getAiNewsCycleStartMs(nowMs);
+  const expiredInMemory = topicsInMemory.filter((t) => isTopicExpiredAtMidnight30(t, nowMs));
   const alreadyPurgedCycle = getLastPurgedAiNewsCycle() === currentCycle;
-  if (alreadyPurgedCycle && expiredInMemory.length === 0) {
+  const shouldScanFirestore = Boolean(options?.forceScan) || !alreadyPurgedCycle || expiredInMemory.length > 0;
+
+  if (!shouldScanFirestore) {
     return 0;
+  }
+
+  // Clear local caches from older cycle days at midnight30 rollover
+  if (typeof window !== 'undefined' && (!alreadyPurgedCycle || expiredInMemory.length > 0)) {
+    try {
+      window.localStorage.removeItem('malosha_ai_autonews_cache_v6');
+      window.localStorage.removeItem('malosha_ai_autonews_cache_v7');
+      window.localStorage.removeItem('malosha_ai_posted_titles_v1');
+      window.localStorage.removeItem('malosha_ai_local_ledger_v1');
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const k = window.localStorage.key(i);
+        if (
+          k &&
+          (k.startsWith('malosha_daily_news_pool_v2:') || k.startsWith('malosha_daily_news_pool_v3:')) &&
+          !k.endsWith(`:${currentCycle}`)
+        ) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+    } catch {
+      // ignore storage errors
+    }
   }
 
   const targets = new Map<string, { hasSubcollections: boolean }>();
@@ -6944,22 +6979,50 @@ export async function purgeExpiredAiNewsAtMidnight30(
     }
   }
 
-  // Only perform 1 bounded query on the first check of the new 00:30 AM EAT cycle
-  if (!alreadyPurgedCycle) {
-    try {
-      const snap = await getDocs(
-        query(collection(db, 'topics'), where('category', '==', 'Kijiweni'), limit(80))
-      );
+  const isDocDataExpired = (data: Record<string, unknown>): boolean => {
+    const board = normalizeBoardCategory(String(data.category || ''));
+    const isKijiweniBoard = board === 'Kijiweni';
+    const isAiTopic = Boolean(data.isAiNews || data.aiCycleDayKey);
+    if (!isKijiweniBoard && !isAiTopic) return false;
+
+    const cycleKey = typeof data.aiCycleDayKey === 'string' ? data.aiCycleDayKey : '';
+    if (cycleKey && cycleKey < currentCycle) return true;
+
+    const createdTs = data.createdAt as Timestamp | null | undefined;
+    if (createdTs && typeof createdTs.toMillis === 'function') {
+      if (createdTs.toMillis() < cycleStartMs) return true;
+    }
+
+    const pubMs = Number(data.newsPublishedAtMs || 0);
+    if (Number.isFinite(pubMs) && pubMs > 0 && pubMs < cycleStartMs) {
+      return true;
+    }
+
+    return false;
+  };
+
+  let hitPageCap = false;
+  try {
+    const PAGE_SIZE = 250;
+    const MAX_PAGES = 8;
+    let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const pageQuery: Query<DocumentData> = lastDoc
+        ? query(
+            collection(db, 'topics'),
+            where('category', '==', 'Kijiweni'),
+            startAfter(lastDoc),
+            limit(PAGE_SIZE)
+          )
+        : query(
+            collection(db, 'topics'),
+            where('category', '==', 'Kijiweni'),
+            limit(PAGE_SIZE)
+          );
+      const snap: QuerySnapshot<DocumentData> = await getDocs(pageQuery);
       for (const docSnap of snap.docs) {
-        const data = docSnap.data();
-        const createdTs = data.createdAt as Timestamp | null | undefined;
-        const cycleKey =
-          typeof data.aiCycleDayKey === 'string' && data.aiCycleDayKey
-            ? data.aiCycleDayKey
-            : createdTs
-              ? getAiNewsCycleDayKey(createdTs.toMillis())
-              : currentCycle;
-        if (cycleKey < currentCycle) {
+        const data = docSnap.data() as Record<string, unknown>;
+        if (isDocDataExpired(data)) {
           targets.set(docSnap.id, {
             hasSubcollections:
               Number(data.repliesCount || 0) > 0 || Number(data.upvotesCount || 0) > 0,
@@ -6973,13 +7036,46 @@ export async function purgeExpiredAiNewsAtMidnight30(
           }
         }
       }
-    } catch {
-      // Ignore query errors if offline/cooldown; still clean what is already in memory
+      if (snap.docs.length < PAGE_SIZE) {
+        break;
+      }
+      lastDoc = snap.docs[snap.docs.length - 1];
+      if (page === MAX_PAGES - 1) {
+        hitPageCap = true;
+      }
     }
+
+    // Also inspect any AI-tagged posts outside Kijiweni (single bounded query)
+    const aiSnap = await getDocs(
+      query(collection(db, 'topics'), where('isAiNews', '==', true), limit(250))
+    );
+    for (const docSnap of aiSnap.docs) {
+      const data = docSnap.data() as Record<string, unknown>;
+      if (isDocDataExpired(data)) {
+        targets.set(docSnap.id, {
+          hasSubcollections:
+            Number(data.repliesCount || 0) > 0 || Number(data.upvotesCount || 0) > 0,
+        });
+        for (const url of extractCloudinaryUrlsFromTopic({
+          coverImage: typeof data.coverImage === 'string' ? data.coverImage : '',
+          images: Array.isArray(data.images) ? data.images.map(String) : [],
+          body: typeof data.body === 'string' ? data.body : '',
+        })) {
+          cloudinaryUrls.add(url);
+        }
+      }
+    }
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      markFirestoreQuotaExceeded(err);
+    }
+    hitPageCap = true;
   }
 
   if (targets.size === 0) {
-    markAiNewsCyclePurged(currentCycle);
+    if (!hitPageCap) {
+      markAiNewsCyclePurged(currentCycle);
+    }
     return 0;
   }
 
@@ -6988,27 +7084,44 @@ export async function purgeExpiredAiNewsAtMidnight30(
   }
 
   let deletedCount = 0;
-  const directBatchRefs: ReturnType<typeof doc>[] = [];
+  let hadDeleteError = false;
+  const deletedIds: string[] = [];
+  const directBatchRefs: Array<{ id: string; ref: ReturnType<typeof doc> }> = [];
   const cascadeIds: string[] = [];
 
   for (const [topicId, info] of targets.entries()) {
     if (info.hasSubcollections) {
       cascadeIds.push(topicId);
     } else {
-      directBatchRefs.push(doc(db, 'topics', topicId));
+      directBatchRefs.push({ id: topicId, ref: doc(db, 'topics', topicId) });
     }
   }
 
   try {
     if (directBatchRefs.length > 0) {
-      await deleteDocRefsInBatches(directBatchRefs);
+      await deleteDocRefsInBatches(directBatchRefs.map((d) => d.ref));
       deletedCount += directBatchRefs.length;
+      directBatchRefs.forEach((d) => deletedIds.push(d.id));
     }
     for (const id of cascadeIds) {
-      await deleteTopic(id, { isAdmin: true });
-      deletedCount += 1;
+      try {
+        await deleteTopic(id, { isAdmin: true });
+        deletedCount += 1;
+        deletedIds.push(id);
+      } catch (err) {
+        hadDeleteError = true;
+        if (isQuotaExceededError(err)) {
+          markFirestoreQuotaExceeded(err);
+          break;
+        }
+      }
     }
-    markAiNewsCyclePurged(currentCycle);
+    if (deletedIds.length > 0) {
+      options?.onPurgedIds?.(deletedIds);
+    }
+    if (!hitPageCap && !hadDeleteError) {
+      markAiNewsCyclePurged(currentCycle);
+    }
   } catch (err) {
     if (isQuotaExceededError(err)) {
       markFirestoreQuotaExceeded(err);

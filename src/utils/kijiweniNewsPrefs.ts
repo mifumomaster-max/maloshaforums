@@ -2,7 +2,7 @@ import { Topic, normalizeBoardCategory } from '../types';
 
 const PREFS_STORAGE_PREFIX = 'malosha_kijiweni_prefs_v1:';
 const FOLLOWED_MEMBERS_PREFIX = 'malosha_followed_members_v1:';
-const PURGED_CYCLE_KEY = 'malosha_ai_news_purged_cycle_v1';
+const PURGED_CYCLE_KEY = 'malosha_ai_news_purged_cycle_v2';
 const TRANSLATION_CACHE_PREFIX = 'malosha_kijiweni_news_tr_v1:';
 
 export type KijiweniEngagementKind = 'view' | 'expand' | 'like' | 'unlike' | 'comment';
@@ -41,12 +41,12 @@ function extractTopicPreferenceKeywords(text?: string): string[] {
 }
 
 /**
- * News Cycle Day Key (rolls over at 00:30 AM East Africa Time / UTC+3 — "saa sita na nusu usiku").
+ * News Cycle Day Key (rolls over at exact 00:30 AM East Africa Time / UTC+3 — "saa sita na nusu usiku").
  * Example: 2026-12-23 00:29 EAT -> "2026-12-22"
  *          2026-12-23 00:30 EAT -> "2026-12-23"
  */
 export function getAiNewsCycleDayKey(nowMs = Date.now()): string {
-  // EAT is UTC+3h (180m). Shift by 180m - 30m = 150m so UTC midnight aligns with 00:30 AM EAT.
+  // EAT is UTC+3h (180m). Subtracting 30m (= +150m from UTC) aligns UTC midnight with 00:30 AM EAT.
   const shifted = new Date(nowMs + 150 * 60 * 1000);
   const year = shifted.getUTCFullYear();
   const month = String(shifted.getUTCMonth() + 1).padStart(2, '0');
@@ -55,9 +55,20 @@ export function getAiNewsCycleDayKey(nowMs = Date.now()): string {
 }
 
 /**
+ * Exact UTC epoch millisecond timestamp for the start of the active 00:30 AM EAT daily cycle.
+ */
+export function getAiNewsCycleStartMs(nowMs = Date.now()): number {
+  const shifted = new Date(nowMs + 150 * 60 * 1000);
+  return (
+    Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate(), 0, 0, 0, 0) -
+    150 * 60 * 1000
+  );
+}
+
+/**
  * Returns true for ALL Kijiweni posts (both member posts and AI Habari za Leo)
- * plus any AI-tagged cycle news whose cycle day key has passed 00:30 AM EAT ("saa sita na nusu usiku").
- * Non-AI Makala articles and Fursa listings are never expired by this midnight cycle.
+ * plus any AI-tagged cycle news whose cycle day key or timestamps precede today's 00:30 AM EAT rollover
+ * ("saa sita na nusu usiku"). Non-AI Makala articles and Fursa listings are never expired.
  */
 export function isTopicExpiredAtMidnight30(topic: Topic, nowMs = Date.now()): boolean {
   const board = normalizeBoardCategory(topic.category);
@@ -66,11 +77,18 @@ export function isTopicExpiredAtMidnight30(topic: Topic, nowMs = Date.now()): bo
   if (!isKijiweniBoard && !isAiTopic) return false;
 
   const currentCycle = getAiNewsCycleDayKey(nowMs);
-  if (topic.aiCycleDayKey) {
-    return topic.aiCycleDayKey < currentCycle;
+  const cycleStartMs = getAiNewsCycleStartMs(nowMs);
+
+  if (topic.aiCycleDayKey && topic.aiCycleDayKey < currentCycle) {
+    return true;
   }
-  const createdMs = topic.createdAt ? topic.createdAt.toMillis() : nowMs;
-  return getAiNewsCycleDayKey(createdMs) < currentCycle;
+  if (topic.createdAt && typeof topic.createdAt.toMillis === 'function') {
+    if (topic.createdAt.toMillis() < cycleStartMs) return true;
+  }
+  if (typeof topic.newsPublishedAtMs === 'number' && topic.newsPublishedAtMs > 0) {
+    if (topic.newsPublishedAtMs < cycleStartMs) return true;
+  }
+  return false;
 }
 
 /**

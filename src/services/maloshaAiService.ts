@@ -309,7 +309,28 @@ export function upgradeNewsImageToHd(rawUrl?: string | null): string | undefined
   ) {
     return undefined;
   }
-  // Preserve valid BBC ichef paths/signatures (rewriting /240/ -> /1024/ breaks signed /ace/standard/ URLs)
+  // Upgrade BBC /news/240..480 and /ace/ws/240..480 thumbnails -> 1024px HD
+  if (lower.includes('ichef.bbci.co.uk/')) {
+    clean = clean.replace(
+      /\/(news|ace\/ws)\/(?:1[0-9]{2}|[2-7][0-9]{2}|800)\/(cpsprodpb|branded_[^/]+)\//i,
+      '/$1/1024/$2/'
+    );
+  }
+  // Upgrade Bing News thumbnail URLs -> high-res 1200x675 landscape
+  if (lower.includes('bing.com/th')) {
+    try {
+      const bu = new URL(clean);
+      bu.protocol = 'https:';
+      bu.searchParams.set('w', '1200');
+      bu.searchParams.set('h', '675');
+      bu.searchParams.set('c', '7');
+      bu.searchParams.set('rs', '1');
+      if (!bu.searchParams.has('pid')) bu.searchParams.set('pid', 'News');
+      clean = bu.toString();
+    } catch {
+      // ignore
+    }
+  }
   // Blogger / Michuzi thumbnails -> s1600 HD
   if (lower.includes('bp.blogspot.com/') || lower.includes('blogger.googleusercontent.com/')) {
     clean = clean
@@ -889,12 +910,14 @@ export function detectSpokenLanguageClient(text: string, hint: 'sw' | 'en' = 'sw
       /\b(the|and|for|with|that|this|these|those|from|have|has|had|are|was|were|will|would|could|should|about|into|over|after|before|between|how|why|what|when|where|which|their|your|our|more|than|its|not|but|can|people|because|therefore|example|summary|please|thank|hello|english|explain|answer|steps|however|although|through|they|them|there|here|been|being|make|made|also|very|much|some|such|each|other|only|just|should|might|must)\b/g
     ) || [];
 
-  if (swWords.length >= 2 && enWords.length === 0) return 'sw';
-  if (swWords.length >= 2 && swWords.length * 1.4 >= enWords.length) return 'sw';
+  if (swWords.length >= 1 && enWords.length === 0) return 'sw';
+  if (swWords.length >= 2 && swWords.length * 1.6 >= enWords.length) return 'sw';
+  // Mixed Swahili/English study/diary notes stay in Standard Swahili unless predominantly English
+  if (swWords.length >= 4 && enWords.length < swWords.length * 2.2) return 'sw';
   if (enWords.length >= 3 && swWords.length === 0) return 'en';
-  if (enWords.length >= swWords.length * 2 + 2) return 'en';
-  if (swWords.length > enWords.length) return 'sw';
-  if (enWords.length > swWords.length) return 'en';
+  if (enWords.length >= swWords.length * 2.5 + 3) return 'en';
+  if (swWords.length >= enWords.length) return swWords.length > 0 ? 'sw' : hint;
+  if (enWords.length > swWords.length + 2) return 'en';
   return hint;
 }
 
@@ -1000,14 +1023,24 @@ export function splitSpeechSegmentsClient(raw: string, maxLen = 165): string[] {
   return chunks;
 }
 
-export function buildPublicTtsUrls(text: string, targetLang: 'sw' | 'en'): string[] {
+export function buildPublicTtsChunkUrlPairs(
+  text: string,
+  targetLang: 'sw' | 'en'
+): string[][] {
   const cleaned = prepareSpeechTextClient(text, targetLang).slice(0, 12000);
   const segments = splitSpeechSegmentsClient(cleaned, 155).slice(0, 80);
-  const tl = targetLang === 'en' ? 'en-GB' : 'sw-TZ';
-  return segments.map(
-    (seg) =>
-      `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${tl}&ttsspeed=1&q=${encodeURIComponent(seg)}`
-  );
+  const tl = targetLang === 'en' ? 'en-GB' : 'sw';
+  return segments.map((seg) => {
+    const q = encodeURIComponent(seg);
+    return [
+      `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${tl}&ttsspeed=1&q=${q}`,
+      `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${tl}&ttsspeed=1&q=${q}`,
+    ];
+  });
+}
+
+export function buildPublicTtsUrls(text: string, targetLang: 'sw' | 'en'): string[] {
+  return buildPublicTtsChunkUrlPairs(text, targetLang).map((pair) => pair[0]);
 }
 
 export function isStaticHostingForTts(): boolean {
@@ -3319,4 +3352,347 @@ export async function generateQuizQuestionsWithAi(
   }
   return normalized;
 }
+
+export interface AiGeneratedPollOptionDraft {
+  label: string;
+  subtitle?: string;
+  positionTitle?: string;
+}
+
+export interface AiGeneratedPollDraft {
+  pollStyle: 'local_govt' | 'school_election' | 'candidate_election' | 'social_x' | 'whatsapp' | 'open_opinion';
+  category: 'Siasa' | 'Elimu' | 'Michezo' | 'Teknolojia' | 'Biashara' | 'Jamii' | 'Uongozi' | 'Mengineyo';
+  questionType: 'single' | 'multiple' | 'yes_no' | 'rating' | 'open_opinion';
+  maxChoices?: number;
+  question: string;
+  institutionName?: string;
+  description?: string;
+  suggestedDurationHours?: number;
+  options: AiGeneratedPollOptionDraft[];
+}
+
+function normalizeAiPollDraft(raw: unknown, fallbackPrompt: string): AiGeneratedPollDraft {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const validStyles = ['local_govt', 'school_election', 'candidate_election', 'social_x', 'whatsapp', 'open_opinion'] as const;
+  const validCats = ['Siasa', 'Elimu', 'Michezo', 'Teknolojia', 'Biashara', 'Jamii', 'Uongozi', 'Mengineyo'] as const;
+  const validTypes = ['single', 'multiple', 'yes_no', 'rating', 'open_opinion'] as const;
+
+  const pollStyle = validStyles.includes(obj.pollStyle as typeof validStyles[number])
+    ? (obj.pollStyle as AiGeneratedPollDraft['pollStyle'])
+    : /shule|chuo|mwanafunzi|darasa|head\s*boy|head\s*girl|school|college/i.test(fallbackPrompt)
+      ? 'school_election'
+      : /mtaa|kijiji|kata|ubunge|diwani|rais|mwenyekiti|serikali/i.test(fallbackPrompt)
+        ? 'local_govt'
+        : /maoni|opinion|kwa\s+nini|mnaonaje/i.test(fallbackPrompt)
+          ? 'open_opinion'
+          : 'social_x';
+
+  const rawCat = String(obj.category || '').trim();
+  const mappedCat =
+    rawCat === 'Uchumi'
+      ? 'Biashara'
+      : rawCat === 'Burudani'
+        ? 'Jamii'
+        : rawCat;
+
+  const category = validCats.includes(mappedCat as typeof validCats[number])
+    ? (mappedCat as AiGeneratedPollDraft['category'])
+    : pollStyle === 'school_election'
+      ? 'Elimu'
+      : pollStyle === 'local_govt'
+        ? 'Siasa'
+        : 'Jamii';
+
+  const questionType = validTypes.includes(obj.questionType as typeof validTypes[number])
+    ? (obj.questionType as AiGeneratedPollDraft['questionType'])
+    : pollStyle === 'open_opinion'
+      ? 'open_opinion'
+      : 'single';
+
+  const question =
+    (typeof obj.question === 'string' && obj.question.trim()) ||
+    (fallbackPrompt.trim().endsWith('?') ? fallbackPrompt.trim() : `${fallbackPrompt.trim()}?`);
+
+  const rawOpts = Array.isArray(obj.options) ? obj.options : [];
+  const options: AiGeneratedPollOptionDraft[] = rawOpts
+    .map((o) => {
+      if (typeof o === 'string') return { label: o.trim().slice(0, 120) };
+      if (!o || typeof o !== 'object') return null;
+      const rec = o as Record<string, unknown>;
+      const label = String(rec.label || rec.name || rec.title || '').trim().slice(0, 120);
+      if (!label) return null;
+      const subtitle = typeof rec.subtitle === 'string' ? rec.subtitle.trim().slice(0, 180) : undefined;
+      const positionTitle =
+        typeof rec.positionTitle === 'string' ? rec.positionTitle.trim().slice(0, 80) : undefined;
+      return {
+        label,
+        ...(subtitle ? { subtitle } : {}),
+        ...(positionTitle ? { positionTitle } : {}),
+      };
+    })
+    .filter((o): o is AiGeneratedPollOptionDraft => Boolean(o))
+    .slice(0, 8);
+
+  if (questionType !== 'open_opinion' && options.length < 2) {
+    options.push(
+      { label: 'Chaguo A — Ndio / Nakubaliana', subtitle: 'Inasaidia kuboresha huduma na maendeleo' },
+      { label: 'Chaguo B — Hapana / Tuboreshe Kwanza', subtitle: 'Inahitaji mjadala na maboresho zaidi' }
+    );
+  }
+
+  return {
+    pollStyle,
+    category,
+    questionType,
+    maxChoices:
+      typeof obj.maxChoices === 'number' && obj.maxChoices >= 2
+        ? Math.min(options.length || 4, Math.round(obj.maxChoices))
+        : undefined,
+    question: question.slice(0, 295),
+    institutionName:
+      typeof obj.institutionName === 'string' ? obj.institutionName.trim().slice(0, 120) : '',
+    description:
+      typeof obj.description === 'string'
+        ? obj.description.trim().slice(0, 1200)
+        : `Shiriki kupiga kura na kutoa maoni kuhusu: ${question.slice(0, 120)}`,
+    suggestedDurationHours:
+      typeof obj.suggestedDurationHours === 'number' && obj.suggestedDurationHours > 0
+        ? Math.min(720, Math.round(obj.suggestedDurationHours))
+        : 24,
+    options,
+  };
+}
+
+export async function generateMpollWithAi(params: {
+  prompt: string;
+  user: User | null;
+  language?: 'sw' | 'en' | 'auto';
+}): Promise<AiGeneratedPollDraft> {
+  const cleanPrompt = (params.prompt || '').trim().slice(0, 600);
+  if (!cleanPrompt) {
+    throw new Error('Andika wazo au mada ya kura ili M-Ai ikuandalie.');
+  }
+
+  let idToken = '';
+  if (params.user) {
+    try {
+      idToken = await params.user.getIdToken();
+    } catch {
+      // optional on local Node
+    }
+  }
+
+  if (!isFirebaseHostingDomain()) {
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+      if (idToken) headers.Authorization = `Bearer ${idToken}`;
+      const resp = await fetchWithTimeout(
+        '/api/malosha-ai/poll-suggest',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ prompt: cleanPrompt, language: params.language || 'auto' }),
+        },
+        22000
+      );
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      if (resp.ok && !ct.includes('text/html')) {
+        const data = (await resp.json()) as { poll?: unknown };
+        if (data.poll) {
+          return normalizeAiPollDraft(data.poll, cleanPrompt);
+        }
+      }
+    } catch {
+      // fall through to worker
+    }
+  }
+
+  if (params.user) {
+    const workerPrompt = [
+      `Design a complete ready-to-post Malosha Forums poll in JSON format for: "${cleanPrompt}".`,
+      `Return ONLY raw valid JSON: {"poll":{"pollStyle":"local_govt|school_election|candidate_election|social_x|whatsapp|open_opinion","category":"Siasa|Elimu|Michezo|Teknolojia|Biashara|Jamii|Uongozi|Mengineyo","questionType":"single|multiple|yes_no|rating|open_opinion","maxChoices":1,"question":"...","institutionName":"...","description":"...","suggestedDurationHours":24,"options":[{"label":"...","subtitle":"...","positionTitle":"..."}]}}`,
+      `Write clearly in natural Standard Swahili unless the prompt is explicitly English. No extra words.`,
+    ].join('\n\n');
+
+    try {
+      const res = await sendMaloshaAiMessage({
+        message: workerPrompt,
+        history: [],
+        attachments: [],
+        user: params.user,
+        responseMode: 'standard',
+      });
+      const txt = (res.text || '')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const s = txt.indexOf('{');
+      const e = txt.lastIndexOf('}');
+      if (s >= 0 && e > s) {
+        const parsed = JSON.parse(txt.slice(s, e + 1)) as { poll?: unknown };
+        return normalizeAiPollDraft(parsed.poll || parsed, cleanPrompt);
+      }
+    } catch {
+      // fallback to clean structured draft below
+    }
+  }
+
+  return normalizeAiPollDraft({}, cleanPrompt);
+}
+
+export type SlideAiPresetAction =
+  | 'bullets'
+  | 'heading'
+  | 'color'
+  | 'center'
+  | 'polish'
+  | 'table'
+  | 'custom';
+
+function buildLocalFallbackSlideEdit(
+  selectedText: string,
+  presetAction: SlideAiPresetAction,
+  instruction: string
+): string {
+  const clean = selectedText.trim();
+  if (!clean) return selectedText;
+  const wantColorMatch = instruction.match(/\b(nyekundu|red|kijani|green|bluu|blue|zambarau|purple|njano|yellow)\b/i);
+  const colorHex = wantColorMatch
+    ? /nyekundu|red/i.test(wantColorMatch[1])
+      ? '#B80000'
+      : /kijani|green/i.test(wantColorMatch[1])
+        ? '#075E54'
+        : /zambarau|purple/i.test(wantColorMatch[1])
+          ? '#7C3AED'
+          : '#1D4E89'
+    : '#B80000';
+
+  if (presetAction === 'bullets' || /\bbullet|orodha|hoja\b/i.test(instruction)) {
+    const parts = clean
+      .split(/\n+|(?<=[.;])\s+/)
+      .map((s) => s.replace(/^[-*•\d.)]+\s*/, '').trim())
+      .filter(Boolean);
+    return parts.map((p) => `- ${p}`).join('\n');
+  }
+  if (presetAction === 'heading' || /\btitle|kichwa|heading\b/i.test(instruction)) {
+    return `## ${clean.replace(/^#+\s*/, '').replace(/\n+/g, ' ')}`;
+  }
+  if (presetAction === 'center' || /\bkati|center\b/i.test(instruction)) {
+    const stripped = clean.replace(/^\[align=[^\]]+\]|\[\/align\]$/gi, '').trim();
+    return `[align=center]${stripped}[/align]`;
+  }
+  if (presetAction === 'color' || wantColorMatch) {
+    return `[color=${colorHex}]${clean}[/color]`;
+  }
+  if (presetAction === 'table' || /\bjedwali|table\b/i.test(instruction)) {
+    const lines = clean.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    const rows = lines.map((l) => {
+      const idx = l.indexOf(':');
+      if (idx > 0) return `| ${l.slice(0, idx).trim()} | ${l.slice(idx + 1).trim()} |`;
+      return `| Hoja | ${l} |`;
+    });
+    return `| Kipengele | Maelezo |\n|---|---|\n${rows.join('\n')}`;
+  }
+  return clean;
+}
+
+export async function editSlideSelectionWithAi(params: {
+  selectedText: string;
+  instruction: string;
+  presetAction?: SlideAiPresetAction;
+  noteTitle?: string;
+  contextBefore?: string;
+  contextAfter?: string;
+  user: User | null;
+}): Promise<string> {
+  const cleanSel = (params.selectedText || '').slice(0, 6000);
+  const cleanInstruction = (params.instruction || '').trim().slice(0, 500);
+  const presetAction: SlideAiPresetAction = params.presetAction || 'custom';
+  if (!cleanSel.trim()) {
+    throw new Error('Highlight maneno kwenye Slide kwanza.');
+  }
+
+  let idToken = '';
+  if (params.user) {
+    try {
+      idToken = await params.user.getIdToken();
+    } catch {
+      // optional on local Express
+    }
+  }
+
+  if (!isFirebaseHostingDomain()) {
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+      if (idToken) headers.Authorization = `Bearer ${idToken}`;
+      const resp = await fetchWithTimeout(
+        '/api/malosha-ai/slide-edit',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            selectedText: cleanSel,
+            instruction: cleanInstruction,
+            presetAction,
+            noteTitle: params.noteTitle || '',
+            contextBefore: params.contextBefore || '',
+            contextAfter: params.contextAfter || '',
+          }),
+        },
+        18000
+      );
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      if (resp.ok && !ct.includes('text/html')) {
+        const data = (await resp.json()) as { replacement?: string };
+        if (typeof data.replacement === 'string' && data.replacement.trim()) {
+          return data.replacement.trim();
+        }
+      }
+    } catch {
+      // fall through to worker
+    }
+  }
+
+  if (params.user) {
+    const workerPrompt = [
+      `Edit ONLY the highlighted slide snippet below according to the user's instruction.`,
+      `Supported tags: \`## Heading\`, \`### Subheading\`, \`- Bullet\`, \`1. Step\`, \`**bold**\`, \`[color=#B80000]...[/color]\`, \`[bg=#FEF08A]...[/bg]\`, \`[align=center]...[/align]\`, or markdown table \`| Col | Col |\`.`,
+      `Instruction: ${cleanInstruction || presetAction}`,
+      params.noteTitle ? `Slide Title: ${params.noteTitle}` : '',
+      `HIGHLIGHTED_TEXT:\n"""\n${cleanSel}\n"""`,
+      `Return ONLY the transformed replacement text. No markdown code fences around the entire answer, no explanations.`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    try {
+      const res = await sendMaloshaAiMessage({
+        message: workerPrompt,
+        history: [],
+        attachments: [],
+        user: params.user,
+        responseMode: 'standard',
+      });
+      const out = (res.text || '')
+        .trim()
+        .replace(/^"""|"""$/g, '')
+        .replace(/^```[^\n]*\n?/, '')
+        .replace(/\n?```$/, '')
+        .trim();
+      if (out) return out;
+    } catch {
+      // fall through to deterministic formatter
+    }
+  }
+
+  return buildLocalFallbackSlideEdit(cleanSel, presetAction, cleanInstruction);
+}
+
 

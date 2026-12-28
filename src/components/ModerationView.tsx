@@ -1557,7 +1557,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     {tr('Muda wa Kuchapisha:', 'Publish Every:')}
                   </label>
                   <select
-                    value={aiAutopilotSettings.intervalMinutes ?? 60}
+                    value={aiAutopilotSettings.intervalMinutes ?? 1}
                     onChange={(e) =>
                       void onUpdateAiAutopilotSettings({
                         ...aiAutopilotSettings,
@@ -1566,6 +1566,8 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     }
                     className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#1D4E89] focus:outline-none"
                   >
+                    <option value={1}>{tr('Mfululizo (Kila Dakika 1)', 'Continuous (Every 1 min)')}</option>
+                    <option value={2}>{tr('Kila Dakika 2', 'Every 2 min')}</option>
                     <option value={5}>{tr('Kila Dakika 5', 'Every 5 min')}</option>
                     <option value={10}>{tr('Kila Dakika 10', 'Every 10 min')}</option>
                     <option value={15}>{tr('Kila Dakika 15', 'Every 15 min')}</option>
@@ -1583,7 +1585,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     {tr('Kikomo Kwa Siku:', 'Daily Target:')}
                   </label>
                   <select
-                    value={aiAutopilotSettings.maxKijiweniPerDay ?? 5}
+                    value={aiAutopilotSettings.maxKijiweniPerDay ?? 600}
                     onChange={(e) =>
                       void onUpdateAiAutopilotSettings({
                         ...aiAutopilotSettings,
@@ -1592,11 +1594,11 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     }
                     className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 tabular-nums focus:border-[#1D4E89] focus:outline-none"
                   >
-                    <option value={3}>{tr('Post 3 / Siku', '3 / day')}</option>
-                    <option value={5}>{tr('Post 5 / Siku', '5 / day')}</option>
-                    <option value={8}>{tr('Post 8 / Siku', '8 / day')}</option>
-                    <option value={12}>{tr('Post 12 / Siku', '12 / day')}</option>
                     <option value={20}>{tr('Post 20 / Siku', '20 / day')}</option>
+                    <option value={100}>{tr('Post 100 / Siku', '100 / day')}</option>
+                    <option value={200}>{tr('Post 200 / Siku', '200 / day')}</option>
+                    <option value={400}>{tr('Post 400 / Siku', '400 / day')}</option>
+                    <option value={600}>{tr('Post 600 / Siku (Mfululizo)', '600 / day (Continuous)')}</option>
                   </select>
                 </div>
               </div>

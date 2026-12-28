@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
-  buildPublicTtsUrls,
+  buildPublicTtsChunkUrlPairs,
   detectSpokenLanguageClient,
   isStaticHostingForTts,
   prepareSpeechTextClient,
@@ -62,14 +62,15 @@ function isVerifiedFemaleDeviceVoice(
   const langLower = (v.lang || '').toLowerCase();
   const nameLower = (v.name || '').toLowerCase();
   if (MALE_VOICE_HINTS.test(nameLower)) return false;
-  if (!FEMALE_VOICE_HINTS.test(nameLower)) return false;
   if (targetLang === 'sw') {
-    return (
+    const isNativeSwahili =
       langLower.startsWith('sw-tz') ||
+      langLower.startsWith('sw-ke') ||
       langLower.startsWith('sw') ||
-      /tanzania|rehema|amani|asha|amina|zuri|hawa|neema/i.test(nameLower)
-    );
+      /swahili|kiswahili|tanzania|rehema|amani|asha|amina|zuri|hawa|neema/i.test(nameLower);
+    return isNativeSwahili;
   }
+  if (!FEMALE_VOICE_HINTS.test(nameLower)) return false;
   return langLower.startsWith('en');
 }
 
@@ -252,7 +253,19 @@ export function useMaloshaSpeech({
 
       const frameEl = ensureHiddenFrame();
 
-      const getNoReferrerPlayer = (): HTMLAudioElement => {
+      const getMainNoReferrerPlayer = (): HTMLAudioElement => {
+        if (!sharedAudioRef.current) {
+          sharedAudioRef.current = new Audio();
+        }
+        (sharedAudioRef.current as HTMLAudioElement & { referrerPolicy?: string }).referrerPolicy =
+          'no-referrer';
+        sharedAudioRef.current.setAttribute('referrerpolicy', 'no-referrer');
+        sharedAudioRef.current.setAttribute('playsinline', '');
+        sharedAudioRef.current.preload = 'auto';
+        return sharedAudioRef.current;
+      };
+
+      const getIframeNoReferrerPlayer = (): HTMLAudioElement => {
         try {
           const doc = frameEl?.contentDocument;
           if (doc && doc.body) {
@@ -268,6 +281,7 @@ export function useMaloshaSpeech({
               el = doc.createElement('audio');
               el.id = 'malosha-shared-tts-audio';
               el.preload = 'auto';
+              (el as HTMLAudioElement & { referrerPolicy?: string }).referrerPolicy = 'no-referrer';
               el.setAttribute('playsinline', '');
               el.setAttribute('referrerpolicy', 'no-referrer');
               doc.body.appendChild(el);
@@ -275,15 +289,9 @@ export function useMaloshaSpeech({
             return el;
           }
         } catch {
-          // Fallback to regular audio element
+          // Fallback to main window audio element
         }
-        if (!sharedAudioRef.current) {
-          sharedAudioRef.current = new Audio();
-        }
-        sharedAudioRef.current.setAttribute('referrerpolicy', 'no-referrer');
-        sharedAudioRef.current.setAttribute('playsinline', '');
-        sharedAudioRef.current.preload = 'auto';
-        return sharedAudioRef.current;
+        return getMainNoReferrerPlayer();
       };
 
       const getStandardPlayer = (): HTMLAudioElement => {
@@ -307,7 +315,7 @@ export function useMaloshaSpeech({
 
       const playSingleUrl = (
         url: string,
-        useNoReferrer: boolean,
+        playerMode: 'standard' | 'main_no_referrer' | 'iframe_no_referrer',
         onFirstStart?: () => void
       ): Promise<boolean> =>
         new Promise<boolean>((resolve) => {
@@ -315,7 +323,12 @@ export function useMaloshaSpeech({
             resolve(false);
             return;
           }
-          const audio = useNoReferrer ? getNoReferrerPlayer() : getStandardPlayer();
+          const audio =
+            playerMode === 'main_no_referrer'
+              ? getMainNoReferrerPlayer()
+              : playerMode === 'iframe_no_referrer'
+                ? getIframeNoReferrerPlayer()
+                : getStandardPlayer();
           activeAudioRef.current = audio;
 
           let settled = false;
@@ -371,7 +384,7 @@ export function useMaloshaSpeech({
 
       const playUrlSequence = async (
         urls: string[],
-        useNoReferrer: boolean
+        playerMode: 'standard' | 'main_no_referrer' | 'iframe_no_referrer'
       ): Promise<{ playedAny: boolean; completedAll: boolean }> => {
         if (!urls.length) return { playedAny: false, completedAll: false };
         let playedAny = false;
@@ -379,38 +392,54 @@ export function useMaloshaSpeech({
           if (sessionRef.current !== sessionId) {
             return { playedAny, completedAll: false };
           }
-          if (useNoReferrer && i + 1 < urls.length) {
-            try {
-              const doc = frameEl?.contentDocument;
-              if (doc && doc.body) {
-                let pre = doc.getElementById('malosha-shared-tts-preload') as HTMLAudioElement | null;
-                if (!pre) {
-                  pre = doc.createElement('audio');
-                  pre.id = 'malosha-shared-tts-preload';
-                  pre.preload = 'auto';
-                  pre.setAttribute('referrerpolicy', 'no-referrer');
-                  doc.body.appendChild(pre);
-                }
-                pre.src = urls[i + 1];
-                preloadAudioRef.current = pre;
-              }
-            } catch {
-              // Ignore preload failure
-            }
-          }
-          let ok = await playSingleUrl(urls[i], useNoReferrer, () => {
+          let ok = await playSingleUrl(urls[i], playerMode, () => {
             playedAny = true;
           });
           if (!ok && sessionRef.current === sessionId) {
-            // Brief retry on single transient network hiccup so long articles don't stop midway
             await new Promise((r) => window.setTimeout(r, 250));
             if (sessionRef.current === sessionId) {
-              ok = await playSingleUrl(urls[i], useNoReferrer, () => {
+              ok = await playSingleUrl(urls[i], playerMode, () => {
                 playedAny = true;
               });
             }
           }
           if (!ok) {
+            return { playedAny, completedAll: false };
+          }
+        }
+        return { playedAny, completedAll: true };
+      };
+
+      const playPublicChunkPairs = async (
+        pairs: string[][]
+      ): Promise<{ playedAny: boolean; completedAll: boolean }> => {
+        if (!pairs.length) return { playedAny: false, completedAll: false };
+        let playedAny = false;
+        for (let i = 0; i < pairs.length; i += 1) {
+          if (sessionRef.current !== sessionId) {
+            return { playedAny, completedAll: false };
+          }
+          const variants = pairs[i];
+          let chunkOk = false;
+          // 1) Main window HTMLAudioElement with referrerPolicy='no-referrer' preserves mobile gesture activation!
+          for (const url of variants) {
+            if (sessionRef.current !== sessionId) break;
+            chunkOk = await playSingleUrl(url, 'main_no_referrer', () => {
+              playedAny = true;
+            });
+            if (chunkOk) break;
+          }
+          // 2) Secondary fallback via no-referrer iframe if main window had referrer blocking on an older browser
+          if (!chunkOk && sessionRef.current === sessionId) {
+            for (const url of variants) {
+              if (sessionRef.current !== sessionId) break;
+              chunkOk = await playSingleUrl(url, 'iframe_no_referrer', () => {
+                playedAny = true;
+              });
+              if (chunkOk) break;
+            }
+          }
+          if (!chunkOk) {
             return { playedAny, completedAll: false };
           }
         }
@@ -580,7 +609,7 @@ export function useMaloshaSpeech({
       const cachedUrls = blobCacheRef.current.get(cacheKey);
       if (cachedUrls && cachedUrls.length > 0) {
         setLoadingSpeakId(itemId);
-        const cachedRes = await playUrlSequence(cachedUrls, false);
+        const cachedRes = await playUrlSequence(cachedUrls, 'standard');
         if (cachedRes.playedAny || sessionRef.current !== sessionId) {
           resetStates();
           return;
@@ -589,12 +618,12 @@ export function useMaloshaSpeech({
 
       setLoadingSpeakId(itemId);
 
-      // On static Firebase Hosting, immediately play clean female sw-TZ / en-GB cloud TTS
-      // with zero async delay before audio.play() so mobile gesture activation stays intact.
+      // On static Firebase Hosting, immediately play clean female sw / en-GB cloud TTS
+      // on main-window HTMLAudioElement with zero async delay before audio.play().
       if (isStaticHostingForTts()) {
-        const publicUrls = buildPublicTtsUrls(spokenText, detectedLang);
-        if (publicUrls.length > 0) {
-          const publicRes = await playUrlSequence(publicUrls, true);
+        const publicPairs = buildPublicTtsChunkUrlPairs(spokenText, detectedLang);
+        if (publicPairs.length > 0) {
+          const publicRes = await playPublicChunkPairs(publicPairs);
           if (sessionRef.current !== sessionId) return;
           if (publicRes.playedAny) {
             resetStates();
@@ -604,7 +633,7 @@ export function useMaloshaSpeech({
         if (sessionRef.current !== sessionId) return;
         const offlineVoice = await waitForDeviceVoice();
         if (sessionRef.current !== sessionId) return;
-        if (offlineVoice) {
+        if (offlineVoice && isVerifiedFemaleDeviceVoice(offlineVoice, detectedLang)) {
           const offlineOk = await playChunkedWebSpeech(offlineVoice);
           if (sessionRef.current !== sessionId) return;
           if (offlineOk) {
@@ -615,8 +644,8 @@ export function useMaloshaSpeech({
         resetStates();
         onErrorRef.current?.(
           detectedLang === 'en'
-            ? 'Unable to play voice readout right now. Please try again.'
-            : 'Imeshindikana kusoma kwa sauti kwa sasa. Tafadhali jaribu tena.'
+            ? 'Unable to reach standard voice audio right now. Please check connection and try again.'
+            : 'Imeshindikana kufikia sauti sanifu kwa sasa. Tafadhali kagua mtandao na ujaribu tena.'
         );
         return;
       }
@@ -698,7 +727,7 @@ export function useMaloshaSpeech({
                 nextPromise = null;
               }
 
-              const ok = await playSingleUrl(currentUrl, false, () => {
+              const ok = await playSingleUrl(currentUrl, 'standard', () => {
                 playedAny = true;
               });
               if (!ok || sessionRef.current !== sessionId) break;
@@ -713,17 +742,17 @@ export function useMaloshaSpeech({
             }
           }
         } catch {
-          // Fall through cleanly to Tier 2A / Tier 3
+          // Fall through cleanly to Tier 2 / Tier 3
         }
       }
 
       if (sessionRef.current !== sessionId) return;
 
-      // Tier 2: Clean sequential no-referrer female cloud MP3 playback (tl=sw-TZ for Kiswahili Sanifu, tl=en-GB female for English)
-      // Always runs BEFORE device speechSynthesis so voices never degrade to robotic/male OS voices after hosting.
-      const publicUrls = buildPublicTtsUrls(spokenText, detectedLang);
-      if (publicUrls.length > 0) {
-        const publicRes = await playUrlSequence(publicUrls, true);
+      // Tier 2: Clean sequential no-referrer female cloud MP3 playback (tl=sw for Kiswahili Sanifu, tl=en-GB female for English)
+      // Always runs BEFORE device speechSynthesis so voices never degrade to robotic/male OS voices.
+      const publicPairs = buildPublicTtsChunkUrlPairs(spokenText, detectedLang);
+      if (publicPairs.length > 0) {
+        const publicRes = await playPublicChunkPairs(publicPairs);
         if (sessionRef.current !== sessionId) return;
         if (publicRes.playedAny) {
           resetStates();
@@ -733,7 +762,7 @@ export function useMaloshaSpeech({
 
       if (sessionRef.current !== sessionId) return;
 
-      // Tier 3: Offline device speechSynthesis fallback only if both Gemini neural TTS and cloud sw-TZ/en-GB stream failed
+      // Tier 3: Strictly verified female/Swahili offline device speechSynthesis fallback
       const deviceVoice = await waitForDeviceVoice();
       if (sessionRef.current !== sessionId) return;
       if (deviceVoice && isVerifiedFemaleDeviceVoice(deviceVoice, detectedLang)) {
@@ -744,21 +773,12 @@ export function useMaloshaSpeech({
           return;
         }
       }
-      if (sessionRef.current !== sessionId) return;
-      if (deviceVoice) {
-        const finalOk = await playChunkedWebSpeech(deviceVoice);
-        if (sessionRef.current !== sessionId) return;
-        if (finalOk) {
-          resetStates();
-          return;
-        }
-      }
 
       resetStates();
       onErrorRef.current?.(
         detectedLang === 'en'
-          ? 'Unable to play voice readout right now. Please try again.'
-          : 'Imeshindikana kusoma kwa sauti kwa sasa. Tafadhali jaribu tena.'
+          ? 'Unable to play standard voice audio right now. Please try again.'
+          : 'Imeshindikana kusoma kwa sauti sanifu kwa sasa. Tafadhali jaribu tena.'
       );
     },
     [defaultLang, ensureHiddenFrame, loadingSpeakId, speakingId, stopSpeaking, user]
