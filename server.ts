@@ -1661,13 +1661,17 @@ async function startServer() {
       );
     };
     const cycleStartMs = getCycleStartMs(Date.now());
+    const rollingSourceWindowStartMs = Math.min(
+      cycleStartMs - 36 * 3600 * 1000,
+      Date.now() - 48 * 3600 * 1000
+    );
 
     const normalizedRaw = batches
       .flat()
       .filter((it) => {
-        // Strictly reject yesterday/expired articles published prior to today's 00:30 AM EAT rollover
+        // Keep fresh items within the active 48h rolling window so post-00:30 AM cycles never starve
         const pubMs = parseBriefTime(it.publishedAt);
-        if (pubMs > 0 && pubMs < cycleStartMs) return false;
+        if (pubMs > 0 && pubMs < rollingSourceWindowStartMs) return false;
         if (it.category === 'education_tz') {
           return isStrictTanzaniaEducation(it);
         }
@@ -1730,7 +1734,7 @@ async function startServer() {
         flatAll.filter((it) => {
           if (it.category !== cat) return false;
           const t = parseBriefTime(it.publishedAt);
-          return t === 0 || t >= cycleStartMs;
+          return t === 0 || t >= rollingSourceWindowStartMs;
         })
       );
       // Keep strict chronological order while preferring stories with verified HD photos

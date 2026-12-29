@@ -32,6 +32,7 @@ import {
   Forward,
   Image as ImageIcon,
   Info,
+  KeyRound,
   Loader2,
   Lock,
   MessageCirclePlus,
@@ -43,6 +44,7 @@ import {
   Search,
   Send,
   Share2,
+  ShieldCheck,
   Smile,
   Store,
   Trash2,
@@ -253,6 +255,9 @@ interface MchartDirectInboxProps {
     action: () => Promise<void>;
   }) => void;
   onRequestMemberDirectory?: () => void;
+  privateChatLockEnabled?: boolean;
+  onOpenPrivateChatLockModal?: () => void;
+  onLockPrivateChatNow?: () => void;
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -316,6 +321,9 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
   onSwitchToGroup,
   onSignIn,
   onToast,
+  privateChatLockEnabled = false,
+  onOpenPrivateChatLockModal,
+  onLockPrivateChatNow,
 }) => {
   const { tr, formatTime } = useLanguage();
   const openGroupHandler = onOpenGroupChat || onSwitchToGroup;
@@ -691,6 +699,46 @@ export const MchartDirectInbox: React.FC<MchartDirectInboxProps> = ({
               >
                 <Palette className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{tr('Themes', 'Themes')}</span>
+              </button>
+            )}
+
+            {privateChatLockEnabled && onLockPrivateChatNow && (
+              <button
+                type="button"
+                onClick={onLockPrivateChatNow}
+                title={tr('Funga Private Chats Sasa', 'Lock Private Chats Now')}
+                className="snap-start inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 whitespace-nowrap shadow-2xs transition-colors hover:bg-amber-100"
+              >
+                <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+                <span>{tr('Funga Sasa', 'Lock Now')}</span>
+              </button>
+            )}
+
+            {onOpenPrivateChatLockModal && (
+              <button
+                type="button"
+                onClick={onOpenPrivateChatLockModal}
+                title={
+                  privateChatLockEnabled
+                    ? tr('Badili au Ondoa Nenosiri la Private Chat', 'Change or Remove Private Chat Password')
+                    : tr('Weka Nenosiri la Private Chat', 'Set Private Chat Password')
+                }
+                className={`snap-start inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-bold whitespace-nowrap shadow-2xs transition-colors ${
+                  privateChatLockEnabled
+                    ? 'border-emerald-300 bg-emerald-50 text-[#075E54] hover:bg-emerald-100'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {privateChatLockEnabled ? (
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                ) : (
+                  <KeyRound className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                )}
+                <span>
+                  {privateChatLockEnabled
+                    ? tr('Nenosiri Limewashwa', 'Lock Active')
+                    : tr('Weka Nenosiri', 'Chat Lock')}
+                </span>
               </button>
             )}
 
@@ -1528,6 +1576,9 @@ interface MchartDirectRoomProps {
     destructive: boolean;
     action: () => Promise<void>;
   }) => void;
+  privateChatLockEnabled?: boolean;
+  onOpenPrivateChatLockModal?: () => void;
+  onLockPrivateChatNow?: () => void;
 }
 
 export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
@@ -1558,6 +1609,9 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
   unseenBusinessAdsCount = 0,
   onMarkBusinessAdsSeen,
   onToast,
+  privateChatLockEnabled = false,
+  onOpenPrivateChatLockModal,
+  onLockPrivateChatNow,
 }) => {
   const { lang, tr } = useLanguage();
   const activeTheme = mchatTheme || getMchatThemeById(DEFAULT_MCHAT_THEME_ID);
@@ -2561,6 +2615,18 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                 </button>
               )}
 
+              {privateChatLockEnabled && onLockPrivateChatNow && (
+                <button
+                  type="button"
+                  onClick={onLockPrivateChatNow}
+                  title={tr('Funga Private Chats Sasa', 'Lock Private Chats Now')}
+                  aria-label={tr('Funga Private Chats Sasa', 'Lock Private Chats Now')}
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-amber-300 bg-amber-50 text-amber-800 transition-colors hover:bg-amber-100"
+                >
+                  <Lock className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -2613,6 +2679,36 @@ export const MchartDirectRoom: React.FC<MchartDirectRoomProps> = ({
                       >
                         <Palette className="h-4 w-4 shrink-0" />
                         <span>{tr('Mandhari ya Chat (Themes)', 'Chat Themes')}</span>
+                      </button>
+                    )}
+                    {privateChatLockEnabled && onLockPrivateChatNow && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoomMenuOpen(false);
+                          onLockPrivateChatNow();
+                        }}
+                        className="flex min-h-[42px] w-full items-center gap-3 px-4 text-left text-xs font-semibold text-amber-800 hover:bg-amber-50"
+                      >
+                        <Lock className="h-4 w-4 shrink-0" />
+                        <span>{tr('Funga Private Chats Sasa', 'Lock Private Chats Now')}</span>
+                      </button>
+                    )}
+                    {onOpenPrivateChatLockModal && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoomMenuOpen(false);
+                          onOpenPrivateChatLockModal();
+                        }}
+                        className="flex min-h-[42px] w-full items-center gap-3 px-4 text-left text-xs font-semibold text-[#075E54] hover:bg-emerald-50"
+                      >
+                        <KeyRound className="h-4 w-4 shrink-0" />
+                        <span>
+                          {privateChatLockEnabled
+                            ? tr('Badili/Ondoa Nenosiri la Chat', 'Manage Chat Password')
+                            : tr('Weka Nenosiri la Chat', 'Set Chat Password')}
+                        </span>
                       </button>
                     )}
                     <button

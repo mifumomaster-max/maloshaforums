@@ -79,7 +79,7 @@ async function clearStaleFirestoreIndexedDb(): Promise<void> {
 function createFirestoreInstance(): Firestore {
   const settings = {
     localCache: memoryLocalCache(),
-    experimentalAutoDetectLongPolling: true,
+    experimentalForceLongPolling: true,
     useFetchStreams: false,
   } as FirestoreSettings;
 
@@ -466,9 +466,9 @@ async function testConnection() {
   } catch (error) {
     const errMsg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
     if (errMsg.includes('the client is offline') || isTransientFirestoreError(error)) {
-      // Allow auto-detect long polling a brief moment to negotiate, then retry once
+      // Allow long polling connection a brief moment to settle, then retry once
       if (typeof window !== 'undefined') {
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 1200));
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 1500));
       }
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return;

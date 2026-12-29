@@ -358,7 +358,11 @@ export function upgradeNewsImageToHd(rawUrl?: string | null): string | undefined
 export function hasValidNewsImageUrl(rawUrl?: string | null): boolean {
   const upgraded = upgradeNewsImageToHd(rawUrl);
   if (!upgraded || !upgraded.startsWith('https://') || upgraded.length > 1500) return false;
-  if (/(bbci\.co\.uk\/news\/special\/|tw_fallback|brand[-_]?logo|data:image\/svg)/i.test(upgraded)) {
+  if (
+    /(allafrica\.com\/static\/|bbci\.co\.uk\/news\/special\/|tw_fallback|brand[-_]?logo|default[-_]?(?:image|thumb|logo|avatar)|\/(?:logo|favicon|placeholder|sprite|badge)s?[._/-]|\.svg(?:\?|$)|data:image\/svg|1x1\.|pixel\.)/i.test(
+      upgraded
+    )
+  ) {
     return false;
   }
   return true;

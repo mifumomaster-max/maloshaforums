@@ -125,6 +125,11 @@ import {
   sanitizeKijiweniAppearance,
   writeCachedKijiweniAppearance,
 } from '../utils/kijiweniAppearance';
+import {
+  AppModuleId,
+  DEFAULT_OWNER_ALLOWED_MODULES,
+  sanitizeEnabledModules,
+} from '../utils/userModules';
 import { sanitizeTextInput } from '../utils/formatters';
 import {
   normalizeNameForRegistry,
@@ -133,6 +138,76 @@ import {
 } from '../utils/authSecurity';
 import { dispatchBackgroundPush } from './fcmService';
 
+export async function fetchActiveKijiweniTopicsMetaForDedupe(
+  maxDocs = 750
+): Promise<
+  Array<{
+    id: string;
+    title: string;
+    newsOriginalTitle: string;
+    body: string;
+    references: Array<{ url?: string }>;
+    isAiNews: boolean;
+    newsSource: string;
+    category: string;
+    aiCycleDayKey: string;
+  }>
+> {
+  if (isFirestoreQuotaCooldownActive()) return [];
+  const results: Array<{
+    id: string;
+    title: string;
+    newsOriginalTitle: string;
+    body: string;
+    references: Array<{ url?: string }>;
+    isAiNews: boolean;
+    newsSource: string;
+    category: string;
+    aiCycleDayKey: string;
+  }> = [];
+  const PAGE_SIZE = 250;
+  let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+  try {
+    while (results.length < maxDocs) {
+      const q: Query<DocumentData> = lastDoc
+        ? query(
+            collection(db, 'topics'),
+            where('status', 'in', ['open', 'locked']),
+            startAfter(lastDoc),
+            limit(PAGE_SIZE)
+          )
+        : query(
+            collection(db, 'topics'),
+            where('status', 'in', ['open', 'locked']),
+            limit(PAGE_SIZE)
+          );
+      const snap = await getDocs(q);
+      for (const d of snap.docs) {
+        const data = d.data() as Record<string, unknown>;
+        results.push({
+          id: d.id,
+          title: String(data.title || ''),
+          newsOriginalTitle: String(data.newsOriginalTitle || ''),
+          body: String(data.body || '').slice(0, 800),
+          references: Array.isArray(data.references)
+            ? (data.references as Array<{ url?: string }>)
+            : [],
+          isAiNews: Boolean(data.isAiNews),
+          newsSource: String(data.newsSource || ''),
+          category: String(data.category || ''),
+          aiCycleDayKey: String(data.aiCycleDayKey || ''),
+        });
+      }
+      if (snap.docs.length < PAGE_SIZE) break;
+      lastDoc = snap.docs[snap.docs.length - 1];
+    }
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      markFirestoreQuotaExceeded(error);
+    }
+  }
+  return results;
+}
 export class UniqueIdentityConflictError extends Error {
   field: 'name' | 'phone';
   constructor(field: 'name' | 'phone', message: string) {
@@ -6418,58 +6493,133 @@ export async function deleteVideoComment(videoId: string, commentId: string): Pr
   }
 }
 
+export interface ResolvedSiteNavSettings {
+  ownerAllowedModules: AppModuleId[];
+  hideVideoTabForUsers: boolean;
+  hideMpollTabForUsers: boolean;
+  hideGoogleSignInForUsers: boolean;
+}
+
+const SITE_NAV_PERSISTENT_CACHE_KEY = 'malosha_site_nav_cache_v2';
+
+function normalizeSiteNavSettingsData(
+  data?: Record<string, unknown> | null
+): ResolvedSiteNavSettings {
+  const hasExplicitOwnerList = Array.isArray(data?.ownerAllowedModules);
+  const parsedAllowed = hasExplicitOwnerList
+    ? sanitizeEnabledModules(data?.ownerAllowedModules)
+    : null;
+  const legacyHideVideo = Boolean(data?.hideVideoTabForUsers);
+  const ownerAllowedModules = hasExplicitOwnerList
+    ? parsedAllowed && parsedAllowed.length > 0
+      ? parsedAllowed
+      : (['kijiweni'] as AppModuleId[])
+    : legacyHideVideo
+      ? DEFAULT_OWNER_ALLOWED_MODULES.filter((id) => id !== 'video')
+      : [...DEFAULT_OWNER_ALLOWED_MODULES];
+
+  return {
+    ownerAllowedModules,
+    hideVideoTabForUsers: !ownerAllowedModules.includes('video'),
+    hideMpollTabForUsers: Boolean(data?.hideMpollTabForUsers),
+    hideGoogleSignInForUsers: Boolean(data?.hideGoogleSignInForUsers),
+  };
+}
+
+export function readCachedSiteNavSettings(): {
+  settings: ResolvedSiteNavSettings;
+  hasCached: boolean;
+} {
+  const def = normalizeSiteNavSettingsData(null);
+  if (typeof window === 'undefined') {
+    return { settings: def, hasCached: false };
+  }
+  try {
+    const raw = window.localStorage.getItem(SITE_NAV_PERSISTENT_CACHE_KEY);
+    if (!raw) return { settings: def, hasCached: false };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      settings: normalizeSiteNavSettingsData(parsed),
+      hasCached: true,
+    };
+  } catch {
+    return { settings: def, hasCached: false };
+  }
+}
+
+export function writeCachedSiteNavSettings(settings: ResolvedSiteNavSettings): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SITE_NAV_PERSISTENT_CACHE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function subscribeSiteNavSettings(
-  onUpdate: (settings: {
-    hideVideoTabForUsers: boolean;
-    hideMpollTabForUsers: boolean;
-    hideGoogleSignInForUsers: boolean;
-  }) => void
+  onUpdate: (settings: ResolvedSiteNavSettings) => void
 ): () => void {
   const cacheKey = 'site_settings/navigation';
-  const def = {
-    hideVideoTabForUsers: false,
-    hideMpollTabForUsers: false,
-    hideGoogleSignInForUsers: false,
-  };
-  const cached = readCachedSettingEntry<typeof def>(cacheKey);
-  if (cached) {
-    onUpdate(cached);
-    return () => {};
+  const cachedInfo = readCachedSiteNavSettings();
+  if (cachedInfo.hasCached) {
+    onUpdate(cachedInfo.settings);
   }
   if (isFirestoreQuotaCooldownActive()) {
-    onUpdate(def);
+    if (!cachedInfo.hasCached) {
+      onUpdate(cachedInfo.settings);
+    }
     return () => {};
   }
-  let cancelled = false;
-  void getDoc(doc(db, 'site_settings', 'navigation'))
-    .then((snap) => {
-      if (cancelled) return;
-      if (!snap.exists()) {
-        writeCachedSettingEntry(cacheKey, def);
-        onUpdate(def);
-        return;
+
+  let settled = cachedInfo.hasCached;
+  const fallbackTimer =
+    typeof window !== 'undefined' && !settled
+      ? window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            onUpdate(cachedInfo.settings);
+          }
+        }, 1600)
+      : null;
+
+  const unsub = onSnapshot(
+    doc(db, 'site_settings', 'navigation'),
+    (snap) => {
+      if (fallbackTimer !== null && typeof window !== 'undefined') {
+        window.clearTimeout(fallbackTimer);
       }
-      const data = snap.data();
-      const val = {
-        hideVideoTabForUsers: Boolean(data?.hideVideoTabForUsers),
-        hideMpollTabForUsers: Boolean(data?.hideMpollTabForUsers),
-        hideGoogleSignInForUsers: Boolean(data?.hideGoogleSignInForUsers),
-      };
+      settled = true;
+      const val = snap.exists()
+        ? normalizeSiteNavSettingsData(snap.data() as Record<string, unknown>)
+        : normalizeSiteNavSettingsData(null);
+      writeCachedSiteNavSettings(val);
       writeCachedSettingEntry(cacheKey, val);
       onUpdate(val);
-    })
-    .catch((err) => {
+    },
+    (err) => {
+      if (fallbackTimer !== null && typeof window !== 'undefined') {
+        window.clearTimeout(fallbackTimer);
+      }
       if (isQuotaExceededError(err)) markFirestoreQuotaExceeded(err);
-      if (!cancelled) onUpdate(def);
-    });
+      if (!settled) {
+        settled = true;
+        onUpdate(cachedInfo.settings);
+      }
+    }
+  );
+
   return () => {
-    cancelled = true;
+    if (fallbackTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(fallbackTimer);
+    }
+    unsub();
   };
 }
 
 export async function updateSiteNavSettings(
   ownerUid: string,
   settings: {
+    ownerAllowedModules?: AppModuleId[];
     hideVideoTabForUsers?: boolean;
     hideMpollTabForUsers?: boolean;
     hideGoogleSignInForUsers?: boolean;
@@ -6477,21 +6627,56 @@ export async function updateSiteNavSettings(
 ): Promise<void> {
   const path = 'site_settings/navigation';
   try {
+    const current = readCachedSiteNavSettings().settings;
+    let nextAllowed = [...current.ownerAllowedModules];
+    let nextHideVideo = current.hideVideoTabForUsers;
+
+    if (settings.ownerAllowedModules !== undefined) {
+      const cleaned = sanitizeEnabledModules(settings.ownerAllowedModules);
+      nextAllowed = cleaned && cleaned.length > 0 ? cleaned : ['kijiweni'];
+      nextHideVideo = !nextAllowed.includes('video');
+    } else if (settings.hideVideoTabForUsers !== undefined) {
+      nextHideVideo = Boolean(settings.hideVideoTabForUsers);
+      if (nextHideVideo) {
+        const filtered = nextAllowed.filter((id) => id !== 'video');
+        nextAllowed = filtered.length > 0 ? filtered : ['kijiweni'];
+      } else if (!nextAllowed.includes('video')) {
+        nextAllowed = [...nextAllowed, 'video'];
+      }
+    }
+
+    const nextHideMpoll =
+      settings.hideMpollTabForUsers !== undefined
+        ? Boolean(settings.hideMpollTabForUsers)
+        : current.hideMpollTabForUsers;
+    const nextHideGoogle =
+      settings.hideGoogleSignInForUsers !== undefined
+        ? Boolean(settings.hideGoogleSignInForUsers)
+        : current.hideGoogleSignInForUsers;
+
+    const resolved: ResolvedSiteNavSettings = {
+      ownerAllowedModules: nextAllowed,
+      hideVideoTabForUsers: nextHideVideo,
+      hideMpollTabForUsers: nextHideMpoll,
+      hideGoogleSignInForUsers: nextHideGoogle,
+    };
+
     const payload: Record<string, unknown> = {
+      ownerAllowedModules: resolved.ownerAllowedModules,
+      hideVideoTabForUsers: resolved.hideVideoTabForUsers,
       updatedBy: ownerUid,
       updatedAt: serverTimestamp(),
     };
-    if (settings.hideVideoTabForUsers !== undefined) {
-      payload.hideVideoTabForUsers = Boolean(settings.hideVideoTabForUsers);
-    }
     if (settings.hideMpollTabForUsers !== undefined) {
-      payload.hideMpollTabForUsers = Boolean(settings.hideMpollTabForUsers);
+      payload.hideMpollTabForUsers = nextHideMpoll;
     }
     if (settings.hideGoogleSignInForUsers !== undefined) {
-      payload.hideGoogleSignInForUsers = Boolean(settings.hideGoogleSignInForUsers);
+      payload.hideGoogleSignInForUsers = nextHideGoogle;
     }
+
+    writeCachedSiteNavSettings(resolved);
+    writeCachedSettingEntry('site_settings/navigation', resolved);
     await setDoc(doc(db, 'site_settings', 'navigation'), payload, { merge: true });
-    clearCachedSettingEntry('site_settings/navigation');
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -6623,6 +6808,10 @@ function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined):
       data.makalaEnabled !== undefined
         ? Boolean(data.makalaEnabled)
         : DEFAULT_AI_AUTOPILOT_SETTINGS.makalaEnabled,
+    alwaysSpinningRefresh:
+      data.alwaysSpinningRefresh !== undefined
+        ? Boolean(data.alwaysSpinningRefresh)
+        : true,
     intervalMinutes: clampInt(data.intervalMinutes, DEFAULT_AI_AUTOPILOT_SETTINGS.intervalMinutes, 1, 1440),
     makalaIntervalMinutes: clampInt(
       data.makalaIntervalMinutes,
@@ -6670,6 +6859,7 @@ export function writeCachedAiAutopilotSettings(settings: AiAutopilotSettings): v
         enabled: settings.enabled,
         kijiweniEnabled: settings.kijiweniEnabled,
         makalaEnabled: settings.makalaEnabled,
+        alwaysSpinningRefresh: settings.alwaysSpinningRefresh !== false,
         intervalMinutes: settings.intervalMinutes,
         makalaIntervalMinutes: settings.makalaIntervalMinutes,
         maxKijiweniPerDay: settings.maxKijiweniPerDay,
@@ -6688,40 +6878,32 @@ export function subscribeAiAutopilotSettings(
   onUpdate: (settings: AiAutopilotSettings) => void
 ): () => void {
   const cacheKey = 'site_settings/ai_autopilot';
-  const cached = readCachedSettingEntry<AiAutopilotSettings>(cacheKey);
-  if (cached) {
-    onUpdate(cached);
-    return () => {};
-  }
   const localCached = readCachedAiAutopilotSettings();
+  onUpdate(localCached);
+
   if (isFirestoreQuotaCooldownActive()) {
-    onUpdate(localCached);
     return () => {};
   }
-  let cancelled = false;
-  void getDoc(doc(db, 'site_settings', 'ai_autopilot'))
-    .then((snap) => {
-      if (cancelled) return;
-      if (!snap.exists()) {
-        const def = { ...DEFAULT_AI_AUTOPILOT_SETTINGS };
-        writeCachedAiAutopilotSettings(def);
-        writeCachedSettingEntry(cacheKey, def);
-        onUpdate(def);
-        return;
-      }
-      const next = sanitizeAiAutopilotSettings(snap.data());
+
+  const unsub = onSnapshot(
+    doc(db, 'site_settings', 'ai_autopilot'),
+    (snap) => {
+      const next = snap.exists()
+        ? sanitizeAiAutopilotSettings(snap.data())
+        : { ...DEFAULT_AI_AUTOPILOT_SETTINGS };
       writeCachedAiAutopilotSettings(next);
       writeCachedSettingEntry(cacheKey, next);
       onUpdate(next);
-    })
-    .catch((error) => {
+    },
+    (error) => {
       if (isQuotaExceededError(error)) {
         markFirestoreQuotaExceeded(error);
       }
-      if (!cancelled) onUpdate(readCachedAiAutopilotSettings());
-    });
+      onUpdate(readCachedAiAutopilotSettings());
+    }
+  );
   return () => {
-    cancelled = true;
+    unsub();
   };
 }
 
@@ -6738,6 +6920,7 @@ export async function updateAiAutopilotSettings(
       enabled: clean.enabled,
       kijiweniEnabled: clean.kijiweniEnabled,
       makalaEnabled: clean.makalaEnabled,
+      alwaysSpinningRefresh: clean.alwaysSpinningRefresh !== false,
       intervalMinutes: clean.intervalMinutes,
       makalaIntervalMinutes: clean.makalaIntervalMinutes,
       maxKijiweniPerDay: clean.maxKijiweniPerDay,
@@ -6818,6 +7001,13 @@ export async function publishAutopilotTopicAtomic(params: {
   }
   if (board === 'Kijiweni' && !title && !body) {
     throw new Error('Habari ya Kijiweni inahitaji maelezo.');
+  }
+  if (
+    board === 'Kijiweni' &&
+    (!coverImage || !coverImage.startsWith('https://')) &&
+    cleanImages.length === 0
+  ) {
+    throw new Error('Habari ya Kijiweni lazima iwe na picha halali.');
   }
 
   const senderLabel = sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama';
@@ -7011,16 +7201,19 @@ export async function purgeExpiredAiNewsAtMidnight30(
     if (!isKijiweniBoard && !isAiTopic) return false;
 
     const cycleKey = typeof data.aiCycleDayKey === 'string' ? data.aiCycleDayKey : '';
-    if (cycleKey && cycleKey < currentCycle) return true;
+    if (cycleKey) {
+      if (cycleKey < currentCycle) return true;
+      if (cycleKey >= currentCycle) return false;
+    }
 
     const createdTs = data.createdAt as Timestamp | null | undefined;
     if (createdTs && typeof createdTs.toMillis === 'function') {
-      if (createdTs.toMillis() < cycleStartMs) return true;
+      return createdTs.toMillis() < cycleStartMs;
     }
 
     const pubMs = Number(data.newsPublishedAtMs || 0);
-    if (Number.isFinite(pubMs) && pubMs > 0 && pubMs < cycleStartMs) {
-      return true;
+    if (Number.isFinite(pubMs) && pubMs > 0) {
+      return pubMs < cycleStartMs;
     }
 
     return false;

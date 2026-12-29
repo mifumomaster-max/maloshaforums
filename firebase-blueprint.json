@@ -651,11 +651,13 @@
     },
     "SiteNavSettings": {
       "title": "SiteNavSettings",
-      "description": "Owner-controlled navigation visibility settings (e.g. hiding Video or Mpoll tab for non-admin users).",
+      "description": "Owner-controlled navigation visibility settings (ownerAllowedModules, hiding Video/Mpoll/Google Sign-In for non-admin users).",
       "type": "object",
       "properties": {
+        "ownerAllowedModules": { "type": "array", "description": "Master list of platform module IDs permitted by Owner/Assistant." },
         "hideVideoTabForUsers": { "type": "boolean" },
         "hideMpollTabForUsers": { "type": "boolean" },
+        "hideGoogleSignInForUsers": { "type": "boolean" },
         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1166,12 +1168,14 @@
     },
     "UserMchatPrefs": {
       "title": "UserMchatPrefs",
-      "description": "Strictly owner-only per-account Mchat wallpaper theme and community group leave/hide preferences.",
+      "description": "Strictly owner-only per-account Mchat wallpaper theme, private chat password lock hash, and community group leave/hide preferences.",
       "type": "object",
       "properties": {
         "themeId": { "type": "string", "minLength": 1, "maxLength": 48 },
         "hideCommunityGroup": { "type": "boolean" },
         "leftCommunityGroup": { "type": "boolean" },
+        "privateChatLockEnabled": { "type": "boolean" },
+        "privateChatLockHash": { "type": "string", "maxLength": 64, "pattern": "^(|[a-f0-9]{64})$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["themeId", "updatedAt"]

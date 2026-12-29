@@ -206,11 +206,65 @@ export async function resolveUsernameToMember(
   }
 }
 
+const PRIVATE_CHAT_LOCK_STORAGE_PREFIX = 'malosha_mchat_dm_lock_v1_';
+
+function readLocalPrivateChatLock(uid?: string | null): { enabled: boolean; hash: string } {
+  if (!uid || typeof window === 'undefined') return { enabled: false, hash: '' };
+  try {
+    const raw = window.localStorage.getItem(`${PRIVATE_CHAT_LOCK_STORAGE_PREFIX}${uid}`);
+    if (!raw) return { enabled: false, hash: '' };
+    const parsed = JSON.parse(raw) as { enabled?: unknown; hash?: unknown };
+    const hash = typeof parsed.hash === 'string' && /^[a-f0-9]{64}$/.test(parsed.hash) ? parsed.hash : '';
+    const enabled = Boolean(parsed.enabled) && hash.length === 64;
+    return { enabled, hash };
+  } catch {
+    return { enabled: false, hash: '' };
+  }
+}
+
+function writeLocalPrivateChatLock(uid: string | undefined | null, enabled: boolean, hash: string): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    const cleanHash = /^[a-f0-9]{64}$/.test(hash) ? hash : '';
+    window.localStorage.setItem(
+      `${PRIVATE_CHAT_LOCK_STORAGE_PREFIX}${uid}`,
+      JSON.stringify({ enabled: Boolean(enabled) && cleanHash.length === 64, hash: cleanHash })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function hashPrivateChatPassword(password: string, uid: string): Promise<string> {
+  const clean = password.trim();
+  if (!clean || !uid) return '';
+  const encoder = new TextEncoder();
+  const data = encoder.encode(`malosha_dm_lock_v1:${uid}:${clean}`);
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    const bytes = new Uint8Array(digest);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Deterministic 64-hex fallback when crypto.subtle is unavailable
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < data.length; i += 1) {
+    h1 ^= data[i];
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= data[i] + i;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  const partA = h1.toString(16).padStart(8, '0');
+  const partB = h2.toString(16).padStart(8, '0');
+  return `${partA}${partB}${partA}${partB}${partA}${partB}${partA}${partB}`.slice(0, 64);
+}
+
 export function subscribeUserMchatPrefs(
   uid: string,
   onChange: (prefs: UserMchatPrefs) => void
 ): () => void {
   const localTheme = readLocalUserMchatTheme(uid);
+  const localLock = readLocalPrivateChatLock(uid);
   const ref = doc(db, 'users', uid, 'private', 'mchat_prefs');
   return onSnapshot(
     ref,
@@ -220,16 +274,26 @@ export function subscribeUserMchatPrefs(
           themeId: localTheme || DEFAULT_MCHAT_THEME_ID,
           hideCommunityGroup: false,
           leftCommunityGroup: false,
+          privateChatLockEnabled: localLock.enabled,
+          privateChatLockHash: localLock.hash,
         });
         return;
       }
       const d = snap.data();
       const themeId = typeof d.themeId === 'string' && d.themeId ? d.themeId : localTheme;
       writeLocalUserMchatTheme(uid, themeId);
+      const lockHash =
+        typeof d.privateChatLockHash === 'string' && /^[a-f0-9]{64}$/.test(d.privateChatLockHash)
+          ? d.privateChatLockHash
+          : '';
+      const lockEnabled = Boolean(d.privateChatLockEnabled) && lockHash.length === 64;
+      writeLocalPrivateChatLock(uid, lockEnabled, lockHash);
       onChange({
         themeId,
         hideCommunityGroup: Boolean(d.hideCommunityGroup),
         leftCommunityGroup: Boolean(d.leftCommunityGroup),
+        privateChatLockEnabled: lockEnabled,
+        privateChatLockHash: lockHash,
         updatedAt: d.updatedAt || null,
       });
     },
@@ -238,8 +302,32 @@ export function subscribeUserMchatPrefs(
         themeId: localTheme || DEFAULT_MCHAT_THEME_ID,
         hideCommunityGroup: false,
         leftCommunityGroup: false,
+        privateChatLockEnabled: localLock.enabled,
+        privateChatLockHash: localLock.hash,
       });
     }
+  );
+}
+
+export async function savePrivateChatLock(
+  uid: string,
+  opts: { enabled: boolean; passwordHash: string }
+): Promise<void> {
+  if (!uid) return;
+  const themeId = readLocalUserMchatTheme(uid) || DEFAULT_MCHAT_THEME_ID;
+  const cleanHash =
+    opts.enabled && /^[a-f0-9]{64}$/.test(opts.passwordHash) ? opts.passwordHash : '';
+  const enabled = Boolean(opts.enabled) && cleanHash.length === 64;
+  writeLocalPrivateChatLock(uid, enabled, cleanHash);
+  await setDoc(
+    doc(db, 'users', uid, 'private', 'mchat_prefs'),
+    {
+      themeId,
+      privateChatLockEnabled: enabled,
+      privateChatLockHash: cleanHash,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
   );
 }
 

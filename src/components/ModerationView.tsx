@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  LayoutTemplate,
   Loader2,
   Lock,
   Mail,
@@ -69,6 +70,11 @@ import {
 import { Avatar, OnlineStatusPill } from './Avatar';
 import { MemberIdVerifier } from './MemberIdVerifier';
 import { VerificationBadge } from './VerificationBadge';
+import {
+  ALL_SELECTABLE_MODULES,
+  AppModuleId,
+  DEFAULT_OWNER_ALLOWED_MODULES,
+} from '../utils/userModules';
 
 interface ModerationViewProps {
   reports: Report[];
@@ -78,6 +84,8 @@ interface ModerationViewProps {
   onOpenVideo?: (videoId: string) => void;
   onToast: (message: string, kind?: 'success' | 'error') => void;
   embedded?: boolean;
+  ownerAllowedModules?: AppModuleId[];
+  onUpdateOwnerAllowedModules?: (modules: AppModuleId[]) => Promise<void>;
   hideVideoTabForUsers?: boolean;
   onToggleHideVideoTab?: () => void | Promise<void>;
   hideMpollTabForUsers?: boolean;
@@ -136,6 +144,8 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
   onOpenVideo,
   onToast,
   embedded = false,
+  ownerAllowedModules = DEFAULT_OWNER_ALLOWED_MODULES,
+  onUpdateOwnerAllowedModules,
   hideVideoTabForUsers = false,
   onToggleHideVideoTab,
   hideMpollTabForUsers = false,
@@ -154,6 +164,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
   openPayoutsSignal = 0,
 }) => {
   const {
+    lang,
     tr,
     formatTime,
     getReportReasonLabel,
@@ -161,6 +172,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
     getBadgeDescription,
     getBoardLabel,
   } = useLanguage();
+  const [savingOwnerModules, setSavingOwnerModules] = useState(false);
 
   const [section, setSection] = useState<AdminSection>('members');
   const [members, setMembers] = useState<UserProfile[]>([]);
@@ -996,6 +1008,99 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
         </div>
       </div>
 
+      {/* Owner Master Module Visibility Control (First Decision over All Users) */}
+      {onUpdateOwnerAllowedModules && (
+        <div className="mt-4 rounded-xl border border-sky-200 bg-sky-50/45 p-4 shadow-2xs">
+          <div className="flex flex-col justify-between gap-2 border-b border-sky-200/70 pb-3 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0E2640] text-amber-300">
+                <LayoutTemplate className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div>
+                <h3 className="text-xs font-bold text-slate-900 sm:text-sm">
+                  {tr(
+                    'Maamuzi ya Kwanza — Vipengele Vinavyoonekana kwa Watumiaji',
+                    'Owner First Authority — Visible Platform Modules'
+                  )}
+                </h3>
+                <p className="mt-0.5 text-[11px] leading-snug text-slate-600">
+                  {tr(
+                    'Weka tick vipengele unavyoruhusu vionekane. Ukitoa tick kipengele hapa, watumiaji hawatakiona wala hawataweza kukiwekea tick kwenye Wasifu wao.',
+                    'Tick only modules allowed for users. Unticked modules stay hidden everywhere and cannot be enabled by users.'
+                  )}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={savingOwnerModules}
+              onClick={() => {
+                const allIds = [...DEFAULT_OWNER_ALLOWED_MODULES];
+                const isAll = ownerAllowedModules.length === allIds.length;
+                const next = isAll ? (['kijiweni'] as AppModuleId[]) : allIds;
+                setSavingOwnerModules(true);
+                void onUpdateOwnerAllowedModules(next).finally(() =>
+                  setSavingOwnerModules(false)
+                );
+              }}
+              className="inline-flex min-h-[34px] shrink-0 items-center rounded-lg border border-sky-300 bg-white px-3 text-xs font-bold text-[#0E2640] hover:bg-sky-100 disabled:opacity-60"
+            >
+              {ownerAllowedModules.length === DEFAULT_OWNER_ALLOWED_MODULES.length
+                ? tr('Baki Kijiweni Tu', 'Keep Kijiweni Only')
+                : tr('Ruhusu Zote', 'Allow All')}
+            </button>
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            {ALL_SELECTABLE_MODULES.map((mod) => {
+              const checked = ownerAllowedModules.includes(mod.id);
+              const isOnlyLeft = checked && ownerAllowedModules.length <= 1;
+              return (
+                <label
+                  key={`owner-mod-${mod.id}`}
+                  className={`flex min-h-[46px] cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 transition-colors ${
+                    checked
+                      ? 'border-[#1D4E89] bg-white text-slate-900 shadow-2xs'
+                      : 'border-rose-200 bg-rose-50/70 text-slate-500 hover:bg-rose-50'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={savingOwnerModules || isOnlyLeft}
+                    onChange={() => {
+                      const next = checked
+                        ? ownerAllowedModules.filter((id) => id !== mod.id)
+                        : [...ownerAllowedModules, mod.id];
+                      if (next.length === 0) return;
+                      setSavingOwnerModules(true);
+                      void onUpdateOwnerAllowedModules(next).finally(() =>
+                        setSavingOwnerModules(false)
+                      );
+                    }}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-[#1D4E89] focus:ring-[#1D4E89]"
+                  />
+                  <span className="min-w-0 leading-tight">
+                    <span className="block text-xs font-bold">
+                      {lang === 'en' ? mod.labelEn : mod.labelSw}
+                    </span>
+                    <span
+                      className={`mt-0.5 block text-[10px] font-semibold ${
+                        checked ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {checked
+                        ? tr('Inaonekana', 'Visible')
+                        : tr('Imefichwa kwao', 'Hidden from users')}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Owner Quick Visibility Switch: Hide Video Icon for Regular Users */}
       {onToggleHideVideoTab && (
         <div className="mt-4 flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 sm:flex-row sm:items-center">
@@ -1461,14 +1566,14 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
               <div>
                 <h3 className="text-xs font-bold text-slate-900 sm:text-sm">
                   {tr(
-                    'M-Ai Habari za Leo Kijiweni (Akaunti ya Msaidizi: maloshadavid92@gmail.com)',
-                    'M-Ai Kijiweni News Assistant (Dedicated Account: maloshadavid92@gmail.com)'
+                    'M-Ai Habari za Leo Kijiweni (Cloudinary & Firestore)',
+                    'M-Ai Kijiweni News Publisher (Cloudinary & Firestore)'
                   )}
                 </h3>
                 <p className="mt-0.5 text-[11px] leading-snug text-slate-600">
                   {tr(
-                    'Hutafuta habari halisi zenye picha za High-HD, uchumi, siasa, teknolojia, money psychology na Tanzania kila wakati na kujisafisha saa 6:30 usiku (00:30 EAT). Akaunti zingine hupost kawaida bila AI.',
-                    'Automatically publishes diverse HD news (Tanzania, Tech, Politics, Economy, Money Psychology) exclusively from maloshadavid92@gmail.com and clears prior-day AI news at 00:30 AM EAT. Other users post manually.'
+                    'Huchapisha habari halisi zenye picha za Cloudinary moja kwa moja kwenye Firestore kila dakika (600+ kwa siku bila kujirudia) kupitia akaunti ya Mmiliki au Msaidizi, na kujisafisha saa 6:30 usiku (00:30 EAT).',
+                    'Automatically publishes diverse news with Cloudinary photos directly into Firestore every minute (600+ unique posts/day) while Owner or Assistant is active, clearing prior-day AI news at 00:30 AM EAT.'
                   )}
                 </p>
               </div>
@@ -1585,7 +1690,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     {tr('Kikomo Kwa Siku:', 'Daily Target:')}
                   </label>
                   <select
-                    value={aiAutopilotSettings.maxKijiweniPerDay ?? 600}
+                    value={aiAutopilotSettings.maxKijiweniPerDay ?? 800}
                     onChange={(e) =>
                       void onUpdateAiAutopilotSettings({
                         ...aiAutopilotSettings,
@@ -1594,11 +1699,12 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     }
                     className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 tabular-nums focus:border-[#1D4E89] focus:outline-none"
                   >
-                    <option value={20}>{tr('Post 20 / Siku', '20 / day')}</option>
                     <option value={100}>{tr('Post 100 / Siku', '100 / day')}</option>
                     <option value={200}>{tr('Post 200 / Siku', '200 / day')}</option>
                     <option value={400}>{tr('Post 400 / Siku', '400 / day')}</option>
-                    <option value={600}>{tr('Post 600 / Siku (Mfululizo)', '600 / day (Continuous)')}</option>
+                    <option value={600}>{tr('Post 600 / Siku', '600 / day')}</option>
+                    <option value={800}>{tr('Post 800 / Siku (Mfululizo)', '800 / day (Continuous)')}</option>
+                    <option value={1000}>{tr('Post 1000 / Siku (Kasi Zaidi)', '1000 / day (Turbo)')}</option>
                   </select>
                 </div>
               </div>
@@ -1613,12 +1719,12 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                   {aiAutopilotRunningBoard === 'Kijiweni' ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      <span>{tr('Inatafuta & Kuchapisha...', 'Fetching & Publishing...')}</span>
+                      <span>{tr('Inahifadhi Cloudinary & Firestore...', 'Saving to Cloudinary & Firestore...')}</span>
                     </>
                   ) : (
                     <>
                       <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{tr('Chapisha Habari 1 Kijiweni Sasa', 'Publish 1 Kijiweni News Now')}</span>
+                      <span>{tr('Chapisha Habari 10 Kijiweni Sasa', 'Publish 10 Kijiweni Posts Now')}</span>
                     </>
                   )}
                 </button>

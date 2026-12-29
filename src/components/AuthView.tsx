@@ -65,6 +65,7 @@ interface AuthViewProps {
   hideBackButton?: boolean;
   hideVideoTab?: boolean;
   hideMpollTab?: boolean;
+  ownerAllowedModules?: AppModuleId[] | null;
   onBack: () => void;
   onSuccess: (
     user: User,
@@ -204,6 +205,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
   hideBackButton = false,
   hideVideoTab = false,
   hideMpollTab = false,
+  ownerAllowedModules = null,
   onBack,
   onSuccess,
 }) => {
@@ -219,7 +221,11 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [honeypot, setHoneypot] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [selectedModules, setSelectedModules] = useState<AppModuleId[]>(() =>
-    getDefaultRegistrationModules({ hideVideo: hideVideoTab, hideMpoll: hideMpollTab })
+    getDefaultRegistrationModules({
+      hideVideo: hideVideoTab,
+      hideMpoll: hideMpollTab,
+      ownerAllowedModules,
+    })
   );
   const [challenge, setChallenge] = useState<AuthChallenge>(() => generateSecurityChallenge());
   const [challengeAnswer, setChallengeAnswer] = useState('');
@@ -227,9 +233,23 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [generatedNote, setGeneratedNote] = useState('');
 
   const availableRegistrationModules = useMemo(
-    () => getAvailableSelectableModules({ hideVideo: hideVideoTab, hideMpoll: hideMpollTab }),
-    [hideVideoTab, hideMpollTab]
+    () =>
+      getAvailableSelectableModules({
+        hideVideo: hideVideoTab,
+        hideMpoll: hideMpollTab,
+        ownerAllowedModules,
+      }),
+    [hideVideoTab, hideMpollTab, ownerAllowedModules]
   );
+
+  useEffect(() => {
+    const allowedIds = new Set(availableRegistrationModules.map((m) => m.id));
+    setSelectedModules((prev) => {
+      const filtered = prev.filter((id) => allowedIds.has(id));
+      if (filtered.length > 0) return filtered;
+      return availableRegistrationModules.map((m) => m.id);
+    });
+  }, [availableRegistrationModules]);
 
   const toggleRegistrationModule = (modId: AppModuleId) => {
     setSelectedModules((prev) =>

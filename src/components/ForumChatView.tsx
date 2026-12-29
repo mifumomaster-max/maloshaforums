@@ -14,12 +14,15 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   FileText,
   Flame,
   Forward,
   Image as ImageIcon,
   Info,
+  KeyRound,
   Loader2,
   Lock,
   LogOut,
@@ -34,9 +37,11 @@ import {
   Settings,
   Share2,
   Shield,
+  ShieldCheck,
   Smile,
   Store,
   Trash2,
+  Unlock,
   UserPlus,
   Users,
   Volume2,
@@ -71,10 +76,12 @@ import {
   editGroupChatMessage,
   fetchGroupInvitePreview,
   generateCustomGroupMessageId,
+  hashPrivateChatPassword,
   joinChatGroupViaInvite,
   leaveChatGroup,
   markCustomGroupRead,
   resolveUsernameToMember,
+  savePrivateChatLock,
   saveUserMchatTheme,
   sendGroupChatMessage,
   setCommunityGroupLeaveState,
@@ -360,12 +367,27 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     [onChangeActiveCustomGroupId]
   );
 
-  // Per-user Mchat wallpaper & community leave prefs
+  // Per-user Mchat wallpaper, private chat lock & community leave prefs
   const [userMchatPrefs, setUserMchatPrefs] = useState<UserMchatPrefs>(() => ({
     themeId: readLocalUserMchatTheme(user?.uid),
     leftCommunityGroup: false,
     hideCommunityGroup: false,
+    privateChatLockEnabled: false,
+    privateChatLockHash: '',
   }));
+  const [privateChatUnlocked, setPrivateChatUnlocked] = useState(false);
+  const [privateChatLockModalOpen, setPrivateChatLockModalOpen] = useState(false);
+  const [lockCurrentInput, setLockCurrentInput] = useState('');
+  const [lockNewInput, setLockNewInput] = useState('');
+  const [lockConfirmInput, setLockConfirmInput] = useState('');
+  const [lockShowPw, setLockShowPw] = useState(false);
+  const [lockError, setLockError] = useState('');
+  const [lockSaving, setLockSaving] = useState(false);
+  const [unlockInput, setUnlockInput] = useState('');
+  const [unlockShowPw, setUnlockShowPw] = useState(false);
+  const [unlockError, setUnlockError] = useState('');
+  const [unlockChecking, setUnlockChecking] = useState(false);
+
   const [customGroupMemberships, setCustomGroupMemberships] = useState<UserGroupMembershipIndex[]>(
     () => readCachedGroupMemberships(user?.uid)
   );
@@ -378,10 +400,188 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
   );
   const [loadingCustomGroupMsgs, setLoadingCustomGroupMsgs] = useState(false);
 
+  const hasPrivateChatLock = Boolean(
+    user?.uid && userMchatPrefs.privateChatLockEnabled && userMchatPrefs.privateChatLockHash
+  );
+  const isPrivateChatLocked = Boolean(hasPrivateChatLock && !privateChatUnlocked);
+
+  const openPrivateChatLockModal = useCallback(() => {
+    setLockCurrentInput('');
+    setLockNewInput('');
+    setLockConfirmInput('');
+    setLockShowPw(false);
+    setLockError('');
+    setPrivateChatLockModalOpen(true);
+  }, []);
+
+  const handleLockPrivateChatNow = useCallback(() => {
+    setPrivateChatUnlocked(false);
+    setUnlockInput('');
+    setUnlockError('');
+    onChangeActiveDirectChatId(null);
+    onToast(tr('Private Chats zimefungwa kwa nenosiri.', 'Private Chats locked.'));
+  }, [onChangeActiveDirectChatId, onToast, tr]);
+
+  const handleUnlockPrivateChat = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!user?.uid || unlockChecking) return;
+      const candidate = unlockInput.trim();
+      if (!candidate) {
+        setUnlockError(tr('Weka nenosiri kwanza.', 'Enter your password first.'));
+        return;
+      }
+      setUnlockChecking(true);
+      setUnlockError('');
+      try {
+        const computed = await hashPrivateChatPassword(candidate, user.uid);
+        if (computed !== userMchatPrefs.privateChatLockHash) {
+          setUnlockError(tr('Nenosiri si sahihi. Jaribu tena.', 'Incorrect password. Try again.'));
+          return;
+        }
+        setPrivateChatUnlocked(true);
+        setUnlockInput('');
+        setUnlockError('');
+        onToast(tr('Private Chats zimefunguliwa!', 'Private Chats unlocked!'));
+      } finally {
+        setUnlockChecking(false);
+      }
+    },
+    [onToast, tr, unlockChecking, unlockInput, user?.uid, userMchatPrefs.privateChatLockHash]
+  );
+
+  const handleSavePrivateChatPassword = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!user?.uid || lockSaving) return;
+      setLockError('');
+      if (hasPrivateChatLock) {
+        if (!lockCurrentInput.trim()) {
+          setLockError(tr('Weka nenosiri la sasa kwanza.', 'Enter your current password first.'));
+          return;
+        }
+        const currentHash = await hashPrivateChatPassword(lockCurrentInput.trim(), user.uid);
+        if (currentHash !== userMchatPrefs.privateChatLockHash) {
+          setLockError(tr('Nenosiri la sasa si sahihi.', 'Current password is incorrect.'));
+          return;
+        }
+      }
+      const nextPw = lockNewInput.trim();
+      if (nextPw.length < 4) {
+        setLockError(
+          tr('Nenosiri lazima liwe na angalau herufi/tarakimu 4.', 'Password must be at least 4 characters.')
+        );
+        return;
+      }
+      if (nextPw !== lockConfirmInput.trim()) {
+        setLockError(tr('Nenosiri halifanani na uthibitisho.', 'Passwords do not match.'));
+        return;
+      }
+      setLockSaving(true);
+      try {
+        const nextHash = await hashPrivateChatPassword(nextPw, user.uid);
+        await savePrivateChatLock(user.uid, {
+          enabled: true,
+          passwordHash: nextHash,
+        });
+        setUserMchatPrefs((prev) => ({
+          ...prev,
+          privateChatLockEnabled: true,
+          privateChatLockHash: nextHash,
+        }));
+        setPrivateChatUnlocked(true);
+        setPrivateChatLockModalOpen(false);
+        setLockCurrentInput('');
+        setLockNewInput('');
+        setLockConfirmInput('');
+        onToast(
+          hasPrivateChatLock
+            ? tr('Nenosiri la Private Chat limebadilishwa!', 'Private Chat password updated!')
+            : tr('Nenosiri la Private Chat limewashwa!', 'Private Chat password lock enabled!')
+        );
+      } catch (err) {
+        setLockError(
+          err instanceof Error
+            ? err.message
+            : tr('Imeshindwa kuhifadhi nenosiri.', 'Failed to save password.')
+        );
+      } finally {
+        setLockSaving(false);
+      }
+    },
+    [
+      hasPrivateChatLock,
+      lockConfirmInput,
+      lockCurrentInput,
+      lockNewInput,
+      lockSaving,
+      onToast,
+      tr,
+      user?.uid,
+      userMchatPrefs.privateChatLockHash,
+    ]
+  );
+
+  const handleRemovePrivateChatPassword = useCallback(async () => {
+    if (!user?.uid || lockSaving || !hasPrivateChatLock) return;
+    setLockError('');
+    if (!lockCurrentInput.trim()) {
+      setLockError(
+        tr('Weka nenosiri la sasa ili kuliondoa.', 'Enter your current password to remove lock.')
+      );
+      return;
+    }
+    setLockSaving(true);
+    try {
+      const currentHash = await hashPrivateChatPassword(lockCurrentInput.trim(), user.uid);
+      if (currentHash !== userMchatPrefs.privateChatLockHash) {
+        setLockError(tr('Nenosiri la sasa si sahihi.', 'Current password is incorrect.'));
+        setLockSaving(false);
+        return;
+      }
+      await savePrivateChatLock(user.uid, {
+        enabled: false,
+        passwordHash: '',
+      });
+      setUserMchatPrefs((prev) => ({
+        ...prev,
+        privateChatLockEnabled: false,
+        privateChatLockHash: '',
+      }));
+      setPrivateChatUnlocked(false);
+      setPrivateChatLockModalOpen(false);
+      setLockCurrentInput('');
+      setLockNewInput('');
+      setLockConfirmInput('');
+      onToast(tr('Nenosiri la Private Chat limeondolewa.', 'Private Chat password lock removed.'));
+    } catch (err) {
+      setLockError(
+        err instanceof Error
+          ? err.message
+          : tr('Imeshindwa kuondoa nenosiri.', 'Failed to remove password.')
+      );
+    } finally {
+      setLockSaving(false);
+    }
+  }, [
+    hasPrivateChatLock,
+    lockCurrentInput,
+    lockSaving,
+    onToast,
+    tr,
+    user?.uid,
+    userMchatPrefs.privateChatLockHash,
+  ]);
+
   useEffect(() => {
+    setPrivateChatUnlocked(false);
+    setUnlockInput('');
+    setUnlockError('');
     setUserMchatPrefs((prev) => ({
       ...prev,
       themeId: readLocalUserMchatTheme(user?.uid),
+      privateChatLockEnabled: false,
+      privateChatLockHash: '',
     }));
     if (!user?.uid) {
       setCustomGroupMemberships([]);
@@ -393,6 +593,9 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     }
     const unsubPrefs = subscribeUserMchatPrefs(user.uid, (prefs) => {
       setUserMchatPrefs(prefs);
+      if (!prefs.privateChatLockEnabled || !prefs.privateChatLockHash) {
+        setPrivateChatUnlocked(false);
+      }
     });
     const unsubGroups = subscribeUserGroupMemberships(user.uid, (list) => {
       setCustomGroupMemberships(list);
@@ -1625,7 +1828,9 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
     }, null);
   }, [messages]);
 
-  const insideDmRoom = Boolean(user && effectiveSubTab === 'direct' && activeDirectThread);
+  const insideDmRoom = Boolean(
+    user && effectiveSubTab === 'direct' && activeDirectThread && !isPrivateChatLocked
+  );
   const insideGroupRoom = Boolean(user && effectiveSubTab === 'messages');
   const hasInlineOverlay = Boolean(
     resolvedInviteCode ||
@@ -2359,6 +2564,40 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                           role="menuitem"
                           onClick={() => {
                             setHeaderMenuOpen(false);
+                            openPrivateChatLockModal();
+                          }}
+                          className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-slate-800 hover:bg-emerald-50"
+                        >
+                          {hasPrivateChatLock ? (
+                            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                          ) : (
+                            <KeyRound className="h-4 w-4 shrink-0 text-[#075E54]" aria-hidden="true" />
+                          )}
+                          <span>
+                            {hasPrivateChatLock
+                              ? tr('Nenosiri la Private Chat', 'Private Chat Password')
+                              : tr('Weka Nenosiri la Private Chat', 'Set Private Chat Lock')}
+                          </span>
+                        </button>
+                        {hasPrivateChatLock && privateChatUnlocked && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              handleLockPrivateChatNow();
+                            }}
+                            className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-amber-800 hover:bg-amber-50"
+                          >
+                            <Lock className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                            <span>{tr('Funga Private Chats Sasa', 'Lock Private Chats Now')}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderMenuOpen(false);
                             void handleShareMchartLink();
                           }}
                           className="flex min-h-[44px] w-full items-center gap-3 px-4 text-left text-xs font-bold text-slate-800 hover:bg-emerald-50"
@@ -2526,7 +2765,99 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
           </div>
         ) : effectiveSubTab === 'direct' ? (
           <div className="min-h-0 flex-1 overflow-hidden">
-            {activeDirectThread ? (
+            {isPrivateChatLocked ? (
+              <div className="flex h-full flex-col items-center justify-center overflow-y-auto bg-[#EFEAE2] px-5 py-8">
+                <form
+                  onSubmit={(e) => void handleUnlockPrivateChat(e)}
+                  className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-lg"
+                >
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#075E54]/10 text-[#075E54] ring-1 ring-[#075E54]/20">
+                    <Lock className="h-7 w-7" aria-hidden="true" />
+                  </div>
+                  <h2 className="mt-4 font-display text-lg font-extrabold text-slate-900">
+                    {tr('Private Chats Zimefungwa', 'Private Chats Are Locked')}
+                  </h2>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                    {tr(
+                      'Weka nenosiri lako la siri ili kusoma au kujibu mazungumzo yako binafsi katika Mchat.',
+                      'Enter your private chat password to read or reply to your direct messages.'
+                    )}
+                  </p>
+
+                  <div className="relative mt-4 text-left">
+                    <label htmlFor="mchat-dm-unlock-input" className="sr-only">
+                      {tr('Nenosiri la Private Chat', 'Private Chat Password')}
+                    </label>
+                    <input
+                      id="mchat-dm-unlock-input"
+                      type={unlockShowPw ? 'text' : 'password'}
+                      value={unlockInput}
+                      onChange={(e) => {
+                        setUnlockInput(e.target.value);
+                        if (unlockError) setUnlockError('');
+                      }}
+                      autoFocus
+                      autoComplete="current-password"
+                      placeholder={tr('Weka nenosiri hapa...', 'Enter password...')}
+                      className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-slate-50 py-2.5 pr-11 pl-3.5 text-sm font-medium text-slate-900 outline-none focus:border-[#075E54] focus:bg-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setUnlockShowPw((prev) => !prev)}
+                      aria-label={
+                        unlockShowPw
+                          ? tr('Ficha nenosiri', 'Hide password')
+                          : tr('Onyesha nenosiri', 'Show password')
+                      }
+                      className="absolute top-1/2 right-2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200/70"
+                    >
+                      {unlockShowPw ? (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+
+                  {unlockError && (
+                    <p role="alert" className="mt-2 text-xs font-semibold text-red-600">
+                      {unlockError}
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={unlockChecking}
+                    className="mt-4 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#075E54] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#064E46] disabled:opacity-60"
+                  >
+                    {unlockChecking ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Unlock className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span>{tr('Fungua Private Chats', 'Unlock Private Chats')}</span>
+                  </button>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2 border-t border-slate-100 pt-3">
+                    <button
+                      type="button"
+                      onClick={openPrivateChatLockModal}
+                      className="text-xs font-semibold text-[#075E54] underline-offset-2 hover:underline"
+                    >
+                      {tr('Badili / Ondoa Nenosiri', 'Change / Remove Password')}
+                    </button>
+                    <span className="text-slate-300">·</span>
+                    <button
+                      type="button"
+                      onClick={() => onChangeSubTab('notes')}
+                      className="text-xs font-semibold text-slate-600 hover:text-slate-900"
+                    >
+                      {tr('Nenda Slide', 'Go to Slide')}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            ) : activeDirectThread ? (
               <MchartDirectRoom
                 thread={activeDirectThread}
                 user={user}
@@ -2559,6 +2890,9 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 unseenBusinessAdsCount={unseenBusinessAdsCount}
                 onMarkBusinessAdsSeen={onMarkBusinessAdsSeen}
                 onToast={onToast}
+                privateChatLockEnabled={hasPrivateChatLock}
+                onOpenPrivateChatLockModal={openPrivateChatLockModal}
+                onLockPrivateChatNow={handleLockPrivateChatNow}
               />
             ) : (
               <MchartDirectInbox
@@ -2607,6 +2941,9 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
                 }}
                 onSignIn={onSignIn}
                 onToast={onToast}
+                privateChatLockEnabled={hasPrivateChatLock}
+                onOpenPrivateChatLockModal={openPrivateChatLockModal}
+                onLockPrivateChatNow={handleLockPrivateChatNow}
               />
             )}
           </div>
@@ -4608,6 +4945,179 @@ export const ForumChatView: React.FC<ForumChatViewProps> = ({
             })();
           }}
         />
+
+        {/* Private Chat Password Settings Modal */}
+        {privateChatLockModalOpen && user && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="private-chat-lock-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+            onClick={() => {
+              if (!lockSaving) setPrivateChatLockModalOpen(false);
+            }}
+          >
+            <div
+              className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 bg-[#075E54] px-5 py-4 text-white">
+                <div className="flex items-center gap-2.5">
+                  <KeyRound className="h-5 w-5 text-[#25D366]" aria-hidden="true" />
+                  <h3 id="private-chat-lock-title" className="font-display text-base font-bold">
+                    {hasPrivateChatLock
+                      ? tr('Simamia Nenosiri la Private Chat', 'Manage Private Chat Password')
+                      : tr('Weka Nenosiri la Private Chat', 'Set Private Chat Password')}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  disabled={lockSaving}
+                  onClick={() => setPrivateChatLockModalOpen(false)}
+                  aria-label={tr('Funga', 'Close')}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleSavePrivateChatPassword(e)} className="space-y-4 p-5">
+                <p className="text-xs leading-relaxed text-slate-600">
+                  {hasPrivateChatLock
+                    ? tr(
+                        'Private chats zako zinalindwa kwa nenosiri. Unaweza kubadilisha nenosiri, kuliondoa, au kufunga chats sasa hivi.',
+                        'Your private chats are protected by a password. You can change, remove, or lock immediately.'
+                      )
+                    : tr(
+                        'Weka nenosiri la siri ili mtu mwingine akishika simu au akaunti asiweze kusoma mazungumzo yako binafsi katika Mchat.',
+                        'Set a private password so nobody using your device can open and read your direct messages in Mchat.'
+                      )}
+                </p>
+
+                {hasPrivateChatLock && (
+                  <div>
+                    <label
+                      htmlFor="dm-lock-current"
+                      className="block text-xs font-bold text-slate-700"
+                    >
+                      {tr('Nenosiri la Sasa', 'Current Password')}
+                    </label>
+                    <input
+                      id="dm-lock-current"
+                      type={lockShowPw ? 'text' : 'password'}
+                      value={lockCurrentInput}
+                      onChange={(e) => setLockCurrentInput(e.target.value)}
+                      autoComplete="current-password"
+                      placeholder={tr('Weka nenosiri la sasa...', 'Enter current password...')}
+                      className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 px-3.5 text-sm text-slate-900 outline-none focus:border-[#075E54]"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="dm-lock-new" className="block text-xs font-bold text-slate-700">
+                    {hasPrivateChatLock
+                      ? tr('Nenosiri Jipya (angalau herufi 4)', 'New Password (min 4 chars)')
+                      : tr('Nenosiri Jipya (angalau herufi 4)', 'Password (min 4 chars)')}
+                  </label>
+                  <div className="relative mt-1">
+                    <input
+                      id="dm-lock-new"
+                      type={lockShowPw ? 'text' : 'password'}
+                      value={lockNewInput}
+                      onChange={(e) => setLockNewInput(e.target.value)}
+                      autoComplete="new-password"
+                      placeholder={tr('Weka nenosiri jipya...', 'Enter new password...')}
+                      className="min-h-[42px] w-full rounded-xl border border-slate-300 py-2 pr-10 pl-3.5 text-sm text-slate-900 outline-none focus:border-[#075E54]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setLockShowPw((prev) => !prev)}
+                      aria-label={
+                        lockShowPw
+                          ? tr('Ficha nenosiri', 'Hide password')
+                          : tr('Onyesha nenosiri', 'Show password')
+                      }
+                      className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+                    >
+                      {lockShowPw ? (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="dm-lock-confirm" className="block text-xs font-bold text-slate-700">
+                    {tr('Thibitisha Nenosiri', 'Confirm Password')}
+                  </label>
+                  <input
+                    id="dm-lock-confirm"
+                    type={lockShowPw ? 'text' : 'password'}
+                    value={lockConfirmInput}
+                    onChange={(e) => setLockConfirmInput(e.target.value)}
+                    autoComplete="new-password"
+                    placeholder={tr('Andika tena nenosiri...', 'Re-enter password...')}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-300 px-3.5 text-sm text-slate-900 outline-none focus:border-[#075E54]"
+                  />
+                </div>
+
+                {lockError && (
+                  <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                    {lockError}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  {hasPrivateChatLock && privateChatUnlocked && (
+                    <button
+                      type="button"
+                      disabled={lockSaving}
+                      onClick={() => {
+                        setPrivateChatLockModalOpen(false);
+                        handleLockPrivateChatNow();
+                      }}
+                      className="mr-auto inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                    >
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tr('Funga Sasa', 'Lock Now')}</span>
+                    </button>
+                  )}
+
+                  {hasPrivateChatLock && (
+                    <button
+                      type="button"
+                      disabled={lockSaving}
+                      onClick={() => void handleRemovePrivateChatPassword()}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                    >
+                      <span>{tr('Ondoa Nenosiri', 'Remove Lock')}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={lockSaving}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#075E54] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#064E46] disabled:opacity-60"
+                  >
+                    {lockSaving ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span>
+                      {hasPrivateChatLock
+                        ? tr('Hifadhi Mabadiliko', 'Save Password')
+                        : tr('Washa Nenosiri', 'Enable Lock')}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

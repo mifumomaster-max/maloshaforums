@@ -1650,6 +1650,7 @@ export interface VideoComment {
 }
 
 export interface SiteNavSettings {
+  ownerAllowedModules?: Array<'kijiweni' | 'fursa' | 'makala' | 'chat' | 'ai' | 'video' | 'votes'>;
   hideVideoTabForUsers: boolean;
   hideMpollTabForUsers?: boolean;
   hideGoogleSignInForUsers?: boolean;
@@ -2364,6 +2365,8 @@ export interface UserMchatPrefs {
   themeId: string;
   hideCommunityGroup?: boolean;
   leftCommunityGroup?: boolean;
+  privateChatLockEnabled?: boolean;
+  privateChatLockHash?: string;
   updatedAt?: Timestamp | null;
 }
 
@@ -2484,6 +2487,7 @@ export interface AiAutopilotSettings {
   enabled: boolean;
   kijiweniEnabled: boolean;
   makalaEnabled: boolean;
+  alwaysSpinningRefresh?: boolean;
   intervalMinutes: number;
   makalaIntervalMinutes: number;
   maxKijiweniPerDay: number;
@@ -2498,6 +2502,7 @@ export const DEFAULT_AI_AUTOPILOT_SETTINGS: AiAutopilotSettings = {
   enabled: true,
   kijiweniEnabled: true,
   makalaEnabled: false,
+  alwaysSpinningRefresh: true,
   intervalMinutes: 1,
   makalaIntervalMinutes: 360,
   maxKijiweniPerDay: 800,

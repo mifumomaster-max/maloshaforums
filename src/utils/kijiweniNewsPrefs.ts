@@ -79,14 +79,17 @@ export function isTopicExpiredAtMidnight30(topic: Topic, nowMs = Date.now()): bo
   const currentCycle = getAiNewsCycleDayKey(nowMs);
   const cycleStartMs = getAiNewsCycleStartMs(nowMs);
 
-  if (topic.aiCycleDayKey && topic.aiCycleDayKey < currentCycle) {
-    return true;
+  // Check Kijiweni cycle key first, then Firestore creation timestamp.
+  // Never expire an active today post just because the source article newsPublishedAtMs predates 00:30 EAT.
+  if (topic.aiCycleDayKey) {
+    if (topic.aiCycleDayKey < currentCycle) return true;
+    if (topic.aiCycleDayKey >= currentCycle) return false;
   }
   if (topic.createdAt && typeof topic.createdAt.toMillis === 'function') {
-    if (topic.createdAt.toMillis() < cycleStartMs) return true;
+    return topic.createdAt.toMillis() < cycleStartMs;
   }
   if (typeof topic.newsPublishedAtMs === 'number' && topic.newsPublishedAtMs > 0) {
-    if (topic.newsPublishedAtMs < cycleStartMs) return true;
+    return topic.newsPublishedAtMs < cycleStartMs;
   }
   return false;
 }

@@ -10,6 +10,7 @@ import { hasValidNewsImageUrl, subscribeAiCompletion } from './services/maloshaA
 import {
   DocumentData,
   QueryDocumentSnapshot,
+  QuerySnapshot,
   Timestamp,
   collection,
   doc,
@@ -114,6 +115,7 @@ import {
   purgeExpiredAiNewsAtMidnight30,
   readCachedAiAutopilotSettings,
   readCachedBusinessShowcaseSettings,
+  readCachedSiteNavSettings,
   resetHeaderThemeSettings,
   resetKijiweniAppearanceSettings,
   runKijiweniRetentionCleanup,
@@ -195,6 +197,8 @@ import {
 import { buildMakalaSocialPayload } from './utils/makalaSocialShare';
 import {
   type AppModuleId,
+  DEFAULT_OWNER_ALLOWED_MODULES,
+  applyOwnerModuleLock,
   isModuleEnabled,
   isNavTabAllowedForModules,
   readCachedUserModules,
@@ -635,13 +639,13 @@ function writeCachedTopics(topics: Topic[]): void {
   );
   const kijiweniItems = publicList
     .filter((t) => normalizeBoardCategory(t.category) === 'Kijiweni')
-    .slice(0, 20);
+    .slice(0, 650);
   const makalaItems = publicList
     .filter((t) => normalizeBoardCategory(t.category) === 'Makala')
-    .slice(0, 15);
+    .slice(0, 20);
   const fursaItems = publicList
     .filter((t) => normalizeBoardCategory(t.category) === 'Fursa')
-    .slice(0, 10);
+    .slice(0, 15);
 
   const combinedMap = new Map<string, Topic>();
   [...kijiweniItems, ...makalaItems, ...fursaItems].forEach((t) => {
@@ -695,7 +699,7 @@ function writeCachedTopics(topics: Topic[]): void {
     try {
       window.localStorage.setItem(
         MALOSHA_TOPICS_CACHE_KEY,
-        JSON.stringify(ordered.slice(0, 32).map((t) => toCachedRecord(t, true)))
+        JSON.stringify(ordered.slice(0, 250).map((t) => toCachedRecord(t, true)))
       );
     } catch {
       // Ignore storage quota errors
@@ -1170,9 +1174,33 @@ function ForumShell() {
   }, []);
   const [reports, setReports] = useState<Report[]>([]);
   const [userNotifications, setUserNotifications] = useState<UserNotification[]>([]);
-  const [hideVideoTabForUsers, setHideVideoTabForUsers] = useState(false);
-  const [hideMpollTabForUsers, setHideMpollTabForUsers] = useState(false);
+  const initialSiteNavCacheRef = useRef<ReturnType<typeof readCachedSiteNavSettings> | null>(null);
+  if (initialSiteNavCacheRef.current === null) {
+    initialSiteNavCacheRef.current = readCachedSiteNavSettings();
+  }
+  const [ownerAllowedModules, setOwnerAllowedModules] = useState<AppModuleId[]>(
+    () => initialSiteNavCacheRef.current?.settings.ownerAllowedModules || DEFAULT_OWNER_ALLOWED_MODULES
+  );
+  const [siteNavLoaded, setSiteNavLoaded] = useState<boolean>(() =>
+    Boolean(initialSiteNavCacheRef.current?.hasCached)
+  );
+  const [profileModulesResolvedUid, setProfileModulesResolvedUid] = useState<string | null>(() => {
+    if (!initialHydratedUid) return null;
+    if (readCachedUserModules(initialHydratedUid) || readCachedUserProfile(initialHydratedUid)) {
+      return initialHydratedUid;
+    }
+    return null;
+  });
+  const [hideVideoTabForUsers, setHideVideoTabForUsers] = useState(
+    () => Boolean(initialSiteNavCacheRef.current?.settings.hideVideoTabForUsers)
+  );
+  const [hideMpollTabForUsers, setHideMpollTabForUsers] = useState(
+    () => Boolean(initialSiteNavCacheRef.current?.settings.hideMpollTabForUsers)
+  );
   const [hideGoogleSignInForUsers, setHideGoogleSignInForUsers] = useState<boolean>(() => {
+    if (initialSiteNavCacheRef.current?.hasCached) {
+      return Boolean(initialSiteNavCacheRef.current.settings.hideGoogleSignInForUsers);
+    }
     if (typeof window === 'undefined') return false;
     try {
       return window.localStorage.getItem(MALOSHA_HIDE_GOOGLE_CACHE_KEY) === '1';
@@ -1244,24 +1272,9 @@ function ForumShell() {
   const [refreshingKijiweniNews, setRefreshingKijiweniNews] = useState(false);
   const lastKnownCycleDayRef = useRef<string>(getAiNewsCycleDayKey());
   const lastAiNewsNotifAtRef = useRef<number>(0);
-  const initialCachedLiveNewsRef = useRef<AutopublishNewsItem[] | null>(null);
-  if (initialCachedLiveNewsRef.current === null) {
-    const pool = readDailyNewsPool(lastKnownCycleDayRef.current);
-    initialCachedLiveNewsRef.current =
-      pool.length > 0 ? pool : readCachedLiveAutopublishNews();
-  }
-  const [liveNewsRawItems, setLiveNewsRawItems] = useState<AutopublishNewsItem[]>(() => {
-    const cached = initialCachedLiveNewsRef.current || [];
-    const reg = readDeletedAiRegistry(initialHydratedUid);
-    return cached.filter((it) => {
-      if (!hasValidNewsImageUrl(it.imageUrl)) return false;
-      const tid = buildLiveNewsTopicId(it.link || it.id, it.originalTitle || it.title);
-      return !isRawAiNewsItemDeletedOrHidden(it, tid, reg);
-    });
-  });
-  const [loadingLiveNews, setLoadingLiveNews] = useState<boolean>(
-    () => (initialCachedLiveNewsRef.current?.length || 0) === 0
-  );
+  const initialCachedLiveNewsRef = useRef<AutopublishNewsItem[] | null>([]);
+  const [liveNewsRawItems, setLiveNewsRawItems] = useState<AutopublishNewsItem[]>([]);
+  const [loadingLiveNews, setLoadingLiveNews] = useState<boolean>(false);
   const [kijiweniLikesVersion, setKijiweniLikesVersion] = useState(0);
   const [liveNewsBannerCount, setLiveNewsBannerCount] = useState(0);
   const [xNewPostsBanner, setXNewPostsBanner] = useState<{
@@ -1547,6 +1560,41 @@ function ForumShell() {
 
   const [activeTab, setActiveTab] = useState<NavTab>(() => {
     if (typeof window === 'undefined') return 'kijiweni';
+    const initialIsEmailAdmin =
+      (cachedSession?.email || '').toLowerCase() === ADMIN_EMAIL;
+    const initialOwnerAllowed =
+      initialSiteNavCacheRef.current?.settings.ownerAllowedModules ||
+      DEFAULT_OWNER_ALLOWED_MODULES;
+    const initialHideVideo =
+      Boolean(initialSiteNavCacheRef.current?.settings.hideVideoTabForUsers) &&
+      !initialIsEmailAdmin;
+    const initialUserMods = initialHydratedUid
+      ? resolveActiveEnabledModules(
+          readCachedUserProfile(initialHydratedUid),
+          initialHydratedUid,
+          initialOwnerAllowed,
+          { isAdmin: initialIsEmailAdmin }
+        )
+      : null;
+    const clampCandidate = (candidate: NavTab): NavTab => {
+      if (candidate === 'safety' || candidate === 'auth') return candidate;
+      if (
+        isNavTabAllowedForModules(candidate, initialUserMods, {
+          hideVideo: initialHideVideo,
+          hideMpoll: false,
+          ownerAllowedModules: initialOwnerAllowed,
+          isAdmin: initialIsEmailAdmin,
+        })
+      ) {
+        return candidate;
+      }
+      return resolveFirstEnabledTab(initialUserMods, {
+        hideVideo: initialHideVideo,
+        hideMpoll: false,
+        ownerAllowedModules: initialOwnerAllowed,
+        isAdmin: initialIsEmailAdmin,
+      });
+    };
     const params = new URLSearchParams(window.location.search);
     const tabParam = params.get('tab');
     const isShortPollPath = /^\/p\/[a-zA-Z0-9_-]+\/?$/.test(window.location.pathname);
@@ -1564,11 +1612,15 @@ function ForumShell() {
       isGroupInvite ||
       isUsernameChatLink
     ) {
-      return 'chat';
+      return clampCandidate('chat');
     }
-    if (tabParam === 'video' || tabParam === 'videos' || params.has('v')) return 'video';
-    if (tabParam === 'fursa') return 'fursa';
-    if (tabParam === 'makala' || isShortMakalaPath || params.has('m')) return 'makala';
+    if (tabParam === 'video' || tabParam === 'videos' || params.has('v')) {
+      return clampCandidate('video');
+    }
+    if (tabParam === 'fursa') return clampCandidate('fursa');
+    if (tabParam === 'makala' || isShortMakalaPath || params.has('m')) {
+      return clampCandidate('makala');
+    }
     const isAiPath = /^\/(ai|m-ai|malosha-ai)\/?$/i.test(window.location.pathname);
     if (
       isAiPath ||
@@ -1577,7 +1629,7 @@ function ForumShell() {
       tabParam === 'malosha-ai' ||
       tabParam === 'maloshaai'
     ) {
-      return 'ai';
+      return clampCandidate('ai');
     }
     if (tabParam === 'profile' || tabParam === 'safety') return 'safety';
     if (
@@ -1588,12 +1640,12 @@ function ForumShell() {
       params.has('poll') ||
       isShortPollPath
     ) {
-      return 'votes';
+      return clampCandidate('votes');
     }
     if (initialResumeRef.current?.activeTab) {
-      return initialResumeRef.current.activeTab;
+      return clampCandidate(initialResumeRef.current.activeTab);
     }
-    return 'kijiweni';
+    return clampCandidate('kijiweni');
   });
   const [initialVideoId, setInitialVideoId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -1900,18 +1952,48 @@ function ForumShell() {
       if (currentUser) {
         const nextCached = writeCachedAuthSession(currentUser);
         setCachedSession(nextCached);
+        if (readCachedUserModules(currentUser.uid) || readCachedUserProfile(currentUser.uid)) {
+          setProfileModulesResolvedUid(currentUser.uid);
+        }
         if (activeTabRef.current === 'auth') {
           const dest = returnDestinationRef.current;
-          const uidModules = readCachedUserModules(currentUser.uid);
+          const isEmailAdmin = (currentUser.email || '').toLowerCase() === ADMIN_EMAIL;
+          const latestNav = readCachedSiteNavSettings().settings;
+          const uidModules = resolveActiveEnabledModules(
+            readCachedUserProfile(currentUser.uid),
+            currentUser.uid,
+            latestNav.ownerAllowedModules,
+            { isAdmin: isEmailAdmin }
+          );
+          const hideVidNow = latestNav.hideVideoTabForUsers && !isEmailAdmin;
           const fallbackAllowed = resolveFirstEnabledTab(uidModules, {
-            hideVideo: false,
+            hideVideo: hideVidNow,
             hideMpoll: false,
             isSuspended: false,
+            ownerAllowedModules: latestNav.ownerAllowedModules,
+            isAdmin: isEmailAdmin,
           });
           setAuthPromptReason(null);
-          if (dest.topicId) {
+          if (
+            dest.standaloneNoteId &&
+            isNavTabAllowedForModules('chat', uidModules, {
+              ownerAllowedModules: latestNav.ownerAllowedModules,
+              isAdmin: isEmailAdmin,
+            })
+          ) {
+            setStandaloneSharedNoteId(dest.standaloneNoteId);
+            setActiveTab('chat');
+            setSelectedCategory('all');
+            setSelectedTopicId(null);
+          } else if (dest.topicId) {
             const candidate = dest.tab === 'auth' || dest.tab === 'all' ? 'kijiweni' : dest.tab;
-            const nextTab = isNavTabAllowedForModules(candidate, uidModules) ? candidate : fallbackAllowed;
+            const allowed = isNavTabAllowedForModules(candidate, uidModules, {
+              hideVideo: hideVidNow,
+              hideMpoll: false,
+              ownerAllowedModules: latestNav.ownerAllowedModules,
+              isAdmin: isEmailAdmin,
+            });
+            const nextTab = allowed ? candidate : fallbackAllowed;
             setActiveTab(nextTab);
             setSelectedCategory(
               nextTab === 'kijiweni'
@@ -1922,13 +2004,25 @@ function ForumShell() {
                     ? 'Makala'
                     : 'all'
             );
-            setSelectedTopicId(isNavTabAllowedForModules(candidate, uidModules) ? dest.topicId : null);
-          } else if (dest.tab === 'votes' && isNavTabAllowedForModules('votes', uidModules)) {
+            setSelectedTopicId(allowed ? dest.topicId : null);
+          } else if (
+            dest.tab === 'votes' &&
+            isNavTabAllowedForModules('votes', uidModules, {
+              ownerAllowedModules: latestNav.ownerAllowedModules,
+              isAdmin: isEmailAdmin,
+            })
+          ) {
             setActiveTab('votes');
             setSelectedCategory('all');
             setSelectedTopicId(null);
             setSelectedPollId(dest.pollId);
-          } else if (dest.tab === 'chat' && isNavTabAllowedForModules('chat', uidModules)) {
+          } else if (
+            dest.tab === 'chat' &&
+            isNavTabAllowedForModules('chat', uidModules, {
+              ownerAllowedModules: latestNav.ownerAllowedModules,
+              isAdmin: isEmailAdmin,
+            })
+          ) {
             setActiveTab('chat');
             setSelectedCategory('all');
             setSelectedTopicId(null);
@@ -1982,6 +2076,7 @@ function ForumShell() {
         });
         clearCachedAuthSession();
         clearResumeAppState();
+        setProfileModulesResolvedUid(null);
         setUserProfile(null);
         setUserPhone('');
         setIsAdminDoc(false);
@@ -2182,10 +2277,14 @@ function ForumShell() {
 
   const activeEnabledModules = useMemo(() => {
     const activeUid = user?.uid || (!authReady ? cachedSession?.uid : null);
-    if (!activeUid) return null;
+    if (!activeUid) {
+      return isAdmin ? null : ownerAllowedModules;
+    }
     void moduleOverrideTick;
-    return resolveActiveEnabledModules(userProfile, activeUid);
-  }, [user?.uid, authReady, cachedSession?.uid, userProfile, moduleOverrideTick]);
+    return resolveActiveEnabledModules(userProfile, activeUid, ownerAllowedModules, {
+      isAdmin,
+    });
+  }, [user?.uid, authReady, cachedSession?.uid, userProfile, ownerAllowedModules, isAdmin, moduleOverrideTick]);
 
   const hasKijiweniModule = useMemo(
     () => isModuleEnabled(activeEnabledModules, 'kijiweni'),
@@ -2222,8 +2321,10 @@ function ForumShell() {
         hideVideo: hideVideoTabForCurrentUser,
         hideMpoll: false,
         isSuspended,
+        ownerAllowedModules,
+        isAdmin,
       }),
-    [activeEnabledModules, hideVideoTabForCurrentUser, isSuspended]
+    [activeEnabledModules, hideVideoTabForCurrentUser, isSuspended, ownerAllowedModules, isAdmin]
   );
   const hasNonChatFeedTab = useMemo(() => {
     const candidateTabs: NavTab[] = ['kijiweni', 'fursa', 'makala', 'video', 'votes', 'ai'];
@@ -2233,23 +2334,33 @@ function ForumShell() {
           hideVideo: hideVideoTabForCurrentUser,
           hideMpoll: false,
           isSuspended,
+          ownerAllowedModules,
+          isAdmin,
         })
     );
-  }, [activeEnabledModules, hideVideoTabForCurrentUser, isSuspended]);
+  }, [activeEnabledModules, hideVideoTabForCurrentUser, isSuspended, ownerAllowedModules, isAdmin]);
 
   useEffect(() => {
     if (!authReady) return;
     if (!user) {
       setUserProfile(null);
+      setProfileModulesResolvedUid(null);
       return;
     }
 
     const uid = user.uid;
     const path = `users/${uid}`;
+    const fallbackProfileTimer = window.setTimeout(() => {
+      setProfileModulesResolvedUid((prev) => prev || uid);
+    }, 1500);
     const unsub = onSnapshot(
       doc(db, 'users', uid),
       (snap) => {
-        if (!snap.exists()) return;
+        window.clearTimeout(fallbackProfileTimer);
+        if (!snap.exists()) {
+          setProfileModulesResolvedUid(uid);
+          return;
+        }
         const d = snap.data();
         const badge = normalizeVerificationBadge(d.verificationBadge);
         const status = normalizeAccountStatus(d.accountStatus);
@@ -2258,6 +2369,8 @@ function ForumShell() {
         const sanitizedModules = sanitizeEnabledModules(d.enabledModules) || undefined;
         if (sanitizedModules) {
           writeCachedUserModules(uid, sanitizedModules);
+        } else {
+          writeCachedUserModules(uid, null);
         }
         const nextProfile: UserProfile = {
           uid: d.uid,
@@ -2288,6 +2401,7 @@ function ForumShell() {
         };
         setUserProfile(nextProfile);
         writeCachedUserProfile(nextProfile);
+        setProfileModulesResolvedUid(uid);
         setLocalUserIdentity(d.uid || uid, {
           displayName: resolvedName,
           photoURL: resolvedPhoto,
@@ -2296,13 +2410,18 @@ function ForumShell() {
         });
       },
       (error) => {
+        window.clearTimeout(fallbackProfileTimer);
+        setProfileModulesResolvedUid(uid);
         if ((error as { code?: string })?.code === 'permission-denied') {
           handleFirestoreError(error, OperationType.GET, path);
         }
       }
     );
 
-    return () => unsub();
+    return () => {
+      window.clearTimeout(fallbackProfileTimer);
+      unsub();
+    };
   }, [authReady, user?.uid, setLocalUserIdentity]);
 
   // If visitor arrives via ?u=<username>, prompt auth if logged out OR open direct DM once signed in
@@ -2395,25 +2514,8 @@ function ForumShell() {
     firestoreAiNewsTodayCountRef.current = firestoreAiNewsTodayCount;
   }, [firestoreAiNewsTodayCount]);
 
-  // Firestore + Cloudinary First: once today's database has >= 5 AI news posts, stop merging direct external RSS/AI items
-  const liveNewsBaseTopics = useMemo(() => {
-    if (firestoreAiNewsTodayCount >= 5) return [];
-    if (liveNewsRawItems.length === 0) return [];
-    const firestoreAiOnly = baseTopics.filter(
-      (item) =>
-        !deletedTopicIds.has(item.id) &&
-        (item.isAiNews || item.newsSource) &&
-        !isTopicExpiredAtMidnight30(item, nowTickMs)
-    );
-    return buildLiveNewsTopicsFromFeed(
-      liveNewsRawItems,
-      firestoreAiOnly,
-      900,
-      user?.uid || null
-    );
-    // Intentionally keyed on activeCycleDayKey instead of raw nowTickMs
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [firestoreAiNewsTodayCount, liveNewsRawItems, baseTopics, deletedTopicIds, activeCycleDayKey, user?.uid]);
+  // Pure Firestore + Cloudinary feed: never inject raw external RSS/AI items directly into Kijiweni
+  const liveNewsBaseTopics = useMemo<Topic[]>(() => [], []);
 
   const topics = useMemo(() => {
     const includeOlder =
@@ -2516,9 +2618,26 @@ function ForumShell() {
         : [...filteredByCycle, ...liveSyndicated].sort(
             (a, b) => getEffectiveSortMs(b) - getEffectiveSortMs(a)
           );
-    const visibleMerged = mergedWithLive.filter(
-      (item) => !hiddenAiTopicIds.has(item.id) && !isAiTopicDeletedOrHidden(item, deletedAiReg)
-    );
+    const visibleMerged = mergedWithLive.filter((item) => {
+      if (hiddenAiTopicIds.has(item.id) || isAiTopicDeletedOrHidden(item, deletedAiReg)) {
+        return false;
+      }
+      // Enforce photo-only rule on all Kijiweni news/AI/syndicated posts stored in Firestore + Cloudinary
+      if (
+        normalizeBoardCategory(item.category) === 'Kijiweni' &&
+        (item.id.startsWith('live_news_') ||
+          item.authorId === 'malosha_live_wire' ||
+          item.isAiNews ||
+          Boolean(item.newsSource) ||
+          Boolean(item.newsCategory))
+      ) {
+        const hasAnyValidImg =
+          (Array.isArray(item.images) && item.images.some((u) => hasValidNewsImageUrl(u))) ||
+          hasValidNewsImageUrl(item.coverImage || '');
+        if (!hasAnyValidImg) return false;
+      }
+      return true;
+    });
     if (isBanned) return [];
     if (isSuspended) {
       return visibleMerged.filter((item) => normalizeBoardCategory(item.category) === 'Kijiweni');
@@ -2613,11 +2732,12 @@ function ForumShell() {
     }
 
     const TOPICS_CACHE_TTL_MS = 12 * 60 * 1000;
-    const PUBLIC_PAGE_SIZE = 24;
+    const PUBLIC_PAGE_SIZE = 350;
     const cache = topicsBoardCacheRef.current;
     const uid = user.uid;
-    const cacheExpired = cache.uid !== uid || Date.now() - cache.ts >= TOPICS_CACHE_TTL_MS;
-    if (cacheExpired) {
+    const isAccountSwitch = cache.uid !== uid;
+    const cacheExpired = isAccountSwitch || Date.now() - cache.ts >= TOPICS_CACHE_TTL_MS;
+    if (isAccountSwitch) {
       cache.uid = uid;
       cache.ts = Date.now();
       cache.publicLoaded = false;
@@ -2633,6 +2753,15 @@ function ForumShell() {
       cache.ownTopics = [];
       cache.adminArchivedLoaded = false;
       cache.adminArchivedMakala = [];
+    } else if (cacheExpired) {
+      cache.ts = Date.now();
+      cache.publicLoaded = false;
+      cache.publicPageRequested = 0;
+      cache.lastPublicDoc = null;
+      cache.makalaLoaded = false;
+      cache.fursaLoaded = false;
+      cache.ownLoaded = false;
+      cache.adminArchivedLoaded = false;
     }
 
     const needPublic =
@@ -2649,9 +2778,15 @@ function ForumShell() {
     const path = 'topics';
     const mergeTopicLists = () => {
       const hiddenDeleted = deletedTopicIdsRef.current;
+      const nowMs = Date.now();
       const byId = new Map<string, Topic>();
       for (const item of cache.publicTopics) {
-        if (!hiddenDeleted.has(item.id) && item.status !== 'archived' && item.status !== 'private') {
+        if (
+          !hiddenDeleted.has(item.id) &&
+          item.status !== 'archived' &&
+          item.status !== 'private' &&
+          !isTopicExpiredAtMidnight30(item, nowMs)
+        ) {
           byId.set(item.id, item);
         }
       }
@@ -2676,8 +2811,8 @@ function ForumShell() {
         }
       }
       const merged = Array.from(byId.values()).sort((a, b) => {
-        const msA = a.createdAt ? a.createdAt.toMillis() : Date.now();
-        const msB = b.createdAt ? b.createdAt.toMillis() : Date.now();
+        const msA = a.createdAt ? a.createdAt.toMillis() : nowMs;
+        const msB = b.createdAt ? b.createdAt.toMillis() : nowMs;
         return msB - msA;
       });
       hasLoadedInitialTopicsRef.current = true;
@@ -2711,35 +2846,61 @@ function ForumShell() {
       tasks.push(
         (async () => {
           try {
-            const isNextPage = cache.publicLoaded && cache.lastPublicDoc !== null;
-            const q = isNextPage
-              ? query(
-                  collection(db, path),
-                  where('status', 'in', ['open', 'locked']),
-                  orderBy('createdAt', 'desc'),
-                  startAfter(cache.lastPublicDoc!),
-                  limit(PUBLIC_PAGE_SIZE)
-                )
-              : query(
-                  collection(db, path),
-                  where('status', 'in', ['open', 'locked']),
-                  orderBy('createdAt', 'desc'),
-                  limit(PUBLIC_PAGE_SIZE)
-                );
-            const snap = await getDocs(q);
-            if (cancelled) return;
-            const fetched = snap.docs.map((d) => mapTopicSnapshotDoc(d));
-            if (isNextPage) {
-              const existingMap = new Map(cache.publicTopics.map((t) => [t.id, t]));
-              fetched.forEach((t) => existingMap.set(t.id, t));
-              cache.publicTopics = Array.from(existingMap.values());
-            } else {
-              cache.publicTopics = fetched;
+            // Paginate cleanly using single-field status index (zero composite index required)
+            // so ALL active posts across accounts load reliably without 250-doc __name__ truncation.
+            const collected: Topic[] = [];
+            let cursor = cache.publicLoaded && cache.lastPublicDoc ? cache.lastPublicDoc : null;
+            let lastFetchedDoc: QueryDocumentSnapshot<DocumentData> | null = cursor;
+            let exhausted = true;
+            const maxPagesPerSweep = 1;
+            for (let page = 0; page < maxPagesPerSweep; page += 1) {
+              const q = cursor
+                ? query(
+                    collection(db, path),
+                    where('status', 'in', ['open', 'locked']),
+                    startAfter(cursor),
+                    limit(PUBLIC_PAGE_SIZE)
+                  )
+                : query(
+                    collection(db, path),
+                    where('status', 'in', ['open', 'locked']),
+                    limit(PUBLIC_PAGE_SIZE)
+                  );
+              const snap = await getDocs(q);
+              if (cancelled) return;
+              for (const d of snap.docs) {
+                collected.push(mapTopicSnapshotDoc(d));
+              }
+              if (snap.docs.length > 0) {
+                lastFetchedDoc = snap.docs[snap.docs.length - 1];
+              }
+              if (snap.docs.length < PUBLIC_PAGE_SIZE) {
+                exhausted = true;
+                break;
+              }
+              cursor = snap.docs[snap.docs.length - 1];
+              exhausted = page === maxPagesPerSweep - 1 ? false : true;
             }
-            if (snap.docs.length > 0) {
-              cache.lastPublicDoc = snap.docs[snap.docs.length - 1];
+            const nowMs = Date.now();
+            const mergedMap = new Map<string, Topic>();
+            for (const existing of cache.publicTopics) {
+              if (!isTopicExpiredAtMidnight30(existing, nowMs)) {
+                mergedMap.set(existing.id, existing);
+              }
             }
-            const exhausted = snap.docs.length < PUBLIC_PAGE_SIZE;
+            for (const fresh of collected) {
+              if (!isTopicExpiredAtMidnight30(fresh, nowMs)) {
+                mergedMap.set(fresh.id, fresh);
+              }
+            }
+            cache.publicTopics = Array.from(mergedMap.values()).sort((a, b) => {
+              const msA = a.createdAt ? a.createdAt.toMillis() : nowMs;
+              const msB = b.createdAt ? b.createdAt.toMillis() : nowMs;
+              return msB - msA;
+            });
+            if (lastFetchedDoc) {
+              cache.lastPublicDoc = lastFetchedDoc;
+            }
             cache.publicLoaded = true;
             cache.publicPageRequested = topicsPageTick;
             cache.publicExhausted = exhausted;
@@ -2749,25 +2910,6 @@ function ForumShell() {
             if (isQuotaExceededError(error)) {
               markFirestoreQuotaExceeded(error);
               return;
-            }
-            if ((error as { code?: string })?.code === 'failed-precondition') {
-              try {
-                const fallbackSnap = await getDocs(
-                  query(
-                    collection(db, path),
-                    where('status', 'in', ['open', 'locked']),
-                    limit(PUBLIC_PAGE_SIZE)
-                  )
-                );
-                if (cancelled) return;
-                cache.publicTopics = fallbackSnap.docs.map((d) => mapTopicSnapshotDoc(d));
-                cache.publicLoaded = true;
-                cache.publicPageRequested = topicsPageTick;
-                cache.publicExhausted = true;
-                setHasMoreCloudTopics(false);
-              } catch (fallbackErr) {
-                if (isQuotaExceededError(fallbackErr)) markFirestoreQuotaExceeded(fallbackErr);
-              }
             }
           }
         })()
@@ -4816,7 +4958,7 @@ function ForumShell() {
         if (t.id.startsWith('live_news_')) return false;
         if (t.status === 'private' || t.status === 'archived') return false;
         if (normalizeBoardCategory(t.category) !== board) return false;
-        if (user?.uid && t.authorId === user.uid) return false;
+        if (user?.uid && t.authorId === user.uid && !t.isAiNews && !t.newsSource) return false;
         if (readTopicIds.has(t.id)) return false;
         const createdMs = t.createdAt ? t.createdAt.toMillis() : Date.now();
         return createdMs >= todayStartMs && createdMs > cutoff;
@@ -4895,14 +5037,15 @@ function ForumShell() {
     [effectiveUserNotifications, todayStartMs]
   );
 
-  // Cached owner-controlled navigation setting (ONLY when signed in)
+  // Real-time owner-controlled navigation setting (subscribed immediately so hidden modules never flash on login)
   useEffect(() => {
-    if (!authReady || !user) return;
     const unsub = subscribeSiteNavSettings((settings) => {
+      setOwnerAllowedModules(settings.ownerAllowedModules);
       setHideVideoTabForUsers(settings.hideVideoTabForUsers);
       setHideMpollTabForUsers(Boolean(settings.hideMpollTabForUsers));
       const hideGoogle = Boolean(settings.hideGoogleSignInForUsers);
       setHideGoogleSignInForUsers(hideGoogle);
+      setSiteNavLoaded(true);
       try {
         window.localStorage.setItem(MALOSHA_HIDE_GOOGLE_CACHE_KEY, hideGoogle ? '1' : '0');
       } catch {
@@ -4910,17 +5053,16 @@ function ForumShell() {
       }
     });
     return () => unsub();
-  }, [authReady, user?.uid]);
+  }, []);
 
-  // Cached owner-controlled AI Autopilot config (ONLY when signed in)
+  // Real-time owner/assistant-controlled AI Autopilot & 24/7 Live Sync config
   useEffect(() => {
-    if (!authReady || !user) return;
     const unsub = subscribeAiAutopilotSettings((settings) => {
       setAiAutopilotSettings(settings);
       setAiAutopilotLoaded(true);
     });
     return () => unsub();
-  }, [authReady, user?.uid]);
+  }, []);
 
   // Cached global platform lock check (ONLY when signed in)
   useEffect(() => {
@@ -5486,7 +5628,7 @@ function ForumShell() {
 
   const handleUpdateAiAutopilotSettings = useCallback(
     async (next: AiAutopilotSettings) => {
-      if (!user || !isAdmin) return;
+      if (!user || (!isAdmin && !isAiNewsAssistantEmail(user.email))) return;
       const optimistic: AiAutopilotSettings = {
         ...next,
         updatedBy: user.uid,
@@ -5498,8 +5640,8 @@ function ForumShell() {
         await updateAiAutopilotSettings(user.uid, next);
         showToast(
           tr(
-            'Mipangilio ya M-Ai Auto-Publisher imehifadhiwa.',
-            'M-Ai Auto-Publisher settings saved.'
+            'Mipangilio ya mzunguko wa habari imehifadhiwa.',
+            'Live news sync settings saved.'
           )
         );
       } catch (err) {
@@ -5507,6 +5649,34 @@ function ForumShell() {
           err instanceof Error
             ? err.message
             : tr('Imeshindwa kuhifadhi mipangilio ya AI.', 'Failed to save AI Autopilot settings.'),
+          'error'
+        );
+      }
+    },
+    [user, isAdmin, showToast, tr]
+  );
+
+  const handleUpdateOwnerAllowedModules = useCallback(
+    async (modules: AppModuleId[]) => {
+      if (!user || (!isAdmin && !isAiNewsAssistantEmail(user.email))) return;
+      const cleaned = sanitizeEnabledModules(modules) || ['kijiweni'];
+      setOwnerAllowedModules(cleaned);
+      setHideVideoTabForUsers(!cleaned.includes('video'));
+      try {
+        await updateSiteNavSettings(user.uid, {
+          ownerAllowedModules: cleaned,
+        });
+        showToast(
+          tr(
+            'Maamuzi ya vipengele vinavyoonekana kwa watumiaji yamehifadhiwa!',
+            'Owner module visibility permissions saved!'
+          )
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : tr('Imeshindwa kuhifadhi ruhusa za vipengele.', 'Failed to update allowed modules.'),
           'error'
         );
       }
@@ -5607,22 +5777,32 @@ function ForumShell() {
   }, []);
 
   const announceFreshAiNews = useCallback(
-    (newCount: number, sampleTitle?: string) => {
+    (newCount: number, sampleTopic?: Topic | string) => {
       if (newCount <= 0) return;
       const now = Date.now();
-      // Rate-limit live alerts cleanly to once per ~55 seconds ("kila dakika")
-      if (now - lastAiNewsNotifAtRef.current < 55 * 1000) return;
+      // Rate-limit live alerts cleanly to once per ~28 seconds as continuous Cloudinary -> Firestore posts stream in
+      if (now - lastAiNewsNotifAtRef.current < 28 * 1000) return;
       lastAiNewsNotifAtRef.current = now;
 
       playIncomingMessageSound();
       const tFn = trRef.current;
-      const headline = (sampleTitle || tFn('Habari mpya Kijiweni', 'Fresh Kijiweni News')).trim().slice(0, 110);
-      const alertTitle = tFn('Habari Mpya · Kijiweni', 'Breaking News · Kijiweni');
+      const topicObj = typeof sampleTopic === 'object' && sampleTopic ? sampleTopic : undefined;
+      const rawTitle = topicObj?.title || (typeof sampleTopic === 'string' ? sampleTopic : '');
+      const headline = (rawTitle || tFn('Habari mpya Kijiweni', 'Fresh Kijiweni News')).trim().slice(0, 110);
+      const sourceLabel = (topicObj?.newsSource || '').trim();
+      const coverUrl = topicObj?.coverImage || topicObj?.images?.[0] || '';
+      const topicId = topicObj?.id || '';
+
+      const alertTitle = sourceLabel
+        ? `${tFn('Habari Mpya', 'Breaking News')} · ${sourceLabel}`
+        : tFn('Habari Mpya · Kijiweni', 'Breaking News · Kijiweni');
       const alertBody =
         newCount === 1
-          ? headline
+          ? sourceLabel
+            ? `${sourceLabel}: ${headline}`
+            : headline
           : tFn(
-              `Habari mpya ${newCount} zimeingia: ${headline}`,
+              `Kuna habari mpya ${newCount}: ${headline}`,
               `${newCount} new stories arrived: ${headline}`
             );
 
@@ -5630,220 +5810,198 @@ function ForumShell() {
       void sendPhoneNotification({
         title: alertTitle,
         body: alertBody.slice(0, 150),
-        url: '/?tab=kijiweni',
+        url: topicId ? `/?mada=${encodeURIComponent(topicId)}` : '/?tab=kijiweni',
         tag: 'malosha-kijiweni-ai-news',
         renotify: true,
         timestampMs: now,
         badgeCount: Math.max(1, totalAppUnreadCountRef.current + newCount),
+        ...(topicId ? { topicId } : {}),
+        ...(coverUrl ? { image: coverUrl } : {}),
       });
     },
     [showToast]
   );
 
-  // Real-time lightweight Kijiweni listener (limit 15) so readers see newly published Firestore+Cloudinary news every minute
+  // Real-time Kijiweni Firestore listener (always active while signed in, streams every second/minute with automatic fallback)
   useEffect(() => {
     if (
       !authReady ||
       !user ||
       isBanned ||
       !hasKijiweniModule ||
-      activeTab !== 'kijiweni' ||
       isFirestoreQuotaCooldownActive()
     ) {
       return;
     }
 
+    let cancelled = false;
     let initialized = false;
+    let fallbackUnsub: (() => void) | null = null;
     const seenIds = new Set<string>();
-    const liveQuery = query(
-      collection(db, 'topics'),
-      where('status', 'in', ['open', 'locked']),
-      orderBy('createdAt', 'desc'),
-      limit(15)
-    );
 
-    const unsubscribe = onSnapshot(
-      liveQuery,
-      (snap) => {
-        const nowMs = Date.now();
-        const incoming = snap.docs
-          .map((d) => mapTopicSnapshotDoc(d))
-          .filter(
-            (item) =>
-              !deletedTopicIdsRef.current.has(item.id) &&
-              item.status !== 'archived' &&
-              item.status !== 'private' &&
-              !isTopicExpiredAtMidnight30(item, nowMs)
-          );
+    const hasDocUpdated = (prev: Topic | undefined, next: Topic): boolean => {
+      if (!prev) return true;
+      if ((prev.createdAt?.toMillis() ?? 0) !== (next.createdAt?.toMillis() ?? 0)) return true;
+      if ((prev.updatedAt?.toMillis() ?? 0) !== (next.updatedAt?.toMillis() ?? 0)) return true;
+      if ((prev.coverImage || '') !== (next.coverImage || '')) return true;
+      if ((prev.repliesCount || 0) !== (next.repliesCount || 0)) return true;
+      if ((prev.upvotesCount || 0) !== (next.upvotesCount || 0)) return true;
+      if ((prev.sharesCount || 0) !== (next.sharesCount || 0)) return true;
+      if (prev.title !== next.title || prev.status !== next.status) return true;
+      return false;
+    };
 
-        const newlyArrivedAi: Topic[] = [];
-        for (const item of incoming) {
-          if (!seenIds.has(item.id)) {
-            seenIds.add(item.id);
-            if (initialized && (item.isAiNews || item.newsSource)) {
-              newlyArrivedAi.push(item);
+    const handleLiveSnapshot = (snap: QuerySnapshot<DocumentData>, isFullList: boolean) => {
+      if (cancelled) return;
+      const nowMs = Date.now();
+      const incoming = snap.docs
+        .map((d) => mapTopicSnapshotDoc(d))
+        .filter(
+          (item) =>
+            !deletedTopicIdsRef.current.has(item.id) &&
+            item.status !== 'archived' &&
+            item.status !== 'private' &&
+            !isTopicExpiredAtMidnight30(item, nowMs)
+        );
+
+      const removedIds = new Set<string>();
+      for (const change of snap.docChanges()) {
+        if (change.type === 'removed') {
+          const removedTopic = mapTopicSnapshotDoc(change.doc);
+          // Never drop active today-cycle posts on transient unordered snapshot window shifts;
+          // only remove posts that are explicitly deleted, archived/private, or expired past 00:30 AM EAT.
+          if (
+            deletedTopicIdsRef.current.has(removedTopic.id) ||
+            removedTopic.status === 'archived' ||
+            removedTopic.status === 'private' ||
+            isTopicExpiredAtMidnight30(removedTopic, nowMs)
+          ) {
+            removedIds.add(removedTopic.id);
+          }
+        }
+      }
+
+      const newlyArrivedLive: Topic[] = [];
+      for (const item of incoming) {
+        if (!seenIds.has(item.id)) {
+          seenIds.add(item.id);
+          if (initialized && (item.isAiNews || item.newsSource || item.authorId !== user.uid)) {
+            newlyArrivedLive.push(item);
+          }
+        }
+      }
+      const wasInitialized = initialized;
+      initialized = true;
+
+      if (incoming.length === 0 && removedIds.size === 0) return;
+
+      const cache = topicsBoardCacheRef.current;
+      const cacheMap = new Map(cache.publicTopics.map((t) => [t.id, t]));
+      let cacheChanged = false;
+      for (const rid of removedIds) {
+        if (cacheMap.delete(rid)) cacheChanged = true;
+      }
+      for (const item of incoming) {
+        const existing = cacheMap.get(item.id);
+        if (hasDocUpdated(existing, item)) {
+          cacheMap.set(item.id, item);
+          cacheChanged = true;
+        }
+      }
+      if (cacheChanged) {
+        cache.publicTopics = Array.from(cacheMap.values()).sort((a, b) => {
+          const msA = a.createdAt ? a.createdAt.toMillis() : nowMs;
+          const msB = b.createdAt ? b.createdAt.toMillis() : nowMs;
+          return msB - msA;
+        });
+      }
+
+      if (cacheChanged || !wasInitialized) {
+        setBaseTopics((prev) => {
+          const byId = new Map(prev.map((t) => [t.id, t]));
+          let changed = false;
+          for (const rid of removedIds) {
+            if (byId.delete(rid)) changed = true;
+          }
+          for (const item of incoming) {
+            const existing = byId.get(item.id);
+            if (hasDocUpdated(existing, item)) {
+              byId.set(item.id, item);
+              changed = true;
             }
           }
-        }
-        const wasInitialized = initialized;
-        initialized = true;
-
-        if (incoming.length === 0) return;
-
-        // Merge into board cache without dropping older scrolled pages
-        const cache = topicsBoardCacheRef.current;
-        const cacheMap = new Map(cache.publicTopics.map((t) => [t.id, t]));
-        let cacheChanged = false;
-        for (const item of incoming) {
-          if (!cacheMap.has(item.id)) {
-            cacheMap.set(item.id, item);
-            cacheChanged = true;
-          }
-        }
-        if (cacheChanged) {
-          cache.publicTopics = Array.from(cacheMap.values()).sort((a, b) => {
+          if (!changed) return prev;
+          const next = Array.from(byId.values()).sort((a, b) => {
             const msA = a.createdAt ? a.createdAt.toMillis() : nowMs;
             const msB = b.createdAt ? b.createdAt.toMillis() : nowMs;
             return msB - msA;
           });
-        }
+          hasLoadedInitialTopicsRef.current = true;
+          writeCachedTopics(next);
+          return next;
+        });
+      }
 
-        if (cacheChanged || !wasInitialized) {
-          setBaseTopics((prev) => {
-            const byId = new Map(prev.map((t) => [t.id, t]));
-            let added = 0;
-            for (const item of incoming) {
-              if (!byId.has(item.id)) {
-                byId.set(item.id, item);
-                added += 1;
-              }
-            }
-            if (added === 0) return prev;
-            const next = Array.from(byId.values()).sort((a, b) => {
-              const msA = a.createdAt ? a.createdAt.toMillis() : nowMs;
-              const msB = b.createdAt ? b.createdAt.toMillis() : nowMs;
-              return msB - msA;
-            });
-            writeCachedTopics(next);
-            return next;
-          });
-        }
+      if (newlyArrivedLive.length > 0) {
+        pushXNewPostNotice(
+          newlyArrivedLive.map((it) => ({
+            id: it.id,
+            authorName: it.newsSource || it.authorName || 'Habari',
+            authorPhoto: it.coverImage || it.images?.[0] || '',
+            timestampMs: it.createdAt ? it.createdAt.toMillis() : nowMs,
+          }))
+        );
+        announceFreshAiNews(newlyArrivedLive.length, newlyArrivedLive[0]);
+      }
+    };
 
-        if (newlyArrivedAi.length > 0) {
-          pushXNewPostNotice(
-            newlyArrivedAi.map((it) => ({
-              id: it.id,
-              authorName: it.newsSource || it.authorName || 'Habari',
-              authorPhoto: it.coverImage || it.images?.[0] || '',
-              timestampMs: it.createdAt ? it.createdAt.toMillis() : nowMs,
-            }))
-          );
-          announceFreshAiNews(newlyArrivedAi.length, newlyArrivedAi[0]?.title);
-        }
-      },
+    // Use single-field status query without composite index requirement so real-time listener NEVER fails across accounts
+    const liveQuery = query(
+      collection(db, 'topics'),
+      where('status', 'in', ['open', 'locked']),
+      limit(750)
+    );
+
+    const unsubscribe = onSnapshot(
+      liveQuery,
+      (snap) => handleLiveSnapshot(snap, true),
       (err) => {
         if (isQuotaExceededError(err)) {
           markFirestoreQuotaExceeded(err);
+          return;
+        }
+        if (!cancelled && !fallbackUnsub) {
+          const safeQuery = query(
+            collection(db, 'topics'),
+            where('status', 'in', ['open', 'locked']),
+            limit(350)
+          );
+          fallbackUnsub = onSnapshot(
+            safeQuery,
+            (snap) => handleLiveSnapshot(snap, false),
+            (err2) => {
+              if (isQuotaExceededError(err2)) markFirestoreQuotaExceeded(err2);
+            }
+          );
         }
       }
     );
 
     return () => {
+      cancelled = true;
       unsubscribe();
+      fallbackUnsub?.();
     };
   }, [
     authReady,
     user?.uid,
     isBanned,
     hasKijiweniModule,
-    activeTab,
     pushXNewPostNotice,
     announceFreshAiNews,
   ]);
 
-  const syncLivePublicNews = useCallback(
-    async (forceRefresh = false, announceNew = true) => {
-      if (liveNewsSyncInFlightRef.current) return 0;
-      if (!forceRefresh && firestoreAiNewsTodayCountRef.current >= 5) {
-        setLoadingLiveNews(false);
-        return 0;
-      }
-      if (!forceRefresh && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        return 0;
-      }
-      liveNewsSyncInFlightRef.current = true;
-      lastLiveNewsSyncAtRef.current = Date.now();
-      try {
-        const currentCycleDay = getAiNewsCycleDayKey();
-        if (lastKnownCycleDayRef.current !== currentCycleDay) {
-          lastKnownCycleDayRef.current = currentCycleDay;
-          clearStaleDailyNewsPools(currentCycleDay);
-          applyPurgedTopicIdsToState([]);
-          liveNewsSeenIdsRef.current = new Set();
-          liveNewsInitializedRef.current = false;
-          setLiveNewsRawItems([]);
-          setLiveNewsBannerCount(0);
-          setXNewPostsBanner(null);
-          setNowTickMs(Date.now());
-        }
-
-        const fetchedItems = await fetchLiveAutopublishNews(forceRefresh);
-        const { mergedPool } = mergeIntoDailyNewsPool(fetchedItems || [], currentCycleDay, 900);
-        const sourceItems = mergedPool.length > 0 ? mergedPool : fetchedItems || [];
-        if (sourceItems.length === 0) return 0;
-
-        const deletedAiReg = readDeletedAiRegistry(activeUidRef.current);
-        const visibleItems: AutopublishNewsItem[] = [];
-        const newlyArrived: AutopublishNewsItem[] = [];
-        const incomingKeys = new Set<string>();
-        for (const it of sourceItems) {
-          if (!hasValidNewsImageUrl(it.imageUrl)) continue;
-          const topicId = buildLiveNewsTopicId(it.link || it.id, it.originalTitle || it.title);
-          if (isRawAiNewsItemDeletedOrHidden(it, topicId, deletedAiReg)) continue;
-          visibleItems.push(it);
-          const key = (it.link || it.id || it.title || '').trim().toLowerCase();
-          if (!key) continue;
-          incomingKeys.add(key);
-          if (liveNewsInitializedRef.current && !liveNewsSeenIdsRef.current.has(key)) {
-            newlyArrived.push(it);
-          }
-        }
-        if (!liveNewsInitializedRef.current) {
-          liveNewsInitializedRef.current = true;
-        }
-        liveNewsSeenIdsRef.current = new Set([...liveNewsSeenIdsRef.current, ...incomingKeys]);
-        if (newlyArrived.length > 0 || visibleItems.length !== liveNewsRawItemsCountRef.current) {
-          liveNewsRawItemsCountRef.current = visibleItems.length;
-          setLiveNewsRawItems(visibleItems);
-          setNowTickMs(Date.now());
-        }
-
-        if (announceNew && newlyArrived.length > 0) {
-          const newCount = newlyArrived.length;
-
-          setLiveNewsBannerCount((prev) => prev + newCount);
-          pushXNewPostNotice(
-            newlyArrived.map((item) => ({
-              id: buildLiveNewsTopicId(item.link || item.id, item.originalTitle || item.title),
-              authorName: item.source || 'Habari',
-              authorPhoto: item.imageUrl || '',
-              timestampMs: Math.min(Date.parse(item.publishedAt || '') || Date.now(), Date.now()),
-            }))
-          );
-          announceFreshAiNews(newCount, newlyArrived[0]?.title);
-        }
-        return newlyArrived.length;
-      } catch {
-        return 0;
-      } finally {
-        liveNewsSyncInFlightRef.current = false;
-        setLoadingLiveNews(false);
-      }
-    },
-    [pushXNewPostNotice, applyPurgedTopicIdsToState, announceFreshAiNews]
-  );
-
-  // Mobile-friendly live news monitoring (2-minute visible interval, throttled focus resume, plus 00:30 AM EAT wipe)
+  // Cycle day / 00:30 AM EAT midnight watcher (Firestore + UI purge, never pulls raw RSS for readers)
   useEffect(() => {
     if (!authReady) return;
     if (!hasKijiweniModule) {
@@ -5862,18 +6020,8 @@ function ForumShell() {
       setLoadingLiveNews(false);
       return;
     }
-    let cancelled = false;
-    void whenFirestoreConnected.then(() => {
-      if (!cancelled) {
-        void syncLivePublicNews(false, false);
-      }
-    });
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void syncLivePublicNews(false, true);
-      }
-    }, 120 * 1000);
-    const midnightWatcherId = window.setInterval(() => {
+    setLoadingLiveNews(false);
+    const checkCycleRollover = () => {
       const cycleNow = getAiNewsCycleDayKey();
       if (lastKnownCycleDayRef.current !== cycleNow) {
         lastKnownCycleDayRef.current = cycleNow;
@@ -5887,30 +6035,46 @@ function ForumShell() {
         setXNewPostsBanner(null);
         setNowTickMs(Date.now());
         if (user && (isAdmin || isAiNewsAssistantEmail(user.email)) && !platformLock.isLocked) {
-          void purgeExpiredAiNewsAtMidnight30(topicsRef.current, user, isAdmin, {
-            forceScan: true,
-            onPurgedIds: applyPurgedTopicIdsToState,
-          });
+          void (async () => {
+            try {
+              const { resetAutopublishCycleCooldowns, runAutopublishCycle } = await import(
+                './services/aiAutoPublishService'
+              );
+              resetAutopublishCycleCooldowns();
+              await purgeExpiredAiNewsAtMidnight30(topicsRef.current, user, isAdmin, {
+                forceScan: true,
+                onPurgedIds: applyPurgedTopicIdsToState,
+              });
+              if (!aiAutopilotInFlightRef.current) {
+                aiAutopilotInFlightRef.current = true;
+                try {
+                  await runAutopublishCycle({
+                    user,
+                    authorDisplayName:
+                      userProfile?.displayName || user.displayName || 'Msaidizi wa Habari',
+                    settings: aiAutopilotSettingsRef.current,
+                    existingTopics: [],
+                    isAdmin,
+                    isSuspended,
+                    isBanned,
+                    batchCount: 15,
+                  });
+                } finally {
+                  aiAutopilotInFlightRef.current = false;
+                }
+              }
+            } catch {
+              // Auto-publisher polling will continue seamlessly
+            }
+          })();
         }
-        void syncLivePublicNews(true, true);
-      }
-    }, 60 * 1000);
-    const handleVisibilityResume = () => {
-      if (
-        document.visibilityState === 'visible' &&
-        Date.now() - lastLiveNewsSyncAtRef.current >= 90 * 1000
-      ) {
-        void syncLivePublicNews(false, true);
       }
     };
-    document.addEventListener('visibilitychange', handleVisibilityResume);
+    const midnightWatcherId = window.setInterval(checkCycleRollover, 15 * 1000);
     return () => {
-      cancelled = true;
-      window.clearInterval(intervalId);
       window.clearInterval(midnightWatcherId);
-      document.removeEventListener('visibilitychange', handleVisibilityResume);
     };
-  }, [authReady, user?.uid, cachedSession, hasKijiweniModule, syncLivePublicNews, user, isAdmin, platformLock.isLocked, applyPurgedTopicIdsToState]);
+  }, [authReady, user?.uid, cachedSession, hasKijiweniModule, user, isAdmin, isSuspended, isBanned, userProfile?.displayName, platformLock.isLocked, applyPurgedTopicIdsToState]);
 
   const handleRefreshKijiweniNews = useCallback(async () => {
     if (refreshingKijiweniNews || !user) return;
@@ -5920,10 +6084,14 @@ function ForumShell() {
       persistKijiweniXAckMs(Date.now());
       setLiveNewsBannerCount(0);
       setXNewPostsBanner(null);
+      setFocusedNewPostIds([]);
       applyPurgedTopicIdsToState([]);
-      topicsBoardCacheRef.current.ts = 0;
+      const cache = topicsBoardCacheRef.current;
+      cache.ts = 0;
+      cache.publicLoaded = false;
+      cache.publicPageRequested = 0;
+      cache.lastPublicDoc = null;
       setTopicsRefreshTick((prev) => prev + 1);
-      const liveNewCount = await syncLivePublicNews(true, true);
       if (user && (isAdmin || isAiNewsAssistantEmail(user.email)) && !platformLock.isLocked) {
         await purgeExpiredAiNewsAtMidnight30(topicsRef.current, user, isAdmin, {
           forceScan: true,
@@ -5932,49 +6100,105 @@ function ForumShell() {
       }
       if (
         user &&
-        isAiNewsAssistantEmail(user.email) &&
+        (isAdmin || isAiNewsAssistantEmail(user.email)) &&
         !isSuspended &&
         !isBanned &&
-        !platformLock.isLocked &&
-        !aiAutopilotInFlightRef.current
+        !platformLock.isLocked
       ) {
-        aiAutopilotInFlightRef.current = true;
-        try {
-          const { runAutopublishCycle } = await import('./services/aiAutoPublishService');
-          const res = await runAutopublishCycle({
-            user,
-            authorDisplayName: userProfile?.displayName || user.displayName || 'Msaidizi wa Habari',
-            settings: aiAutopilotSettingsRef.current,
-            existingTopics: topicsRef.current,
-            isSuspended,
-            isBanned,
-            manualBoard: 'Kijiweni',
-            batchCount: 10,
-          });
-          if (res.status === 'published') {
-            topicsBoardCacheRef.current.ts = 0;
-            setTopicsRefreshTick((prev) => prev + 1);
-            const count = res.results?.filter((r) => r.status === 'published').length ?? 1;
-            showToast(
-              tr(
-                `Habari mpya ${count} za Kijiweni zimechapishwa!`,
-                `${count} fresh Kijiweni news posts published!`
-              )
-            );
-            return;
+        // Wait briefly if a background cycle is already in progress instead of silently skipping
+        for (let waitStep = 0; waitStep < 10 && aiAutopilotInFlightRef.current; waitStep += 1) {
+          await new Promise((resolve) => window.setTimeout(resolve, 450));
+        }
+        if (!aiAutopilotInFlightRef.current) {
+          aiAutopilotInFlightRef.current = true;
+          try {
+            const { runAutopublishCycle } = await import('./services/aiAutoPublishService');
+            const res = await runAutopublishCycle({
+              user,
+              authorDisplayName: userProfile?.displayName || user.displayName || 'Msaidizi wa Habari',
+              settings: aiAutopilotSettingsRef.current,
+              existingTopics: topicsRef.current,
+              isAdmin,
+              isSuspended,
+              isBanned,
+              manualBoard: 'Kijiweni',
+              batchCount: 15,
+            });
+            if (res.status === 'published') {
+              cache.ts = 0;
+              cache.publicLoaded = false;
+              cache.publicPageRequested = 0;
+              cache.lastPublicDoc = null;
+              setTopicsRefreshTick((prev) => prev + 1);
+              const count = res.results?.filter((r) => r.status === 'published').length ?? 1;
+              showToast(
+                tr(
+                  `Habari mpya ${count} zimehifadhiwa Cloudinary & Firestore!`,
+                  `${count} fresh Kijiweni news posts saved to Cloudinary & Firestore!`
+                )
+              );
+              return;
+            }
+            if (res.status === 'error') {
+              showToast(
+                res.reason || tr('Imeshindwa kuvuta habari mpya sasa.', 'Failed to fetch fresh news right now.'),
+                'error'
+              );
+              return;
+            }
+            if (res.status === 'skipped' && res.reason) {
+              showToast(res.reason);
+              return;
+            }
+          } finally {
+            aiAutopilotInFlightRef.current = false;
           }
-        } finally {
-          aiAutopilotInFlightRef.current = false;
         }
       }
-      showToast(
-        liveNewCount > 0
-          ? tr(
-              `Habari mpya ${liveNewCount} zimepatikana Kijiweni!`,
-              `${liveNewCount} fresh news stories loaded in Kijiweni!`
+      if (!isFirestoreQuotaCooldownActive()) {
+        try {
+          const snap = await getDocs(
+            query(
+              collection(db, 'topics'),
+              where('status', 'in', ['open', 'locked']),
+              limit(250)
             )
-          : tr('Habari za Kijiweni zimesasishwa!', 'Kijiweni news feed refreshed!')
-      );
+          );
+          const nowMs = Date.now();
+          const freshDocs = snap.docs
+            .map((d) => mapTopicSnapshotDoc(d))
+            .filter(
+              (item) =>
+                !deletedTopicIdsRef.current.has(item.id) &&
+                item.status !== 'archived' &&
+                item.status !== 'private' &&
+                !isTopicExpiredAtMidnight30(item, nowMs)
+            );
+          if (freshDocs.length > 0) {
+            const cacheMap = new Map(cache.publicTopics.map((t) => [t.id, t]));
+            freshDocs.forEach((docItem) => cacheMap.set(docItem.id, docItem));
+            cache.publicTopics = Array.from(cacheMap.values()).sort((a, b) => {
+              const msA = a.createdAt ? a.createdAt.toMillis() : nowMs;
+              const msB = b.createdAt ? b.createdAt.toMillis() : nowMs;
+              return msB - msA;
+            });
+            setBaseTopics((prev) => {
+              const byId = new Map(prev.map((t) => [t.id, t]));
+              freshDocs.forEach((docItem) => byId.set(docItem.id, docItem));
+              const next = Array.from(byId.values()).sort((a, b) => {
+                const msA = a.createdAt ? a.createdAt.toMillis() : nowMs;
+                const msB = b.createdAt ? b.createdAt.toMillis() : nowMs;
+                return msB - msA;
+              });
+              writeCachedTopics(next);
+              return next;
+            });
+          }
+        } catch {
+          // Non-fatal fallback
+        }
+      }
+      showToast(tr('Machapisho kutoka Firestore yamesasishwa!', 'Firestore feed refreshed!'));
     } catch {
       showToast(tr('Imeshindwa kusasisha habari sasa.', 'Failed to refresh news right now.'), 'error');
     } finally {
@@ -5982,7 +6206,6 @@ function ForumShell() {
     }
   }, [
     refreshingKijiweniNews,
-    syncLivePublicNews,
     user,
     isAdmin,
     isSuspended,
@@ -6013,19 +6236,162 @@ function ForumShell() {
     };
   }, [authReady, loadingTopics, user, isAdmin, applyPurgedTopicIdsToState]);
 
-  // Background M-Ai Kijiweni & Makala Auto-Publisher (Strictly ONLY maloshadavid92@gmail.com, zero extra Firestore reads)
+  // Lightweight reconnect recovery sync alongside real-time onSnapshot (never polls on a tight interval)
   useEffect(() => {
-    const adminPausedAll =
-      Boolean(aiAutopilotSettings.updatedBy) &&
-      (!aiAutopilotSettings.enabled ||
-        (!aiAutopilotSettings.kijiweniEnabled && !aiAutopilotSettings.makalaEnabled));
+    if (
+      !authReady ||
+      !user ||
+      isBanned ||
+      !hasKijiweniModule ||
+      aiAutopilotSettings.alwaysSpinningRefresh === false ||
+      isFirestoreQuotaCooldownActive()
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const knownFeedIds = new Set<string>(topicsRef.current.map((t) => t.id));
+    let inFlight = false;
+    let lastRecoveryAt = 0;
+    const RECOVERY_COOLDOWN_MS = 60 * 1000;
+
+    const syncLatestDatabasePosts = async () => {
+      if (cancelled || inFlight || isFirestoreQuotaCooldownActive()) return;
+      const nowAttempt = Date.now();
+      if (nowAttempt - lastRecoveryAt < RECOVERY_COOLDOWN_MS) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      lastRecoveryAt = nowAttempt;
+      inFlight = true;
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, 'topics'),
+            where('status', 'in', ['open', 'locked']),
+            limit(200)
+          )
+        );
+        if (cancelled) return;
+        const nowMs = Date.now();
+        const incoming = snap.docs
+          .map((d) => mapTopicSnapshotDoc(d))
+          .filter(
+            (item) =>
+              !deletedTopicIdsRef.current.has(item.id) &&
+              item.status !== 'archived' &&
+              item.status !== 'private' &&
+              !isTopicExpiredAtMidnight30(item, nowMs)
+          );
+        if (incoming.length === 0) return;
+
+        const newlyDiscovered: Topic[] = [];
+        for (const item of incoming) {
+          if (!knownFeedIds.has(item.id)) {
+            knownFeedIds.add(item.id);
+            if (item.isAiNews || item.newsSource || item.authorId !== user.uid) {
+              newlyDiscovered.push(item);
+            }
+          }
+        }
+
+        const cache = topicsBoardCacheRef.current;
+        const cacheMap = new Map(cache.publicTopics.map((t) => [t.id, t]));
+        let changedAny = false;
+        for (const item of incoming) {
+          const prev = cacheMap.get(item.id);
+          if (
+            !prev ||
+            (prev.updatedAt?.toMillis() ?? 0) !== (item.updatedAt?.toMillis() ?? 0) ||
+            (prev.coverImage || '') !== (item.coverImage || '') ||
+            (prev.repliesCount || 0) !== (item.repliesCount || 0)
+          ) {
+            cacheMap.set(item.id, item);
+            changedAny = true;
+          }
+        }
+        if (changedAny) {
+          cache.publicTopics = Array.from(cacheMap.values()).sort((a, b) => {
+            const msA = a.createdAt ? a.createdAt.toMillis() : nowMs;
+            const msB = b.createdAt ? b.createdAt.toMillis() : nowMs;
+            return msB - msA;
+          });
+          setBaseTopics((prev) => {
+            const byId = new Map(prev.map((t) => [t.id, t]));
+            let localChanged = false;
+            for (const item of incoming) {
+              const ex = byId.get(item.id);
+              if (
+                !ex ||
+                (ex.updatedAt?.toMillis() ?? 0) !== (item.updatedAt?.toMillis() ?? 0) ||
+                (ex.coverImage || '') !== (item.coverImage || '') ||
+                (ex.repliesCount || 0) !== (item.repliesCount || 0)
+              ) {
+                byId.set(item.id, item);
+                localChanged = true;
+              }
+            }
+            if (!localChanged) return prev;
+            const next = Array.from(byId.values()).sort((a, b) => {
+              const msA = a.createdAt ? a.createdAt.toMillis() : nowMs;
+              const msB = b.createdAt ? b.createdAt.toMillis() : nowMs;
+              return msB - msA;
+            });
+            writeCachedTopics(next);
+            return next;
+          });
+        }
+
+        if (newlyDiscovered.length > 0) {
+          pushXNewPostNotice(
+            newlyDiscovered.map((it) => ({
+              id: it.id,
+              authorName: it.newsSource || it.authorName || 'Habari',
+              authorPhoto: it.coverImage || it.images?.[0] || '',
+              timestampMs: it.createdAt ? it.createdAt.toMillis() : nowMs,
+            }))
+          );
+          announceFreshAiNews(newlyDiscovered.length, newlyDiscovered[0]);
+        }
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          markFirestoreQuotaExceeded(err);
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const handleReconnectSync = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      void syncLatestDatabasePosts();
+    };
+    window.addEventListener('online', handleReconnectSync);
+    window.addEventListener('focus', handleReconnectSync);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', handleReconnectSync);
+      window.removeEventListener('focus', handleReconnectSync);
+    };
+  }, [
+    authReady,
+    user?.uid,
+    isBanned,
+    hasKijiweniModule,
+    aiAutopilotSettings.alwaysSpinningRefresh,
+    pushXNewPostNotice,
+    announceFreshAiNews,
+  ]);
+
+  // Background M-Ai Kijiweni & Makala Auto-Publisher (stays continuously in Inavuta Habari mode 24/7 while alwaysSpinningRefresh !== false)
+  useEffect(() => {
+    const adminPausedAll = aiAutopilotSettings.alwaysSpinningRefresh === false;
     if (
       !authReady ||
       !aiAutopilotLoaded ||
       !user ||
       isSuspended ||
       isBanned ||
-      !isAiNewsAssistantEmail(user.email) ||
+      (!isAdmin && !isAiNewsAssistantEmail(user.email)) ||
       adminPausedAll ||
       aiAutopilotSettings.blockedUids.includes(user.uid) ||
       platformLock.isLocked
@@ -6034,8 +6400,10 @@ function ForumShell() {
     }
 
     let cancelled = false;
+    let catchupTimer: number | null = null;
     const executeCycle = async () => {
       if (cancelled || aiAutopilotInFlightRef.current) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       aiAutopilotInFlightRef.current = true;
       try {
         const { runAutopublishCycle } = await import('./services/aiAutoPublishService');
@@ -6044,22 +6412,18 @@ function ForumShell() {
           authorDisplayName: userProfile?.displayName || user.displayName || 'Msaidizi wa Habari',
           settings: aiAutopilotSettingsRef.current,
           existingTopics: topicsRef.current,
+          isAdmin,
           isSuspended,
           isBanned,
         });
-        if (!cancelled && res.status === 'published') {
-          topicsBoardCacheRef.current.ts = 0;
-          setTopicsRefreshTick((prev) => prev + 1);
-          const publishedItems = (res.results || []).filter((r) => r.status === 'published');
-          const count = publishedItems.length || 1;
-          pushXNewPostNotice(
-            publishedItems.map((it) => ({
-              id: it.topicId,
-              authorName: userProfile?.displayName || user.displayName || 'Habari',
-              timestampMs: Date.now(),
-            }))
-          );
-          announceFreshAiNews(count, res.title || publishedItems[0]?.title);
+        // Keep pulling continuously toward daily quota whenever 24/7 Inavuta Habari is active
+        const maxDailyCap = Math.max(600, aiAutopilotSettingsRef.current.maxKijiweniPerDay || 800);
+        if (!cancelled && firestoreAiNewsTodayCountRef.current < maxDailyCap) {
+          const delayMs = res.status === 'published' ? 14000 : 20000;
+          if (catchupTimer !== null) window.clearTimeout(catchupTimer);
+          catchupTimer = window.setTimeout(() => {
+            if (!cancelled) void executeCycle();
+          }, delayMs);
         }
       } catch {
         // Non-fatal background helper; retries cleanly on next window
@@ -6068,49 +6432,66 @@ function ForumShell() {
       }
     };
 
-    const effectiveCadenceMs = Math.max(
-      60 * 1000,
-      Math.min(
-        (aiAutopilotSettings.intervalMinutes || 1) * 60 * 1000,
-        (aiAutopilotSettings.makalaIntervalMinutes || 360) * 60 * 1000
-      )
-    );
+    const rawIntervalMin = aiAutopilotSettings.intervalMinutes || 1;
+    const effectiveCadenceMs =
+      rawIntervalMin <= 1
+        ? 16 * 1000
+        : Math.max(
+            16 * 1000,
+            Math.min(
+              rawIntervalMin * 60 * 1000,
+              (aiAutopilotSettings.makalaIntervalMinutes || 360) * 60 * 1000
+            )
+          );
     const startupTimer = window.setTimeout(() => {
       void executeCycle();
-    }, 3500);
+    }, 900);
     const pollInterval = window.setInterval(() => {
       void executeCycle();
     }, effectiveCadenceMs);
 
+    const handleResumeTrigger = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      void executeCycle();
+    };
+    window.addEventListener('focus', handleResumeTrigger);
+    window.addEventListener('online', handleResumeTrigger);
+    document.addEventListener('visibilitychange', handleResumeTrigger);
+
     return () => {
       cancelled = true;
       window.clearTimeout(startupTimer);
+      if (catchupTimer !== null) window.clearTimeout(catchupTimer);
       window.clearInterval(pollInterval);
+      window.removeEventListener('focus', handleResumeTrigger);
+      window.removeEventListener('online', handleResumeTrigger);
+      document.removeEventListener('visibilitychange', handleResumeTrigger);
     };
   }, [
     authReady,
     aiAutopilotLoaded,
     user,
+    isAdmin,
     userProfile?.displayName,
     isSuspended,
     isBanned,
-    aiAutopilotSettings.updatedBy,
-    aiAutopilotSettings.enabled,
-    aiAutopilotSettings.kijiweniEnabled,
-    aiAutopilotSettings.makalaEnabled,
+    aiAutopilotSettings.alwaysSpinningRefresh,
     aiAutopilotSettings.intervalMinutes,
     aiAutopilotSettings.makalaIntervalMinutes,
+    aiAutopilotSettings.maxKijiweniPerDay,
     aiAutopilotSettings.blockedUids,
     platformLock.isLocked,
   ]);
 
-  // Clamp active tab to enabled modules and enforce owner-hidden Video rule
+  // Clamp active tab to enabled modules and enforce owner-hidden & owner-locked module rules
   useEffect(() => {
     if (activeTab === 'auth' || activeTab === 'safety') return;
     const allowed = isNavTabAllowedForModules(activeTab, activeEnabledModules, {
       hideVideo: hideVideoTabForCurrentUser,
       hideMpoll: false,
       isSuspended,
+      ownerAllowedModules,
+      isAdmin,
     });
     if (!allowed) {
       setActiveTab(firstEnabledTab);
@@ -6126,7 +6507,7 @@ function ForumShell() {
               : 'all'
       );
     }
-  }, [activeTab, activeEnabledModules, hideVideoTabForCurrentUser, isSuspended, firstEnabledTab]);
+  }, [activeTab, activeEnabledModules, hideVideoTabForCurrentUser, isSuspended, ownerAllowedModules, isAdmin, firstEnabledTab]);
 
   const unreadSignupCount = useMemo(() => {
     if (!isAdmin) return 0;
@@ -7437,14 +7818,28 @@ function ForumShell() {
   useEffect(() => {
     if (user && activeTab === 'auth') {
       const dest = returnDestinationRef.current;
-      const uidMods = resolveActiveEnabledModules(userProfile, user.uid);
+      const uidMods = resolveActiveEnabledModules(
+        userProfile,
+        user.uid,
+        ownerAllowedModules,
+        { isAdmin }
+      );
       const fallbackTab = resolveFirstEnabledTab(uidMods, {
         hideVideo: hideVideoTabForCurrentUser,
         hideMpoll: false,
         isSuspended,
+        ownerAllowedModules,
+        isAdmin,
       });
       setAuthPromptReason(null);
-      if (dest.standaloneNoteId && isNavTabAllowedForModules('chat', uidMods, { isSuspended })) {
+      if (
+        dest.standaloneNoteId &&
+        isNavTabAllowedForModules('chat', uidMods, {
+          isSuspended,
+          ownerAllowedModules,
+          isAdmin,
+        })
+      ) {
         setStandaloneSharedNoteId(dest.standaloneNoteId);
         setActiveTab('chat');
         setSelectedCategory('all');
@@ -7455,6 +7850,8 @@ function ForumShell() {
           hideVideo: hideVideoTabForCurrentUser,
           hideMpoll: false,
           isSuspended,
+          ownerAllowedModules,
+          isAdmin,
         });
         const nextTab = allowed ? candidate : fallbackTab;
         setActiveTab(nextTab);
@@ -7470,7 +7867,11 @@ function ForumShell() {
         setSelectedTopicId(allowed ? dest.topicId : null);
       } else if (
         dest.tab === 'votes' &&
-        isNavTabAllowedForModules('votes', uidMods, { isSuspended })
+        isNavTabAllowedForModules('votes', uidMods, {
+          isSuspended,
+          ownerAllowedModules,
+          isAdmin,
+        })
       ) {
         setActiveTab('votes');
         setSelectedCategory('all');
@@ -7478,7 +7879,11 @@ function ForumShell() {
         setSelectedPollId(dest.pollId);
       } else if (
         dest.tab === 'chat' &&
-        isNavTabAllowedForModules('chat', uidMods, { isSuspended })
+        isNavTabAllowedForModules('chat', uidMods, {
+          isSuspended,
+          ownerAllowedModules,
+          isAdmin,
+        })
       ) {
         setActiveTab('chat');
         setSelectedCategory('all');
@@ -7497,7 +7902,7 @@ function ForumShell() {
         setSelectedTopicId(null);
       }
     }
-  }, [user, activeTab, userProfile, hideVideoTabForCurrentUser, isSuspended]);
+  }, [user, activeTab, userProfile, hideVideoTabForCurrentUser, isSuspended, ownerAllowedModules, isAdmin]);
 
   const activePresenceArea: PresenceArea = useMemo(() => {
     if (activeTab === 'chat') return 'mchart';
@@ -7674,7 +8079,9 @@ function ForumShell() {
   const handleSaveEnabledModules = useCallback(
     async (modules: AppModuleId[]) => {
       if (!user) throw new Error(tr('Ingia kwanza.', 'Please sign in first.'));
-      const cleaned = sanitizeEnabledModules(modules) || ['kijiweni'];
+      const rawCleaned = sanitizeEnabledModules(modules) || ['kijiweni'];
+      const cleaned =
+        applyOwnerModuleLock(rawCleaned, ownerAllowedModules, { isAdmin }) || ['kijiweni'];
       await updateUserEnabledModules(user.uid, cleaned);
       writeCachedUserModules(user.uid, cleaned);
       setUserProfile((prev) => {
@@ -7690,12 +8097,16 @@ function ForumShell() {
           hideVideo: hideVideoTabForCurrentUser,
           hideMpoll: false,
           isSuspended,
+          ownerAllowedModules,
+          isAdmin,
         })
       ) {
         const nextTab = resolveFirstEnabledTab(cleaned, {
           hideVideo: hideVideoTabForCurrentUser,
           hideMpoll: false,
           isSuspended,
+          ownerAllowedModules,
+          isAdmin,
         });
         setActiveTab(nextTab);
         setSelectedTopicId(null);
@@ -7716,7 +8127,7 @@ function ForumShell() {
         )
       );
     },
-    [user, hideVideoTabForCurrentUser, isSuspended, showToast, tr]
+    [user, ownerAllowedModules, isAdmin, hideVideoTabForCurrentUser, isSuspended, showToast, tr]
   );
 
   const handleSelectTab = (tab: NavTab) => {
@@ -7741,6 +8152,8 @@ function ForumShell() {
         hideVideo: hideVideoTabForCurrentUser,
         hideMpoll: false,
         isSuspended,
+        ownerAllowedModules,
+        isAdmin,
       })
     ) {
       return;
@@ -7811,6 +8224,8 @@ function ForumShell() {
         hideVideo: hideVideoTabForCurrentUser,
         hideMpoll: false,
         isSuspended,
+        ownerAllowedModules,
+        isAdmin,
       })
     ) {
       handleSelectTab(firstEnabledTab);
@@ -9250,7 +9665,14 @@ function ForumShell() {
           ? 'Makala'
           : selectedCategory;
 
-  const appReady = authReady || Boolean(cachedSession);
+  const activeIdentityUid = user?.uid || (!authReady ? cachedSession?.uid : null) || null;
+  const modulesHydratedForCurrentUser =
+    !activeIdentityUid ||
+    profileModulesResolvedUid === activeIdentityUid ||
+    Boolean(readCachedUserModules(activeIdentityUid)) ||
+    Boolean(readCachedUserProfile(activeIdentityUid));
+  const navVisibilityReady = siteNavLoaded && modulesHydratedForCurrentUser;
+  const appReady = (authReady || Boolean(cachedSession)) && navVisibilityReady;
   const isMchartView = activeTab === 'chat' && !selectedTopic && !selectedTopicId;
   const isVideoView = activeTab === 'video' && !selectedTopic && !selectedTopicId;
   const isMpollView = activeTab === 'votes' && !selectedTopic && !selectedTopicId;
@@ -9413,6 +9835,7 @@ function ForumShell() {
                 hideGoogleSignIn={hideGoogleSignInForUsers}
                 hideVideoTab={hideVideoTabForUsers}
                 hideMpollTab={false}
+                ownerAllowedModules={ownerAllowedModules}
                 onBack={() => setActiveTab('kijiweni')}
                 onSuccess={() => {
                   setActiveTab('kijiweni');
@@ -9566,10 +9989,13 @@ function ForumShell() {
             : 'bg-[#F1F4F8]'
       }`}
     >
-      <AppLaunchLoader ready={appReady} instant={Boolean(cachedSession || user)} />
+      <AppLaunchLoader
+        ready={appReady}
+        instant={Boolean((cachedSession || user) && navVisibilityReady)}
+      />
       <OfflineIndicator />
 
-      {!isAuthView && (
+      {!isAuthView && navVisibilityReady && (
         <div
           className={
             isMchartView || isAiView || isKijiweniFullScreen
@@ -9626,6 +10052,7 @@ function ForumShell() {
             hideVideoTab={hideVideoTabForCurrentUser}
             hideMpollTab={false}
             enabledModules={activeEnabledModules}
+            ownerAllowedModules={ownerAllowedModules}
             recentSignups={adminRecentSignups}
             unreadSignupCount={unreadSignupCount}
             signupLastSeenMs={adminSignupLastSeenMs}
@@ -9770,7 +10197,7 @@ function ForumShell() {
         )}
 
         <Suspense fallback={null}>
-        {!authReady && !cachedSession ? (
+        {!appReady ? (
           <div className="min-h-[100dvh]" />
         ) : isAuthView ? (
           <AuthView
@@ -9778,6 +10205,7 @@ function ForumShell() {
             hideGoogleSignIn={hideGoogleSignInForUsers}
             hideVideoTab={hideVideoTabForUsers}
             hideMpollTab={false}
+            ownerAllowedModules={ownerAllowedModules}
             hideBackButton
             onBack={() => {
               const dest = returnDestinationRef.current;
@@ -9810,27 +10238,48 @@ function ForumShell() {
               if (phoneFromReg) {
                 setUserPhone(phoneFromReg);
               }
-              if (regModules && regModules.length > 0 && signedInUser?.uid) {
-                writeCachedUserModules(signedInUser.uid, regModules);
+              const isEmailAdmin =
+                (signedInUser?.email || '').toLowerCase() === ADMIN_EMAIL;
+              const latestNav = readCachedSiteNavSettings().settings;
+              const lockedRegModules =
+                regModules && regModules.length > 0
+                  ? applyOwnerModuleLock(regModules, latestNav.ownerAllowedModules, {
+                      isAdmin: isEmailAdmin,
+                    })
+                  : null;
+              if (lockedRegModules && lockedRegModules.length > 0 && signedInUser?.uid) {
+                writeCachedUserModules(signedInUser.uid, lockedRegModules);
+                setProfileModulesResolvedUid(signedInUser.uid);
                 setUserProfile((prev) =>
-                  prev ? { ...prev, enabledModules: regModules } : prev
+                  prev ? { ...prev, enabledModules: lockedRegModules } : prev
                 );
                 setModuleOverrideTick((t) => t + 1);
               }
               const effectiveMods =
-                regModules && regModules.length > 0
-                  ? regModules
-                  : resolveActiveEnabledModules(userProfile, signedInUser?.uid);
+                lockedRegModules && lockedRegModules.length > 0
+                  ? lockedRegModules
+                  : resolveActiveEnabledModules(
+                      userProfile,
+                      signedInUser?.uid,
+                      latestNav.ownerAllowedModules,
+                      { isAdmin: isEmailAdmin }
+                    );
+              const hideVidNow = latestNav.hideVideoTabForUsers && !isEmailAdmin;
               const firstModTab = resolveFirstEnabledTab(effectiveMods, {
-                hideVideo: hideVideoTabForCurrentUser,
+                hideVideo: hideVidNow,
                 hideMpoll: false,
                 isSuspended: false,
+                ownerAllowedModules: latestNav.ownerAllowedModules,
+                isAdmin: isEmailAdmin,
               });
               const dest = returnDestinationRef.current;
               setAuthPromptReason(null);
               if (
                 dest.standaloneNoteId &&
-                isNavTabAllowedForModules('chat', effectiveMods)
+                isNavTabAllowedForModules('chat', effectiveMods, {
+                  ownerAllowedModules: latestNav.ownerAllowedModules,
+                  isAdmin: isEmailAdmin,
+                })
               ) {
                 setStandaloneSharedNoteId(dest.standaloneNoteId);
                 setActiveTab('chat');
@@ -9838,7 +10287,10 @@ function ForumShell() {
                 setSelectedTopicId(null);
               } else if (
                 dest.tab === 'votes' &&
-                isNavTabAllowedForModules('votes', effectiveMods)
+                isNavTabAllowedForModules('votes', effectiveMods, {
+                  ownerAllowedModules: latestNav.ownerAllowedModules,
+                  isAdmin: isEmailAdmin,
+                })
               ) {
                 setActiveTab('votes');
                 setSelectedCategory('all');
@@ -9847,7 +10299,11 @@ function ForumShell() {
               } else if (dest.topicId && !isNewUser) {
                 const candidateTab =
                   dest.tab === 'auth' || dest.tab === 'all' ? 'kijiweni' : dest.tab;
-                const allowed = isNavTabAllowedForModules(candidateTab, effectiveMods);
+                const allowed = isNavTabAllowedForModules(candidateTab, effectiveMods, {
+                  hideVideo: hideVidNow,
+                  ownerAllowedModules: latestNav.ownerAllowedModules,
+                  isAdmin: isEmailAdmin,
+                });
                 const targetTab = allowed ? candidateTab : firstModTab;
                 setActiveTab(targetTab);
                 setSelectedCategory(
@@ -9865,7 +10321,10 @@ function ForumShell() {
                   Boolean(pendingChatUsername) ||
                   pendingGroupInvite ||
                   Boolean(pendingGroupInviteCode)) &&
-                isNavTabAllowedForModules('chat', effectiveMods)
+                isNavTabAllowedForModules('chat', effectiveMods, {
+                  ownerAllowedModules: latestNav.ownerAllowedModules,
+                  isAdmin: isEmailAdmin,
+                })
               ) {
                 setActiveTab('chat');
                 setSelectedCategory('all');
@@ -9999,7 +10458,11 @@ function ForumShell() {
             }
             aiAutopilotSettings={aiAutopilotSettings}
             aiAutopilotRunningBoard={aiAutopilotRunningBoard}
-            onUpdateAiAutopilotSettings={isAdmin ? handleUpdateAiAutopilotSettings : undefined}
+            onUpdateAiAutopilotSettings={
+              isAdmin || isAiNewsAssistantEmail(user?.email)
+                ? handleUpdateAiAutopilotSettings
+                : undefined
+            }
             onRunAiAutopublishNow={isAdmin ? handleRunAiAutopublishNow : undefined}
             openAdminMembersSignal={openAdminMembersSignal}
             signupLastSeenMs={adminSignupLastSeenMs}
@@ -10027,12 +10490,20 @@ function ForumShell() {
             onSaveKijiweniAppearance={isAdmin ? handleSaveKijiweniAppearance : undefined}
             onResetKijiweniAppearance={isAdmin ? handleResetKijiweniAppearance : undefined}
             enabledModules={activeEnabledModules}
+            ownerAllowedModules={ownerAllowedModules}
+            onUpdateOwnerAllowedModules={
+              isAdmin || isAiNewsAssistantEmail(user?.email)
+                ? handleUpdateOwnerAllowedModules
+                : undefined
+            }
             hideVideoTab={hideVideoTabForCurrentUser}
             hideMpollTab={false}
             onSaveEnabledModules={handleSaveEnabledModules}
             onReturnToPlatform={() => handleSelectTab(firstEnabledTab)}
             openPosterStudioSignal={openPosterStudioSignal}
             onRequestReports={() => setReportsRequested(true)}
+            onRefreshKijiweniNews={handleRefreshKijiweniNews}
+            refreshingKijiweniNews={refreshingKijiweniNews}
           />
         ) : activeTab === 'chat' && !isSuspended && hasChatModule ? (
           <ForumChatView
@@ -10157,11 +10628,6 @@ function ForumShell() {
                   <button
                     type="button"
                     onClick={() => {
-                      const batchIds = xNewPostsBanner?.topicIds?.length
-                        ? xNewPostsBanner.topicIds
-                        : xNewPostsBanner?.latestTopicId
-                          ? [xNewPostsBanner.latestTopicId]
-                          : [];
                       const ackMs = Math.max(xNewPostsBanner?.latestTimestampMs || 0, Date.now());
                       persistKijiweniXAckMs(ackMs);
                       setXNewPostsBanner(null);
@@ -10172,11 +10638,8 @@ function ForumShell() {
                       setSortMode('newest');
                       setOnlyMine(false);
                       setSearchQuery('');
+                      setFocusedNewPostIds([]);
                       setResetKijiweniFilterSignal((n) => n + 1);
-                      if (batchIds.length > 0) {
-                        setFocusedNewPostIds(batchIds);
-                        setFocusNewPostsSignal((n) => n + 1);
-                      }
                       if (typeof window !== 'undefined') {
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }
@@ -10307,10 +10770,10 @@ function ForumShell() {
             makalaEntryToken={makalaEntryToken}
             initialVisibleCount={
               isKijiweniFeedRoot
-                ? 6
+                ? 24
                 : initialResumeRef.current?.scrollY
-                  ? Math.min(24, Math.max(6, Math.ceil(initialResumeRef.current.scrollY / 420)))
-                  : 6
+                  ? Math.min(36, Math.max(24, Math.ceil(initialResumeRef.current.scrollY / 420)))
+                  : 24
             }
             businessAds={activeBusinessAds}
             hideBusinessIcon={businessShowcaseSettings.hideBusinessIcon}
@@ -10320,10 +10783,12 @@ function ForumShell() {
             kijiweniAppearance={kijiweniAppearance}
             hideVideoTab={hideVideoTabForCurrentUser}
             enabledModules={activeEnabledModules}
+            ownerAllowedModules={ownerAllowedModules}
             userSignedIn={Boolean(user || cachedSession)}
             onOpenProfile={() => handleSelectTab('safety')}
             onRefreshKijiweniNews={handleRefreshKijiweniNews}
             refreshingKijiweniNews={refreshingKijiweniNews}
+            alwaysSpinningRefresh={aiAutopilotSettings.alwaysSpinningRefresh !== false}
             loadingLiveNews={
               activeTab === 'kijiweni'
                 ? false
@@ -10342,7 +10807,7 @@ function ForumShell() {
         </Suspense>
       </main>
 
-      {!isFullStageView && !isAuthView && !isKijiweniFullScreen && !mobileKeyboardOpen && (
+      {!isFullStageView && !isAuthView && navVisibilityReady && !isKijiweniFullScreen && !mobileKeyboardOpen && (
         <footer
           className={`w-full max-w-full overflow-x-clip border-t py-6 ${moveMobileNavUnderHeader ? 'pb-6' : 'pb-20'} md:pb-6 transition-colors duration-300 ${
             isMpollDarkBlue
@@ -10434,7 +10899,7 @@ function ForumShell() {
         </footer>
       )}
 
-      {!isAuthView && (
+      {!isAuthView && navVisibilityReady && (
         <MobileBottomNav
           activeTab={activeTab}
           onSelectTab={handleSelectTab}
@@ -10449,6 +10914,7 @@ function ForumShell() {
           hideVideoTab={hideVideoTabForCurrentUser}
           hideMpollTab={false}
           enabledModules={activeEnabledModules}
+          ownerAllowedModules={ownerAllowedModules}
           isSuspended={isSuspended}
           isAdmin={isAdmin}
         />

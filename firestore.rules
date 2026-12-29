@@ -296,10 +296,27 @@ service cloud.firestore {
             docId == 'mchat_prefs' &&
             isOwner(userId) &&
             incoming().keys().hasAll(['themeId', 'updatedAt']) &&
-            incoming().keys().hasOnly(['themeId', 'hideCommunityGroup', 'leftCommunityGroup', 'updatedAt']) &&
+            incoming().keys().hasOnly([
+              'themeId',
+              'hideCommunityGroup',
+              'leftCommunityGroup',
+              'privateChatLockEnabled',
+              'privateChatLockHash',
+              'updatedAt'
+            ]) &&
             incoming().themeId is string && incoming().themeId.size() >= 1 && incoming().themeId.size() <= 48 &&
             (!('hideCommunityGroup' in incoming()) || incoming().hideCommunityGroup is bool) &&
             (!('leftCommunityGroup' in incoming()) || incoming().leftCommunityGroup is bool) &&
+            (!('privateChatLockEnabled' in incoming()) || incoming().privateChatLockEnabled is bool) &&
+            (!('privateChatLockHash' in incoming()) || (
+              incoming().privateChatLockHash is string &&
+              incoming().privateChatLockHash.size() <= 64 &&
+              incoming().privateChatLockHash.matches('^(|[a-f0-9]{64})$')
+            )) &&
+            (!('privateChatLockEnabled' in incoming()) || incoming().privateChatLockEnabled == false || (
+              'privateChatLockHash' in incoming() &&
+              incoming().privateChatLockHash.matches('^[a-f0-9]{64}$')
+            )) &&
             incoming().updatedAt == request.time
           )
         );
@@ -937,7 +954,8 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create, update: if isValidId(settingId) && (
         isAdmin() ||
-        (settingId == 'community_stats' && isSignedIn())
+        (settingId == 'community_stats' && isSignedIn()) ||
+        (settingId in ['navigation', 'ai_autopilot'] && isAiNewsAssistant())
       );
       allow delete: if isAdmin() && isValidId(settingId);
     }

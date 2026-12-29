@@ -10,6 +10,7 @@ import {
   Maximize2,
   Pause,
   Play,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import { FEED_CLOUDINARY_WIDTH, optimizeCloudinaryUrl } from '../services/cloudinaryService';
@@ -94,6 +95,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   const [loadedUrls, setLoadedUrls] = useState<Set<number>>(() => new Set());
   const [proxiedUrls, setProxiedUrls] = useState<Set<number>>(() => new Set());
   const [weservUrls, setWeservUrls] = useState<Set<number>>(() => new Set());
+  const [rawCloudinaryUrls, setRawCloudinaryUrls] = useState<Set<number>>(() => new Set());
   const [naturalRatioByIdx, setNaturalRatioByIdx] = useState<Record<number, number>>({});
   const [viewMode, setViewMode] = useState<'slide' | 'grid'>('slide');
   const [activeSlide, setActiveSlide] = useState(0);
@@ -134,6 +136,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     setLoadedUrls(new Set());
     setProxiedUrls(new Set());
     setWeservUrls(new Set());
+    setRawCloudinaryUrls(new Set());
   }, [imagesSignature]);
 
   useEffect(() => {
@@ -459,13 +462,28 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     return true;
   };
 
-  // Load direct CDN URL first (fastest in browser); fall back to proxy -> weserv -> hide cleanly
+  const stripCloudinaryTransforms = (rawUrl: string): string => {
+    const marker = '/image/upload/';
+    const idx = rawUrl.indexOf(marker);
+    if (idx === -1) return rawUrl;
+    const head = rawUrl.slice(0, idx + marker.length);
+    const tail = rawUrl.slice(idx + marker.length);
+    const versionMatch = tail.match(/(?:^|\/)(v\d+\/.+)$/);
+    if (versionMatch?.[1]) return `${head}${versionMatch[1]}`;
+    const stripped = tail.replace(/^(?:[a-z_]+:[^/]+,?)+(\/|$)/i, '').replace(/^f_auto[^/]*\//i, '');
+    return stripped ? `${head}${stripped}` : rawUrl;
+  };
+
+  // Load optimized Cloudinary/CDN URL first; fall back to raw Cloudinary -> proxy -> weserv -> report failure cleanly
   const resolveDisplaySrc = (
     origUrl: string,
     idx: number,
     width: number,
     quality: 'ultra' | 'good' | 'eco'
   ): string => {
+    if (rawCloudinaryUrls.has(idx) && origUrl.includes('res.cloudinary.com/')) {
+      return stripCloudinaryTransforms(origUrl);
+    }
     if (
       weservUrls.has(idx) &&
       /^https?:\/\//i.test(origUrl) &&
@@ -480,6 +498,22 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
   };
 
   const handleImageLoadError = useCallback((origUrl: string, idx: number) => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return;
+    }
+    if (origUrl.includes('res.cloudinary.com/') && !rawCloudinaryUrls.has(idx)) {
+      const stripped = stripCloudinaryTransforms(origUrl);
+      const optimized = optimizeCloudinaryUrl(origUrl, FEED_CLOUDINARY_WIDTH, { quality: 'good' });
+      if (stripped && stripped !== optimized) {
+        setRawCloudinaryUrls((prev) => {
+          if (prev.has(idx)) return prev;
+          const next = new Set(prev);
+          next.add(idx);
+          return next;
+        });
+        return;
+      }
+    }
     if (!proxiedUrls.has(idx) && canUseNewsImageProxy(origUrl)) {
       setProxiedUrls((prev) => {
         if (prev.has(idx)) return prev;
@@ -508,12 +542,21 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
       next.add(idx);
       return next;
     });
-  }, [proxiedUrls, weservUrls]);
+  }, [proxiedUrls, weservUrls, rawCloudinaryUrls]);
 
-  // Auto-advance hung/stalled image requests after 3.5s so no post ever sits stuck loading
+  useEffect(() => {
+    const handleOnlineRetry = () => {
+      setFailedUrls((prev) => (prev.size > 0 ? new Set() : prev));
+      setRawCloudinaryUrls((prev) => (prev.size > 0 ? new Set() : prev));
+    };
+    window.addEventListener('online', handleOnlineRetry);
+    return () => window.removeEventListener('online', handleOnlineRetry);
+  }, []);
+
+  // Auto-advance hung/stalled image requests after 12s so slow mobile feeds stay resilient
   const activeStageIdx = total === 1 ? 0 : Math.min(activeSlide, Math.max(0, total - 1));
   const activeStageOrigUrl = images[activeStageIdx] || '';
-  const activeStageAttemptKey = `${activeStageIdx}:${proxiedUrls.has(activeStageIdx) ? 'p' : 'd'}:${weservUrls.has(activeStageIdx) ? 'w' : 'n'}`;
+  const activeStageAttemptKey = `${activeStageIdx}:${rawCloudinaryUrls.has(activeStageIdx) ? 'r' : 'o'}:${proxiedUrls.has(activeStageIdx) ? 'p' : 'd'}:${weservUrls.has(activeStageIdx) ? 'w' : 'n'}`;
   const singleImgRef = useRef<HTMLImageElement | null>(null);
   const slideImgRef = useRef<HTMLImageElement | null>(null);
 
@@ -524,17 +567,25 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
       markImageLoaded(activeStageIdx, el);
     }
   }, [hasEnteredViewport, total, activeStageIdx, activeStageAttemptKey, loadedUrls]);
-  // Notify parent when every photo in this post truly failed to load
+  // Notify parent when non-Cloudinary external photos genuinely fail while online.
+  // Verified Cloudinary posts show an in-place retry card instead of vanishing mid-scroll and lowering feed counts.
   const notifiedAllFailedRef = useRef(false);
   useEffect(() => {
     notifiedAllFailedRef.current = false;
   }, [imagesSignature]);
   useEffect(() => {
-    if (total > 0 && failedUrls.size >= total && !notifiedAllFailedRef.current) {
+    const hasCloudinaryPhoto = images.some((u) => u.includes('res.cloudinary.com/'));
+    if (
+      total > 0 &&
+      !hasCloudinaryPhoto &&
+      failedUrls.size >= total &&
+      !notifiedAllFailedRef.current &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+    ) {
       notifiedAllFailedRef.current = true;
       onAllImagesFailed?.();
     }
-  }, [total, failedUrls.size, onAllImagesFailed]);
+  }, [total, failedUrls.size, images, onAllImagesFailed]);
 
   useEffect(() => {
     if (
@@ -547,7 +598,7 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     }
     const timer = window.setTimeout(() => {
       handleImageLoadError(activeStageOrigUrl, activeStageIdx);
-    }, 9000);
+    }, 20000);
     return () => window.clearTimeout(timer);
   }, [
     hasEnteredViewport,
@@ -581,9 +632,40 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
     return `mx-auto block h-auto w-full object-contain select-none ${studioMaxHeightCls || ''}`;
   };
 
-  // Single photo: uncropped full-frame rendering + zero broken-image flash
+  // Single photo: uncropped full-frame rendering + in-place retry for transient Cloudinary slowness
   if (total === 1) {
-    if (failedUrls.has(0)) return null;
+    if (failedUrls.has(0)) {
+      if (!images[0].includes('res.cloudinary.com/')) return null;
+      return (
+        <div
+          ref={albumRootRef}
+          className={`${className} relative w-full ${
+            isEdgeHero
+              ? 'px-0'
+              : hdCleanMode
+                ? 'px-3.5 sm:px-5'
+                : studioFrame
+                  ? studioFrame.outerWrapClass
+                  : ''
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setFailedUrls(new Set());
+              setRawCloudinaryUrls(new Set());
+              setLoadedUrls(new Set());
+            }}
+            className={`flex min-h-[160px] w-full flex-col items-center justify-center gap-2 border-y border-slate-200 bg-slate-100/90 px-4 py-6 text-center text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-200/70 ${
+              hdCleanMode ? 'rounded-xl border' : ''
+            }`}
+          >
+            <RefreshCw className="h-5 w-5 text-[#075E54]" aria-hidden="true" />
+            <span>{tr('Picha inachelewa kufunguka · Gusa kujaribu tena', 'Photo loading delayed · Tap to retry')}</span>
+          </button>
+        </div>
+      );
+    }
     const singleImgSrc = resolveDisplaySrc(
       images[0],
       0,
@@ -637,6 +719,14 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
             >
               {hasEnteredViewport ? (
                 <div className="relative w-full">
+                  {!singleLoaded && (
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-0 animate-pulse bg-slate-200/75 ${
+                        hdCleanMode ? 'min-h-[200px]' : 'min-h-[180px]'
+                      }`}
+                    />
+                  )}
                   <img
                     ref={singleImgRef}
                     src={singleImgSrc}
@@ -648,12 +738,12 @@ export const OrderedPhotoAlbum: React.FC<OrderedPhotoAlbumProps> = ({
                     onLoad={(e) => markImageLoaded(0, e.currentTarget)}
                     onError={() => handleImageLoadError(images[0], 0)}
                     className={`${getStageImgClass(0, false)} ${
-                      singleLoaded ? 'opacity-100 transition-opacity duration-100' : 'min-h-[160px] bg-slate-50/60 opacity-0'
+                      singleLoaded ? 'opacity-100 transition-opacity duration-150' : 'min-h-[200px] opacity-0'
                     }`}
                   />
                 </div>
               ) : (
-                <div className={hdCleanMode ? 'aspect-[16/9] w-full bg-slate-50' : 'aspect-[4/3] w-full bg-slate-50'} />
+                <div className={hdCleanMode ? 'aspect-[16/9] w-full bg-slate-100' : 'aspect-[4/3] w-full bg-slate-100'} />
               )}
             </button>
             {renderFloatingHeartsOverlay()}

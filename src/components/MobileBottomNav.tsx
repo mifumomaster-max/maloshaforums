@@ -16,6 +16,7 @@ interface MobileBottomNavProps {
   isSuspended?: boolean;
   isAdmin?: boolean;
   enabledModules?: AppModuleId[] | null;
+  ownerAllowedModules?: AppModuleId[] | null;
 }
 
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
@@ -30,6 +31,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   isSuspended = false,
   isAdmin = false,
   enabledModules = null,
+  ownerAllowedModules = null,
 }) => {
   const { tr } = useLanguage();
 
@@ -108,6 +110,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       hideVideo: hideVideoTab,
       hideMpoll: hideMpollTab,
       isSuspended: isRestrictedSuspended,
+      ownerAllowedModules,
+      isAdmin,
     })
   );
 

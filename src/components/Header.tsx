@@ -127,6 +127,7 @@ interface HeaderProps {
   headerTheme?: HeaderThemeSettings;
   moveMobileNavUnderHeader?: boolean;
   enabledModules?: AppModuleId[] | null;
+  ownerAllowedModules?: AppModuleId[] | null;
   onPreloadTab?: (tab: NavTab) => void;
 }
 
@@ -205,6 +206,7 @@ export const Header: React.FC<HeaderProps> = ({
   headerTheme,
   moveMobileNavUnderHeader = false,
   enabledModules = null,
+  ownerAllowedModules = null,
   onPreloadTab,
 }) => {
   const { lang, setLang, tr, formatTime, getMakalaSectionLabel, getBoardLabel } = useLanguage();
@@ -741,6 +743,8 @@ export const Header: React.FC<HeaderProps> = ({
       hideVideo: hideVideoTab,
       hideMpoll: hideMpollTab,
       isSuspended: isRestrictedSuspended,
+      ownerAllowedModules,
+      isAdmin,
     })
   );
 

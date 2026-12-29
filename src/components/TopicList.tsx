@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronRight,
@@ -9,12 +9,9 @@ import {
   Newspaper,
   Pin,
   Plus,
-  RefreshCw,
-  RotateCcw,
   Search,
   Share2,
   Sparkles,
-  Type,
   User as UserIcon,
 } from 'lucide-react';
 import {
@@ -58,22 +55,16 @@ import {
 import { sortTopicsList } from '../utils/topicSort';
 import { enqueueBackgroundImagePreload } from '../utils/imagePreloader';
 import { FEED_CLOUDINARY_WIDTH, optimizeCloudinaryUrl } from '../services/cloudinaryService';
+import { hasValidNewsImageUrl } from '../services/maloshaAiService';
 import {
   AppModuleId,
   isModuleEnabled,
   isNavTabAllowedForModules,
 } from '../utils/userModules';
 
-import {
-  USER_FONT_CHOICES,
-  resetKijiweniUserTypography,
-  useKijiweniUserTypography,
-  writeKijiweniUserTypography,
-} from '../utils/kijiweniUserTypography';
-
-const INITIAL_VISIBLE_POSTS = 6;
-const SCROLL_STEP_POSTS = 6;
-const KIJIWENI_GATE_BATCH = 100;
+const INITIAL_VISIBLE_POSTS = 24;
+const SCROLL_STEP_POSTS = 24;
+const KIJIWENI_GATE_BATCH = 1000;
 const KIJIWENI_LAST_TOP_ID_KEY = 'malosha_kijiweni_last_top_id_v1';
 
 function createRandomFeedSeed(): number {
@@ -183,8 +174,10 @@ interface TopicListProps {
   onOpenProfile?: () => void;
   onRefreshKijiweniNews?: () => Promise<void> | void;
   refreshingKijiweniNews?: boolean;
+  alwaysSpinningRefresh?: boolean;
   loadingLiveNews?: boolean;
   enabledModules?: AppModuleId[] | null;
+  ownerAllowedModules?: AppModuleId[] | null;
   onSendToPosterStudio?: (topic: Topic) => void;
   onHideAiPostForUser?: (topic: Topic) => void;
   resetKijiweniFilterSignal?: number;
@@ -264,10 +257,9 @@ export const TopicList: React.FC<TopicListProps> = ({
   hideVideoTab = false,
   userSignedIn = false,
   onOpenProfile,
-  onRefreshKijiweniNews,
-  refreshingKijiweniNews = false,
   loadingLiveNews = false,
   enabledModules = null,
+  ownerAllowedModules = null,
   onSendToPosterStudio,
   onHideAiPostForUser,
   resetKijiweniFilterSignal = 0,
@@ -316,40 +308,41 @@ export const TopicList: React.FC<TopicListProps> = ({
     if (resetKijiweniFilterSignal > 0) {
       setSelectedNewsCategory('all');
       setOnlyPrivate(false);
-      if (focusNewPostsSignal === lastFocusNewSignalRef.current) {
-        setActiveNewBatchIds([]);
-      }
+      setActiveNewBatchIds([]);
     }
-  }, [resetKijiweniFilterSignal, focusNewPostsSignal]);
+  }, [resetKijiweniFilterSignal]);
 
   useEffect(() => {
     if (focusNewPostsSignal > lastFocusNewSignalRef.current) {
       lastFocusNewSignalRef.current = focusNewPostsSignal;
-      const validIds = Array.isArray(focusedNewPostIds)
-        ? focusedNewPostIds.filter(Boolean)
-        : [];
-      setActiveNewBatchIds(validIds);
-      if (validIds.length > 0) {
-        const nextTotal = Math.max(INITIAL_VISIBLE_POSTS, validIds.length);
-        setVisibleCount(nextTotal);
-        setScrollCap(Math.max(KIJIWENI_GATE_BATCH, nextTotal));
-      }
+      setActiveNewBatchIds([]);
     }
   }, [focusNewPostsSignal, focusedNewPostIds]);
 
-  const activeNewBatchSet = useMemo(
-    () => (activeNewBatchIds.length > 0 ? new Set(activeNewBatchIds) : null),
-    [activeNewBatchIds]
-  );
+  const activeNewBatchSet = useMemo<Set<string> | null>(() => null, []);
 
   const handleClearNewBatchFocus = () => {
     setActiveNewBatchIds([]);
     onClearFocusedNewPosts?.();
   };
-  const userTypography = useKijiweniUserTypography(userUid);
-  const [fontPanelOpen, setFontPanelOpen] = useState(false);
-  const hasCustomKijiweniFont =
-    userTypography.titleFont !== 'auto' || userTypography.bodyFont !== 'auto';
+  const [failedImagePostIds, setFailedImagePostIds] = useState<Set<string>>(() => new Set());
+  const handlePostImagesFailed = useCallback((postId: string) => {
+    if (!postId) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    setFailedImagePostIds((prev) => {
+      if (prev.has(postId)) return prev;
+      const next = new Set(prev);
+      next.add(postId);
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    const clearFailedOnOnline = () => {
+      setFailedImagePostIds((prev) => (prev.size > 0 ? new Set() : prev));
+    };
+    window.addEventListener('online', clearFailedOnOnline);
+    return () => window.removeEventListener('online', clearFailedOnOnline);
+  }, []);
   const [inlineComposerOpen, setInlineComposerOpen] = useState(false);
   const [fursaInlineOpen, setFursaInlineOpen] = useState(false);
   const [makalaInlineOpen, setMakalaInlineOpen] = useState(false);
@@ -476,6 +469,28 @@ export const TopicList: React.FC<TopicListProps> = ({
     }
   }, [myPrivatePostsCount, onlyPrivate]);
 
+  const isRenderableKijiweniTopic = useCallback(
+    (topic: Topic): boolean => {
+      if (normalizeBoardCategory(topic.category) !== 'Kijiweni') return true;
+      const isSyndicatedOrAi =
+        topic.id.startsWith('live_news_') ||
+        topic.authorId === 'malosha_live_wire' ||
+        Boolean(topic.isAiNews) ||
+        Boolean(topic.newsSource) ||
+        Boolean(topic.newsCategory);
+      if (!isSyndicatedOrAi) return true;
+      const firstPhoto =
+        (Array.isArray(topic.images) &&
+          topic.images.find((img) => hasValidNewsImageUrl(img))) ||
+        (hasValidNewsImageUrl(topic.coverImage) ? topic.coverImage!.trim() : '');
+      if (!firstPhoto) return false;
+      const isVerifiedCloudinary = firstPhoto.includes('res.cloudinary.com/');
+      if (!isVerifiedCloudinary && failedImagePostIds.has(topic.id)) return false;
+      return true;
+    },
+    [failedImagePostIds]
+  );
+
   const filteredTopics = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const nowMs = Date.now();
@@ -483,6 +498,9 @@ export const TopicList: React.FC<TopicListProps> = ({
     const list = topics.filter((topic) => {
       // Auto-clear prior-day AI news at 00:30 AM EAT immediately in the UI
       if (isTopicExpiredAtMidnight30(topic, nowMs)) {
+        return false;
+      }
+      if (!isRenderableKijiweniTopic(topic)) {
         return false;
       }
       const normalizedCat = normalizeBoardCategory(topic.category);
@@ -572,6 +590,7 @@ export const TopicList: React.FC<TopicListProps> = ({
     onlyPrivate,
     userUid,
     prefsRevision,
+    isRenderableKijiweniTopic,
   ]);
 
   useEffect(() => {
@@ -606,6 +625,7 @@ export const TopicList: React.FC<TopicListProps> = ({
     for (const t of topics) {
       if (normalizeBoardCategory(t.category) !== 'Kijiweni') continue;
       if (isTopicExpiredAtMidnight30(t, nowMs)) continue;
+      if (!isRenderableKijiweniTopic(t)) continue;
       counts.all += 1;
       const cat = resolveTopicNewsCategory(t);
       if (cat) {
@@ -613,7 +633,7 @@ export const TopicList: React.FC<TopicListProps> = ({
       }
     }
     return counts;
-  }, [topics]);
+  }, [topics, isRenderableKijiweniTopic]);
 
   const personalizedKijiweniActive = useMemo(
     () => hasKijiweniPersonalization(userUid),
@@ -666,7 +686,7 @@ export const TopicList: React.FC<TopicListProps> = ({
           : post.coverImage
             ? [post.coverImage]
             : [];
-      const firstUrl = postImages[0];
+      const firstUrl = postImages.find((u) => hasValidNewsImageUrl(u)) || '';
       if (!firstUrl) continue;
       if (canProxy && /^https?:\/\//i.test(firstUrl) && !firstUrl.includes('res.cloudinary.com')) {
         urlsToWarm.push(`/api/news-image-proxy?url=${encodeURIComponent(firstUrl)}`);
@@ -687,55 +707,77 @@ export const TopicList: React.FC<TopicListProps> = ({
     !reachedGateCap &&
     (paginatedTopics.length < Math.min(filteredTopics.length, scrollCap) || hasMoreCloudTopics);
 
+  const advancePaginationBatch = useCallback(() => {
+    let nextVisible = visibleCount;
+    setVisibleCount((prev) => {
+      const cap = Math.min(filteredTopics.length, scrollCap);
+      if (prev < cap) {
+        nextVisible = Math.min(cap, prev + SCROLL_STEP_POSTS);
+        return nextVisible;
+      }
+      nextVisible = prev;
+      return prev;
+    });
+    const remainingLoaded = filteredTopics.length - Math.min(filteredTopics.length, nextVisible);
+    if (remainingLoaded <= 12 && hasMoreCloudTopics && !loadingMoreCloudTopics) {
+      onLoadMoreCloudTopics?.();
+    }
+  }, [visibleCount, filteredTopics.length, scrollCap, hasMoreCloudTopics, loadingMoreCloudTopics, onLoadMoreCloudTopics]);
+
   useEffect(() => {
     if (effectiveCategory === 'Makala' || loading || !canAutoScrollMore) return;
     const target = scrollSentinelRef.current;
-    if (!target || typeof IntersectionObserver === 'undefined') return;
+    if (!target) return;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        let nextVisible = visibleCount;
-        setVisibleCount((prev) => {
-          const cap = Math.min(filteredTopics.length, scrollCap);
-          if (prev < cap) {
-            nextVisible = Math.min(cap, prev + SCROLL_STEP_POSTS);
-            return nextVisible;
-          }
-          nextVisible = prev;
-          return prev;
-        });
-        const remainingLoaded = filteredTopics.length - Math.min(filteredTopics.length, nextVisible);
-        if (
-          remainingLoaded <= 6 &&
-          filteredTopics.length < scrollCap &&
-          hasMoreCloudTopics &&
-          !loadingMoreCloudTopics
-        ) {
-          onLoadMoreCloudTopics?.();
-        }
-      },
-      { rootMargin: '650px 0px' }
-    );
+    let rafId: number | null = null;
+    const checkSentinelProximity = () => {
+      rafId = null;
+      const el = scrollSentinelRef.current;
+      if (!el || typeof window === 'undefined') return;
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= window.innerHeight + 900) {
+        advancePaginationBatch();
+      }
+    };
 
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [
-    effectiveCategory,
-    loading,
-    canAutoScrollMore,
-    filteredTopics.length,
-    visibleCount,
-    scrollCap,
-    hasMoreCloudTopics,
-    loadingMoreCloudTopics,
-    onLoadMoreCloudTopics,
-  ]);
+    const scheduleProximityCheck = () => {
+      if (rafId !== null || typeof window === 'undefined') return;
+      rafId = window.requestAnimationFrame(checkSentinelProximity);
+    };
+
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              if (entries.some((entry) => entry.isIntersecting)) {
+                advancePaginationBatch();
+              }
+            },
+            { rootMargin: '850px 0px' }
+          )
+        : null;
+
+    observer?.observe(target);
+    window.addEventListener('scroll', scheduleProximityCheck, { passive: true });
+    window.addEventListener('resize', scheduleProximityCheck, { passive: true });
+    // Also check immediately in case sentinel remained within margin after previous batch loaded
+    const settleTimer = window.setTimeout(checkSentinelProximity, 140);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('scroll', scheduleProximityCheck);
+      window.removeEventListener('resize', scheduleProximityCheck);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.clearTimeout(settleTimer);
+    };
+  }, [effectiveCategory, loading, canAutoScrollMore, paginatedTopics.length, advancePaginationBatch]);
 
   const handleUnlockNextBatch = () => {
-    const nextCap = scrollCap + KIJIWENI_GATE_BATCH;
-    setScrollCap(nextCap);
-    setVisibleCount((prev) => Math.min(nextCap, prev + SCROLL_STEP_POSTS));
+    const nextCap = Math.max(scrollCap, visibleCount) + SCROLL_STEP_POSTS;
+    if (nextCap > scrollCap) {
+      setScrollCap(nextCap + KIJIWENI_GATE_BATCH);
+    }
+    setVisibleCount((prev) => Math.min(filteredTopics.length, prev + SCROLL_STEP_POSTS));
     if (filteredTopics.length - paginatedTopics.length < 25 && hasMoreCloudTopics && !loadingMoreCloudTopics) {
       onLoadMoreCloudTopics?.();
     }
@@ -905,6 +947,8 @@ export const TopicList: React.FC<TopicListProps> = ({
       hideVideo: hideVideoTab,
       hideMpoll: hideMpollTab,
       isSuspended: isRestrictedSuspended,
+      ownerAllowedModules,
+      isAdmin,
     })
   );
 
@@ -1230,142 +1274,6 @@ export const TopicList: React.FC<TopicListProps> = ({
                         <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                         <span>{tr('Chapisha Kijiweni', 'Post to Kijiweni')}</span>
                       </button>
-
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setFontPanelOpen((prev) => !prev)}
-                          aria-expanded={fontPanelOpen}
-                          className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors sm:rounded-lg ${
-                            fontPanelOpen || hasCustomKijiweniFont
-                              ? 'border-[#1D4E89] bg-[#1D4E89] text-white'
-                              : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                          }`}
-                          title={tr('Chagua mwandiko wa vichwa na maelezo', 'Choose font for titles and descriptions')}
-                        >
-                          <Type className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span>{tr('Mwandiko', 'Fonts')}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={refreshingKijiweniNews}
-                          onClick={() => {
-                            setMixSeed(createRandomFeedSeed());
-                            void onRefreshKijiweniNews?.();
-                          }}
-                          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#075E54]/30 bg-emerald-50/80 px-3.5 py-2 text-xs font-bold text-[#075E54] transition-colors hover:bg-[#075E54] hover:text-white disabled:opacity-60 sm:rounded-lg"
-                          title={tr('Sasisha ili kupata habari mpya za leo', 'Refresh to fetch latest news')}
-                        >
-                          <RefreshCw
-                            className={`h-3.5 w-3.5 shrink-0 ${refreshingKijiweniNews ? 'animate-spin' : ''}`}
-                            aria-hidden="true"
-                          />
-                          <span>
-                            {refreshingKijiweniNews
-                              ? tr('Inasasisha…', 'Refreshing…')
-                              : tr('Sasisha Habari', 'Refresh News')}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {fontPanelOpen && !inlineComposerOpen && (
-                    <div className="mt-2.5 rounded-xl border border-slate-200 bg-slate-50/95 p-3.5 text-xs shadow-2xs">
-                      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="font-bold text-slate-900">
-                            {tr('Chagua Mwandiko wa Kijiweni', 'Choose Kijiweni Typography')}
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            {tr(
-                              'Mabadiliko yanahifadhiwa moja kwa moja na hayatabadilika hadi ubadilishe mwenyewe.',
-                              'Your font choices stay permanently saved until you change them.'
-                            )}
-                          </p>
-                        </div>
-                        {hasCustomKijiweniFont && (
-                          <button
-                            type="button"
-                            onClick={() => resetKijiweniUserTypography(userUid)}
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
-                          >
-                            <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
-                            <span>{tr('Rejesha Kawaida', 'Reset')}</span>
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="space-y-2.5">
-                        <div>
-                          <p className="mb-1.5 text-[11px] font-bold tracking-wide text-slate-600 uppercase">
-                            {tr('Mwandiko wa Kichwa (Title)', 'Headline Font (Title)')}
-                          </p>
-                          <div className="flex flex-wrap gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => writeKijiweniUserTypography(userUid, { titleFont: 'auto' })}
-                              className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition-colors ${
-                                userTypography.titleFont === 'auto'
-                                  ? 'border-[#1D4E89] bg-[#1D4E89] text-white'
-                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              {tr('Kawaida (Mfumo)', 'Default')}
-                            </button>
-                            {USER_FONT_CHOICES.map((opt) => (
-                              <button
-                                key={`title-font-${opt.id}`}
-                                type="button"
-                                onClick={() => writeKijiweniUserTypography(userUid, { titleFont: opt.id })}
-                                style={{ fontFamily: opt.fontFamilyCss }}
-                                className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-[12px] font-bold transition-colors ${
-                                  userTypography.titleFont === opt.id
-                                    ? 'border-[#1D4E89] bg-[#1D4E89] text-white'
-                                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
-                                }`}
-                              >
-                                {tr(opt.labelSw, opt.labelEn)}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div>
-                          <p className="mb-1.5 text-[11px] font-bold tracking-wide text-slate-600 uppercase">
-                            {tr('Mwandiko wa Maelezo (Description)', 'Description Font')}
-                          </p>
-                          <div className="flex flex-wrap gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => writeKijiweniUserTypography(userUid, { bodyFont: 'auto' })}
-                              className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition-colors ${
-                                userTypography.bodyFont === 'auto'
-                                  ? 'border-[#075E54] bg-[#075E54] text-white'
-                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              {tr('Kawaida (Mfumo)', 'Default')}
-                            </button>
-                            {USER_FONT_CHOICES.map((opt) => (
-                              <button
-                                key={`body-font-${opt.id}`}
-                                type="button"
-                                onClick={() => writeKijiweniUserTypography(userUid, { bodyFont: opt.id })}
-                                style={{ fontFamily: opt.fontFamilyCss }}
-                                className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
-                                  userTypography.bodyFont === opt.id
-                                    ? 'border-[#075E54] bg-[#075E54] text-white'
-                                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
-                                }`}
-                              >
-                                {tr(opt.labelSw, opt.labelEn)}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
                     </div>
                   )}
 
@@ -1749,27 +1657,6 @@ export const TopicList: React.FC<TopicListProps> = ({
                     )}
               </p>
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                {effectiveCategory === 'Kijiweni' &&
-                  onRefreshKijiweniNews &&
-                  !searchQuery.trim() &&
-                  !onlyMine &&
-                  !onlyPrivate && (
-                    <button
-                      type="button"
-                      disabled={refreshingKijiweniNews}
-                      onClick={() => {
-                        setSelectedNewsCategory('all');
-                        void onRefreshKijiweniNews();
-                      }}
-                      className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#0E2640] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1D4E89] disabled:opacity-60"
-                    >
-                      <RefreshCw
-                        className={`h-4 w-4 ${refreshingKijiweniNews ? 'animate-spin' : ''}`}
-                        aria-hidden="true"
-                      />
-                      <span>{tr('Sasisha Habari', 'Refresh News')}</span>
-                    </button>
-                  )}
                 {userUid ? (
                   <>
                     <button
@@ -1917,7 +1804,7 @@ export const TopicList: React.FC<TopicListProps> = ({
                 </div>
               )}
               {(() => {
-                let remainingEagerBudget = 100;
+                let remainingEagerBudget = 8;
                 return paginatedTopics.map((post, idx) => {
                   const postPhotoCount =
                     Array.isArray(post.images) && post.images.length > 0
@@ -1967,35 +1854,40 @@ export const TopicList: React.FC<TopicListProps> = ({
                       onSendToPosterStudio={onSendToPosterStudio}
                       onHideAiPostForUser={onHideAiPostForUser}
                       onReplyCountSync={onTopicReplyCountSync}
+                      onPostImagesFailed={handlePostImagesFailed}
                     />
                   );
                 });
               })()}
-              {canAutoScrollMore && (
-                <div ref={scrollSentinelRef} className="flex flex-col items-center gap-2 bg-white py-3.5 text-center border-y border-[#D5DCE4]">
-                  <span className="text-xs font-medium text-slate-400">
+              {(canAutoScrollMore || remainingTopicsCount > 0 || hasMoreCloudTopics) && (
+                <div
+                  ref={scrollSentinelRef}
+                  className="flex flex-col items-center gap-2.5 bg-white py-4 text-center border-y border-[#D5DCE4]"
+                >
+                  <span className="text-xs font-medium text-slate-500">
                     {loadingMoreCloudTopics
                       ? tr('Inapakia machapisho kutoka wingu...', 'Loading posts from cloud...')
-                      : tr('Inapakia machapisho kadri unavyoshuka...', 'Loading posts as you scroll...')}
+                      : tr(
+                          `Unaona machapisho ${paginatedTopics.length} kati ya ${filteredTopics.length}`,
+                          `Showing ${paginatedTopics.length} of ${filteredTopics.length} posts`
+                        )}
                   </span>
-                </div>
-              )}
-              {reachedGateCap && (
-                <div className="flex justify-center bg-white py-3 border-y border-[#D5DCE4]">
-                  <button
-                    type="button"
-                    onClick={handleUnlockNextBatch}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#CFD7E1] bg-[#F3F5F8] px-5 py-2.5 text-xs font-bold text-[#0F1419] transition-colors hover:border-[#1D4E89] hover:text-[#1D4E89]"
-                  >
-                    <span>
-                      {remainingTopicsCount > 0
-                        ? tr(
-                            `Onyesha machapisho zaidi (${remainingTopicsCount} yamesalia)`,
-                            `Show more posts (${remainingTopicsCount} remaining)`
-                          )
-                        : tr('Onyesha machapisho zaidi', 'Show more posts')}
-                    </span>
-                  </button>
+                  {(remainingTopicsCount > 0 || hasMoreCloudTopics) && (
+                    <button
+                      type="button"
+                      onClick={handleUnlockNextBatch}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-[#CFD7E1] bg-[#F3F5F8] px-5 py-2 text-xs font-bold text-[#0F1419] transition-colors hover:border-[#1D4E89] hover:text-[#1D4E89]"
+                    >
+                      <span>
+                        {remainingTopicsCount > 0
+                          ? tr(
+                              `Onyesha machapisho zaidi (${remainingTopicsCount} yamesalia)`,
+                              `Show more posts (${remainingTopicsCount} remaining)`
+                            )
+                          : tr('Onyesha machapisho zaidi', 'Show more posts')}
+                      </span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

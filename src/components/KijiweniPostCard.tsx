@@ -43,6 +43,7 @@ import {
   isPosterCardTopic,
 } from '../types';
 import {
+  hasValidNewsImageUrl,
   isLikelyEnglishNewsItem,
   translateNewsItemToSwahili,
 } from '../services/maloshaAiService';
@@ -120,6 +121,7 @@ interface KijiweniPostCardProps {
   onSendToPosterStudio?: (topic: Topic) => void;
   onHideAiPostForUser?: (topic: Topic) => void;
   onReplyCountSync?: (topicId: string, repliesCount: number) => void;
+  onPostImagesFailed?: (postId: string) => void;
 }
 
 function getNewsCategoryVisual(category: string) {
@@ -293,6 +295,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   onSendToPosterStudio,
   onHideAiPostForUser,
   onReplyCountSync,
+  onPostImagesFailed,
 }) => {
   const activeAppearance = appearance || DEFAULT_KIJIWENI_APPEARANCE;
   const { tr, formatTime, getBoardLabel, lang } = useLanguage();
@@ -648,12 +651,26 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   const isPosterCard = isPosterCardTopic(post);
   const visibleTags = useMemo(() => getDisplayTopicTags(post.tags), [post.tags]);
 
+  const isStrictPhotoNewsPost =
+    isLiveSyndicatedPost || isNewsPost || post.authorId === 'malosha_live_wire';
+
   const albumImages = useMemo(() => {
-    if (Array.isArray(post.images) && post.images.length > 0) {
-      return post.images;
+    const raw =
+      Array.isArray(post.images) && post.images.length > 0
+        ? post.images
+        : post.coverImage
+          ? [post.coverImage]
+          : [];
+    return raw
+      .map((u) => (typeof u === 'string' ? u.trim() : ''))
+      .filter((u) => (isStrictPhotoNewsPost ? hasValidNewsImageUrl(u) : Boolean(u)));
+  }, [post.images, post.coverImage, isStrictPhotoNewsPost]);
+
+  useEffect(() => {
+    if (isStrictPhotoNewsPost && (albumImages.length === 0 || allImagesFailed)) {
+      onPostImagesFailed?.(post.id);
     }
-    return post.coverImage ? [post.coverImage] : [];
-  }, [post.images, post.coverImage]);
+  }, [post.id, isStrictPhotoNewsPost, albumImages.length, allImagesFailed, onPostImagesFailed]);
 
   const handleToggleComments = (focusInput: boolean) => {
     recordPostView();
@@ -966,8 +983,8 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
   const NewsCatIcon = newsCatVisual.Icon;
   const primaryRef = newsReferences[0];
 
-  // Never show live syndicated AI news posts without a valid loaded photo
-  if ((isLiveSyndicatedPost || post.isAiNews) && (albumImages.length === 0 || allImagesFailed)) {
+  // Never show syndicated/AI news posts without a valid loaded photo
+  if (isStrictPhotoNewsPost && (albumImages.length === 0 || allImagesFailed)) {
     return null;
   }
 
@@ -1518,6 +1535,7 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
           enableDoubleTapLike={!(isSuspended && !isAdmin)}
           enableWatermarkedDownload
           onToast={onToast}
+          onAllImagesFailed={() => setAllImagesFailed(true)}
           onDoubleTapLike={() => {
             if (isSuspended && !isAdmin) return;
             if (!hasVoted) {

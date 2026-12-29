@@ -14,7 +14,10 @@ import {
   upgradeNewsImageToHd,
 } from './maloshaAiService';
 import { Timestamp } from 'firebase/firestore';
-import { publishAutopilotTopicAtomic } from './forumService';
+import {
+  fetchActiveKijiweniTopicsMetaForDedupe,
+  publishAutopilotTopicAtomic,
+} from './forumService';
 import { mirrorRemoteNewsImageToCloudinary } from './cloudinaryService';
 import { getAiNewsCycleDayKey, getAiNewsCycleStartMs } from '../utils/kijiweniNewsPrefs';
 
@@ -61,8 +64,24 @@ const DAILY_POOL_STORAGE_PREFIX = 'malosha_daily_news_pool_v4:';
 const URL_SW_TR_CACHE_KEY = 'malosha_ai_url_sw_tr_cache_v1';
 const LOCAL_COOLDOWN_KEY = 'malosha_ai_autorun_cooldown_v2';
 const RSS2JSON_ROTATION_KEY = 'malosha_ai_rss2json_rot_v1';
+const API_PAGE_ROTATION_KEY = 'malosha_ai_api_page_rot_v1';
 const failedTranslateUrls = new Set<string>();
+const failedCloudinaryAttempts = new Map<string, number>();
 let activeLiveNewsFetchPromise: Promise<AutopublishNewsItem[]> | null = null;
+
+function getAndAdvancePageRotation(advance = true): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(API_PAGE_ROTATION_KEY);
+    const current = raw ? Math.max(0, parseInt(raw, 10) || 0) : 0;
+    if (advance) {
+      window.localStorage.setItem(API_PAGE_ROTATION_KEY, String((current + 1) % 24));
+    }
+    return current;
+  } catch {
+    return 0;
+  }
+}
 
 function isItemInActiveCycle(
   item: Pick<AutopublishNewsItem, 'publishedAt'>,
@@ -71,7 +90,25 @@ function isItemInActiveCycle(
   if (!item?.publishedAt) return true;
   const pubMs = Date.parse(item.publishedAt);
   if (!Number.isFinite(pubMs) || pubMs <= 0) return true;
-  return pubMs >= cycleStartMs;
+  // Allow fresh global/local articles up to 48h old so 00:30 AM EAT rollover never starves for candidates;
+  // Firestore posts still belong strictly to today's aiCycleDayKey and wipe cleanly at 00:30 AM EAT.
+  const rollingSourceWindowStartMs = Math.min(
+    cycleStartMs - 36 * 3600 * 1000,
+    Date.now() - 48 * 3600 * 1000
+  );
+  return pubMs >= rollingSourceWindowStartMs;
+}
+
+export function resetAutopublishCycleCooldowns(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(`${LOCAL_COOLDOWN_KEY}:Kijiweni`);
+    window.localStorage.removeItem(`${LOCAL_COOLDOWN_KEY}:Makala`);
+    window.localStorage.removeItem(NEWS_CACHE_KEY);
+    window.localStorage.removeItem(LOCAL_DAILY_COUNTS_KEY);
+  } catch {
+    // ignore storage errors
+  }
 }
 const LOCAL_LEDGER_KEY = 'malosha_ai_local_ledger_v1';
 const LOCAL_TITLE_HISTORY_KEY = 'malosha_ai_posted_titles_v1';
@@ -379,7 +416,11 @@ function stripHtmlSummary(input: string, maxLen = 4800): string {
 function normalizeImageCandidate(raw?: string): string {
   const upgraded = upgradeNewsImageToHd(raw);
   if (!upgraded || !upgraded.startsWith('https://') || upgraded.length > 1500) return '';
-  if (/(bbci\.co\.uk\/news\/special\/|tw_fallback|brand[-_]?logo)/i.test(upgraded)) {
+  if (
+    /(allafrica\.com\/static\/|bbci\.co\.uk\/news\/special\/|tw_fallback|brand[-_]?logo|default[-_]?(?:image|thumb|logo|avatar)|\/(?:logo|favicon|placeholder|sprite|badge)s?[._/-]|\.svg(?:\?|$)|data:image\/svg|1x1\.|pixel\.)/i.test(
+      upgraded
+    )
+  ) {
     return '';
   }
   return upgraded;
@@ -593,11 +634,12 @@ async function fetchWpJsonFeed(
   source: string,
   region: NewsRegion,
   defaultBeat: NewsBeat,
-  limit = 40
+  limit = 40,
+  page = 1
 ): Promise<AutopublishNewsItem[]> {
   try {
     const sep = apiUrl.includes('?') ? '&' : '?';
-    const url = `${apiUrl}${sep}per_page=${Math.min(limit, 50)}&_embed=wp:featuredmedia`;
+    const url = `${apiUrl}${sep}per_page=${Math.min(limit, 50)}&page=${page}&_embed=wp:featuredmedia`;
     const resp = await fetchWithTimeout(
       url,
       { method: 'GET', headers: { Accept: 'application/json' } },
@@ -799,11 +841,13 @@ async function fetchDirectXmlRssFeed(
 
 async function fetchSpaceflightNewsApi(
   apiUrl: string,
-  limit = 50
+  limit = 50,
+  offset = 0
 ): Promise<AutopublishNewsItem[]> {
   try {
+    const sep = apiUrl.includes('?') ? '&' : '?';
     const resp = await fetchWithTimeout(
-      `${apiUrl}${apiUrl.includes('?') ? '&' : '?'}limit=${limit}`,
+      `${apiUrl}${sep}limit=${limit}&offset=${Math.max(0, offset)}`,
       { method: 'GET', headers: { Accept: 'application/json' } },
       6500
     );
@@ -841,10 +885,102 @@ async function fetchSpaceflightNewsApi(
   }
 }
 
-async function fetchDevToTechApi(limit = 35): Promise<AutopublishNewsItem[]> {
+async function fetchGuardianOpenApi(
+  page = 1,
+  section?: 'world' | 'technology' | 'business' | 'sport' | 'science' | 'football'
+): Promise<AutopublishNewsItem[]> {
+  try {
+    const params = new URLSearchParams({
+      'api-key': 'test',
+      'show-fields': 'thumbnail,trailText,bodyText,byline',
+      'page-size': '50',
+      page: String(Math.max(1, page)),
+      'order-by': 'newest',
+    });
+    if (section) params.set('section', section);
+    const resp = await fetchWithTimeout(
+      `https://content.guardianapis.com/search?${params.toString()}`,
+      { method: 'GET', headers: { Accept: 'application/json' } },
+      7000
+    );
+    if (!resp.ok) return [];
+    const json = (await resp.json()) as {
+      response?: {
+        results?: Array<{
+          id?: string;
+          sectionId?: string;
+          sectionName?: string;
+          webPublicationDate?: string;
+          webTitle?: string;
+          webUrl?: string;
+          fields?: {
+            thumbnail?: string;
+            trailText?: string;
+            bodyText?: string;
+            byline?: string;
+          };
+        }>;
+      };
+    };
+    const results = json.response?.results;
+    if (!Array.isArray(results)) return [];
+    const cycleStartMs = getAiNewsCycleStartMs();
+    const out: AutopublishNewsItem[] = [];
+    for (const r of results) {
+      const title = stripHtmlSummary(r.webTitle || '', 180).replace(/\n+/g, ' ');
+      const link = (r.webUrl || '').trim();
+      if (title.length < 10 || !link.startsWith('http')) continue;
+      const publishedAt = r.webPublicationDate || '';
+      if (publishedAt && !isItemInActiveCycle({ publishedAt }, cycleStartMs)) continue;
+      const imageUrl = normalizeImageCandidate(r.fields?.thumbnail);
+      if (!imageUrl) continue;
+      const rawBody = (r.fields?.bodyText || '').trim();
+      const rawTrail = (r.fields?.trailText || '').trim();
+      const summary = stripHtmlSummary(rawBody.length >= 120 ? rawBody : rawTrail || title, 1400);
+      const sec = (r.sectionId || section || '').toLowerCase();
+      const defaultBeat: NewsBeat =
+        sec === 'sport' || sec === 'football'
+          ? 'Michezo'
+          : sec === 'technology'
+            ? 'Teknolojia'
+            : sec === 'business'
+              ? 'Uchumi'
+              : sec === 'science'
+                ? 'Ugunduzi'
+                : 'Dunia';
+      const region: NewsRegion = /\b(tanzania|dar es salaam|zanzibar|dodoma|arusha|simba|yanga|samia)\b/i.test(
+        `${title} ${summary}`
+      )
+        ? 'tanzania'
+        : /\b(africa|kenya|uganda|rwanda|nigeria|south africa|ethiopia|congo|ghana|auc|caf)\b/i.test(
+              `${title} ${summary}`
+            )
+          ? 'africa'
+          : 'world';
+      const beat = classifySmartBeat(title, summary, defaultBeat, region);
+      out.push({
+        id: `guardian-${(r.id || out.length).toString().slice(-40)}`,
+        title,
+        summary: summary.length >= 20 ? summary : title,
+        link,
+        source: 'The Guardian',
+        ...(r.fields?.byline ? { author: stripHtmlSummary(r.fields.byline, 55) } : {}),
+        region,
+        beat,
+        imageUrl,
+        publishedAt: publishedAt || new Date().toISOString(),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchDevToTechApi(limit = 50, page = 1): Promise<AutopublishNewsItem[]> {
   try {
     const resp = await fetchWithTimeout(
-      `https://dev.to/api/articles?per_page=${limit}&top=1`,
+      `https://dev.to/api/articles?per_page=${Math.min(limit, 50)}&page=${page}&top=2`,
       { method: 'GET', headers: { Accept: 'application/json' } },
       6000
     );
@@ -986,12 +1122,12 @@ async function fetchDirectCorsHostedNews(): Promise<AutopublishNewsItem[]> {
     { url: 'https://www.nasa.gov/news-release/feed/', source: 'NASA Science', region: 'world', beat: 'Ugunduzi', limit: 25 },
   ];
 
-  // Throttled rotating rss2json supplement: max 2 calls per cycle so HTTP 429 never triggers!
-  const rotatingRssSpecs = getNextRotatingRss2JsonSpecs(2);
+  // Rotating rss2json supplement: fetch 4 rotating feeds smoothly per cycle
+  const rotatingRssSpecs = getNextRotatingRss2JsonSpecs(4);
   const rss2JsonTask = (async (): Promise<AutopublishNewsItem[]> => {
     const collected: AutopublishNewsItem[] = [];
     for (let i = 0; i < rotatingRssSpecs.length; i += 1) {
-      if (i > 0) await new Promise((r) => setTimeout(r, 900));
+      if (i > 0) await new Promise((r) => setTimeout(r, 400));
       const spec = rotatingRssSpecs[i];
       const batch = await fetchRssFeedBrowserFallback(spec.url, spec.source, spec.region, spec.beat, spec.limit);
       collected.push(...batch);
@@ -999,13 +1135,34 @@ async function fetchDirectCorsHostedNews(): Promise<AutopublishNewsItem[]> {
     return collected;
   })();
 
+  const rot = getAndAdvancePageRotation(true);
+  const wpRotatingPage = (rot % 10) + 2;
+  const guardianPageA = (rot % 12) + 1;
+  const guardianPageB = ((rot + 3) % 12) + 1;
+  const guardianSections: Array<'world' | 'technology' | 'business' | 'sport' | 'science' | 'football'> = [
+    'world',
+    'technology',
+    'business',
+    'sport',
+    'science',
+    'football',
+  ];
+  const guardianSection = guardianSections[rot % guardianSections.length];
+  const sfOffset = (rot % 8) * 40;
+  const devToRotPage = (rot % 8) + 2;
+
   const tasks: Array<() => Promise<AutopublishNewsItem[]>> = [
-    ...wpSpecs.map((s) => () => fetchWpJsonFeed(s.url, s.source, s.region, s.beat, s.limit)),
+    ...wpSpecs.map((s) => () => fetchWpJsonFeed(s.url, s.source, s.region, s.beat, s.limit, 1)),
+    ...wpSpecs.slice(0, 14).map((s) => () => fetchWpJsonFeed(s.url, s.source, s.region, s.beat, s.limit, wpRotatingPage)),
+    () => fetchGuardianOpenApi(guardianPageA),
+    () => fetchGuardianOpenApi(guardianPageB, guardianSection),
     ...espnSpecs.map((s) => () => fetchEspnNewsFeed(s.url, s.source, s.limit)),
     ...xmlSpecs.map((s) => () => fetchDirectXmlRssFeed(s.url, s.source, s.region, s.beat, s.limit)),
-    () => fetchSpaceflightNewsApi('https://api.spaceflightnewsapi.net/v4/articles/', 50),
-    () => fetchSpaceflightNewsApi('https://api.spaceflightnewsapi.net/v4/blogs/', 25),
-    () => fetchDevToTechApi(35),
+    () => fetchSpaceflightNewsApi('https://api.spaceflightnewsapi.net/v4/articles/', 50, sfOffset),
+    () => fetchSpaceflightNewsApi('https://api.spaceflightnewsapi.net/v4/blogs/', 35, 0),
+    () => fetchSpaceflightNewsApi('https://api.spaceflightnewsapi.net/v4/reports/', 25, 0),
+    () => fetchDevToTechApi(50, 1),
+    () => fetchDevToTechApi(50, devToRotPage),
     () => rss2JsonTask,
   ];
 
@@ -1169,7 +1326,7 @@ export async function fetchLiveAutopublishNews(forceRefresh = false): Promise<Au
             window.localStorage.setItem(
               NEWS_CACHE_KEY,
               JSON.stringify({
-                expiresAt: Date.now() + 90 * 1000,
+                expiresAt: Date.now() + 35 * 1000,
                 items: items.slice(0, 900).map(compactItemForPool),
               })
             );
@@ -1840,22 +1997,8 @@ async function composeKijiweniNewsDraft(
     `Source: ${item.source}${origAuthorNote} — ${item.link}`,
   ].join('\n');
 
-  let workingItem = item;
-  if (isEnglishSource) {
-    try {
-      const preTranslated = await translateNewsItemToSwahili({
-        title: item.title,
-        summary: origSummary,
-      });
-      workingItem = {
-        ...item,
-        title: preTranslated.title || item.title,
-        summary: preTranslated.summary || origSummary,
-      };
-    } catch {
-      // Proceed with AI composition prompt below
-    }
-  }
+  // Use cached Swahili translation if already warm, otherwise let the Swahili composition call handle it in a single pass
+  const workingItem = item;
 
   const regionText =
     workingItem.region === 'tanzania'
@@ -2271,7 +2414,11 @@ async function publishBoardItem(params: {
         composeKijiweniNewsDraft(user, chosenItem),
       ]);
       if (!cloudinaryPhotoUrl) {
-        markLocalLedgerEntries([articleLedgerId]);
+        const prevFails = failedCloudinaryAttempts.get(articleLedgerId) || 0;
+        failedCloudinaryAttempts.set(articleLedgerId, prevFails + 1);
+        if (prevFails >= 1) {
+          markLocalLedgerEntries([articleLedgerId]);
+        }
         return {
           status: 'skipped',
           board: 'Kijiweni',
@@ -2378,6 +2525,7 @@ async function publishBoardItem(params: {
     ) {
       if (msg === 'AUTOPUBLISH_ALREADY_EXISTS') {
         markLocalLedgerEntries([articleLedgerId]);
+        markLocalTitleHistory([chosenItem.title]);
       } else if (msg === 'AUTOPUBLISH_SLOT_CLAIMED') {
         markLocalLedgerEntries([slotLedgerId]);
       }
@@ -2394,11 +2542,19 @@ async function publishBoardItem(params: {
   }
 }
 
+const SHARED_DEDUPE_META_TTL_MS = 3 * 60 * 1000;
+let sharedDedupeMetaCache: {
+  dayKey: string;
+  ts: number;
+  items: Awaited<ReturnType<typeof fetchActiveKijiweniTopicsMetaForDedupe>>;
+} | null = null;
+
 export async function runAutopublishCycle(params: {
   user: User;
   authorDisplayName: string;
   settings: AiAutopilotSettings;
   existingTopics?: Topic[];
+  isAdmin?: boolean;
   isSuspended?: boolean;
   isBanned?: boolean;
   manualBoard?: 'Kijiweni' | 'Makala';
@@ -2409,6 +2565,7 @@ export async function runAutopublishCycle(params: {
     authorDisplayName,
     settings,
     existingTopics = [],
+    isAdmin = false,
     isSuspended = false,
     isBanned = false,
     manualBoard,
@@ -2420,26 +2577,25 @@ export async function runAutopublishCycle(params: {
     return { status: 'skipped', reason: 'Akaunti hairuhusiwi kuchapisha sasa.' };
   }
 
-  // STRICT RULE: Automated AI Habari za Leo publishing runs ONLY on maloshadavid92@gmail.com
-  if (!isAiNewsAssistantEmail(user.email)) {
+  // Only Platform Owner (Admin) or dedicated AI News Assistant can publish to Firestore + Cloudinary
+  if (!isAdmin && !isAiNewsAssistantEmail(user.email)) {
     return {
       status: 'skipped',
-      reason: 'Kipengele cha AI auto-publish kinatumia akaunti ya maloshadavid92@gmail.com pekee.',
+      reason: 'Kipengele cha AI auto-publish kinatumika na mmiliki au msaidizi rasmi pekee.',
     };
   }
 
   if (!isManual) {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    const spinActive = settings.alwaysSpinningRefresh !== false;
+    if (!spinActive && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
       return { status: 'skipped', reason: 'Programu imefichwa kwa sasa.' };
     }
     if (isFirestoreQuotaCooldownActive()) {
       return { status: 'skipped', reason: 'Kikomo cha hifadhidata kinapumzika kwa muda.' };
     }
-    // Only skip if admin explicitly paused/disabled in Firestore or blocked this UID
-    const adminExplicitlyPaused =
-      Boolean(settings.updatedBy) && (!settings.enabled || !settings.kijiweniEnabled);
-    if (adminExplicitlyPaused && !settings.makalaEnabled) {
-      return { status: 'skipped', reason: 'Auto-post imezimwa na mmiliki.' };
+    // alwaysSpinningRefresh === false is the authoritative stop switch; also respect blocked UIDs
+    if (!spinActive) {
+      return { status: 'skipped', reason: 'Mzunguko wa 24/7 umesimamishwa na mmiliki.' };
     }
     if (settings.blockedUids.includes(user.uid)) {
       return { status: 'skipped', reason: 'Akaunti hii imezuiwa kwenye auto-post.' };
@@ -2455,29 +2611,38 @@ export async function runAutopublishCycle(params: {
     dueBoards.push({
       board: manualBoard,
       slotLedgerId: undefined,
-      count: Math.max(1, Math.min(15, batchCount ?? (manualBoard === 'Kijiweni' ? 10 : 1))),
+      count: Math.max(1, Math.min(15, batchCount ?? (manualBoard === 'Kijiweni' ? 12 : 1))),
     });
   } else {
+    const isHiddenBg = typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const kijiweniIntervalMin = Math.max(1, Math.min(60, settings.intervalMinutes || 1));
     const kijiweniMaxPerDay = Math.max(20, Math.min(1000, settings.maxKijiweniPerDay || 800));
-    const kijiweniAdminOff = Boolean(settings.updatedBy) && (!settings.enabled || !settings.kijiweniEnabled);
+    const kijiweniPausedBySpin = settings.alwaysSpinningRefresh === false;
 
-    if (!kijiweniAdminOff) {
+    if (!kijiweniPausedBySpin) {
       const elapsed = Date.now() - getLocalLastAttemptMs('Kijiweni');
-      const todayCount = getLocalDailyBoardCount(cycleDayKey, 'Kijiweni');
-      const slotIndex = Math.floor(minuteOfDay / kijiweniIntervalMin);
-      const candidateSlotId = `slot_kj_${cycleDayKey}_${slotIndex}`;
-      // Allow 3s timer-jitter grace so 1-minute cadence never skips a cycle
-      if (
-        elapsed >= Math.max(0, kijiweniIntervalMin * 60 * 1000 - 3000) &&
-        todayCount < kijiweniMaxPerDay &&
-        !localLedger.has(candidateSlotId)
-      ) {
+      const existingKijiweniToday = existingTopics.filter(
+        (t) =>
+          (t.isAiNews || Boolean(t.newsSource)) &&
+          t.category === 'Kijiweni' &&
+          t.aiCycleDayKey === cycleDayKey
+      ).length;
+      const todayCount = Math.max(
+        getLocalDailyBoardCount(cycleDayKey, 'Kijiweni'),
+        existingKijiweniToday
+      );
+      // Keep steady 14s-20s pull waves when visible and calm 45s light waves if backgrounded
+      const isCatchingUp = todayCount < Math.min(kijiweniMaxPerDay, 180);
+      const minGapMs = isHiddenBg
+        ? 45 * 1000
+        : isCatchingUp
+          ? 12 * 1000
+          : Math.max(18 * 1000, kijiweniIntervalMin * 60 * 1000 - 25 * 1000);
+      if (elapsed >= minGapMs && todayCount < kijiweniMaxPerDay) {
         const remaining = kijiweniMaxPerDay - todayCount;
-        // 10 posts/min via parallel waves of 4 => 600+ unique Firestore+Cloudinary posts in ~60 min
-        const defaultBatch = 10;
-        const desired = Math.min(remaining, Math.max(1, Math.min(12, batchCount ?? defaultBatch)));
-        dueBoards.push({ board: 'Kijiweni', slotLedgerId: candidateSlotId, count: desired });
+        const defaultBatch = isHiddenBg ? 4 : isCatchingUp ? 14 : 12;
+        const desired = Math.min(remaining, Math.max(1, Math.min(15, batchCount ?? defaultBatch)));
+        dueBoards.push({ board: 'Kijiweni', slotLedgerId: undefined, count: desired });
       }
     }
 
@@ -2503,25 +2668,43 @@ export async function runAutopublishCycle(params: {
 
   dueBoards.forEach((b) => setLocalLastAttemptMs(b.board));
 
-  const newsItems = await fetchLiveAutopublishNews(isManual);
+  let didForceRefreshFeed = isManual;
+  let newsItems = await fetchLiveAutopublishNews(isManual);
+  if (newsItems.length === 0 && !didForceRefreshFeed) {
+    didForceRefreshFeed = true;
+    newsItems = await fetchLiveAutopublishNews(true);
+  }
   if (newsItems.length === 0) {
+    setLocalLastAttemptMs('Kijiweni', Date.now() - 45_000);
     return { status: 'error', reason: 'Habari mpya hazikupatikana kwa sasa.' };
   }
 
-  // Deduplicate strictly against loaded Firestore topics + persistent local title/URL history
+  // Deduplicate strictly against loaded Firestore topics + shared Firestore active metadata + persistent local title/URL history
   const usedUrlsThisCycle = new Set<string>();
   const usedTitlesThisCycle: string[] = [...readLocalTitleHistory()];
-  const dedupeIndex = createHeadlineDedupeIndex(1200);
+  const dedupeIndex = createHeadlineDedupeIndex(1600);
   for (const existingTitle of usedTitlesThisCycle) {
     dedupeIndex.add(existingTitle);
   }
-  for (const t of existingTopics) {
-    if (!t.isAiNews && !t.newsSource) continue;
+  const absorbDedupeTopic = (t: {
+    id: string;
+    title?: string;
+    newsOriginalTitle?: string;
+    body?: string;
+    references?: Array<{ url?: string }>;
+    isAiNews?: boolean;
+    newsSource?: string;
+  }) => {
+    const recoveredLedgerId = t.id.replace(/_\d{8}$/, '');
+    if (recoveredLedgerId.startsWith('ap_')) {
+      localLedger.add(recoveredLedgerId);
+    }
+    if (!t.isAiNews && !t.newsSource) return;
     for (const u of extractUrlsFromText(t.body || '')) {
       usedUrlsThisCycle.add(u);
     }
     for (const ref of t.references || []) {
-      if (ref.url) usedUrlsThisCycle.add(canonicalizeUrl(ref.url));
+      if (ref?.url) usedUrlsThisCycle.add(canonicalizeUrl(ref.url));
     }
     if (t.title) {
       usedTitlesThisCycle.push(t.title);
@@ -2531,16 +2714,36 @@ export async function runAutopublishCycle(params: {
       usedTitlesThisCycle.push(t.newsOriginalTitle);
       dedupeIndex.add(t.newsOriginalTitle);
     }
+  };
+
+  for (const t of existingTopics) {
+    absorbDedupeTopic(t);
+  }
+  const nowDedupeMs = Date.now();
+  const needsSharedDbRefresh =
+    !sharedDedupeMetaCache ||
+    sharedDedupeMetaCache.dayKey !== cycleDayKey ||
+    nowDedupeMs - sharedDedupeMetaCache.ts >= SHARED_DEDUPE_META_TTL_MS;
+  if (needsSharedDbRefresh) {
+    const sharedDbMeta = await fetchActiveKijiweniTopicsMetaForDedupe(800);
+    if (sharedDbMeta.length > 0) {
+      sharedDedupeMetaCache = { dayKey: cycleDayKey, ts: nowDedupeMs, items: sharedDbMeta };
+    }
+  }
+  if (sharedDedupeMetaCache && sharedDedupeMetaCache.dayKey === cycleDayKey) {
+    for (const meta of sharedDedupeMetaCache.items) {
+      absorbDedupeTopic(meta);
+    }
   }
 
   const runResults: AutopublishRunResult[] = [];
   const usedBeatsThisCycle = new Set<string>();
-  const PUBLISH_WAVE_CONCURRENCY = 4;
+  const PUBLISH_WAVE_CONCURRENCY = 5;
 
   for (const target of dueBoards) {
     let publishedForTarget = 0;
     let attempts = 0;
-    const maxAttempts = target.count * 3 + 4;
+    const maxAttempts = target.count * 4 + 10;
     while (publishedForTarget < target.count && attempts < maxAttempts) {
       const waveSize = Math.min(
         PUBLISH_WAVE_CONCURRENCY,
@@ -2568,7 +2771,23 @@ export async function runAutopublishCycle(params: {
       }
 
       if (wave.length === 0) {
+        if (!didForceRefreshFeed) {
+          didForceRefreshFeed = true;
+          const refreshedItems = await fetchLiveAutopublishNews(true);
+          if (refreshedItems.length > 0) {
+            newsItems = refreshedItems;
+            continue;
+          }
+        }
+        if (typeof window !== 'undefined') {
+          try {
+            window.localStorage.removeItem(NEWS_CACHE_KEY);
+          } catch {
+            // ignore storage errors
+          }
+        }
         if (publishedForTarget === 0 && runResults.length === 0) {
+          setLocalLastAttemptMs(target.board, Date.now() - 8_000);
           runResults.push({
             status: 'skipped',
             board: target.board,

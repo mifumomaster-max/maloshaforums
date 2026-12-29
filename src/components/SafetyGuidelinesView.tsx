@@ -43,6 +43,7 @@ import {
   Music,
   PenTool,
   Play,
+  RefreshCw,
   RotateCcw,
   Share2,
   ShieldAlert,
@@ -50,6 +51,7 @@ import {
   Sparkles,
   Store,
   Trash2,
+  Type,
   Unlock,
   Upload,
   UserCheck,
@@ -109,12 +111,15 @@ import {
   findCommunityRule,
   formatMemberCode,
   getDisplayNameCooldownInfo,
+  isAiNewsAssistantEmail,
 } from '../types';
 import type { BusinessAdInput } from '../services/forumService';
 import { DEFAULT_HEADER_THEME_SETTINGS } from '../utils/headerThemePresets';
 import { DEFAULT_KIJIWENI_APPEARANCE } from '../utils/kijiweniAppearance';
 import {
+  ALL_SELECTABLE_MODULES,
   AppModuleId,
+  DEFAULT_OWNER_ALLOWED_MODULES,
   getAvailableSelectableModules,
   getDefaultRegistrationModules,
   sanitizeEnabledModules,
@@ -124,6 +129,12 @@ import {
   playIncomingMessageSound,
   setChatSoundMuted,
 } from '../utils/chatSound';
+import {
+  USER_FONT_CHOICES,
+  resetKijiweniUserTypography,
+  useKijiweniUserTypography,
+  writeKijiweniUserTypography,
+} from '../utils/kijiweniUserTypography';
 import { Avatar, OnlineStatusPill } from './Avatar';
 import { ImageResizeModal } from './ImageResizeModal';
 import { MemberIdCard } from './MemberIdCard';
@@ -248,12 +259,16 @@ interface SafetyGuidelinesViewProps {
   onSaveKijiweniAppearance?: (settings: KijiweniAppearanceSettings) => Promise<void>;
   onResetKijiweniAppearance?: () => Promise<void>;
   enabledModules?: AppModuleId[] | null;
+  ownerAllowedModules?: AppModuleId[] | null;
+  onUpdateOwnerAllowedModules?: (modules: AppModuleId[]) => Promise<void>;
   hideVideoTab?: boolean;
   hideMpollTab?: boolean;
   onSaveEnabledModules?: (modules: AppModuleId[]) => Promise<void>;
   onReturnToPlatform?: () => void;
   openPosterStudioSignal?: number;
   onRequestReports?: () => void;
+  onRefreshKijiweniNews?: () => Promise<void> | void;
+  refreshingKijiweniNews?: boolean;
 }
 
 const BADGE_LEGEND_ORDER: VerificationBadgeType[] = [
@@ -336,15 +351,22 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   onSaveKijiweniAppearance,
   onResetKijiweniAppearance,
   enabledModules = null,
+  ownerAllowedModules = null,
+  onUpdateOwnerAllowedModules,
   hideVideoTab = false,
   hideMpollTab = false,
   onSaveEnabledModules,
   onReturnToPlatform,
   openPosterStudioSignal = 0,
   onRequestReports,
+  onRefreshKijiweniNews,
+  refreshingKijiweniNews = false,
 }) => {
   const { lang, setLang, tr, formatTime, getReportReasonLabel, getBadgeLabel, getBadgeDescription } =
     useLanguage();
+  const userTypography = useKijiweniUserTypography(userUid);
+  const hasCustomKijiweniFont =
+    userTypography.titleFont !== 'auto' || userTypography.bodyFont !== 'auto';
   const [displayName, setDisplayName] = useState(userProfile?.displayName || '');
   const [usernameInput, setUsernameInput] = useState(userProfile?.username || '');
   const [savingUsername, setSavingUsername] = useState(false);
@@ -400,26 +422,66 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   const [copiedUnlockUrl, setCopiedUnlockUrl] = useState(false);
 
   const isStudioTab = Boolean(profileTab !== 'profile');
+  const isOwnerOrAssistant = Boolean(
+    userUid && (isAdmin || isAiNewsAssistantEmail(userEmail))
+  );
+  const [savingLiveSyncSwitch, setSavingLiveSyncSwitch] = useState(false);
+  const [savingOwnerModulesInline, setSavingOwnerModulesInline] = useState(false);
+  const effectiveOwnerAllowedForUser = isAdmin ? null : ownerAllowedModules;
   const availablePlatformModules = useMemo(
-    () => getAvailableSelectableModules({ hideVideo: hideVideoTab, hideMpoll: hideMpollTab }),
-    [hideVideoTab, hideMpollTab]
+    () =>
+      getAvailableSelectableModules({
+        hideVideo: hideVideoTab,
+        hideMpoll: hideMpollTab,
+        ownerAllowedModules: effectiveOwnerAllowedForUser,
+      }),
+    [hideVideoTab, hideMpollTab, effectiveOwnerAllowedForUser]
   );
-  const [moduleDraft, setModuleDraft] = useState<AppModuleId[]>(() =>
-    enabledModules && enabledModules.length > 0
-      ? enabledModules
-      : getDefaultRegistrationModules({ hideVideo: hideVideoTab, hideMpoll: hideMpollTab })
+  const allowedAvailableIdSet = useMemo(
+    () => new Set(availablePlatformModules.map((m) => m.id)),
+    [availablePlatformModules]
   );
+  const [moduleDraft, setModuleDraft] = useState<AppModuleId[]>(() => {
+    const initial =
+      enabledModules && enabledModules.length > 0
+        ? enabledModules
+        : getDefaultRegistrationModules({
+            hideVideo: hideVideoTab,
+            hideMpoll: hideMpollTab,
+            ownerAllowedModules: effectiveOwnerAllowedForUser,
+          });
+    const allowedSet = new Set(
+      getAvailableSelectableModules({
+        hideVideo: hideVideoTab,
+        hideMpoll: hideMpollTab,
+        ownerAllowedModules: effectiveOwnerAllowedForUser,
+      }).map((m) => m.id)
+    );
+    const filtered = initial.filter((id) => allowedSet.has(id));
+    return filtered.length > 0
+      ? filtered
+      : getDefaultRegistrationModules({
+          hideVideo: hideVideoTab,
+          hideMpoll: hideMpollTab,
+          ownerAllowedModules: effectiveOwnerAllowedForUser,
+        });
+  });
   const [savingModules, setSavingModules] = useState(false);
 
   useEffect(() => {
-    const next =
-      enabledModules && enabledModules.length > 0
-        ? enabledModules
-        : getDefaultRegistrationModules({ hideVideo: hideVideoTab, hideMpoll: hideMpollTab });
-    setModuleDraft(next);
-  }, [enabledModules, hideVideoTab, hideMpollTab]);
+    const defaults = getDefaultRegistrationModules({
+      hideVideo: hideVideoTab,
+      hideMpoll: hideMpollTab,
+      ownerAllowedModules: effectiveOwnerAllowedForUser,
+    });
+    const nextRaw =
+      enabledModules && enabledModules.length > 0 ? enabledModules : defaults;
+    const filtered = nextRaw.filter((id) => allowedAvailableIdSet.has(id));
+    setModuleDraft(filtered.length > 0 ? filtered : defaults);
+  }, [enabledModules, hideVideoTab, hideMpollTab, effectiveOwnerAllowedForUser, allowedAvailableIdSet]);
 
   const handleToggleModuleDraft = (modId: AppModuleId) => {
+    if (!allowedAvailableIdSet.has(modId)) return;
     setModuleDraft((prev) =>
       prev.includes(modId) ? prev.filter((id) => id !== modId) : [...prev, modId]
     );
@@ -427,7 +489,10 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
 
   const handleSaveModulesClick = async () => {
     if (!onSaveEnabledModules || savingModules) return;
-    const cleaned = sanitizeEnabledModules(moduleDraft);
+    const rawCleaned = sanitizeEnabledModules(moduleDraft);
+    const cleaned = rawCleaned
+      ? rawCleaned.filter((id) => allowedAvailableIdSet.has(id))
+      : null;
     if (!cleaned || cleaned.length === 0) {
       onToast(
         tr(
@@ -1465,6 +1530,231 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
             </div>
           )}
 
+          {/* Owner & Assistant Exclusive Control Accordion (Collapsed by default like other Profile sections) */}
+          {isOwnerOrAssistant && (onUpdateAiAutopilotSettings || onUpdateOwnerAllowedModules) && (
+            <section className="overflow-hidden rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50/75 via-white to-sky-50/60">
+              <button
+                type="button"
+                aria-expanded={Boolean(openAccordions.owner_live_sync)}
+                onClick={() => toggleAccordion('owner_live_sync')}
+                className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-emerald-50/50 sm:px-5"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#075E54] text-white shadow-2xs">
+                    <RefreshCw
+                      className={`h-5 w-5 ${
+                        aiAutopilotSettings?.alwaysSpinningRefresh !== false ? 'animate-spin' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-extrabold tracking-wider text-emerald-800 uppercase">
+                      {tr('Mmiliki & Msaidizi Pekee', 'Owner & Assistant Only')}
+                    </p>
+                    <h2 className="font-display text-sm font-bold text-slate-900 sm:text-base">
+                      {tr(
+                        'Kusasisha Habari Muda Wote (24/7 Live Sync)',
+                        'Continuous 24/7 Live News Refresh'
+                      )}
+                    </h2>
+                    <p className="truncate text-xs text-slate-600">
+                      {aiAutopilotSettings?.alwaysSpinningRefresh !== false
+                        ? tr(
+                            `Iko ON · Inavuta Habari…${
+                              ownerAllowedModules
+                                ? ` · Vipengele ${ownerAllowedModules.length}/${DEFAULT_OWNER_ALLOWED_MODULES.length}`
+                                : ''
+                            } · Bonyeza kufungua`,
+                            `ON · Pulling News…${
+                              ownerAllowedModules
+                                ? ` · Modules ${ownerAllowedModules.length}/${DEFAULT_OWNER_ALLOWED_MODULES.length}`
+                                : ''
+                            } · Tap to open`
+                          )
+                        : tr(
+                            `Imesimamishwa${
+                              ownerAllowedModules
+                                ? ` · Vipengele ${ownerAllowedModules.length}/${DEFAULT_OWNER_ALLOWED_MODULES.length}`
+                                : ''
+                            } · Bonyeza kufungua`,
+                            `Paused${
+                              ownerAllowedModules
+                                ? ` · Modules ${ownerAllowedModules.length}/${DEFAULT_OWNER_ALLOWED_MODULES.length}`
+                                : ''
+                            } · Tap to open`
+                          )}
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-200 ${
+                    openAccordions.owner_live_sync ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {Boolean(openAccordions.owner_live_sync) && (
+                <div className="border-t border-emerald-200/70 px-4 py-4 sm:px-5 sm:py-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs leading-snug text-slate-600">
+                      {aiAutopilotSettings?.alwaysSpinningRefresh !== false
+                        ? tr(
+                            'Iko ON — inazunguka muda wote na kuvuta machapisho mapya kutoka database kila sekunde/dakika.',
+                            'Currently ON — spinning continuously 24/7 and streaming new database posts non-stop.'
+                          )
+                        : tr(
+                            'Imesimamishwa — mzunguko wa kusasisha habari muda wote umezimwa.',
+                            'Paused — continuous 24/7 background spinning sync is currently stopped.'
+                          )}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {onRefreshKijiweniNews && (
+                        <button
+                          type="button"
+                          disabled={refreshingKijiweniNews}
+                          onClick={() => void onRefreshKijiweniNews()}
+                          className={`inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-bold shadow-2xs transition-colors disabled:opacity-75 ${
+                            aiAutopilotSettings?.alwaysSpinningRefresh !== false
+                              ? 'border-emerald-500 bg-emerald-50 text-[#075E54] hover:bg-[#075E54] hover:text-white'
+                              : 'border-emerald-400/80 bg-white text-[#075E54] hover:bg-[#075E54] hover:text-white'
+                          }`}
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              aiAutopilotSettings?.alwaysSpinningRefresh !== false || refreshingKijiweniNews
+                                ? 'animate-spin'
+                                : ''
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {aiAutopilotSettings?.alwaysSpinningRefresh !== false || refreshingKijiweniNews
+                              ? tr('Inavuta Habari…', 'Pulling News…')
+                              : tr('Inasasisha Live', 'Sync Live Now')}
+                          </span>
+                        </button>
+                      )}
+
+                      {onUpdateAiAutopilotSettings && aiAutopilotSettings && (
+                        <button
+                          type="button"
+                          role="switch"
+                          disabled={savingLiveSyncSwitch}
+                          aria-checked={aiAutopilotSettings.alwaysSpinningRefresh !== false}
+                          onClick={() => {
+                            const nextVal = aiAutopilotSettings.alwaysSpinningRefresh === false;
+                            setSavingLiveSyncSwitch(true);
+                            void onUpdateAiAutopilotSettings({
+                              ...aiAutopilotSettings,
+                              enabled: nextVal ? true : aiAutopilotSettings.enabled,
+                              kijiweniEnabled: nextVal ? true : false,
+                              alwaysSpinningRefresh: nextVal,
+                            }).finally(() => setSavingLiveSyncSwitch(false));
+                          }}
+                          className={`inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-bold text-white shadow-2xs transition-colors disabled:opacity-60 ${
+                            aiAutopilotSettings.alwaysSpinningRefresh !== false
+                              ? 'bg-rose-700 hover:bg-rose-800'
+                              : 'bg-emerald-700 hover:bg-emerald-800'
+                          }`}
+                        >
+                          {aiAutopilotSettings.alwaysSpinningRefresh !== false ? (
+                            <span>{tr('Simamisha Mzunguko (Stop)', 'Stop Live Spin')}</span>
+                          ) : (
+                            <>
+                              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{tr('Washa Mzunguko (24/7 ON)', 'Start Live Spin')}</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {onUpdateOwnerAllowedModules && ownerAllowedModules && (
+                    <div className="mt-4 border-t border-emerald-200/70 pt-3.5">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-slate-900">
+                            {tr(
+                              'Maamuzi ya Kwanza — Vipengele Vinavyoonekana kwa Watumiaji',
+                              'First Authority — Modules Allowed for Users'
+                            )}
+                          </p>
+                          <p className="text-[11px] text-slate-600">
+                            {tr(
+                              'Ukitoa tick hapa, watumiaji hawataona kipengele hicho wala hawataweza kukiweka tick.',
+                              'Unchecked modules stay hidden from users and cannot be enabled in their profiles.'
+                            )}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={savingOwnerModulesInline}
+                          onClick={() => {
+                            const allIds = [...DEFAULT_OWNER_ALLOWED_MODULES];
+                            const next =
+                              ownerAllowedModules.length === allIds.length
+                                ? (['kijiweni'] as AppModuleId[])
+                                : allIds;
+                            setSavingOwnerModulesInline(true);
+                            void onUpdateOwnerAllowedModules(next).finally(() =>
+                              setSavingOwnerModulesInline(false)
+                            );
+                          }}
+                          className="inline-flex min-h-[32px] items-center rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
+                        >
+                          {ownerAllowedModules.length === DEFAULT_OWNER_ALLOWED_MODULES.length
+                            ? tr('Baki Kijiweni Tu', 'Kijiweni Only')
+                            : tr('Ruhusu Zote', 'Allow All')}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                        {ALL_SELECTABLE_MODULES.map((mod) => {
+                          const checked = ownerAllowedModules.includes(mod.id);
+                          const isOnlyLeft = checked && ownerAllowedModules.length <= 1;
+                          return (
+                            <label
+                              key={`profile-owner-mod-${mod.id}`}
+                              className={`flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                                checked
+                                  ? 'border-[#075E54] bg-white font-bold text-slate-900'
+                                  : 'border-rose-200 bg-rose-50/70 text-slate-500'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={savingOwnerModulesInline || isOnlyLeft}
+                                onChange={() => {
+                                  const next = checked
+                                    ? ownerAllowedModules.filter((id) => id !== mod.id)
+                                    : [...ownerAllowedModules, mod.id];
+                                  if (next.length === 0) return;
+                                  setSavingOwnerModulesInline(true);
+                                  void onUpdateOwnerAllowedModules(next).finally(() =>
+                                    setSavingOwnerModulesInline(false)
+                                  );
+                                }}
+                                className="h-4 w-4 shrink-0 rounded border-slate-300 text-[#075E54] focus:ring-[#075E54]"
+                              />
+                              <span className="truncate">
+                                {lang === 'en' ? mod.labelEn : mod.labelSw}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* Post-login Selectable Platform Modules Accordion (Collapsed by default to save space) */}
           {userUid && onSaveEnabledModules && (
             <section className="overflow-hidden rounded-xl border border-sky-200 bg-white">
@@ -1590,6 +1880,139 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                           : tr('Hifadhi Vipengele', 'Save Modules')}
                       </span>
                     </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Mwandiko wa Kijiweni (Hidden cleanly inside Profile) */}
+          {userUid && (
+            <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <button
+                type="button"
+                aria-expanded={Boolean(openAccordions.kijiweni_typography)}
+                onClick={() => toggleAccordion('kijiweni_typography')}
+                className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-slate-50 sm:px-5"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-[#1D4E89] ring-1 ring-slate-200">
+                    <Type className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="font-display text-sm font-bold text-slate-900 sm:text-base">
+                      {tr('Mwandiko wa Kijiweni', 'Kijiweni Typography (Fonts)')}
+                    </h2>
+                    <p className="truncate text-xs text-slate-500">
+                      {hasCustomKijiweniFont
+                        ? tr(
+                            'Umechagua mwandiko maalum wa vichwa na maelezo',
+                            'Custom headline & description font active'
+                          )
+                        : tr(
+                            'Chagua mwandiko wa vichwa vya habari na maelezo Kijiweni',
+                            'Choose font style for Kijiweni titles & descriptions'
+                          )}
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-200 ${
+                    openAccordions.kijiweni_typography ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {Boolean(openAccordions.kijiweni_typography) && (
+                <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-4 text-xs sm:px-5 sm:py-5">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11.5px] text-slate-600">
+                      {tr(
+                        'Mabadiliko yanahifadhiwa moja kwa moja kwenye akaunti yako hadi ubadilishe mwenyewe.',
+                        'Your font choices stay saved until you change or reset them.'
+                      )}
+                    </p>
+                    {hasCustomKijiweniFont && (
+                      <button
+                        type="button"
+                        onClick={() => resetKijiweniUserTypography(userUid)}
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                      >
+                        <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>{tr('Rejesha Kawaida', 'Reset')}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-3">
+                    <div>
+                      <p className="mb-1.5 text-[11px] font-bold tracking-wide text-slate-600 uppercase">
+                        {tr('Mwandiko wa Kichwa (Title)', 'Headline Font (Title)')}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => writeKijiweniUserTypography(userUid, { titleFont: 'auto' })}
+                          className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition-colors ${
+                            userTypography.titleFont === 'auto'
+                              ? 'border-[#1D4E89] bg-[#1D4E89] text-white'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {tr('Kawaida (Mfumo)', 'Default')}
+                        </button>
+                        {USER_FONT_CHOICES.map((opt) => (
+                          <button
+                            key={`profile-title-font-${opt.id}`}
+                            type="button"
+                            onClick={() => writeKijiweniUserTypography(userUid, { titleFont: opt.id })}
+                            style={{ fontFamily: opt.fontFamilyCss }}
+                            className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-[12px] font-bold transition-colors ${
+                              userTypography.titleFont === opt.id
+                                ? 'border-[#1D4E89] bg-[#1D4E89] text-white'
+                                : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                            }`}
+                          >
+                            {tr(opt.labelSw, opt.labelEn)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <p className="mb-1.5 text-[11px] font-bold tracking-wide text-slate-600 uppercase">
+                        {tr('Mwandiko wa Maelezo (Description)', 'Description Font')}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => writeKijiweniUserTypography(userUid, { bodyFont: 'auto' })}
+                          className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-[11.5px] font-semibold transition-colors ${
+                            userTypography.bodyFont === 'auto'
+                              ? 'border-[#075E54] bg-[#075E54] text-white'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {tr('Kawaida (Mfumo)', 'Default')}
+                        </button>
+                        {USER_FONT_CHOICES.map((opt) => (
+                          <button
+                            key={`profile-body-font-${opt.id}`}
+                            type="button"
+                            onClick={() => writeKijiweniUserTypography(userUid, { bodyFont: opt.id })}
+                            style={{ fontFamily: opt.fontFamilyCss }}
+                            className={`min-h-[38px] rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
+                              userTypography.bodyFont === opt.id
+                                ? 'border-[#075E54] bg-[#075E54] text-white'
+                                : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                            }`}
+                          >
+                            {tr(opt.labelSw, opt.labelEn)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
@@ -4220,6 +4643,8 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                       onOpenTopic={onOpenTopic}
                       onOpenVideo={onOpenVideo}
                       onToast={onToast}
+                      ownerAllowedModules={ownerAllowedModules || DEFAULT_OWNER_ALLOWED_MODULES}
+                      onUpdateOwnerAllowedModules={onUpdateOwnerAllowedModules}
                       hideVideoTabForUsers={hideVideoTabForUsers}
                       onToggleHideVideoTab={onToggleHideVideoTab}
                       hideMpollTabForUsers={hideMpollTabForUsers}

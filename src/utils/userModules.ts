@@ -69,6 +69,10 @@ export const ALL_SELECTABLE_MODULES: SelectableModuleOption[] = [
   },
 ];
 
+export const DEFAULT_OWNER_ALLOWED_MODULES: AppModuleId[] = ALL_SELECTABLE_MODULES.map(
+  (m) => m.id
+);
+
 export const VALID_APP_MODULE_IDS = new Set<AppModuleId>(
   ALL_SELECTABLE_MODULES.map((m) => m.id)
 );
@@ -97,10 +101,16 @@ export function sanitizeEnabledModules(raw: unknown): AppModuleId[] | null {
 export function getAvailableSelectableModules(opts?: {
   hideVideo?: boolean;
   hideMpoll?: boolean;
+  ownerAllowedModules?: AppModuleId[] | null;
 }): SelectableModuleOption[] {
+  const allowedSet =
+    opts?.ownerAllowedModules && opts.ownerAllowedModules.length > 0
+      ? new Set(opts.ownerAllowedModules)
+      : null;
   return ALL_SELECTABLE_MODULES.filter((m) => {
     if (opts?.hideVideo && m.id === 'video') return false;
     if (opts?.hideMpoll && m.id === 'votes') return false;
+    if (allowedSet && !allowedSet.has(m.id)) return false;
     return true;
   });
 }
@@ -108,6 +118,7 @@ export function getAvailableSelectableModules(opts?: {
 export function getDefaultRegistrationModules(opts?: {
   hideVideo?: boolean;
   hideMpoll?: boolean;
+  ownerAllowedModules?: AppModuleId[] | null;
 }): AppModuleId[] {
   return getAvailableSelectableModules(opts).map((m) => m.id);
 }
@@ -141,13 +152,30 @@ export function writeCachedUserModules(
   }
 }
 
+export function applyOwnerModuleLock(
+  enabledModules: AppModuleId[] | null,
+  ownerAllowedModules?: AppModuleId[] | null,
+  opts?: { isAdmin?: boolean }
+): AppModuleId[] | null {
+  if (opts?.isAdmin) return enabledModules;
+  if (!ownerAllowedModules || ownerAllowedModules.length === 0) return enabledModules;
+  const ownerSet = new Set(ownerAllowedModules);
+  if (enabledModules === null) {
+    return [...ownerAllowedModules];
+  }
+  const filtered = enabledModules.filter((id) => ownerSet.has(id));
+  return filtered.length > 0 ? filtered : [ownerAllowedModules[0]];
+}
+
 export function resolveActiveEnabledModules(
   profile?: Pick<UserProfile, 'enabledModules'> | null,
-  uid?: string | null
+  uid?: string | null,
+  ownerAllowedModules?: AppModuleId[] | null,
+  opts?: { isAdmin?: boolean }
 ): AppModuleId[] | null {
   const fromProfile = sanitizeEnabledModules(profile?.enabledModules);
-  if (fromProfile) return fromProfile;
-  return readCachedUserModules(uid);
+  const base = fromProfile || readCachedUserModules(uid);
+  return applyOwnerModuleLock(base, ownerAllowedModules, opts);
 }
 
 export function isModuleEnabled(
@@ -183,7 +211,13 @@ export function navTabToModuleId(tab: NavTab): AppModuleId | null {
 export function isNavTabAllowedForModules(
   tab: NavTab,
   enabledModules: AppModuleId[] | null,
-  opts?: { hideVideo?: boolean; hideMpoll?: boolean; isSuspended?: boolean }
+  opts?: {
+    hideVideo?: boolean;
+    hideMpoll?: boolean;
+    isSuspended?: boolean;
+    ownerAllowedModules?: AppModuleId[] | null;
+    isAdmin?: boolean;
+  }
 ): boolean {
   if (opts?.isSuspended) {
     return tab === 'kijiweni' || tab === 'safety' || tab === 'auth';
@@ -191,18 +225,36 @@ export function isNavTabAllowedForModules(
   if (tab === 'safety' || tab === 'auth') return true;
   if (opts?.hideVideo && tab === 'video') return false;
   if (opts?.hideMpoll && tab === 'votes') return false;
-  if (enabledModules === null) return true;
   const modId = navTabToModuleId(tab);
+  if (
+    modId &&
+    !opts?.isAdmin &&
+    opts?.ownerAllowedModules &&
+    opts.ownerAllowedModules.length > 0 &&
+    !opts.ownerAllowedModules.includes(modId)
+  ) {
+    return false;
+  }
+  if (enabledModules === null) return true;
   if (!modId) return true;
   return enabledModules.includes(modId);
 }
 
 export function resolveFirstEnabledTab(
   enabledModules: AppModuleId[] | null,
-  opts?: { hideVideo?: boolean; hideMpoll?: boolean; isSuspended?: boolean }
+  opts?: {
+    hideVideo?: boolean;
+    hideMpoll?: boolean;
+    isSuspended?: boolean;
+    ownerAllowedModules?: AppModuleId[] | null;
+    isAdmin?: boolean;
+  }
 ): NavTab {
   if (opts?.isSuspended) return 'kijiweni';
-  if (enabledModules === null) return 'kijiweni';
+  const effective = applyOwnerModuleLock(enabledModules, opts?.ownerAllowedModules, {
+    isAdmin: opts?.isAdmin,
+  });
+  if (effective === null) return 'kijiweni';
   const priority: AppModuleId[] = [
     'kijiweni',
     'chat',
@@ -213,7 +265,7 @@ export function resolveFirstEnabledTab(
     'votes',
   ];
   for (const id of priority) {
-    if (!enabledModules.includes(id)) continue;
+    if (!effective.includes(id)) continue;
     if (opts?.hideVideo && id === 'video') continue;
     if (opts?.hideMpoll && id === 'votes') continue;
     return id;

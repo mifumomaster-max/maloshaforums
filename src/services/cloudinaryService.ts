@@ -1530,6 +1530,26 @@ export async function downloadWatermarkedPhoto(
 const remoteNewsMirrorCache = new Map<string, string>();
 const remoteNewsMirrorFailed = new Set<string>();
 
+const INVALID_NEWS_IMAGE_PATTERN =
+  /(allafrica\.com\/static\/|bbci\.co\.uk\/news\/special\/|tw_fallback|brand[-_]?logo|default[-_]?(?:image|thumb|logo|avatar)|\/(?:logo|favicon|placeholder|sprite|badge)s?[._/-]|\.svg(?:\?|$)|data:image\/svg|1x1\.|pixel\.)/i;
+
+function optimizeCloudinaryNewsUrl(secureUrl: string): string {
+  const clean = secureUrl.trim();
+  const marker = '/image/upload/';
+  if (!clean.startsWith('https://res.cloudinary.com/') || !clean.includes(marker)) {
+    return clean.slice(0, 500);
+  }
+  const idx = clean.indexOf(marker);
+  const head = clean.slice(0, idx + marker.length);
+  const tail = clean.slice(idx + marker.length);
+  if (/^(?:f_|q_|w_|c_)/.test(tail)) {
+    return clean.slice(0, 500);
+  }
+  // Auto format (WebP/AVIF) + auto quality + max 1080px width for instant mobile loading
+  const optimized = `${head}f_auto,q_auto:good,w_1080,c_limit/${tail}`;
+  return optimized.length <= 500 ? optimized : clean.slice(0, 500);
+}
+
 /**
  * Mirrors an external HTTPS news photo into the app's Cloudinary account so readers load
  * fast, optimized CDN images instead of hotlinking external publisher sites.
@@ -1540,8 +1560,9 @@ export async function mirrorRemoteNewsImageToCloudinary(
 ): Promise<string> {
   const clean = (remoteUrl || '').trim();
   if (!clean || !clean.startsWith('https://')) return '';
+  if (INVALID_NEWS_IMAGE_PATTERN.test(clean)) return '';
   if (clean.startsWith('https://res.cloudinary.com/')) {
-    return clean.slice(0, 500);
+    return optimizeCloudinaryNewsUrl(clean);
   }
   const cached = remoteNewsMirrorCache.get(clean);
   if (cached) return cached;
@@ -1551,7 +1572,7 @@ export async function mirrorRemoteNewsImageToCloudinary(
   if (!configured) return '';
 
   const rememberSuccess = (secureUrl: string): string => {
-    const finalUrl = secureUrl.trim().slice(0, 500);
+    const finalUrl = optimizeCloudinaryNewsUrl(secureUrl);
     if (!finalUrl.startsWith('https://res.cloudinary.com/')) return '';
     if (remoteNewsMirrorCache.size > 1200) remoteNewsMirrorCache.clear();
     remoteNewsMirrorCache.set(clean, finalUrl);
@@ -1570,21 +1591,29 @@ export async function mirrorRemoteNewsImageToCloudinary(
         body: formData,
         signal:
           typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-            ? AbortSignal.timeout(8500)
+            ? AbortSignal.timeout(7000)
             : undefined,
       }
     );
     if (resp.ok) {
       const data = (await resp.json().catch(() => ({}))) as {
         secure_url?: string;
+        format?: string;
         width?: number;
         height?: number;
       };
+      const fmt = String(data.format || '').toLowerCase();
+      const isVectorOrSvg = fmt === 'svg';
       const hasUsableDims =
-        (!data.width || data.width >= 140) && (!data.height || data.height >= 90);
-      if (data.secure_url && hasUsableDims) {
+        (!data.width || data.width >= 200) && (!data.height || data.height >= 120);
+      if (data.secure_url && !isVectorOrSvg && hasUsableDims) {
         const stored = rememberSuccess(data.secure_url);
         if (stored) return stored;
+      }
+      if (isVectorOrSvg || !hasUsableDims) {
+        if (remoteNewsMirrorFailed.size > 1200) remoteNewsMirrorFailed.clear();
+        remoteNewsMirrorFailed.add(clean);
+        return '';
       }
     }
   } catch {
