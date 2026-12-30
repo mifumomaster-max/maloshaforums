@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Flame,
   Flag,
   FlaskConical,
   Globe,
@@ -20,6 +21,7 @@ import {
   MapPin,
   MessageCircle,
   MoreVertical,
+  Newspaper,
   Pin,
   PinOff,
   Share2,
@@ -130,6 +132,16 @@ function getNewsCategoryVisual(category: string) {
       return {
         Icon: MapPin,
         badgeClass: 'border-emerald-200 bg-emerald-50 text-[#075E54]',
+      };
+    case 'Magazeti':
+      return {
+        Icon: Newspaper,
+        badgeClass: 'border-slate-300 bg-slate-100 text-slate-900',
+      };
+    case 'Motivation':
+      return {
+        Icon: Flame,
+        badgeClass: 'border-amber-300 bg-amber-50 text-[#9A3412]',
       };
     case 'Elimu TZ':
       return {
@@ -624,8 +636,8 @@ export const KijiweniPostCard: React.FC<KijiweniPostCardProps> = ({
     () =>
       buildKijiweniExcerpt(
         cleanNewsProseBody,
-        isNewsPost ? 420 : excerptLimits.maxChars,
-        isNewsPost ? 7 : excerptLimits.maxLines
+        isNewsPost ? 720 : excerptLimits.maxChars,
+        isNewsPost ? 12 : excerptLimits.maxLines
       ),
     [cleanNewsProseBody, isNewsPost, excerptLimits.maxChars, excerptLimits.maxLines]
   );

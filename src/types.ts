@@ -1032,13 +1032,15 @@ export function isAiNewsAssistantEmail(email?: string | null): boolean {
 
 export const KIJIWENI_NEWS_CATEGORIES = [
   'Tanzania',
-  'Elimu TZ',
-  'Teknolojia',
+  'Magazeti',
   'Siasa',
-  'Uchumi',
-  'Money Psychology',
-  'Michezo',
+  'Teknolojia',
   'Ugunduzi',
+  'Elimu TZ',
+  'Money Psychology',
+  'Motivation',
+  'Uchumi',
+  'Michezo',
   'Dunia',
   'Jamii',
 ] as const;
@@ -2488,6 +2490,8 @@ export interface AiAutopilotSettings {
   kijiweniEnabled: boolean;
   makalaEnabled: boolean;
   alwaysSpinningRefresh?: boolean;
+  intervalSeconds?: number;
+  kijiweniBatchSize?: number;
   intervalMinutes: number;
   makalaIntervalMinutes: number;
   maxKijiweniPerDay: number;
@@ -2503,9 +2507,11 @@ export const DEFAULT_AI_AUTOPILOT_SETTINGS: AiAutopilotSettings = {
   kijiweniEnabled: true,
   makalaEnabled: false,
   alwaysSpinningRefresh: true,
+  intervalSeconds: 10,
+  kijiweniBatchSize: 15,
   intervalMinutes: 1,
   makalaIntervalMinutes: 360,
-  maxKijiweniPerDay: 800,
+  maxKijiweniPerDay: 1200,
   maxMakalaPerDay: 4,
   allowedUids: [],
   blockedUids: [],

@@ -1662,26 +1662,34 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     {tr('Muda wa Kuchapisha:', 'Publish Every:')}
                   </label>
                   <select
-                    value={aiAutopilotSettings.intervalMinutes ?? 1}
-                    onChange={(e) =>
+                    value={
+                      typeof aiAutopilotSettings.intervalSeconds === 'number' &&
+                      aiAutopilotSettings.intervalSeconds > 0
+                        ? aiAutopilotSettings.intervalSeconds
+                        : (aiAutopilotSettings.intervalMinutes ?? 1) <= 1
+                          ? 10
+                          : (aiAutopilotSettings.intervalMinutes ?? 1) * 60
+                    }
+                    onChange={(e) => {
+                      const nextSec = Math.max(8, Number(e.target.value) || 10);
                       void onUpdateAiAutopilotSettings({
                         ...aiAutopilotSettings,
-                        intervalMinutes: Number(e.target.value),
-                      })
-                    }
+                        intervalSeconds: nextSec,
+                        intervalMinutes: Math.max(1, Math.round(nextSec / 60)),
+                      });
+                    }}
                     className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#1D4E89] focus:outline-none"
                   >
-                    <option value={1}>{tr('Mfululizo (Kila Dakika 1)', 'Continuous (Every 1 min)')}</option>
-                    <option value={2}>{tr('Kila Dakika 2', 'Every 2 min')}</option>
-                    <option value={5}>{tr('Kila Dakika 5', 'Every 5 min')}</option>
-                    <option value={10}>{tr('Kila Dakika 10', 'Every 10 min')}</option>
-                    <option value={15}>{tr('Kila Dakika 15', 'Every 15 min')}</option>
-                    <option value={30}>{tr('Kila Dakika 30', 'Every 30 min')}</option>
-                    <option value={60}>{tr('Kila Saa 1', 'Every 1 hour')}</option>
-                    <option value={90}>{tr('Kila Dakika 90', 'Every 90 min')}</option>
-                    <option value={120}>{tr('Kila Saa 2', 'Every 2 hours')}</option>
-                    <option value={240}>{tr('Kila Saa 4', 'Every 4 hours')}</option>
-                    <option value={360}>{tr('Kila Saa 6', 'Every 6 hours')}</option>
+                    <option value={10}>{tr('Mfululizo (Kila Sekunde 10)', 'Continuous (Every 10s)')}</option>
+                    <option value={20}>{tr('Kila Sekunde 20', 'Every 20s')}</option>
+                    <option value={30}>{tr('Kila Sekunde 30', 'Every 30s')}</option>
+                    <option value={60}>{tr('Kila Dakika 1', 'Every 1 min')}</option>
+                    <option value={120}>{tr('Kila Dakika 2', 'Every 2 min')}</option>
+                    <option value={300}>{tr('Kila Dakika 5', 'Every 5 min')}</option>
+                    <option value={600}>{tr('Kila Dakika 10', 'Every 10 min')}</option>
+                    <option value={900}>{tr('Kila Dakika 15', 'Every 15 min')}</option>
+                    <option value={1800}>{tr('Kila Dakika 30', 'Every 30 min')}</option>
+                    <option value={3600}>{tr('Kila Saa 1', 'Every 1 hour')}</option>
                   </select>
                 </div>
 
@@ -1690,7 +1698,7 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     {tr('Kikomo Kwa Siku:', 'Daily Target:')}
                   </label>
                   <select
-                    value={aiAutopilotSettings.maxKijiweniPerDay ?? 800}
+                    value={aiAutopilotSettings.maxKijiweniPerDay ?? 1200}
                     onChange={(e) =>
                       void onUpdateAiAutopilotSettings({
                         ...aiAutopilotSettings,
@@ -1699,12 +1707,11 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     }
                     className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 tabular-nums focus:border-[#1D4E89] focus:outline-none"
                   >
-                    <option value={100}>{tr('Post 100 / Siku', '100 / day')}</option>
-                    <option value={200}>{tr('Post 200 / Siku', '200 / day')}</option>
-                    <option value={400}>{tr('Post 400 / Siku', '400 / day')}</option>
                     <option value={600}>{tr('Post 600 / Siku', '600 / day')}</option>
-                    <option value={800}>{tr('Post 800 / Siku (Mfululizo)', '800 / day (Continuous)')}</option>
-                    <option value={1000}>{tr('Post 1000 / Siku (Kasi Zaidi)', '1000 / day (Turbo)')}</option>
+                    <option value={1000}>{tr('Post 1000 / Siku', '1000 / day')}</option>
+                    <option value={1200}>{tr('Post 1200 / Siku (Mfululizo 1000+)', '1200 / day (1000+ Continuous)')}</option>
+                    <option value={1500}>{tr('Post 1500 / Siku (Kasi Zaidi)', '1500 / day (Turbo)')}</option>
+                    <option value={2000}>{tr('Post 2000 / Siku (Turbo Zaidi)', '2000 / day (Max Turbo)')}</option>
                   </select>
                 </div>
               </div>

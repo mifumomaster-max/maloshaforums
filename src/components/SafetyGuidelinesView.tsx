@@ -229,6 +229,8 @@ interface SafetyGuidelinesViewProps {
   onRunRetentionNow?: (target: 'kijiweni' | 'video' | 'both') => void;
   aiAutopilotSettings?: AiAutopilotSettings;
   aiAutopilotRunningBoard?: 'Kijiweni' | 'Makala' | null;
+  aiDailyCount?: number;
+  aiDailyTarget?: number;
   onUpdateAiAutopilotSettings?: (next: AiAutopilotSettings) => Promise<void>;
   onRunAiAutopublishNow?: (board: 'Kijiweni' | 'Makala') => Promise<void>;
   openAdminMembersSignal?: number;
@@ -325,6 +327,8 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   onRunRetentionNow,
   aiAutopilotSettings,
   aiAutopilotRunningBoard = null,
+  aiDailyCount = 0,
+  aiDailyTarget = 1200,
   onUpdateAiAutopilotSettings,
   onRunAiAutopublishNow,
   openAdminMembersSignal = 0,
@@ -1561,28 +1565,28 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                     <p className="truncate text-xs text-slate-600">
                       {aiAutopilotSettings?.alwaysSpinningRefresh !== false
                         ? tr(
-                            `Iko ON · Inavuta Habari…${
+                            `Iko ON · Inavuta Habari… · Leo: ${aiDailyCount.toLocaleString()} / ${aiDailyTarget.toLocaleString()}+${
                               ownerAllowedModules
                                 ? ` · Vipengele ${ownerAllowedModules.length}/${DEFAULT_OWNER_ALLOWED_MODULES.length}`
                                 : ''
-                            } · Bonyeza kufungua`,
-                            `ON · Pulling News…${
+                            }`,
+                            `ON · Pulling News… · Today: ${aiDailyCount.toLocaleString()} / ${aiDailyTarget.toLocaleString()}+${
                               ownerAllowedModules
                                 ? ` · Modules ${ownerAllowedModules.length}/${DEFAULT_OWNER_ALLOWED_MODULES.length}`
                                 : ''
-                            } · Tap to open`
+                            }`
                           )
                         : tr(
-                            `Imesimamishwa${
+                            `Imesimamishwa · Leo: ${aiDailyCount.toLocaleString()} / ${aiDailyTarget.toLocaleString()}+${
                               ownerAllowedModules
                                 ? ` · Vipengele ${ownerAllowedModules.length}/${DEFAULT_OWNER_ALLOWED_MODULES.length}`
                                 : ''
-                            } · Bonyeza kufungua`,
-                            `Paused${
+                            }`,
+                            `Paused · Today: ${aiDailyCount.toLocaleString()} / ${aiDailyTarget.toLocaleString()}+${
                               ownerAllowedModules
                                 ? ` · Modules ${ownerAllowedModules.length}/${DEFAULT_OWNER_ALLOWED_MODULES.length}`
                                 : ''
-                            } · Tap to open`
+                            }`
                           )}
                     </p>
                   </div>
@@ -1597,16 +1601,34 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
 
               {Boolean(openAccordions.owner_live_sync) && (
                 <div className="border-t border-emerald-200/70 px-4 py-4 sm:px-5 sm:py-5">
+                  <div className="mb-3 rounded-lg border border-emerald-200/80 bg-white/85 px-3 py-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-slate-800">
+                        {tr('Habari Zilizovutwa Leo (Automatic)', 'Stories Pulled Today (Automatic)')}
+                      </span>
+                      <span className="font-extrabold text-[#075E54] tabular-nums">
+                        {aiDailyCount.toLocaleString()} / {aiDailyTarget.toLocaleString()}+
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-emerald-100">
+                      <div
+                        className="h-full rounded-full bg-[#075E54] transition-all duration-500"
+                        style={{
+                          width: `${Math.min(100, Math.round((aiDailyCount / Math.max(1, aiDailyTarget)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-xs leading-snug text-slate-600">
                       {aiAutopilotSettings?.alwaysSpinningRefresh !== false
                         ? tr(
-                            'Iko ON — inazunguka muda wote na kuvuta machapisho mapya kutoka database kila sekunde/dakika.',
-                            'Currently ON — spinning continuously 24/7 and streaming new database posts non-stop.'
+                            `Iko ON — inazunguka muda wote na kuvuta machapisho mapya automatic (${aiDailyCount.toLocaleString()} yameingia leo).`,
+                            `Currently ON — spinning 24/7 and streaming fresh posts automatically (${aiDailyCount.toLocaleString()} pulled today).`
                           )
                         : tr(
-                            'Imesimamishwa — mzunguko wa kusasisha habari muda wote umezimwa.',
-                            'Paused — continuous 24/7 background spinning sync is currently stopped.'
+                            `Imesimamishwa — mzunguko wa kusasisha habari muda wote umezimwa (${aiDailyCount.toLocaleString()} leo).`,
+                            `Paused — continuous 24/7 background spinning sync is stopped (${aiDailyCount.toLocaleString()} today).`
                           )}
                     </p>
 
@@ -1632,8 +1654,14 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                           />
                           <span>
                             {aiAutopilotSettings?.alwaysSpinningRefresh !== false || refreshingKijiweniNews
-                              ? tr('Inavuta Habari…', 'Pulling News…')
-                              : tr('Inasasisha Live', 'Sync Live Now')}
+                              ? tr(
+                                  `Inavuta Habari… (${aiDailyCount.toLocaleString()})`,
+                                  `Pulling News… (${aiDailyCount.toLocaleString()})`
+                                )
+                              : tr(
+                                  `Inasasisha Live (${aiDailyCount.toLocaleString()})`,
+                                  `Sync Live Now (${aiDailyCount.toLocaleString()})`
+                                )}
                           </span>
                         </button>
                       )}
@@ -1672,6 +1700,138 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                       )}
                     </div>
                   </div>
+
+                  {onUpdateAiAutopilotSettings && aiAutopilotSettings && (() => {
+                    const activeIntervalSec =
+                      typeof aiAutopilotSettings.intervalSeconds === 'number' &&
+                      aiAutopilotSettings.intervalSeconds > 0
+                        ? aiAutopilotSettings.intervalSeconds
+                        : (aiAutopilotSettings.intervalMinutes || 1) <= 1
+                          ? 10
+                          : aiAutopilotSettings.intervalMinutes * 60;
+                    const activeBatch = Math.max(
+                      1,
+                      Math.min(20, aiAutopilotSettings.kijiweniBatchSize ?? 15)
+                    );
+                    const activeTarget = Math.max(
+                      600,
+                      aiAutopilotSettings.maxKijiweniPerDay || 1200
+                    );
+                    const cyclesPerDay = Math.floor(86400 / Math.max(8, activeIntervalSec));
+                    const estimatedDailyCapacity = cyclesPerDay * activeBatch;
+                    const meets1000Goal = estimatedDailyCapacity >= 1000;
+
+                    return (
+                      <div className="mt-3.5 rounded-lg border border-emerald-200/90 bg-white/90 p-3">
+                        <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                          <Clock className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                          <span>
+                            {tr(
+                              'Panga Muda wa Kuingia Post Mpya (Lengo 1,000+ / Siku)',
+                              'Schedule New Post Arrival Cadence (1,000+ / Day Goal)'
+                            )}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700">
+                              {tr('Baada ya Muda Gani Post Mpya Ije:', 'New Posts Arrive Every:')}
+                            </label>
+                            <select
+                              disabled={savingLiveSyncSwitch}
+                              value={activeIntervalSec}
+                              onChange={(e) => {
+                                const nextSec = Math.max(8, Number(e.target.value) || 10);
+                                const nextMin = Math.max(1, Math.round(nextSec / 60));
+                                setSavingLiveSyncSwitch(true);
+                                void onUpdateAiAutopilotSettings({
+                                  ...aiAutopilotSettings,
+                                  intervalSeconds: nextSec,
+                                  intervalMinutes: nextMin,
+                                }).finally(() => setSavingLiveSyncSwitch(false));
+                              }}
+                              className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#075E54] focus:outline-none disabled:opacity-60"
+                            >
+                              <option value={10}>{tr('Kila Sekunde 10 (Kasi Zaidi)', 'Every 10 seconds (Fastest)')}</option>
+                              <option value={20}>{tr('Kila Sekunde 20 (Haraka Sana)', 'Every 20 seconds (Very Fast)')}</option>
+                              <option value={30}>{tr('Kila Sekunde 30 (Haraka)', 'Every 30 seconds (Fast)')}</option>
+                              <option value={60}>{tr('Kila Dakika 1', 'Every 1 minute')}</option>
+                              <option value={120}>{tr('Kila Dakika 2', 'Every 2 minutes')}</option>
+                              <option value={300}>{tr('Kila Dakika 5', 'Every 5 minutes')}</option>
+                              <option value={600}>{tr('Kila Dakika 10', 'Every 10 minutes')}</option>
+                              <option value={900}>{tr('Kila Dakika 15', 'Every 15 minutes')}</option>
+                              <option value={1800}>{tr('Kila Dakika 30', 'Every 30 minutes')}</option>
+                              <option value={3600}>{tr('Kila Saa 1', 'Every 1 hour')}</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700">
+                              {tr('Idadi Kila Mzunguko:', 'Posts Per Wave:')}
+                            </label>
+                            <select
+                              disabled={savingLiveSyncSwitch}
+                              value={activeBatch}
+                              onChange={(e) => {
+                                const nextBatch = Math.max(1, Math.min(20, Number(e.target.value) || 15));
+                                setSavingLiveSyncSwitch(true);
+                                void onUpdateAiAutopilotSettings({
+                                  ...aiAutopilotSettings,
+                                  kijiweniBatchSize: nextBatch,
+                                }).finally(() => setSavingLiveSyncSwitch(false));
+                              }}
+                              className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#075E54] focus:outline-none disabled:opacity-60"
+                            >
+                              <option value={5}>{tr('Post 5 / mzunguko', '5 posts / wave')}</option>
+                              <option value={10}>{tr('Post 10 / mzunguko', '10 posts / wave')}</option>
+                              <option value={15}>{tr('Post 15 / mzunguko (Bora)', '15 posts / wave (Best)')}</option>
+                              <option value={20}>{tr('Post 20 / mzunguko (Kasi Zaidi)', '20 posts / wave (Max)')}</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700">
+                              {tr('Lengo la Masasisho Kwa Siku:', 'Daily Update Target:')}
+                            </label>
+                            <select
+                              disabled={savingLiveSyncSwitch}
+                              value={activeTarget}
+                              onChange={(e) => {
+                                const nextTarget = Math.max(600, Math.min(2000, Number(e.target.value) || 1200));
+                                setSavingLiveSyncSwitch(true);
+                                void onUpdateAiAutopilotSettings({
+                                  ...aiAutopilotSettings,
+                                  maxKijiweniPerDay: nextTarget,
+                                }).finally(() => setSavingLiveSyncSwitch(false));
+                              }}
+                              className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 tabular-nums focus:border-[#075E54] focus:outline-none disabled:opacity-60"
+                            >
+                              <option value={600}>{tr('Post 600 / siku', '600 / day')}</option>
+                              <option value={1000}>{tr('Post 1,000 / siku', '1,000 / day')}</option>
+                              <option value={1200}>{tr('Post 1,200 / siku (1000+)', '1,200 / day (1000+)')}</option>
+                              <option value={1500}>{tr('Post 1,500 / siku', '1,500 / day')}</option>
+                              <option value={2000}>{tr('Post 2,000 / siku (Turbo)', '2,000 / day (Turbo)')}</option>
+                            </select>
+                          </div>
+                        </div>
+                        <p
+                          className={`mt-2 text-[11px] font-medium ${
+                            meets1000Goal ? 'text-emerald-800' : 'text-amber-700'
+                          }`}
+                        >
+                          {meets1000Goal
+                            ? tr(
+                                `Kasi ya sasa ina uwezo wa hadi ~${Math.min(activeTarget, estimatedDailyCapacity).toLocaleString()} post leo (inafikisha lengo la 1,000+ kabla ya siku kuisha).`,
+                                `Current pace can deliver up to ~${Math.min(activeTarget, estimatedDailyCapacity).toLocaleString()} posts today (meets the 1,000+ daily goal).`
+                              )
+                            : tr(
+                                `Tahadhari: Muda huu unatoa takriban post ~${estimatedDailyCapacity.toLocaleString()}/siku. Chagua muda mfupi zaidi (Sekunde 10 – Dakika 10) au Post 15–20/mzunguko kufikia 1,000+ leo.`,
+                                `Note: This interval yields ~${estimatedDailyCapacity.toLocaleString()} posts/day. Choose a faster interval (10s – 10m) or 15–20 posts/wave to reach 1,000+ today.`
+                              )}
+                        </p>
+                      </div>
+                    );
+                  })()}
 
                   {onUpdateOwnerAllowedModules && ownerAllowedModules && (
                     <div className="mt-4 border-t border-emerald-200/70 pt-3.5">

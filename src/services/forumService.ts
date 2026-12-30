@@ -139,13 +139,15 @@ import {
 import { dispatchBackgroundPush } from './fcmService';
 
 export async function fetchActiveKijiweniTopicsMetaForDedupe(
-  maxDocs = 750
+  maxDocs = 1350
 ): Promise<
   Array<{
     id: string;
     title: string;
     newsOriginalTitle: string;
     body: string;
+    coverImage: string;
+    images: string[];
     references: Array<{ url?: string }>;
     isAiNews: boolean;
     newsSource: string;
@@ -159,6 +161,8 @@ export async function fetchActiveKijiweniTopicsMetaForDedupe(
     title: string;
     newsOriginalTitle: string;
     body: string;
+    coverImage: string;
+    images: string[];
     references: Array<{ url?: string }>;
     isAiNews: boolean;
     newsSource: string;
@@ -189,6 +193,10 @@ export async function fetchActiveKijiweniTopicsMetaForDedupe(
           title: String(data.title || ''),
           newsOriginalTitle: String(data.newsOriginalTitle || ''),
           body: String(data.body || '').slice(0, 800),
+          coverImage: String(data.coverImage || ''),
+          images: Array.isArray(data.images)
+            ? (data.images as unknown[]).map((v) => String(v || '')).filter(Boolean).slice(0, 4)
+            : [],
           references: Array.isArray(data.references)
             ? (data.references as Array<{ url?: string }>)
             : [],
@@ -6798,6 +6806,25 @@ function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined):
   const allowedUids = cleanUidArray(data.allowedUids);
   const blockedUids = cleanUidArray(data.blockedUids);
 
+  const intervalMinutes = clampInt(
+    data.intervalMinutes,
+    DEFAULT_AI_AUTOPILOT_SETTINGS.intervalMinutes,
+    1,
+    1440
+  );
+  const derivedIntervalSeconds =
+    data.intervalSeconds !== undefined
+      ? clampInt(data.intervalSeconds, DEFAULT_AI_AUTOPILOT_SETTINGS.intervalSeconds ?? 10, 8, 86400)
+      : intervalMinutes <= 1
+        ? 10
+        : intervalMinutes * 60;
+  const kijiweniBatchSize = clampInt(
+    data.kijiweniBatchSize,
+    DEFAULT_AI_AUTOPILOT_SETTINGS.kijiweniBatchSize ?? 15,
+    1,
+    20
+  );
+
   return {
     enabled: data.enabled !== undefined ? Boolean(data.enabled) : DEFAULT_AI_AUTOPILOT_SETTINGS.enabled,
     kijiweniEnabled:
@@ -6812,7 +6839,9 @@ function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined):
       data.alwaysSpinningRefresh !== undefined
         ? Boolean(data.alwaysSpinningRefresh)
         : true,
-    intervalMinutes: clampInt(data.intervalMinutes, DEFAULT_AI_AUTOPILOT_SETTINGS.intervalMinutes, 1, 1440),
+    intervalSeconds: derivedIntervalSeconds,
+    kijiweniBatchSize,
+    intervalMinutes,
     makalaIntervalMinutes: clampInt(
       data.makalaIntervalMinutes,
       DEFAULT_AI_AUTOPILOT_SETTINGS.makalaIntervalMinutes,
@@ -6823,7 +6852,7 @@ function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined):
       data.maxKijiweniPerDay,
       DEFAULT_AI_AUTOPILOT_SETTINGS.maxKijiweniPerDay,
       0,
-      1000
+      2000
     ),
     maxMakalaPerDay: clampInt(
       data.maxMakalaPerDay,
@@ -6860,6 +6889,8 @@ export function writeCachedAiAutopilotSettings(settings: AiAutopilotSettings): v
         kijiweniEnabled: settings.kijiweniEnabled,
         makalaEnabled: settings.makalaEnabled,
         alwaysSpinningRefresh: settings.alwaysSpinningRefresh !== false,
+        intervalSeconds: settings.intervalSeconds ?? 10,
+        kijiweniBatchSize: settings.kijiweniBatchSize ?? 15,
         intervalMinutes: settings.intervalMinutes,
         makalaIntervalMinutes: settings.makalaIntervalMinutes,
         maxKijiweniPerDay: settings.maxKijiweniPerDay,
@@ -6921,6 +6952,8 @@ export async function updateAiAutopilotSettings(
       kijiweniEnabled: clean.kijiweniEnabled,
       makalaEnabled: clean.makalaEnabled,
       alwaysSpinningRefresh: clean.alwaysSpinningRefresh !== false,
+      intervalSeconds: clean.intervalSeconds ?? 10,
+      kijiweniBatchSize: clean.kijiweniBatchSize ?? 15,
       intervalMinutes: clean.intervalMinutes,
       makalaIntervalMinutes: clean.makalaIntervalMinutes,
       maxKijiweniPerDay: clean.maxKijiweniPerDay,

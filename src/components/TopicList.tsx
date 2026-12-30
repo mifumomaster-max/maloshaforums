@@ -64,7 +64,7 @@ import {
 
 const INITIAL_VISIBLE_POSTS = 24;
 const SCROLL_STEP_POSTS = 24;
-const KIJIWENI_GATE_BATCH = 1000;
+const KIJIWENI_GATE_BATCH = 1500;
 const KIJIWENI_LAST_TOP_ID_KEY = 'malosha_kijiweni_last_top_id_v1';
 
 function createRandomFeedSeed(): number {
@@ -315,11 +315,24 @@ export const TopicList: React.FC<TopicListProps> = ({
   useEffect(() => {
     if (focusNewPostsSignal > lastFocusNewSignalRef.current) {
       lastFocusNewSignalRef.current = focusNewPostsSignal;
-      setActiveNewBatchIds([]);
+      const nextIds = focusedNewPostIds.filter(Boolean);
+      setSelectedNewsCategory('all');
+      setOnlyPrivate(false);
+      setActiveNewBatchIds(nextIds);
     }
   }, [focusNewPostsSignal, focusedNewPostIds]);
 
-  const activeNewBatchSet = useMemo<Set<string> | null>(() => null, []);
+  const activeNewBatchSet = useMemo<Set<string> | null>(() => {
+    if (activeNewBatchIds.length === 0) return null;
+    const candidateSet = new Set(activeNewBatchIds);
+    const hasMatch = topics.some(
+      (t) =>
+        candidateSet.has(t.id) &&
+        normalizeBoardCategory(t.category) === 'Kijiweni' &&
+        !isTopicExpiredAtMidnight30(t)
+    );
+    return hasMatch ? candidateSet : null;
+  }, [activeNewBatchIds, topics]);
 
   const handleClearNewBatchFocus = () => {
     setActiveNewBatchIds([]);

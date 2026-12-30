@@ -605,11 +605,13 @@ async function startServer() {
   // --- M-Ai / Kijiweni Multi-Category Daily News Briefing (cached 10 min) ---
   type DailyNewsCategory =
     | 'tanzania'
+    | 'magazeti'
     | 'education_tz'
     | 'tech'
     | 'politics'
     | 'economy'
     | 'money_psychology'
+    | 'motivation'
     | 'sports_tz'
     | 'sports'
     | 'science'
@@ -633,11 +635,13 @@ async function startServer() {
     expiresAt: number;
     updatedAt: string;
     tanzania: DailyNewsItem[];
+    magazeti: DailyNewsItem[];
     education_tz: DailyNewsItem[];
     tech: DailyNewsItem[];
     politics: DailyNewsItem[];
     economy: DailyNewsItem[];
     money_psychology: DailyNewsItem[];
+    motivation: DailyNewsItem[];
     sports_tz: DailyNewsItem[];
     sports: DailyNewsItem[];
     science: DailyNewsItem[];
@@ -887,15 +891,21 @@ async function startServer() {
   const stripSourceSuffixFromTitle = (title: string, fallbackSource: string) => {
     if (
       fallbackSource.startsWith('Habari Tanzania') ||
+      fallbackSource.startsWith('Magazeti') ||
       fallbackSource.startsWith('Elimu TZ') ||
       fallbackSource.startsWith('Walimu TZ') ||
       fallbackSource.startsWith('Michezo TZ') ||
       fallbackSource.startsWith('International Sports') ||
       fallbackSource.startsWith('Mwanaspoti') ||
       fallbackSource.startsWith('Millard Ayo') ||
-      fallbackSource.startsWith('Siasa TZ') ||
+      fallbackSource.startsWith('Siasa') ||
+      fallbackSource.startsWith('Africa Wire') ||
+      fallbackSource.startsWith('Teknolojia') ||
+      fallbackSource.startsWith('Tech & AI') ||
+      fallbackSource.startsWith('Ugunduzi') ||
       fallbackSource.startsWith('Uchumi TZ') ||
       fallbackSource.startsWith('Money Psychology') ||
+      fallbackSource.startsWith('Motivation') ||
       fallbackSource.startsWith('Mitandao TZ')
     ) {
       const sep = title.lastIndexOf(' - ');
@@ -1124,6 +1134,31 @@ async function startServer() {
     }
   };
 
+  const canonicalizeImageUrlForDedupe = (rawUrl?: string): string => {
+    const clean = (rawUrl || '').trim();
+    if (!clean) return '';
+    try {
+      const u = new URL(clean);
+      const host = u.hostname.replace(/^www\./, '').toLowerCase();
+      if (host.includes('bing.com') && u.pathname.startsWith('/th')) {
+        const bingId = u.searchParams.get('id');
+        if (bingId) return `bing:${bingId.toLowerCase()}`;
+      }
+      [
+        'w', 'width', 'h', 'height', 'resize', 'fit', 'quality', 'q', 'crop', 'auto', 'strip', 'ssl',
+        'v', 'ver', 'utm_source', 'utm_medium', 'utm_campaign', 'cb', 'ts', 'dpr',
+      ].forEach((p) => u.searchParams.delete(p));
+      u.hash = '';
+      const cleanPath = u.pathname
+        .replace(/\/+$/, '')
+        .replace(/-\d{2,4}x\d{2,4}(?=\.[a-z0-9]+$)/i, '')
+        .replace(/\/s\d{2,4}(?:-c)?\//i, '/');
+      return `${host}${cleanPath}${u.search}`.toLowerCase();
+    } catch {
+      return clean.split('#')[0].split('?')[0].replace(/\/+$/, '').toLowerCase();
+    }
+  };
+
   const BRIEF_STOP_WORDS = new Set([
     'about', 'after', 'again', 'against', 'amid', 'among', 'baada', 'bila', 'chake', 'chini',
     'could', 'first', 'from', 'habari', 'hadi', 'hapa', 'have', 'hii', 'hivi', 'huko', 'into',
@@ -1166,10 +1201,12 @@ async function startServer() {
 
   const dedupeNewsItems = (items: DailyNewsItem[]): DailyNewsItem[] => {
     const seenUrls = new Set<string>();
+    const seenImages = new Set<string>();
     const seenRecords: Array<{ normTitle: string; tokens: Set<string> }> = [];
     const out: DailyNewsItem[] = [];
     for (const item of items) {
       const urlKey = canonicalizeBriefUrl(item.link);
+      const imgKey = canonicalizeImageUrlForDedupe(item.imageUrl);
       const titleKey = item.title
         .toLowerCase()
         .replace(/[^\p{L}\p{N}\s]/gu, ' ')
@@ -1177,12 +1214,14 @@ async function startServer() {
         .trim()
         .slice(0, 80);
       if (seenUrls.has(urlKey)) continue;
+      if (imgKey && seenImages.has(imgKey)) continue;
       const tokens = extractBriefHeadlineTokens(item.title);
       const dupTitle = seenRecords.some((rec) =>
         areBriefTitlesDuplicate(titleKey, tokens, rec.normTitle, rec.tokens)
       );
       if (dupTitle) continue;
       seenUrls.add(urlKey);
+      if (imgKey) seenImages.add(imgKey);
       if (titleKey.length >= 12) {
         seenRecords.push({ normTitle: titleKey, tokens });
       }
@@ -1526,77 +1565,101 @@ async function startServer() {
       limit: number;
     }> = [
       // Tanzania & Swahili Desks (verified high-speed live feeds + Bing News TZ)
-      { url: 'https://feeds.bbci.co.uk/swahili/rss.xml', source: 'BBC Swahili', category: 'tanzania', limit: 40 },
-      { url: 'https://www.voaswahili.com/api/', source: 'VOA Swahili', category: 'tanzania', limit: 25 },
-      { url: 'https://www.rfi.fr/sw/rss', source: 'RFI Kiswahili', category: 'tanzania', limit: 25 },
-      { url: 'https://www.itv.co.tz/rss.xml', source: 'ITV Tanzania', category: 'tanzania', limit: 20 },
-      { url: 'https://habarileo.co.tz/feed/', source: 'HabariLeo', category: 'tanzania', limit: 20 },
+      { url: 'https://feeds.bbci.co.uk/swahili/rss.xml', source: 'BBC Swahili', category: 'tanzania', limit: 45 },
+      { url: 'https://www.voaswahili.com/api/', source: 'VOA Swahili', category: 'tanzania', limit: 30 },
+      { url: 'https://www.rfi.fr/sw/rss', source: 'RFI Kiswahili', category: 'tanzania', limit: 30 },
+      { url: 'https://www.itv.co.tz/rss.xml', source: 'ITV Tanzania', category: 'tanzania', limit: 25 },
+      { url: 'https://habarileo.co.tz/feed/', source: 'HabariLeo', category: 'tanzania', limit: 25 },
       { url: 'https://www.eatv.tv/rss.xml', source: 'EATV Tanzania', category: 'tanzania', limit: 20 },
-      { url: 'https://globalpublishers.co.tz/feed/', source: 'Global Publishers', category: 'tanzania', limit: 20 },
-      { url: 'https://issamichuzi.blogspot.com/feeds/posts/default?alt=rss', source: 'Michuzi Blog', category: 'tanzania', limit: 25 },
-      { url: 'https://dailynews.co.tz/feed/', source: 'Daily News TZ', category: 'tanzania', limit: 20 },
-      { url: 'https://allafrica.com/tools/headlines/rdf/tanzania/headlines.rdf', source: 'AllAfrica TZ', category: 'tanzania', limit: 30 },
+      { url: 'https://globalpublishers.co.tz/feed/', source: 'Global Publishers', category: 'tanzania', limit: 25 },
+      { url: 'https://issamichuzi.blogspot.com/feeds/posts/default?alt=rss', source: 'Michuzi Blog', category: 'tanzania', limit: 30 },
+      { url: 'https://dailynews.co.tz/feed/', source: 'Daily News TZ', category: 'tanzania', limit: 25 },
+      { url: 'https://allafrica.com/tools/headlines/rdf/tanzania/headlines.rdf', source: 'AllAfrica TZ', category: 'tanzania', limit: 35 },
       { url: 'https://www.bing.com/news/search?q=Tanzania+habari+leo&format=rss&qft=interval%3d%227%22', source: 'Habari Tanzania', category: 'tanzania', limit: 25 },
-      { url: 'https://www.bing.com/news/search?q=Dodoma+Dar+es+Salaam+Tanzania&format=rss&mkt=en-US', source: 'Habari Tanzania', category: 'tanzania', limit: 20 },
-      // Elimu & Walimu Tanzania TU (strictly Tanzania teachers & education)
-      { url: 'https://www.bing.com/news/search?q=Tanzania+walimu+OR+elimu+OR+NECTA+OR+TAMISEMI+OR+HESLB&format=rss&qft=interval%3d%227%22', source: 'Elimu TZ', category: 'education_tz', limit: 20 },
-      { url: 'https://www.bing.com/news/search?q=Tanzania+education+schools+teachers+university&format=rss&mkt=en-US', source: 'Elimu TZ', category: 'education_tz', limit: 20 },
-      // Afrika & Siasa Pote Duniani (TZ + Africa + Global Politics)
-      { url: 'https://feeds.bbci.co.uk/news/world/africa/rss.xml', source: 'BBC Africa', category: 'politics', limit: 32 },
-      { url: 'https://www.africanews.com/feed/', source: 'Africanews', category: 'world', limit: 45 },
-      { url: 'https://allafrica.com/tools/headlines/rdf/latest/headlines.rdf', source: 'AllAfrica', category: 'politics', limit: 30 },
-      { url: 'https://www.france24.com/en/africa/rss', source: 'France 24 Africa', category: 'politics', limit: 30 },
-      { url: 'https://www.france24.com/en/rss', source: 'France 24', category: 'politics', limit: 25 },
-      { url: 'https://rss.politico.com/politics-news.xml', source: 'POLITICO', category: 'politics', limit: 20 },
-      { url: 'https://www.bing.com/news/search?q=Africa+politics+summit+Kenya+Tanzania+Uganda&format=rss&mkt=en-US', source: 'Africa Wire', category: 'politics', limit: 20 },
+      { url: 'https://www.bing.com/news/search?q=Dodoma+Dar+es+Salaam+Arusha+Mwanza+Tanzania&format=rss&mkt=en-US', source: 'Habari Tanzania', category: 'tanzania', limit: 25 },
+      // Magazeti ya Tanzania & Afrika Mashariki (Front Pages & Newspaper Dailies)
+      { url: 'https://www.bing.com/news/search?q=Mwananchi+OR+Nipashe+OR+HabariLeo+magazeti+Tanzania&format=rss&qft=interval%3d%227%22', source: 'Magazeti TZ', category: 'magazeti', limit: 30 },
+      { url: 'https://www.bing.com/news/search?q=%22The+Citizen%22+Tanzania+OR+%22Daily+News%22+Tanzania+headlines&format=rss&mkt=en-US', source: 'Magazeti TZ', category: 'magazeti', limit: 30 },
+      { url: 'https://www.bing.com/news/search?q=magazeti+ya+leo+Tanzania+vichwa+vya+habari&format=rss', source: 'Magazeti TZ', category: 'magazeti', limit: 25 },
+      { url: 'https://www.bing.com/news/search?q=%22Daily+Nation%22+OR+%22The+EastAfrican%22+OR+%22Standard%22+East+Africa&format=rss&mkt=en-US', source: 'Magazeti Afrika Mashariki', category: 'magazeti', limit: 30 },
+      // Elimu & Walimu Tanzania (High Volume)
+      { url: 'https://www.bing.com/news/search?q=Tanzania+walimu+OR+elimu+OR+NECTA+OR+TAMISEMI+OR+HESLB&format=rss&qft=interval%3d%227%22', source: 'Elimu TZ', category: 'education_tz', limit: 25 },
+      { url: 'https://www.bing.com/news/search?q=Tanzania+education+schools+teachers+university&format=rss&mkt=en-US', source: 'Elimu TZ', category: 'education_tz', limit: 25 },
+      { url: 'https://www.bing.com/news/search?q=NECTA+matokeo+OR+HESLB+mikopo+OR+TCU+chuo+kikuu+Tanzania&format=rss', source: 'Elimu TZ', category: 'education_tz', limit: 25 },
+      { url: 'https://www.bing.com/news/search?q=UDSM+OR+UDOM+OR+Wizara+ya+Elimu+Tanzania+wanafunzi&format=rss', source: 'Elimu TZ', category: 'education_tz', limit: 25 },
+      // Siasa Tanzania, Afrika & Kimataifa (High Volume)
+      { url: 'https://feeds.bbci.co.uk/news/world/africa/rss.xml', source: 'BBC Africa', category: 'politics', limit: 40 },
+      { url: 'https://feeds.bbci.co.uk/news/politics/rss.xml', source: 'BBC Politics', category: 'politics', limit: 35 },
+      { url: 'https://www.theguardian.com/politics/rss', source: 'Guardian Politics', category: 'politics', limit: 40 },
+      { url: 'https://www.theguardian.com/world/africa/rss', source: 'Guardian Africa', category: 'politics', limit: 35 },
+      { url: 'https://allafrica.com/tools/headlines/rdf/latest/headlines.rdf', source: 'AllAfrica', category: 'politics', limit: 35 },
+      { url: 'https://www.france24.com/en/africa/rss', source: 'France 24 Africa', category: 'politics', limit: 35 },
+      { url: 'https://www.france24.com/en/rss', source: 'France 24', category: 'politics', limit: 30 },
+      { url: 'https://rss.politico.com/politics-news.xml', source: 'POLITICO', category: 'politics', limit: 30 },
+      { url: 'https://www.bing.com/news/search?q=Siasa+Tanzania+bunge+serikali+rais+waziri&format=rss', source: 'Siasa TZ', category: 'politics', limit: 25 },
+      { url: 'https://www.bing.com/news/search?q=Africa+politics+summit+Kenya+Tanzania+Uganda+EAC+SADC&format=rss&mkt=en-US', source: 'Africa Wire', category: 'politics', limit: 25 },
       // Teknolojia & AI (High Volume)
-      { url: 'https://techcrunch.com/feed/', source: 'TechCrunch', category: 'tech', limit: 25 },
-      { url: 'https://www.theverge.com/rss/index.xml', source: 'The Verge', category: 'tech', limit: 20 },
-      { url: 'https://www.wired.com/feed/rss', source: 'WIRED', category: 'tech', limit: 45 },
-      { url: 'https://feeds.arstechnica.com/arstechnica/index', source: 'Ars Technica', category: 'tech', limit: 25 },
-      { url: 'https://www.engadget.com/rss.xml', source: 'Engadget', category: 'tech', limit: 25 },
+      { url: 'https://techcrunch.com/feed/', source: 'TechCrunch', category: 'tech', limit: 35 },
+      { url: 'https://www.theverge.com/rss/index.xml', source: 'The Verge', category: 'tech', limit: 30 },
+      { url: 'https://www.wired.com/feed/rss', source: 'WIRED', category: 'tech', limit: 50 },
+      { url: 'https://feeds.arstechnica.com/arstechnica/index', source: 'Ars Technica', category: 'tech', limit: 35 },
+      { url: 'https://www.engadget.com/rss.xml', source: 'Engadget', category: 'tech', limit: 30 },
       { url: 'https://9to5mac.com/feed/', source: '9to5Mac', category: 'tech', limit: 60 },
       { url: 'https://www.androidauthority.com/feed/', source: 'Android Authority', category: 'tech', limit: 60 },
-      { url: 'https://www.techradar.com/feeds/articletype/news', source: 'TechRadar', category: 'tech', limit: 45 },
-      { url: 'https://feeds.bbci.co.uk/news/technology/rss.xml', source: 'BBC Tech', category: 'tech', limit: 25 },
-      { url: 'https://feeds.skynews.com/feeds/rss/technology.xml', source: 'Sky Tech', category: 'tech', limit: 15 },
-      { url: 'https://www.cnbc.com/id/19854910/device/rss/rss.html', source: 'CNBC Tech', category: 'tech', limit: 30 },
-      { url: 'https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml', source: 'NYTimes Tech', category: 'tech', limit: 25 },
-      { url: 'https://www.bing.com/news/search?q=AI+technology+launch+startup+cybersecurity&format=rss&mkt=en-US', source: 'Tech & AI Wire', category: 'tech', limit: 20 },
+      { url: 'https://www.techradar.com/feeds/articletype/news', source: 'TechRadar', category: 'tech', limit: 50 },
+      { url: 'https://feeds.bbci.co.uk/news/technology/rss.xml', source: 'BBC Tech', category: 'tech', limit: 30 },
+      { url: 'https://feeds.skynews.com/feeds/rss/technology.xml', source: 'Sky Tech', category: 'tech', limit: 20 },
+      { url: 'https://www.cnbc.com/id/19854910/device/rss/rss.html', source: 'CNBC Tech', category: 'tech', limit: 35 },
+      { url: 'https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml', source: 'NYTimes Tech', category: 'tech', limit: 30 },
+      { url: 'https://www.technologyreview.com/feed/', source: 'MIT Tech Review', category: 'tech', limit: 25 },
+      { url: 'https://techpoint.africa/feed/', source: 'TechPoint Africa', category: 'tech', limit: 25 },
+      { url: 'https://www.bing.com/news/search?q=AI+technology+launch+startup+cybersecurity+fintech&format=rss&mkt=en-US', source: 'Tech & AI Wire', category: 'tech', limit: 30 },
+      { url: 'https://www.bing.com/news/search?q=teknolojia+Tanzania+fintech+digital+innovation+Africa&format=rss&mkt=en-US', source: 'Teknolojia Afrika', category: 'tech', limit: 25 },
       // Uchumi & Biashara
       { url: 'https://feeds.bbci.co.uk/news/business/rss.xml', source: 'BBC Business', category: 'economy', limit: 45 },
       { url: 'https://www.cnbc.com/id/100003114/device/rss/rss.html', source: 'CNBC Economy', category: 'economy', limit: 30 },
       { url: 'https://www.cnbc.com/id/10000664/device/rss/rss.html', source: 'CNBC Finance', category: 'economy', limit: 30 },
       { url: 'https://feeds.skynews.com/feeds/rss/business.xml', source: 'Sky Business', category: 'economy', limit: 15 },
-      { url: 'https://www.bing.com/news/search?q=Tanzania+economy+investment+bank+trade&format=rss&mkt=en-US', source: 'Uchumi TZ', category: 'economy', limit: 20 },
-      // Psychology of Money & Behavioral Finance
-      { url: 'https://collabfund.com/blog/feed/', source: 'Collaborative Fund', category: 'money_psychology', limit: 15 },
-      { url: 'https://awealthofcommonsense.com/feed/', source: 'A Wealth of Common Sense', category: 'money_psychology', limit: 15 },
-      { url: 'https://ofdollarsanddata.com/feed/', source: 'Of Dollars And Data', category: 'money_psychology', limit: 15 },
-      { url: 'https://www.bing.com/news/search?q=%22psychology+of+money%22+OR+%22behavioral+finance%22+OR+%22wealth+mindset%22&format=rss&mkt=en-US', source: 'Money Psychology', category: 'money_psychology', limit: 20 },
-      // Michezo Tanzania Kwanza & Kimataifa (High Volume)
-      { url: 'https://www.salehjembe.co.tz/feed/', source: 'Saleh Jembe', category: 'sports_tz', limit: 25 },
-      { url: 'https://allafrica.com/tools/headlines/rdf/sport/headlines.rdf', source: 'AllAfrica Sport', category: 'sports', limit: 30 },
-      { url: 'https://www.bing.com/news/search?q=Simba+Yanga+Taifa+Stars+Tanzania+football&format=rss&qft=interval%3d%227%22', source: 'Michezo TZ', category: 'sports_tz', limit: 25 },
-      { url: 'https://feeds.bbci.co.uk/sport/rss.xml', source: 'BBC Sport', category: 'sports', limit: 75 },
-      { url: 'https://feeds.bbci.co.uk/sport/football/rss.xml', source: 'BBC Football', category: 'sports', limit: 70 },
-      { url: 'https://www.skysports.com/rss/12040', source: 'Sky Sports', category: 'sports', limit: 25 },
-      { url: 'https://sports.yahoo.com/rss/', source: 'Yahoo Sports', category: 'sports', limit: 50 },
-      { url: 'https://www.bing.com/news/search?q=Premier+League+Champions+League+AFCON&format=rss&mkt=en-GB', source: 'International Sports', category: 'sports', limit: 20 },
-      // Ugunduzi & Sayansi
-      { url: 'https://www.sciencedaily.com/rss/all.xml', source: 'ScienceDaily', category: 'science', limit: 55 },
-      { url: 'https://feeds.bbci.co.uk/news/science_and_environment/rss.xml', source: 'BBC Science', category: 'science', limit: 40 },
-      { url: 'https://www.space.com/feeds/all', source: 'Space.com', category: 'science', limit: 45 },
-      { url: 'https://www.livescience.com/feeds/all', source: 'LiveScience', category: 'science', limit: 45 },
-      { url: 'https://www.cbsnews.com/latest/rss/science', source: 'CBS Science', category: 'science', limit: 30 },
-      { url: 'https://www.nasa.gov/news-release/feed/', source: 'NASA', category: 'science', limit: 15 },
+      { url: 'https://www.bing.com/news/search?q=Tanzania+economy+investment+bank+trade+BOT+TRA&format=rss&mkt=en-US', source: 'Uchumi TZ', category: 'economy', limit: 25 },
+      // Psychology of Money & Behavioral Finance (High Volume)
+      { url: 'https://collabfund.com/blog/feed/', source: 'Collaborative Fund', category: 'money_psychology', limit: 20 },
+      { url: 'https://awealthofcommonsense.com/feed/', source: 'A Wealth of Common Sense', category: 'money_psychology', limit: 25 },
+      { url: 'https://ofdollarsanddata.com/feed/', source: 'Of Dollars And Data', category: 'money_psychology', limit: 25 },
+      { url: 'https://fs.blog/feed/', source: 'Farnam Street', category: 'money_psychology', limit: 25 },
+      { url: 'https://www.theguardian.com/money/rss', source: 'Guardian Money', category: 'money_psychology', limit: 35 },
+      { url: 'https://www.bing.com/news/search?q=%22psychology+of+money%22+OR+%22behavioral+finance%22+OR+%22wealth+mindset%22&format=rss&mkt=en-US', source: 'Money Psychology', category: 'money_psychology', limit: 25 },
+      { url: 'https://www.bing.com/news/search?q=money+habits+saving+investing+financial+psychology+decisions&format=rss&mkt=en-US', source: 'Money Psychology', category: 'money_psychology', limit: 25 },
+      // Motivation Speaker, Personal Growth & Leadership (High Volume)
+      { url: 'https://zenhabits.net/feed/', source: 'Zen Habits', category: 'motivation', limit: 25 },
+      { url: 'https://tinybuddha.com/feed/', source: 'Tiny Buddha', category: 'motivation', limit: 25 },
+      { url: 'https://www.addicted2success.com/feed/', source: 'Addicted2Success', category: 'motivation', limit: 25 },
+      { url: 'https://www.bing.com/news/search?q=%22motivational+speaker%22+OR+%22motivation+speaker%22+OR+%22inspirational+speaker%22&format=rss&mkt=en-US', source: 'Motivation Wire', category: 'motivation', limit: 30 },
+      { url: 'https://www.bing.com/news/search?q=mindset+success+habits+self+improvement+leadership+motivation&format=rss&mkt=en-US', source: 'Motivation Wire', category: 'motivation', limit: 30 },
+      { url: 'https://www.bing.com/news/search?q=mafanikio+hamasa+ujasiriamali+maendeleo+binafsi+Tanzania&format=rss', source: 'Motivation TZ', category: 'motivation', limit: 25 },
+      // Michezo — MPIRA WA MIGUU PEKEE (Football Only, low volume)
+      { url: 'https://www.salehjembe.co.tz/feed/', source: 'Saleh Jembe', category: 'sports_tz', limit: 15 },
+      { url: 'https://www.bing.com/news/search?q=Simba+Yanga+Taifa+Stars+Tanzania+football&format=rss&qft=interval%3d%227%22', source: 'Michezo TZ', category: 'sports_tz', limit: 15 },
+      { url: 'https://feeds.bbci.co.uk/sport/football/rss.xml', source: 'BBC Football', category: 'sports', limit: 20 },
+      { url: 'https://www.skysports.com/rss/12040', source: 'Sky Sports Football', category: 'sports', limit: 15 },
+      { url: 'https://www.bing.com/news/search?q=Premier+League+Champions+League+AFCON+football&format=rss&mkt=en-GB', source: 'International Sports', category: 'sports', limit: 15 },
+      // Ugunduzi & Sayansi (High Volume)
+      { url: 'https://www.sciencedaily.com/rss/all.xml', source: 'ScienceDaily', category: 'science', limit: 60 },
+      { url: 'https://feeds.bbci.co.uk/news/science_and_environment/rss.xml', source: 'BBC Science', category: 'science', limit: 45 },
+      { url: 'https://www.space.com/feeds/all', source: 'Space.com', category: 'science', limit: 50 },
+      { url: 'https://www.livescience.com/feeds/all', source: 'LiveScience', category: 'science', limit: 50 },
+      { url: 'https://www.cbsnews.com/latest/rss/science', source: 'CBS Science', category: 'science', limit: 35 },
+      { url: 'https://www.nasa.gov/news-release/feed/', source: 'NASA', category: 'science', limit: 25 },
+      { url: 'https://phys.org/rss-feed/', source: 'Phys.org', category: 'science', limit: 45 },
+      { url: 'https://www.quantamagazine.org/feed/', source: 'Quanta Magazine', category: 'science', limit: 25 },
+      { url: 'https://www.bing.com/news/search?q=scientific+discovery+breakthrough+invention+space+medicine&format=rss&mkt=en-US', source: 'Ugunduzi Wire', category: 'science', limit: 25 },
       // Dunia
+      { url: 'https://www.africanews.com/feed/', source: 'Africanews', category: 'world', limit: 45 },
       { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', source: 'BBC World', category: 'world', limit: 30 },
       { url: 'https://www.aljazeera.com/xml/rss/all.xml', source: 'Al Jazeera', category: 'world', limit: 30 },
       { url: 'https://feeds.npr.org/1004/rss.xml', source: 'NPR World', category: 'world', limit: 20 },
       { url: 'https://feeds.skynews.com/feeds/rss/world.xml', source: 'Sky News World', category: 'world', limit: 20 },
-      { url: 'https://rss.nytimes.com/services/xml/rss/nyt/World.xml', source: 'NYTimes World', category: 'world', limit: 50 },
-      { url: 'https://www.cbsnews.com/latest/rss/world', source: 'CBS World', category: 'world', limit: 30 },
+      { url: 'https://rss.nytimes.com/services/xml/rss/nyt/World.xml', source: 'NYTimes World', category: 'world', limit: 40 },
+      { url: 'https://www.cbsnews.com/latest/rss/world', source: 'CBS World', category: 'world', limit: 25 },
     ];
 
     const batches = await Promise.all(
@@ -1609,8 +1672,10 @@ async function startServer() {
       /\b(tanzania|tanzanian|tz|zanzibar|pemba|unguja|dodoma|dar\s+es\s+salaam|arusha|mwanza|mbeya|tanga|morogoro|iringa|kilimanjaro|kagera|mara|pwani|ruvuma|shinyanga|singida|tabora|katavi|kigoma|lindi|manyara|mtwara|njombe|rukwa|simiyu|songwe|geita|tamisemi|necta|heslb|tcu|nactvet|cwt|mkenda|mchengerwa|wizara\s+ya\s+elimu|ajira\s+portal)\b/i;
     const foreignEduRejectRe =
       /\b(kenya|kenyan|uganda|ugandan|rwanda|rwandan|burundi|nigeria|nigerian|ghana|ghanaian|south\s+africa|zimbabwe|zambia|malawi|ethiopia|somalia|knec|kcse|kcpe|helb|knut|kuppet|tsc\s+kenya|india|indian|pakistan|australia|canada|united\s+states|u\.s\.|trump|biden|united\s+kingdom|uk\s+schools|ofsted|england|scotland|wales)\b/i;
-    const tzSportsKeywordRe =
-      /\b(simba\s*sc|simba|yanga\s*sc|yanga|young\s+africans|azam\s*fc|taifa\s+stars|twiga\s+stars|ngorongoro\s+heroes|serengeti\s+boys|singida\s+black\s+stars|ligi\s+kuu(\s+bara)?|nbc\s+premier|tff|saleh\s+jembe|mwanaspoti|wekundu\s+wa\s+msimbazi|wananchi|msimbazi|jangwani|michezo|mpira\s+wa\s+miguu|soka|ngumi|riadha|usajili|kocha|derby|ufungaji|mshambuliaji|mlinda\s+mlango|kombe\s+la\s+shirikisho|ligi\s+ya\s+mabingwa)\b/i;
+    const footballOnlyRe =
+      /\b(football|soccer|soka|mpira\s+wa\s+miguu|simba\s*sc|simba|yanga\s*sc|yanga|young\s+africans|azam\s*fc|taifa\s+stars|twiga\s+stars|ngorongoro\s+heroes|serengeti\s+boys|singida\s+black\s+stars|ligi\s+kuu(\s+bara)?|nbc\s+premier|tff|saleh\s+jembe|mwanaspoti|wekundu\s+wa\s+msimbazi|msimbazi|jangwani|premier\s+league|champions\s+league|europa\s+league|la\s+liga|serie\s+a|bundesliga|ligue\s+1|afcon|caf|fifa|world\s+cup|kombe\s+la\s+(?:dunia|shirikisho)|striker|goalkeeper|mlinda\s+mlango|mshambuliaji|penalty|offside|referee|mwamuzi|arsenal|chelsea|liverpool|man\s*(?:city|united|utd)|manchester|real\s+madrid|barcelona|bayern|psg|inter\s+milan|juventus|tottenham|aston\s+villa|newcastle)\b/i;
+    const nonFootballSportRe =
+      /\b(nba|wnba|basketball|mpira\s+wa\s+kikapu|formula\s+1|\bf1\b|nascar|motogp|grand\s+prix|motorsport|tennis|\batp\b|\bwta\b|wimbledon|french\s+open|australian\s+open|golf|\bpga\b|lpga|ryder\s+cup|rugby|six\s+nations|cricket|\bipl\b|ashes|boxing|ndondi|ngumi|\bufc\b|\bmma\b|\bwwe\b|heavyweight|\bnfl\b|super\s+bowl|quarterback|baseball|\bmlb\b|\bnhl\b|ice\s+hockey|stanley\s+cup|athletics|riadha|marathon|swimming|tour\s+de\s+france|snooker|darts|badminton|volleyball|netball|handball)\b/i;
     const tzSportsIdentityRe =
       /\b(tanzania|tanzanian|tz|zanzibar|dar\s+es\s+salaam|simba|yanga|young\s+africans|azam\s*fc|taifa\s+stars|twiga\s+stars|singida|namungo|kmc|tabora\s+united|coastal\s+union|fountain\s+gate|mashujaa|pamba\s+jiji|jkt\s+tanzania|dodoma\s+jiji|ligi\s+kuu\s+bara|nbc\s+premier|tff|kariakoo|benjamin\s+mkapa|azam\s+complex|chamazi|karia|manara|bocco|feisal|aziz\s+ki|mayele|pacome|kibu|zimbwe|chama|bacca|mwamnyeto|diarra|manula|camara)\b/i;
 
@@ -1636,6 +1701,7 @@ async function startServer() {
         s.includes('dailynews') ||
         s.includes('walimu tz') ||
         s.includes('elimu tz') ||
+        s.includes('magazeti') ||
         s.includes('michezo tz')
       );
     };
@@ -1648,9 +1714,19 @@ async function startServer() {
       return hasTzMention || isTzLocalOutlet(item.source, item.link);
     };
 
+    const isStrictFootballItem = (item: DailyNewsItem): boolean => {
+      const blob = `${item.title} ${item.summary} ${item.source} ${item.link}`;
+      if (nonFootballSportRe.test(blob)) return false;
+      return footballOnlyRe.test(blob);
+    };
+
     const isTanzaniaSports = (item: DailyNewsItem): boolean => {
       const blob = `${item.title} ${item.summary} ${item.source} ${item.link}`;
-      return tzSportsIdentityRe.test(blob) || (isTzLocalOutlet(item.source, item.link) && tzSportsKeywordRe.test(blob));
+      if (nonFootballSportRe.test(blob)) return false;
+      return (
+        tzSportsIdentityRe.test(blob) ||
+        (isTzLocalOutlet(item.source, item.link) && footballOnlyRe.test(blob))
+      );
     };
 
     const getCycleStartMs = (nowMs = Date.now()): number => {
@@ -1672,6 +1748,14 @@ async function startServer() {
         // Keep fresh items within the active 48h rolling window so post-00:30 AM cycles never starve
         const pubMs = parseBriefTime(it.publishedAt);
         if (pubMs > 0 && pubMs < rollingSourceWindowStartMs) return false;
+        const blob = `${it.title} ${it.summary} ${it.source} ${it.link}`;
+        // Globally exclude non-football sports (NBA, F1, Tennis, Boxing/UFC, Rugby, Cricket, NFL, Athletics, etc.)
+        if (nonFootballSportRe.test(blob) && !footballOnlyRe.test(it.title)) {
+          return false;
+        }
+        if (it.category === 'sports' || it.category === 'sports_tz') {
+          return isStrictFootballItem(it);
+        }
         if (it.category === 'education_tz') {
           return isStrictTanzaniaEducation(it);
         }
@@ -1682,15 +1766,15 @@ async function startServer() {
         if (it.category === 'tanzania' && isStrictTanzaniaEducation(it)) {
           return { ...it, category: 'education_tz' as DailyNewsCategory };
         }
-        // Re-tag Tanzanian sports stories from local TZ feeds into sports_tz
-        if (it.category === 'tanzania' && tzSportsKeywordRe.test(`${it.title} ${it.summary}`) && isTanzaniaSports(it)) {
+        // Re-tag Tanzanian football stories from local TZ feeds into sports_tz
+        if (it.category === 'tanzania' && isStrictFootballItem(it) && isTanzaniaSports(it)) {
           return { ...it, category: 'sports_tz' as DailyNewsCategory };
         }
-        // If an item landed in sports_tz without Tanzanian context, keep international sports in sports
+        // If an item landed in sports_tz without Tanzanian context, keep international football in sports
         if (it.category === 'sports_tz' && !isTanzaniaSports(it)) {
           return { ...it, category: 'sports' as DailyNewsCategory };
         }
-        // If a Tanzania story landed in international sports, elevate it to sports_tz
+        // If a Tanzania football story landed in international sports, elevate it to sports_tz
         if (it.category === 'sports' && isTanzaniaSports(it)) {
           return { ...it, category: 'sports_tz' as DailyNewsCategory };
         }
@@ -1702,17 +1786,17 @@ async function startServer() {
     const needsHdUpgrade = (url?: string): boolean =>
       !url || /bing\.com\/th\?|-\d{2,3}x\d{2,3}\.(?:jpe?g|png|webp)|\/(?:150|240|300|320|400)\//i.test(url);
 
-    // Prioritize enriching top 24 newest items missing HD photo OR full copy synchronously (1 single parallel wave <= 2.6s),
-    // and enqueue up to 160 remaining items in the background for subsequent refreshes.
+    // Prioritize enriching top 32 newest items missing HD photo OR full copy synchronously,
+    // and enqueue up to 240 remaining items in the background for deeper descriptions.
     const toEnrichAll = flatAll
-      .filter((it) => needsHdUpgrade(it.imageUrl) || it.summary.length < 1100)
-      .slice(0, 180);
+      .filter((it) => needsHdUpgrade(it.imageUrl) || it.summary.length < 1400)
+      .slice(0, 260);
 
     const applyEnrichSlice = async (slice: DailyNewsItem[]) => {
       await Promise.all(
         slice.map(async (item) => {
           const wantImg = needsHdUpgrade(item.imageUrl);
-          const meta = await enrichArticleMeta(item.link, wantImg, item.summary.length < 1100);
+          const meta = await enrichArticleMeta(item.link, wantImg, item.summary.length < 1400);
           if (meta.imageUrl && (!item.imageUrl || wantImg)) {
             item.imageUrl = meta.imageUrl;
           }
@@ -1723,8 +1807,8 @@ async function startServer() {
       );
     };
 
-    const fgEnrich = toEnrichAll.slice(0, 24);
-    const bgEnrich = toEnrichAll.slice(24);
+    const fgEnrich = toEnrichAll.slice(0, 32);
+    const bgEnrich = toEnrichAll.slice(32);
     if (fgEnrich.length > 0) {
       await applyEnrichSlice(fgEnrich);
     }
@@ -1743,45 +1827,51 @@ async function startServer() {
       return sortNewestFirst([...withPhotos.slice(0, max), ...withoutPhotos].slice(0, max));
     };
 
-    const tanzania = pickCategory('tanzania', 110);
-    const education_tz = pickCategory('education_tz', 60);
-    const tech = pickCategory('tech', 140);
-    const politics = pickCategory('politics', 90);
-    const economy = pickCategory('economy', 80);
-    const money_psychology = pickCategory('money_psychology', 45);
-    const sports_tz = pickCategory('sports_tz', 100);
-    const sports_intl = pickCategory('sports', 140);
+    const tanzania = pickCategory('tanzania', 100);
+    const magazeti = pickCategory('magazeti', 110);
+    const education_tz = pickCategory('education_tz', 100);
+    const tech = pickCategory('tech', 150);
+    const politics = pickCategory('politics', 140);
+    const economy = pickCategory('economy', 90);
+    const money_psychology = pickCategory('money_psychology', 105);
+    const motivation = pickCategory('motivation', 105);
+    const sports_tz = pickCategory('sports_tz', 16);
+    const sports_intl = pickCategory('sports', 16);
     const sports = [...sports_tz, ...sports_intl];
-    const science = pickCategory('science', 110);
-    const world = pickCategory('world', 120);
+    const science = pickCategory('science', 140);
+    const world = pickCategory('world', 90);
     const items = sortNewestFirst(
       dedupeNewsItems([
-        ...tanzania,
-        ...education_tz,
-        ...sports_tz,
-        ...tech,
+        ...magazeti,
         ...politics,
-        ...economy,
-        ...money_psychology,
-        ...sports_intl,
+        ...tech,
         ...science,
+        ...education_tz,
+        ...money_psychology,
+        ...motivation,
+        ...tanzania,
+        ...economy,
         ...world,
+        ...sports_tz,
+        ...sports_intl,
       ])
-    ).slice(0, 620);
+    ).slice(0, 1050);
 
-    // Synchronously translate top 32 newest uncached English items (~1s) and queue rest in background
-    const remainingToTranslate = await preTranslateEnglishBriefItems(items, 32);
+    // Synchronously translate top 36 newest uncached English items and queue rest in background
+    const remainingToTranslate = await preTranslateEnglishBriefItems(items, 36);
 
     const updatedAt = new Date().toISOString();
     dailyBriefCache = {
-      expiresAt: Date.now() + 45 * 1000,
+      expiresAt: Date.now() + 35 * 1000,
       updatedAt,
       tanzania,
+      magazeti,
       education_tz,
       tech,
       politics,
       economy,
       money_psychology,
+      motivation,
       sports_tz,
       sports,
       science,
@@ -2416,9 +2506,40 @@ async function startServer() {
   // --- M-Ai Neural Text-to-Speech (Tanzanian Kiswahili Sanifu & Standard English) ---
   const ttsAudioCache = new Map<
     string,
-    { audioBase64: string; mimeType: string; language: 'sw' | 'en'; at: number }
+    {
+      audioBase64: string;
+      mimeType: string;
+      language: 'sw' | 'en';
+      engine: 'gemini-neural' | 'cloud-fallback';
+      fallbackReason?: string;
+      at: number;
+    }
   >();
   let geminiTtsCooldownUntil = 0;
+
+  const setTtsCorsHeaders = (req: Request, res: Response) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    const isAllowedOrigin =
+      !origin ||
+      origin === 'https://maloshaforums.web.app' ||
+      origin === 'https://maloshaforums.firebaseapp.com' ||
+      /^https:\/\/[a-z0-9-]+\.(web\.app|firebaseapp\.com|run\.app)$/i.test(origin) ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+    if (origin && isAllowedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    } else if (!origin) {
+      res.setHeader('Access-Control-Allow-Origin', 'https://maloshaforums.web.app');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Accept');
+    res.setHeader('Access-Control-Max-Age', '86400');
+  };
+
+  app.options('/api/malosha-ai/tts', (req, res) => {
+    setTtsCorsHeaders(req, res);
+    res.status(204).end();
+  });
 
   const detectSpeechLanguage = (text: string, hint?: string): 'sw' | 'en' => {
     const clean = String(text || '')
@@ -2609,9 +2730,16 @@ async function startServer() {
     };
   };
 
+  const SUPPORTED_GEMINI_TTS_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+
   app.post('/api/malosha-ai/tts', express.json({ limit: '48kb' }), async (req, res) => {
+    setTtsCorsHeaders(req, res);
     const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     const hint = req.body?.lang === 'en' ? 'en' : req.body?.lang === 'sw' ? 'sw' : 'auto';
+    const requestedVoice =
+      typeof req.body?.voice === 'string' && SUPPORTED_GEMINI_TTS_VOICES.has(req.body.voice.trim())
+        ? req.body.voice.trim()
+        : 'Kore';
     if (!rawText) {
       res.status(400).json({ error: 'Hakuna maandishi ya kusoma.' });
       return;
@@ -2629,13 +2757,15 @@ async function startServer() {
       return;
     }
 
-    const cacheKey = `${detectedLang}:${spokenText}`;
+    const cacheKey = `${detectedLang}:${requestedVoice}:${spokenText}`;
     const cached = ttsAudioCache.get(cacheKey);
     if (cached && Date.now() - cached.at < 30 * 60 * 1000) {
       res.status(200).json({
         audioBase64: cached.audioBase64,
         mimeType: cached.mimeType,
         language: cached.language,
+        engine: cached.engine,
+        ...(cached.fallbackReason ? { fallbackReason: cached.fallbackReason } : {}),
       });
       return;
     }
@@ -2651,7 +2781,6 @@ async function startServer() {
         detectedLang === 'sw'
           ? 'Mtangazaji mwanamke mzawa wa Tanzania anayesoma Kiswahili sanifu cha kuvutia kwa lafudhi halisi ya Tanzania (Dar es Salaam / Pwani), sauti tulivu, changamfu, angavu na matamshi sahihi kabisa bila lafudhi ya Kiingereza.'
           : 'Warm, articulate female Standard English narrator speaking clearly with natural expression, crisp pronunciation, and engaging, calm pacing.';
-      const voiceName = 'Kore';
       const interaction = await Promise.race([
         audioAi.interactions.create({
           model: modelName,
@@ -2672,13 +2801,13 @@ async function startServer() {
             speech_config: [
               {
                 language: langCode,
-                voice: voiceName,
+                voice: requestedVoice,
               },
             ],
           },
           store: false,
         }),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('TTS timeout')), 10000)),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('TTS timeout')), 15000)),
       ]);
 
       const obj = interaction as unknown as {
@@ -2733,32 +2862,46 @@ async function startServer() {
 
     try {
       let generated: { audioBase64: string; mimeType: string } | null = null;
+      let engine: 'gemini-neural' | 'cloud-fallback' = 'gemini-neural';
+      let fallbackReason = '';
       const canTryGemini = Boolean(audioAi) && Date.now() >= geminiTtsCooldownUntil;
       const gemLang = detectedLang === 'sw' ? 'sw-TZ' : 'en-GB';
 
       if (canTryGemini) {
         for (const ttsModel of ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'] as const) {
-          try {
-            generated = await synthesizeOnce(gemLang, ttsModel);
-            if (generated) break;
-          } catch (gemErr) {
-            const msg = gemErr instanceof Error ? gemErr.message : String(gemErr || '');
-            const isQuota = /429|resource_exhausted|quota|rate.?limit/i.test(msg);
-            if (isQuota) {
-              geminiTtsCooldownUntil = Date.now() + 6 * 60 * 60 * 1000;
-              console.warn(`M-Ai Gemini TTS quota cooldown 6h (${ttsModel}):`, msg.slice(0, 140));
-              break;
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            try {
+              generated = await synthesizeOnce(gemLang, ttsModel);
+              if (generated) break;
+            } catch (gemErr) {
+              const msg = gemErr instanceof Error ? gemErr.message : String(gemErr || '');
+              const isQuota = /429|resource_exhausted|quota|rate.?limit/i.test(msg);
+              if (isQuota) {
+                geminiTtsCooldownUntil = Date.now() + 6 * 60 * 60 * 1000;
+                fallbackReason = `gemini_quota:${msg.slice(0, 100)}`;
+                console.warn(`M-Ai Gemini TTS quota cooldown 6h (${ttsModel}):`, msg.slice(0, 140));
+                break;
+              }
+              fallbackReason = `${ttsModel}:${msg.slice(0, 100)}`;
+              console.warn(`M-Ai Gemini TTS attempt ${attempt + 1} failed (${ttsModel}):`, msg.slice(0, 140));
+              if (attempt === 0) {
+                await new Promise((r) => setTimeout(r, 250));
+              }
             }
-            console.warn(`M-Ai Gemini TTS fallback from ${ttsModel}:`, msg.slice(0, 140));
           }
+          if (generated || Date.now() < geminiTtsCooldownUntil) break;
         }
-        if (!generated && Date.now() >= geminiTtsCooldownUntil) {
-          geminiTtsCooldownUntil = Date.now() + 60 * 1000;
-        }
+      } else if (!audioAi) {
+        fallbackReason = 'gemini_key_not_configured';
+      } else {
+        fallbackReason = 'gemini_quota_cooldown';
       }
 
       if (!generated) {
+        engine = 'cloud-fallback';
         generated = await synthesizeGoogleTranslateTtsServer(spokenText, detectedLang);
+      } else {
+        fallbackReason = '';
       }
 
       if (ttsAudioCache.size >= 80) {
@@ -2769,6 +2912,8 @@ async function startServer() {
         audioBase64: generated.audioBase64,
         mimeType: generated.mimeType,
         language: detectedLang,
+        engine,
+        ...(fallbackReason ? { fallbackReason } : {}),
         at: Date.now(),
       });
 
@@ -2776,6 +2921,8 @@ async function startServer() {
         audioBase64: generated.audioBase64,
         mimeType: generated.mimeType,
         language: detectedLang,
+        engine,
+        ...(fallbackReason ? { fallbackReason } : {}),
       });
     } catch (err) {
       console.error('M-Ai TTS error:', err);
@@ -3339,11 +3486,13 @@ async function startServer() {
   // --- M-Ai Multi-Region Live News + Real HD Event Image Feed (for Kijiweni & Makala Auto-Publisher) ---
   type AutopublishBeat =
     | 'Tanzania'
+    | 'Magazeti'
     | 'Elimu TZ'
     | 'Teknolojia'
     | 'Siasa'
     | 'Uchumi'
     | 'Money Psychology'
+    | 'Motivation'
     | 'Michezo'
     | 'Ugunduzi'
     | 'Dunia'
@@ -3368,6 +3517,8 @@ async function startServer() {
     switch (cat) {
       case 'tanzania':
         return source.toLowerCase().includes('jamii') ? 'Jamii' : 'Tanzania';
+      case 'magazeti':
+        return 'Magazeti';
       case 'education_tz':
         return 'Elimu TZ';
       case 'tech':
@@ -3378,6 +3529,8 @@ async function startServer() {
         return 'Uchumi';
       case 'money_psychology':
         return 'Money Psychology';
+      case 'motivation':
+        return 'Motivation';
       case 'sports_tz':
       case 'sports':
         return 'Michezo';

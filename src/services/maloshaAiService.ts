@@ -31,6 +31,10 @@ export const MALOSHA_AI_WORKER_URL = (
   DEFAULT_MALOSHA_AI_WORKER_URL
 ).replace(/\/+$/, '');
 
+export const MALOSHA_AI_TTS_URL = (
+  (import.meta.env.VITE_MALOSHA_AI_TTS_URL as string | undefined)?.trim() || ''
+).replace(/\/+$/, '');
+
 export interface MaloshaAiAttachmentMeta {
   kind: 'image' | 'document' | 'audio';
   name: string;
@@ -930,6 +934,13 @@ export interface MaloshaSpeechResult {
   audioBase64: string;
   mimeType: string;
   language: 'sw' | 'en';
+  engine?: 'gemini-neural' | 'cloud-fallback';
+  fallbackReason?: string;
+}
+
+export interface MaloshaSpeechAttemptResult {
+  result: MaloshaSpeechResult | null;
+  failureReason?: string;
 }
 
 export function prepareSpeechTextClient(raw: string, targetLang: 'sw' | 'en'): string {
@@ -1062,18 +1073,75 @@ function arrayBufferToBase64Client(buffer: ArrayBuffer): string {
   return window.btoa(binary);
 }
 
-export async function synthesizeMaloshaSpeech(
+function wrapRawPcm16Base64ToWav(base64Pcm: string, mimeType: string): { audioBase64: string; mimeType: string } {
+  const binStr = window.atob(base64Pcm);
+  if (
+    binStr.length >= 12 &&
+    binStr.slice(0, 4) === 'RIFF' &&
+    binStr.slice(8, 12) === 'WAVE'
+  ) {
+    return { audioBase64: base64Pcm, mimeType: 'audio/wav' };
+  }
+  const pcmLen = binStr.length;
+  const rateMatch = mimeType.toLowerCase().match(/rate=(\d+)/);
+  const sampleRate = rateMatch ? Math.max(8000, Math.min(48000, Number(rateMatch[1]))) : 24000;
+  const wav = new Uint8Array(44 + pcmLen);
+  const view = new DataView(wav.buffer);
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i += 1) wav[offset + i] = s.charCodeAt(i);
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + pcmLen, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, pcmLen, true);
+  for (let i = 0; i < pcmLen; i += 1) {
+    wav[44 + i] = binStr.charCodeAt(i);
+  }
+  return {
+    audioBase64: arrayBufferToBase64Client(wav.buffer),
+    mimeType: 'audio/wav',
+  };
+}
+
+function resolveTtsCandidateEndpoints(): string[] {
+  const candidates: string[] = [];
+  if (MALOSHA_AI_TTS_URL) {
+    if (/\/(?:tts|api\/malosha-ai\/tts)$/i.test(MALOSHA_AI_TTS_URL)) {
+      candidates.push(MALOSHA_AI_TTS_URL);
+    } else {
+      candidates.push(`${MALOSHA_AI_TTS_URL}/api/malosha-ai/tts`);
+      candidates.push(`${MALOSHA_AI_TTS_URL}/tts`);
+    }
+  }
+  if (!isFirebaseHostingDomain()) {
+    candidates.push('/api/malosha-ai/tts');
+  }
+  if (MALOSHA_AI_WORKER_URL && MALOSHA_AI_WORKER_URL !== MALOSHA_AI_TTS_URL) {
+    candidates.push(`${MALOSHA_AI_WORKER_URL}/tts`);
+  }
+  return Array.from(new Set(candidates));
+}
+
+export async function synthesizeMaloshaSpeechDetailed(
   text: string,
   preferredLang: 'sw' | 'en' | 'auto' = 'auto',
-  _user?: User | null
-): Promise<MaloshaSpeechResult | null> {
+  user?: User | null,
+  signal?: AbortSignal
+): Promise<MaloshaSpeechAttemptResult> {
   const clean = text.trim();
-  if (!clean) return null;
+  if (!clean) return { result: null, failureReason: 'empty_text' };
 
-  // On static Firebase Hosting domains there is no same-origin /api/malosha-ai/tts endpoint,
-  // so return null immediately and let useMaloshaSpeech play clean female sw-TZ / en-GB TTS directly.
-  if (isFirebaseHostingDomain()) {
-    return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { result: null, failureReason: 'offline' };
   }
 
   const targetLang: 'sw' | 'en' =
@@ -1084,64 +1152,165 @@ export async function synthesizeMaloshaSpeech(
         : detectSpokenLanguageClient(clean, 'sw');
   const styleInstruction =
     targetLang === 'sw'
-      ? 'Mzungumzaji mwanamke mzawa wa Tanzania anayesoma Kiswahili sanifu kwa lafudhi halisi ya Tanzania (Dar es Salaam na Zanzibar), sauti safi, tulivu, changamfu na yenye matamshi sahihi ya Kiswahili bila lafudhi ya Kiingereza.'
-      : 'Warm, articulate female Standard English narrator speaking naturally with crisp pronunciation and calm, steady pacing.';
+      ? 'Mtangazaji mwanamke mzawa wa Tanzania anayesoma Kiswahili sanifu cha kuvutia kwa lafudhi halisi ya Tanzania (Dar es Salaam na Zanzibar), sauti safi, tulivu, changamfu na matamshi sahihi ya Kiswahili bila lafudhi ya Kiingereza.'
+      : 'Warm, articulate female Standard English narrator speaking clearly with natural expression, crisp pronunciation, and calm, steady pacing.';
 
   const parseTtsResponse = async (resp: Response): Promise<MaloshaSpeechResult | null> => {
     if (!resp.ok) return null;
     const ct = (resp.headers.get('content-type') || '').toLowerCase();
     if (ct.includes('text/html')) return null;
+    const headerEngine =
+      resp.headers.get('x-malosha-tts-engine') === 'cloud-fallback'
+        ? 'cloud-fallback'
+        : 'gemini-neural';
     if (ct.startsWith('audio/')) {
       const buf = await resp.arrayBuffer();
       if (!buf || buf.byteLength < 64) return null;
+      const base64 = arrayBufferToBase64Client(buf);
+      const cleanMime = ct.split(';')[0] || 'audio/wav';
+      if (cleanMime.includes('l16') || cleanMime.includes('pcm')) {
+        const wrapped = wrapRawPcm16Base64ToWav(base64, ct);
+        return {
+          audioBase64: wrapped.audioBase64,
+          mimeType: wrapped.mimeType,
+          language: targetLang,
+          engine: headerEngine,
+        };
+      }
       return {
-        audioBase64: arrayBufferToBase64Client(buf),
-        mimeType: ct.split(';')[0] || 'audio/wav',
+        audioBase64: base64,
+        mimeType: cleanMime,
         language: targetLang,
+        engine: headerEngine,
       };
     }
     const raw = await resp.text();
     if (isHtmlSpaPayload(raw, ct)) return null;
-    const parsed = JSON.parse(raw) as Partial<MaloshaSpeechResult>;
-    if (typeof parsed.audioBase64 === 'string' && parsed.audioBase64.length > 64) {
+    const parsed = JSON.parse(raw) as Partial<MaloshaSpeechResult> & {
+      output_audio?: { data?: string; mime_type?: string };
+      audio?: { data?: string; mimeType?: string };
+    };
+    const b64 =
+      (typeof parsed.audioBase64 === 'string' && parsed.audioBase64) ||
+      (typeof parsed.output_audio?.data === 'string' && parsed.output_audio.data) ||
+      (typeof parsed.audio?.data === 'string' && parsed.audio.data) ||
+      '';
+    if (b64.length > 64) {
+      let mimeType =
+        parsed.mimeType ||
+        parsed.output_audio?.mime_type ||
+        parsed.audio?.mimeType ||
+        'audio/wav';
+      let finalB64 = b64;
+      if (mimeType.toLowerCase().includes('l16') || mimeType.toLowerCase().includes('pcm')) {
+        const wrapped = wrapRawPcm16Base64ToWav(b64, mimeType);
+        finalB64 = wrapped.audioBase64;
+        mimeType = wrapped.mimeType;
+      }
       return {
-        audioBase64: parsed.audioBase64,
-        mimeType: parsed.mimeType || 'audio/wav',
-        language: parsed.language === 'en' ? 'en' : 'sw',
+        audioBase64: finalB64,
+        mimeType,
+        language: parsed.language === 'en' ? 'en' : targetLang,
+        engine: parsed.engine === 'cloud-fallback' ? 'cloud-fallback' : 'gemini-neural',
+        ...(parsed.fallbackReason ? { fallbackReason: parsed.fallbackReason } : {}),
       };
     }
     return null;
   };
 
   const payload = JSON.stringify({
+    action: 'tts',
     text: clean.slice(0, 2200),
     lang: targetLang,
-    languageCode: targetLang === 'en' ? 'en-US' : 'sw-TZ',
+    languageCode: targetLang === 'en' ? 'en-GB' : 'sw-TZ',
     voice: 'Kore',
     style: styleInstruction,
   });
 
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return null;
+  let idToken = '';
+  if (user) {
+    try {
+      idToken = await user.getIdToken();
+    } catch {
+      idToken = '';
+    }
   }
 
-  try {
-    const resp = await fetchWithTimeout(
-      '/api/malosha-ai/tts',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json, audio/*' },
-        body: payload,
-      },
-      12000
-    );
-    const parsed = await parseTtsResponse(resp);
-    if (parsed) return parsed;
-  } catch {
-    // Fall through cleanly to clean female sw-TZ / en-GB TTS
+  const endpoints = resolveTtsCandidateEndpoints();
+  let lastFailureReason = 'no_tts_endpoint_available';
+
+  for (const endpoint of endpoints) {
+    if (signal?.aborted) {
+      return { result: null, failureReason: 'aborted' };
+    }
+    const isSameOrigin = endpoint.startsWith('/');
+    for (let authAttempt = 0; authAttempt < 2; authAttempt += 1) {
+      if (signal?.aborted) {
+        return { result: null, failureReason: 'aborted' };
+      }
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, audio/*',
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      };
+      const { signal: reqSignal, cleanup } = combineSignals(signal, 16000);
+      try {
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: payload,
+          ...(isSameOrigin ? {} : { mode: 'cors', credentials: 'omit' }),
+          signal: reqSignal,
+        });
+        cleanup();
+        if (resp.status === 401 && user && authAttempt === 0) {
+          try {
+            idToken = await user.getIdToken(true);
+            continue;
+          } catch {
+            lastFailureReason = `http_401:${endpoint}`;
+            break;
+          }
+        }
+        const parsed = await parseTtsResponse(resp);
+        if (parsed) {
+          return { result: parsed };
+        }
+        if (resp.status === 401) {
+          lastFailureReason = user ? `auth_rejected:${endpoint}` : `auth_required:${endpoint}`;
+        } else if (resp.status === 404 || resp.status === 405 || resp.status === 501) {
+          lastFailureReason = `endpoint_unsupported_${resp.status}:${endpoint}`;
+        } else if (!resp.ok) {
+          lastFailureReason = `http_${resp.status}:${endpoint}`;
+        } else {
+          lastFailureReason = `non_audio_response:${endpoint}`;
+        }
+        break;
+      } catch (err) {
+        cleanup();
+        if (signal?.aborted) {
+          return { result: null, failureReason: 'aborted' };
+        }
+        lastFailureReason =
+          err instanceof Error && err.name === 'AbortError'
+            ? `timeout:${endpoint}`
+            : `network_or_cors:${endpoint}`;
+        break;
+      }
+    }
   }
 
-  return null;
+  return { result: null, failureReason: lastFailureReason };
+}
+
+export async function synthesizeMaloshaSpeech(
+  text: string,
+  preferredLang: 'sw' | 'en' | 'auto' = 'auto',
+  user?: User | null,
+  signal?: AbortSignal
+): Promise<MaloshaSpeechResult | null> {
+  const attempt = await synthesizeMaloshaSpeechDetailed(text, preferredLang, user, signal);
+  return attempt.result;
 }
 
 export interface TranslatedNewsContent {

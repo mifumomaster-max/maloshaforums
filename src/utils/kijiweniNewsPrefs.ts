@@ -157,6 +157,27 @@ export function normalizeNewsCategoryLabel(raw?: string): string {
     return 'Elimu TZ';
   }
   if (s === 'tanzania' || s.includes('habari za ndani') || s === 'habari') return 'Tanzania';
+  if (
+    s === 'magazeti' ||
+    s.includes('magazeti') ||
+    s.includes('gazeti') ||
+    s.includes('newspaper') ||
+    s.includes('vichwa vya habari') ||
+    s.includes('front page')
+  ) {
+    return 'Magazeti';
+  }
+  if (
+    s === 'motivation' ||
+    s.includes('motivation') ||
+    s.includes('motivational') ||
+    s.includes('hamasa') ||
+    s.includes('maendeleo binafsi') ||
+    s.includes('personal growth') ||
+    s.includes('mindset')
+  ) {
+    return 'Motivation';
+  }
   if (s === 'tech' || s.includes('teknolojia')) return 'Teknolojia';
   if (s === 'politics' || s.includes('siasa')) return 'Siasa';
   if (s === 'economy' || s.includes('uchumi') || s.includes('biashara')) return 'Uchumi';

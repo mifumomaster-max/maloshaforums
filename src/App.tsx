@@ -5637,6 +5637,8 @@ function ForumShell() {
       aiAutopilotSettingsRef.current = optimistic;
       setAiAutopilotSettings(optimistic);
       try {
+        const { resetKijiweniPublishCooldown } = await import('./services/aiAutoPublishService');
+        resetKijiweniPublishCooldown();
         await updateAiAutopilotSettings(user.uid, next);
         showToast(
           tr(
@@ -5777,49 +5779,17 @@ function ForumShell() {
   }, []);
 
   const announceFreshAiNews = useCallback(
-    (newCount: number, sampleTopic?: Topic | string) => {
+    (newCount: number, _sampleTopic?: Topic | string) => {
       if (newCount <= 0) return;
       const now = Date.now();
-      // Rate-limit live alerts cleanly to once per ~28 seconds as continuous Cloudinary -> Firestore posts stream in
+      // Rate-limit live sound alerts cleanly; X-style pill & tab badge remain active with zero popup toast.
       if (now - lastAiNewsNotifAtRef.current < 28 * 1000) return;
       lastAiNewsNotifAtRef.current = now;
 
       playIncomingMessageSound();
-      const tFn = trRef.current;
-      const topicObj = typeof sampleTopic === 'object' && sampleTopic ? sampleTopic : undefined;
-      const rawTitle = topicObj?.title || (typeof sampleTopic === 'string' ? sampleTopic : '');
-      const headline = (rawTitle || tFn('Habari mpya Kijiweni', 'Fresh Kijiweni News')).trim().slice(0, 110);
-      const sourceLabel = (topicObj?.newsSource || '').trim();
-      const coverUrl = topicObj?.coverImage || topicObj?.images?.[0] || '';
-      const topicId = topicObj?.id || '';
-
-      const alertTitle = sourceLabel
-        ? `${tFn('Habari Mpya', 'Breaking News')} · ${sourceLabel}`
-        : tFn('Habari Mpya · Kijiweni', 'Breaking News · Kijiweni');
-      const alertBody =
-        newCount === 1
-          ? sourceLabel
-            ? `${sourceLabel}: ${headline}`
-            : headline
-          : tFn(
-              `Kuna habari mpya ${newCount}: ${headline}`,
-              `${newCount} new stories arrived: ${headline}`
-            );
-
-      showToast(alertBody);
-      void sendPhoneNotification({
-        title: alertTitle,
-        body: alertBody.slice(0, 150),
-        url: topicId ? `/?mada=${encodeURIComponent(topicId)}` : '/?tab=kijiweni',
-        tag: 'malosha-kijiweni-ai-news',
-        renotify: true,
-        timestampMs: now,
-        badgeCount: Math.max(1, totalAppUnreadCountRef.current + newCount),
-        ...(topicId ? { topicId } : {}),
-        ...(coverUrl ? { image: coverUrl } : {}),
-      });
+      void updateAppBadgeCount(Math.max(1, totalAppUnreadCountRef.current + newCount));
     },
-    [showToast]
+    []
   );
 
   // Real-time Kijiweni Firestore listener (always active while signed in, streams every second/minute with automatic fallback)
@@ -5959,7 +5929,7 @@ function ForumShell() {
     const liveQuery = query(
       collection(db, 'topics'),
       where('status', 'in', ['open', 'locked']),
-      limit(750)
+      limit(1350)
     );
 
     const unsubscribe = onSnapshot(
@@ -5974,7 +5944,7 @@ function ForumShell() {
           const safeQuery = query(
             collection(db, 'topics'),
             where('status', 'in', ['open', 'locked']),
-            limit(350)
+            limit(800)
           );
           fallbackUnsub = onSnapshot(
             safeQuery,
@@ -6401,6 +6371,15 @@ function ForumShell() {
 
     let cancelled = false;
     let catchupTimer: number | null = null;
+    const configuredSec =
+      typeof aiAutopilotSettings.intervalSeconds === 'number' &&
+      aiAutopilotSettings.intervalSeconds > 0
+        ? Math.max(8, aiAutopilotSettings.intervalSeconds)
+        : (aiAutopilotSettings.intervalMinutes || 1) <= 1
+          ? 10
+          : aiAutopilotSettings.intervalMinutes * 60;
+    const effectiveCadenceMs = Math.max(8000, configuredSec * 1000);
+
     const executeCycle = async () => {
       if (cancelled || aiAutopilotInFlightRef.current) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
@@ -6416,14 +6395,22 @@ function ForumShell() {
           isSuspended,
           isBanned,
         });
-        // Keep pulling continuously toward daily quota whenever 24/7 Inavuta Habari is active
-        const maxDailyCap = Math.max(600, aiAutopilotSettingsRef.current.maxKijiweniPerDay || 800);
-        if (!cancelled && firestoreAiNewsTodayCountRef.current < maxDailyCap) {
-          const delayMs = res.status === 'published' ? 14000 : 20000;
+        // If configured for fast sub-15s continuous feed or transient error occurred, schedule clean retry
+        const rawDailyCap = aiAutopilotSettingsRef.current.maxKijiweniPerDay || 1200;
+        const maxDailyCap =
+          aiAutopilotSettingsRef.current.alwaysSpinningRefresh !== false && rawDailyCap <= 800
+            ? 1200
+            : Math.max(1000, rawDailyCap);
+        if (
+          !cancelled &&
+          firestoreAiNewsTodayCountRef.current < maxDailyCap &&
+          res.status === 'error'
+        ) {
+          const retryMs = Math.min(effectiveCadenceMs, 15000);
           if (catchupTimer !== null) window.clearTimeout(catchupTimer);
           catchupTimer = window.setTimeout(() => {
             if (!cancelled) void executeCycle();
-          }, delayMs);
+          }, retryMs);
         }
       } catch {
         // Non-fatal background helper; retries cleanly on next window
@@ -6432,17 +6419,6 @@ function ForumShell() {
       }
     };
 
-    const rawIntervalMin = aiAutopilotSettings.intervalMinutes || 1;
-    const effectiveCadenceMs =
-      rawIntervalMin <= 1
-        ? 16 * 1000
-        : Math.max(
-            16 * 1000,
-            Math.min(
-              rawIntervalMin * 60 * 1000,
-              (aiAutopilotSettings.makalaIntervalMinutes || 360) * 60 * 1000
-            )
-          );
     const startupTimer = window.setTimeout(() => {
       void executeCycle();
     }, 900);
@@ -6476,6 +6452,8 @@ function ForumShell() {
     isSuspended,
     isBanned,
     aiAutopilotSettings.alwaysSpinningRefresh,
+    aiAutopilotSettings.intervalSeconds,
+    aiAutopilotSettings.kijiweniBatchSize,
     aiAutopilotSettings.intervalMinutes,
     aiAutopilotSettings.makalaIntervalMinutes,
     aiAutopilotSettings.maxKijiweniPerDay,
@@ -8482,13 +8460,17 @@ function ForumShell() {
             topicId: newlyPublished.id,
           },
         });
-        void sendPhoneNotification({
-          title: alertTitle,
-          body: alertBody,
-          topicId: newlyPublished.id,
-          timestampMs: createdMs,
-          badgeCount: Math.max(1, totalAppUnreadCountRef.current + 1),
-        });
+        if (board !== 'Kijiweni') {
+          void sendPhoneNotification({
+            title: alertTitle,
+            body: alertBody,
+            topicId: newlyPublished.id,
+            timestampMs: createdMs,
+            badgeCount: Math.max(1, totalAppUnreadCountRef.current + 1),
+          });
+        } else {
+          void updateAppBadgeCount(Math.max(1, totalAppUnreadCountRef.current + kijiweniNewEntries.length));
+        }
       });
     }
   }, [loadingTopics, topics, user?.uid, isSuspended, tr, upsertPopNotification, pushXNewPostNotice, hasNotifiedEventId, markNotifiedEventId]);
@@ -10458,6 +10440,13 @@ function ForumShell() {
             }
             aiAutopilotSettings={aiAutopilotSettings}
             aiAutopilotRunningBoard={aiAutopilotRunningBoard}
+            aiDailyCount={firestoreAiNewsTodayCount}
+            aiDailyTarget={
+              aiAutopilotSettings.alwaysSpinningRefresh !== false &&
+              (aiAutopilotSettings.maxKijiweniPerDay || 1200) <= 800
+                ? 1200
+                : Math.max(1000, aiAutopilotSettings.maxKijiweniPerDay || 1200)
+            }
             onUpdateAiAutopilotSettings={
               isAdmin || isAiNewsAssistantEmail(user?.email)
                 ? handleUpdateAiAutopilotSettings
@@ -10629,6 +10618,31 @@ function ForumShell() {
                     type="button"
                     onClick={() => {
                       const ackMs = Math.max(xNewPostsBanner?.latestTimestampMs || 0, Date.now());
+                      const bannerTopicIds = (xNewPostsBanner?.topicIds || []).filter(Boolean);
+                      const fallbackLimit = Math.max(
+                        1,
+                        xNewPostsBanner?.count || liveNewsBannerCount || 12
+                      );
+                      const targetIds =
+                        bannerTopicIds.length > 0
+                          ? bannerTopicIds
+                          : topics
+                              .filter((t) => {
+                                if (t.status === 'private' || t.status === 'archived') return false;
+                                if (normalizeBoardCategory(t.category) !== 'Kijiweni') return false;
+                                if (isTopicExpiredAtMidnight30(t)) return false;
+                                return Boolean(t.coverImage || (t.images && t.images.length > 0));
+                              })
+                              .sort((a, b) => {
+                                const ma =
+                                  a.createdAt?.toMillis() ?? a.newsPublishedAtMs ?? 0;
+                                const mb =
+                                  b.createdAt?.toMillis() ?? b.newsPublishedAtMs ?? 0;
+                                return mb - ma;
+                              })
+                              .slice(0, fallbackLimit)
+                              .map((t) => t.id);
+
                       persistKijiweniXAckMs(ackMs);
                       setXNewPostsBanner(null);
                       setLiveNewsBannerCount(0);
@@ -10638,8 +10652,8 @@ function ForumShell() {
                       setSortMode('newest');
                       setOnlyMine(false);
                       setSearchQuery('');
-                      setFocusedNewPostIds([]);
-                      setResetKijiweniFilterSignal((n) => n + 1);
+                      setFocusedNewPostIds(targetIds);
+                      setFocusNewPostsSignal((n) => n + 1);
                       if (typeof window !== 'undefined') {
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }
