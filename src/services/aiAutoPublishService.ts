@@ -117,6 +117,7 @@ export interface AutopublishStatusSnapshot {
   at: number;
   status: 'running' | 'published' | 'skipped' | 'error';
   count: number;
+  targetCount?: number;
   board?: 'Kijiweni' | 'Makala';
   reason?: string;
 }
@@ -126,6 +127,7 @@ export const AUTOPUBLISH_STATUS_EVENT = 'malosha:autopublish-status';
 
 let workerComposeCooldownUntil = 0;
 let serverNewsFeedUnavailableUntil = 0;
+let rss2jsonCooldownUntil = 0;
 const xmlProxyCooldownUntil = new Map<string, number>();
 
 export function resolveKijiweniIntervalSeconds(settings: AiAutopilotSettings): number {
@@ -619,20 +621,27 @@ async function fetchRssFeedBrowserFallback(
   beat: NewsBeat,
   limit = 6
 ): Promise<AutopublishNewsItem[]> {
-  try {
-    const endpoint = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`;
-    const resp = await fetchWithTimeout(
-      endpoint,
-      { method: 'GET', headers: { Accept: 'application/json' } },
-      5200
-    );
-    if (resp.ok) {
-      const data = (await resp.json()) as { status?: string; items?: Rss2JsonEntry[] };
-      if (data.status !== 'error' && Array.isArray(data.items) && data.items.length > 0) {
-        const parsed = data.items
-          .filter((it) => it?.title && (it.link || it.guid))
-          .slice(0, limit)
-          .map((it, idx) => {
+  if (Date.now() >= rss2jsonCooldownUntil) {
+    try {
+      const endpoint = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`;
+      const resp = await fetchWithTimeout(
+        endpoint,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+        3800
+      );
+      if (!resp.ok) {
+        if (resp.status === 429 || resp.status >= 500 || resp.status === 403) {
+          rss2jsonCooldownUntil = Date.now() + 10 * 60 * 1000;
+        }
+      } else {
+        const data = (await resp.json()) as { status?: string; items?: Rss2JsonEntry[] };
+        if (data.status === 'error') {
+          rss2jsonCooldownUntil = Date.now() + 5 * 60 * 1000;
+        } else if (Array.isArray(data.items) && data.items.length > 0) {
+          const parsed = data.items
+            .filter((it) => it?.title && (it.link || it.guid))
+            .slice(0, limit)
+            .map((it, idx) => {
             const img =
               normalizeImageCandidate(it.enclosure?.link) ||
               normalizeImageCandidate(it.thumbnail) ||
@@ -669,11 +678,12 @@ async function fetchRssFeedBrowserFallback(
               Boolean(it.imageUrl) &&
               isItemInActiveCycle(it)
           );
-        if (parsed.length > 0) return parsed;
+          if (parsed.length > 0) return parsed;
+        }
       }
+    } catch {
+      rss2jsonCooldownUntil = Date.now() + 3 * 60 * 1000;
     }
-  } catch {
-    // fall through to multi-proxy XML fallback
   }
   return fetchDirectXmlRssFeed(rssUrl, source, region, beat, limit);
 }
@@ -964,47 +974,82 @@ async function fetchDirectXmlRssFeed(
   limit = 35
 ): Promise<AutopublishNewsItem[]> {
   if (typeof DOMParser === 'undefined') return [];
-  const candidates: Array<{ key: string; url: string; timeoutMs: number }> = [
-    { key: 'direct', url: rssUrl, timeoutMs: 4500 },
+
+  // Fast direct attempt first for CORS-friendly feeds
+  try {
+    const directResp = await fetchWithTimeout(
+      rssUrl,
+      { method: 'GET', headers: { Accept: 'application/rss+xml, application/xml, text/xml, */*' } },
+      2800
+    );
+    if (directResp.ok) {
+      const xmlText = await directResp.text();
+      const parsed = parseRssXmlToNewsItems(xmlText, source, region, beat, limit);
+      if (parsed.length > 0) return parsed;
+    }
+  } catch {
+    // fall through to parallel CORS proxies
+  }
+
+  const now = Date.now();
+  const rawProxySpecs: Array<{
+    key: string;
+    url: string;
+    mode: 'raw' | 'allorigins_json';
+    timeoutMs: number;
+  }> = [
     {
-      key: 'allorigins',
+      key: 'allorigins_raw',
       url: `https://api.allorigins.win/raw?url=${encodeURIComponent(rssUrl)}`,
-      timeoutMs: 6500,
+      mode: 'raw',
+      timeoutMs: 4800,
     },
     {
       key: 'codetabs',
       url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(rssUrl)}`,
-      timeoutMs: 6500,
+      mode: 'raw',
+      timeoutMs: 4800,
+    },
+    {
+      key: 'allorigins_get',
+      url: `https://api.allorigins.win/get?url=${encodeURIComponent(rssUrl)}`,
+      mode: 'allorigins_json',
+      timeoutMs: 4800,
     },
   ];
-  const now = Date.now();
-  for (const cand of candidates) {
-    if (cand.key !== 'direct') {
-      const blockedUntil = xmlProxyCooldownUntil.get(cand.key) || 0;
-      if (now < blockedUntil) continue;
-    }
-    try {
-      const resp = await fetchWithTimeout(
-        cand.url,
-        { method: 'GET', headers: { Accept: 'application/rss+xml, application/xml, text/xml, */*' } },
-        cand.timeoutMs
-      );
-      if (!resp.ok) {
-        if (cand.key !== 'direct' && (resp.status === 429 || resp.status >= 500)) {
-          xmlProxyCooldownUntil.set(cand.key, Date.now() + 90 * 1000);
+  const proxySpecs = rawProxySpecs.filter((p) => now >= (xmlProxyCooldownUntil.get(p.key) || 0));
+
+  if (proxySpecs.length === 0) return [];
+
+  try {
+    return await Promise.any(
+      proxySpecs.map(async (spec) => {
+        const resp = await fetchWithTimeout(
+          spec.url,
+          { method: 'GET', headers: { Accept: 'application/rss+xml, application/xml, text/xml, application/json, */*' } },
+          spec.timeoutMs
+        );
+        if (!resp.ok) {
+          if (resp.status === 429 || resp.status >= 500) {
+            xmlProxyCooldownUntil.set(spec.key, Date.now() + 75 * 1000);
+          }
+          throw new Error(`proxy_${spec.key}_${resp.status}`);
         }
-        continue;
-      }
-      const xmlText = await resp.text();
-      const parsed = parseRssXmlToNewsItems(xmlText, source, region, beat, limit);
-      if (parsed.length > 0) return parsed;
-    } catch {
-      if (cand.key !== 'direct') {
-        xmlProxyCooldownUntil.set(cand.key, Date.now() + 60 * 1000);
-      }
-    }
+        let xmlText = '';
+        if (spec.mode === 'allorigins_json') {
+          const json = (await resp.json().catch(() => ({}))) as { contents?: string };
+          xmlText = typeof json.contents === 'string' ? json.contents : '';
+        } else {
+          xmlText = await resp.text();
+        }
+        const parsed = parseRssXmlToNewsItems(xmlText, source, region, beat, limit);
+        if (parsed.length === 0) throw new Error(`proxy_${spec.key}_empty`);
+        return parsed;
+      })
+    );
+  } catch {
+    return [];
   }
-  return [];
 }
 
 function mapMNewsCategoryToBeat(cat: MNewsCategoryKey): NewsBeat {
@@ -1119,8 +1164,8 @@ async function fetchDirectCorsHostedNews(
     ].includes(s.id)
   );
 
-  // Rotating CORS XML + rss2json supplement across active requested sources (for static hosting browser fallback)
-  const rotatingRssSpecs = getNextRotatingMNewsRssSpecs(rssAndAtomSources, 12);
+  // Rotating parallel CORS XML + rss2json supplement across all active sources (for static hosting browser fallback)
+  const rotatingRssSpecs = getNextRotatingMNewsRssSpecs(rssAndAtomSources, 24);
   const rot = getAndAdvancePageRotation(true);
   const wpRotatingPage = (rot % 8) + 2;
 
@@ -1177,14 +1222,14 @@ async function fetchDirectCorsHostedNews(
               spec.name,
               mapMNewsRegionToLegacy(spec),
               mapMNewsCategoryToBeat(spec.defaultCategory),
-              Math.min(20, spec.limit || 15)
+              Math.min(25, spec.limit || 20)
             )
           )
       ),
   ];
 
   const allBatches: AutopublishNewsItem[][] = [];
-  const concurrency = 5;
+  const concurrency = 10;
   for (let i = 0; i < tasks.length; i += concurrency) {
     const chunk = tasks.slice(i, i + concurrency);
     const settled = await Promise.all(chunk.map((fn) => fn()));
@@ -1270,7 +1315,8 @@ export async function fetchLiveAutopublishNews(
   forceRefresh = false,
   includeDirectPaginated = false,
   disabledSourceIds?: string[],
-  customSources?: MNewsCustomSourceInput[]
+  customSources?: MNewsCustomSourceInput[],
+  skipPreTranslate = false
 ): Promise<AutopublishNewsItem[]> {
   const cachedSettings = readCachedAiAutopilotSettings();
   const effectiveDisabledIds = disabledSourceIds ?? cachedSettings.disabledMnewsSourceIds ?? [];
@@ -1360,8 +1406,13 @@ export async function fetchLiveAutopublishNews(
           const tb = Date.parse(b.publishedAt || '') || 0;
           return tb - ta;
         });
-        items = await preTranslateEnglishFeedItemsClient(items);
+        if (!skipPreTranslate) {
+          items = await preTranslateEnglishFeedItemsClient(items);
+        } else {
+          items = applyCachedTranslationsToFeedItems(items);
+        }
         scheduleBgTranslateEnglishFeedItems(items);
+        mergeIntoDailyNewsPool(items, getAiNewsCycleDayKey(), 800);
         if (typeof window !== 'undefined') {
           try {
             window.localStorage.setItem(
@@ -2809,34 +2860,69 @@ export async function runAutopublishCycle(params: {
   }
 
   dueBoards.forEach((b) => setLocalLastAttemptMs(b.board));
-  if (dueBoards.some((b) => b.board === 'Kijiweni')) {
+  const kijiweniTargetObj = dueBoards.find((b) => b.board === 'Kijiweni');
+  const kijiweniTargetCount = kijiweniTargetObj?.count;
+  if (kijiweniTargetObj) {
     recordAutopublishStatus({
       at: Date.now(),
       status: 'running',
       count: 0,
+      targetCount: kijiweniTargetObj.count,
       board: 'Kijiweni',
     });
   }
 
-  let didForcePaginatedFeed = isManual;
+  const mergeNewsPools = (
+    primary: AutopublishNewsItem[],
+    secondary: AutopublishNewsItem[]
+  ): AutopublishNewsItem[] => {
+    const out: AutopublishNewsItem[] = [];
+    const seenCanon = new Set<string>();
+    for (const it of [...primary, ...secondary]) {
+      if (!it?.title || !it?.link) continue;
+      if (!isItemAllowedBySourceSettings(it, settings.disabledMnewsSourceIds || [], settings.customMnewsSources)) {
+        continue;
+      }
+      const canon = canonicalizeUrl(it.link || it.id);
+      if (canon && seenCanon.has(canon)) continue;
+      if (canon) seenCanon.add(canon);
+      out.push(it);
+    }
+    return out;
+  };
+
+  let feedRefillRounds = 0;
+  const maxFeedRefillRounds = 3;
+  const pooledBaseline = readDailyNewsPool(cycleDayKey);
   let newsItems = await fetchLiveAutopublishNews(
-    isManual,
+    false,
     isManual,
     settings.disabledMnewsSourceIds,
-    settings.customMnewsSources
+    settings.customMnewsSources,
+    true
   );
-  if (newsItems.length === 0 && !didForcePaginatedFeed) {
-    didForcePaginatedFeed = true;
-    newsItems = await fetchLiveAutopublishNews(
+  newsItems = mergeNewsPools(newsItems, pooledBaseline);
+  if (newsItems.length === 0 && feedRefillRounds < maxFeedRefillRounds) {
+    feedRefillRounds += 1;
+    const refilled = await fetchLiveAutopublishNews(
       true,
       true,
       settings.disabledMnewsSourceIds,
-      settings.customMnewsSources
+      settings.customMnewsSources,
+      true
     );
+    newsItems = mergeNewsPools(refilled, pooledBaseline);
   }
   if (newsItems.length === 0) {
     const reason = 'Habari mpya hazikupatikana kwa sasa.';
-    recordAutopublishStatus({ at: Date.now(), status: 'error', count: 0, board: 'Kijiweni', reason });
+    recordAutopublishStatus({
+      at: Date.now(),
+      status: 'error',
+      count: 0,
+      targetCount: kijiweniTargetCount,
+      board: 'Kijiweni',
+      reason,
+    });
     return { status: 'error', reason };
   }
 
@@ -2908,13 +2994,14 @@ export async function runAutopublishCycle(params: {
 
   const runResults: AutopublishRunResult[] = [];
   const usedBeatsThisCycle = new Set<string>();
-  const PUBLISH_WAVE_CONCURRENCY = 5;
+  const PUBLISH_WAVE_CONCURRENCY = 10;
   let footballPickedThisRun = 0;
 
   for (const target of dueBoards) {
     let publishedForTarget = 0;
     let attempts = 0;
-    const maxAttempts = target.count * 4 + 12;
+    const maxAttempts = target.count * 6 + 24;
+    const maxFootballForTarget = Math.max(2, Math.ceil(target.count / 5));
     while (publishedForTarget < target.count && attempts < maxAttempts) {
       const waveSize = Math.min(
         PUBLISH_WAVE_CONCURRENCY,
@@ -2924,7 +3011,6 @@ export async function runAutopublishCycle(params: {
       const wave: Array<{ item: AutopublishNewsItem; articleLedgerId: string }> = [];
       for (let w = 0; w < waveSize; w += 1) {
         attempts += 1;
-        // Max 1 football post per wave so Sports never crowds out priority beats
         const picked = pickFreshCandidate(
           newsItems,
           target.board,
@@ -2934,7 +3020,7 @@ export async function runAutopublishCycle(params: {
           target.board === 'Kijiweni' ? usedBeatsThisCycle : undefined,
           dedupeIndex,
           usedImagesThisCycle,
-          footballPickedThisRun < 1 ? 1 : 0
+          footballPickedThisRun < maxFootballForTarget ? 1 : 0
         );
         if (!picked) break;
         usedUrlsThisCycle.add(canonicalizeUrl(picked.item.link));
@@ -2948,18 +3034,22 @@ export async function runAutopublishCycle(params: {
       }
 
       if (wave.length === 0) {
-        if (!didForcePaginatedFeed) {
-          didForcePaginatedFeed = true;
+        if (feedRefillRounds < maxFeedRefillRounds) {
+          feedRefillRounds += 1;
           const refreshedItems = await fetchLiveAutopublishNews(
             true,
             true,
             settings.disabledMnewsSourceIds,
-            settings.customMnewsSources
+            settings.customMnewsSources,
+            true
           );
           if (refreshedItems.length > 0) {
-            newsItems = refreshedItems;
-            continue;
+            const beforeLen = newsItems.length;
+            newsItems = mergeNewsPools(refreshedItems, newsItems);
+            if (newsItems.length > beforeLen) continue;
+            // Even if count didn't grow, allow one fresh pass after clearing exhausted cache
           }
+          continue;
         }
         if (typeof window !== 'undefined') {
           try {
@@ -3008,6 +3098,15 @@ export async function runAutopublishCycle(params: {
           runResults.push(res);
         }
       }
+      if (target.board === 'Kijiweni' && publishedForTarget < target.count) {
+        recordAutopublishStatus({
+          at: Date.now(),
+          status: 'running',
+          count: publishedForTarget,
+          targetCount: target.count,
+          board: 'Kijiweni',
+        });
+      }
       if (publishedForTarget > 0 && target.slotLedgerId) {
         markLocalLedgerEntries([target.slotLedgerId]);
       }
@@ -3021,6 +3120,7 @@ export async function runAutopublishCycle(params: {
       at: Date.now(),
       status: 'published',
       count: publishedResults.length,
+      targetCount: kijiweniTargetCount,
       board: first.board || 'Kijiweni',
     });
     return { ...first, results: runResults };
@@ -3031,6 +3131,7 @@ export async function runAutopublishCycle(params: {
       at: Date.now(),
       status: 'error',
       count: 0,
+      targetCount: kijiweniTargetCount,
       board: errResult.board || 'Kijiweni',
       reason: errResult.reason,
     });
@@ -3041,6 +3142,7 @@ export async function runAutopublishCycle(params: {
     at: Date.now(),
     status: 'skipped',
     count: 0,
+    targetCount: kijiweniTargetCount,
     board: skipped.board || 'Kijiweni',
     reason: skipped.reason,
   });

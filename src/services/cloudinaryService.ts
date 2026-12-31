@@ -1591,7 +1591,7 @@ export async function mirrorRemoteNewsImageToCloudinary(
         body: formData,
         signal:
           typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-            ? AbortSignal.timeout(7000)
+            ? AbortSignal.timeout(4500)
             : undefined,
       }
     );
@@ -1605,7 +1605,7 @@ export async function mirrorRemoteNewsImageToCloudinary(
       const fmt = String(data.format || '').toLowerCase();
       const isVectorOrSvg = fmt === 'svg';
       const hasUsableDims =
-        (!data.width || data.width >= 200) && (!data.height || data.height >= 120);
+        (!data.width || data.width >= 180) && (!data.height || data.height >= 110);
       if (data.secure_url && !isVectorOrSvg && hasUsableDims) {
         const stored = rememberSuccess(data.secure_url);
         if (stored) return stored;
@@ -1620,21 +1620,25 @@ export async function mirrorRemoteNewsImageToCloudinary(
     // Fall through to proxy/CORS blob download fallback
   }
 
-  // Path 2: Download bytes via same-origin proxy (when not on Firebase Hosting) or direct CORS, compress, then upload
+  // Path 2: Download bytes via same-origin proxy (dev/server) or fast CORS image CDN proxies (Firebase Hosting)
   const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
   const isHosting = host.endsWith('.web.app') || host.endsWith('.firebaseapp.com');
+  const bareForProxy = clean.replace(/^https?:\/\//i, '');
+  const wsrvUrl = `https://wsrv.nl/?url=${encodeURIComponent(bareForProxy)}&w=1080&q=82&output=jpg`;
+  const weservUrl = `https://images.weserv.nl/?url=${encodeURIComponent(bareForProxy)}&w=1080&q=82&output=jpg`;
   const downloadCandidates = isHosting
-    ? [clean]
-    : [`/api/news-image-proxy?url=${encodeURIComponent(clean)}`, clean];
+    ? [wsrvUrl, weservUrl, clean]
+    : [`/api/news-image-proxy?url=${encodeURIComponent(clean)}`, wsrvUrl, weservUrl, clean];
 
   for (const candidateUrl of downloadCandidates) {
     try {
+      const isSameOriginProxy = candidateUrl.startsWith('/api/');
       const imgResp = await fetch(candidateUrl, {
         method: 'GET',
-        ...(candidateUrl.startsWith('/api/') ? {} : { mode: 'cors', credentials: 'omit' }),
+        ...(isSameOriginProxy ? {} : { mode: 'cors', credentials: 'omit' }),
         signal:
           typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-            ? AbortSignal.timeout(6000)
+            ? AbortSignal.timeout(4800)
             : undefined,
       });
       if (!imgResp.ok) continue;
@@ -1654,7 +1658,13 @@ export async function mirrorRemoteNewsImageToCloudinary(
       const rawFile = new File([blob], `malosha-news-${Date.now()}.${ext}`, {
         type: ALLOWED_IMAGE_TYPES.has(normalizedType) ? normalizedType : 'image/jpeg',
       });
-      const prepared = await prepareCompactFeedPhotoFile(rawFile);
+      const alreadyCompactProxyJpeg =
+        (candidateUrl === wsrvUrl || candidateUrl === weservUrl) &&
+        blob.size <= 480 * 1024 &&
+        normalizedType === 'image/jpeg';
+      const prepared = alreadyCompactProxyJpeg
+        ? rawFile
+        : await prepareCompactFeedPhotoFile(rawFile);
       const uploadedUrl = await uploadImageToCloudinary(prepared);
       const stored = rememberSuccess(uploadedUrl);
       if (stored) return stored;

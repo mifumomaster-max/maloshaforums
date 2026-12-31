@@ -1802,7 +1802,12 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                   ) : (
                     <>
                       <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{tr('Chapisha Habari 10 Kijiweni Sasa', 'Publish 10 Kijiweni Posts Now')}</span>
+                      <span>
+                        {tr(
+                          `Chapisha Habari ${Math.max(1, Math.min(20, aiAutopilotSettings.kijiweniBatchSize ?? 15))} Kijiweni Sasa`,
+                          `Publish ${Math.max(1, Math.min(20, aiAutopilotSettings.kijiweniBatchSize ?? 15))} Kijiweni Posts Now`
+                        )}
+                      </span>
                     </>
                   )}
                 </button>

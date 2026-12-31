@@ -5795,7 +5795,10 @@ function ForumShell() {
           isSuspended: false,
           isBanned: false,
           manualBoard: board,
-          batchCount: board === 'Kijiweni' ? 10 : 1,
+          batchCount:
+            board === 'Kijiweni'
+              ? Math.max(1, Math.min(20, aiAutopilotSettingsRef.current.kijiweniBatchSize ?? 15))
+              : 1,
         });
         if (res.status === 'published') {
           const publishedCount =
@@ -6121,7 +6124,10 @@ function ForumShell() {
                     isAdmin,
                     isSuspended,
                     isBanned,
-                    batchCount: 15,
+                    batchCount: Math.max(
+                      1,
+                      Math.min(20, aiAutopilotSettingsRef.current.kijiweniBatchSize ?? 15)
+                    ),
                   });
                 } finally {
                   aiAutopilotInFlightRef.current = false;
@@ -6186,7 +6192,10 @@ function ForumShell() {
               isSuspended,
               isBanned,
               manualBoard: 'Kijiweni',
-              batchCount: 15,
+              batchCount: Math.max(
+                1,
+                Math.min(20, aiAutopilotSettingsRef.current.kijiweniBatchSize ?? 15)
+              ),
             });
             if (res.status === 'published') {
               cache.ts = 0;

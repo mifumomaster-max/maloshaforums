@@ -92,10 +92,14 @@ export const KijiweniScheduleCountdown: React.FC<KijiweniScheduleCountdownProps>
   let lastSummary = '';
   if (lastStatus && lastStatus.status !== 'running') {
     const tStr = formatClockTime(lastStatus.at);
+    const ratioLabel =
+      typeof lastStatus.targetCount === 'number' && lastStatus.targetCount > 0
+        ? `${lastStatus.count}/${lastStatus.targetCount}`
+        : `${lastStatus.count}`;
     if (lastStatus.status === 'published') {
       lastSummary = tr(
-        `Mzunguko uliopita (${tStr}): post ${lastStatus.count} zimechapishwa.`,
-        `Last run (${tStr}): ${lastStatus.count} posts published.`
+        `Mzunguko uliopita (${tStr}): post ${ratioLabel} zimechapishwa.`,
+        `Last run (${tStr}): ${ratioLabel} posts published.`
       );
     } else if (lastStatus.status === 'error') {
       lastSummary = tr(
@@ -118,7 +122,12 @@ export const KijiweniScheduleCountdown: React.FC<KijiweniScheduleCountdownProps>
           {!isActive
             ? tr('Ratiba imesimamishwa kwa sasa.', 'Schedule is currently paused.')
             : isRunning
-              ? tr('Inachapisha habari za Kijiweni sasa...', 'Publishing Kijiweni news now...')
+              ? lastStatus?.targetCount && lastStatus.count > 0
+                ? tr(
+                    `Inachapisha habari za Kijiweni (${lastStatus.count}/${lastStatus.targetCount})...`,
+                    `Publishing Kijiweni news (${lastStatus.count}/${lastStatus.targetCount})...`
+                  )
+                : tr('Inachapisha habari za Kijiweni sasa...', 'Publishing Kijiweni news now...')
               : tr(
                   `Mzunguko ujao: ${formatCountdown(remainingMs, tr)} (kila ${
                     intervalSec >= 3600
