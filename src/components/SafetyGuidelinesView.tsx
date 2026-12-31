@@ -66,6 +66,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { ADMIN_EMAIL, auth, reauthenticateWithGooglePopup } from '../firebase';
+import { KijiweniScheduleCountdown } from './KijiweniScheduleCountdown';
 import { uploadAudioToCloudinary, uploadImageToCloudinary } from '../services/cloudinaryService';
 import {
   buildUsernameShareUrl,
@@ -1689,38 +1690,44 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                         </button>
                       )}
 
-                      {onUpdateAiAutopilotSettings && aiAutopilotSettings && (
-                        <button
-                          type="button"
-                          role="switch"
-                          disabled={savingLiveSyncSwitch}
-                          aria-checked={aiAutopilotSettings.alwaysSpinningRefresh !== false}
-                          onClick={() => {
-                            const nextVal = aiAutopilotSettings.alwaysSpinningRefresh === false;
-                            setSavingLiveSyncSwitch(true);
-                            void onUpdateAiAutopilotSettings({
-                              ...aiAutopilotSettings,
-                              enabled: nextVal ? true : aiAutopilotSettings.enabled,
-                              kijiweniEnabled: nextVal ? true : false,
-                              alwaysSpinningRefresh: nextVal,
-                            }).finally(() => setSavingLiveSyncSwitch(false));
-                          }}
-                          className={`inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-bold text-white shadow-2xs transition-colors disabled:opacity-60 ${
-                            aiAutopilotSettings.alwaysSpinningRefresh !== false
-                              ? 'bg-rose-700 hover:bg-rose-800'
-                              : 'bg-emerald-700 hover:bg-emerald-800'
-                          }`}
-                        >
-                          {aiAutopilotSettings.alwaysSpinningRefresh !== false ? (
-                            <span>{tr('Simamisha Mzunguko (Stop)', 'Stop Live Spin')}</span>
-                          ) : (
-                            <>
-                              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>{tr('Washa Mzunguko (24/7 ON)', 'Start Live Spin')}</span>
-                            </>
-                          )}
-                        </button>
-                      )}
+                      {onUpdateAiAutopilotSettings && aiAutopilotSettings && (() => {
+                        const isSpinSwitchOn =
+                          aiAutopilotSettings.enabled !== false &&
+                          aiAutopilotSettings.kijiweniEnabled !== false &&
+                          aiAutopilotSettings.alwaysSpinningRefresh !== false;
+                        return (
+                          <button
+                            type="button"
+                            role="switch"
+                            disabled={savingLiveSyncSwitch}
+                            aria-checked={isSpinSwitchOn}
+                            onClick={() => {
+                              const nextVal = !isSpinSwitchOn;
+                              setSavingLiveSyncSwitch(true);
+                              void onUpdateAiAutopilotSettings({
+                                ...aiAutopilotSettings,
+                                enabled: nextVal ? true : aiAutopilotSettings.enabled,
+                                kijiweniEnabled: nextVal,
+                                alwaysSpinningRefresh: nextVal,
+                              }).finally(() => setSavingLiveSyncSwitch(false));
+                            }}
+                            className={`inline-flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-bold text-white shadow-2xs transition-colors disabled:opacity-60 ${
+                              isSpinSwitchOn
+                                ? 'bg-rose-700 hover:bg-rose-800'
+                                : 'bg-emerald-700 hover:bg-emerald-800'
+                            }`}
+                          >
+                            {isSpinSwitchOn ? (
+                              <span>{tr('Simamisha Mzunguko (Stop)', 'Stop Live Spin')}</span>
+                            ) : (
+                              <>
+                                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>{tr('Washa Mzunguko (24/7 ON)', 'Start Live Spin')}</span>
+                              </>
+                            )}
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -1728,17 +1735,17 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                     const activeIntervalSec =
                       typeof aiAutopilotSettings.intervalSeconds === 'number' &&
                       aiAutopilotSettings.intervalSeconds > 0
-                        ? aiAutopilotSettings.intervalSeconds
+                        ? Math.max(8, Math.round(aiAutopilotSettings.intervalSeconds))
                         : (aiAutopilotSettings.intervalMinutes || 1) <= 1
                           ? 10
-                          : aiAutopilotSettings.intervalMinutes * 60;
+                          : Math.max(60, Math.round(aiAutopilotSettings.intervalMinutes * 60));
                     const activeBatch = Math.max(
                       1,
                       Math.min(20, aiAutopilotSettings.kijiweniBatchSize ?? 15)
                     );
                     const activeTarget = Math.max(
-                      600,
-                      aiAutopilotSettings.maxKijiweniPerDay || 1200
+                      20,
+                      Math.min(2000, aiAutopilotSettings.maxKijiweniPerDay || 1200)
                     );
                     const cyclesPerDay = Math.floor(86400 / Math.max(8, activeIntervalSec));
                     const estimatedDailyCapacity = cyclesPerDay * activeBatch;
@@ -1852,6 +1859,7 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                                 `Note: This interval yields ~${estimatedDailyCapacity.toLocaleString()} posts/day. Choose a faster interval (10s – 10m) or 15–20 posts/wave to reach 1,000+ today.`
                               )}
                         </p>
+                        <KijiweniScheduleCountdown settings={aiAutopilotSettings} tr={tr} />
                       </div>
                     );
                   })()}

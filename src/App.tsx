@@ -5689,6 +5689,14 @@ function ForumShell() {
           JSON.stringify(next.disabledMnewsSourceIds || []) ||
         JSON.stringify(prev.customMnewsSources || []) !==
           JSON.stringify(next.customMnewsSources || []);
+      const wasKijiweniActive =
+        prev.enabled !== false &&
+        prev.kijiweniEnabled !== false &&
+        prev.alwaysSpinningRefresh !== false;
+      const isKijiweniNowActive =
+        next.enabled !== false &&
+        next.kijiweniEnabled !== false &&
+        next.alwaysSpinningRefresh !== false;
       const optimistic: AiAutopilotSettings = {
         ...next,
         updatedBy: user.uid,
@@ -5704,7 +5712,7 @@ function ForumShell() {
         } = await import('./services/aiAutoPublishService');
         if (mnewsSourcesChanged) {
           resetLiveNewsFeedCacheOnly();
-        } else {
+        } else if (!wasKijiweniActive && isKijiweniNowActive) {
           resetKijiweniPublishCooldown();
         }
         await updateAiAutopilotSettings(user.uid, next);
@@ -6438,9 +6446,17 @@ function ForumShell() {
     announceFreshAiNews,
   ]);
 
-  // Background M-Ai Kijiweni & Makala Auto-Publisher (stays continuously in Inavuta Habari mode 24/7 while alwaysSpinningRefresh !== false)
+  // Background M-Ai Kijiweni & Makala Auto-Publisher (strictly obeys Owner/Assistant schedule settings, including on static Firebase Hosting)
   useEffect(() => {
-    const adminPausedAll = aiAutopilotSettings.alwaysSpinningRefresh === false;
+    const kijiweniActive =
+      aiAutopilotSettings.enabled !== false &&
+      aiAutopilotSettings.kijiweniEnabled !== false &&
+      aiAutopilotSettings.alwaysSpinningRefresh !== false;
+    const makalaActive = Boolean(
+      aiAutopilotSettings.enabled &&
+        aiAutopilotSettings.makalaEnabled &&
+        aiAutopilotSettings.maxMakalaPerDay > 0
+    );
     if (
       !authReady ||
       !aiAutopilotLoaded ||
@@ -6448,7 +6464,7 @@ function ForumShell() {
       isSuspended ||
       isBanned ||
       (!isAdmin && !isAiNewsAssistantEmail(user.email)) ||
-      adminPausedAll ||
+      (!kijiweniActive && !makalaActive) ||
       aiAutopilotSettings.blockedUids.includes(user.uid) ||
       platformLock.isLocked
     ) {
@@ -6456,65 +6472,115 @@ function ForumShell() {
     }
 
     let cancelled = false;
-    let catchupTimer: number | null = null;
-    const configuredSec =
-      typeof aiAutopilotSettings.intervalSeconds === 'number' &&
-      aiAutopilotSettings.intervalSeconds > 0
-        ? Math.max(8, aiAutopilotSettings.intervalSeconds)
-        : (aiAutopilotSettings.intervalMinutes || 1) <= 1
-          ? 10
-          : aiAutopilotSettings.intervalMinutes * 60;
-    const effectiveCadenceMs = Math.max(8000, configuredSec * 1000);
+    let nextTimer: number | null = null;
+
+    const scheduleNextRun = async (overrideDelayMs?: number) => {
+      if (cancelled) return;
+      if (nextTimer !== null) {
+        window.clearTimeout(nextTimer);
+        nextTimer = null;
+      }
+      let delayMs = overrideDelayMs;
+      if (typeof delayMs !== 'number') {
+        try {
+          const {
+            getKijiweniNextScheduledRunMs,
+            resolveKijiweniIntervalSeconds,
+            isKijiweniAutoPublishActive,
+          } = await import('./services/aiAutoPublishService');
+          if (cancelled) return;
+          const currentSettings = aiAutopilotSettingsRef.current;
+          if (isKijiweniAutoPublishActive(currentSettings)) {
+            const nextAt = getKijiweniNextScheduledRunMs(currentSettings);
+            delayMs = Math.max(400, nextAt - Date.now());
+          } else {
+            // Only Makala is active — poll gently every 60 seconds
+            delayMs = 60_000;
+          }
+          if (!Number.isFinite(delayMs)) {
+            delayMs = resolveKijiweniIntervalSeconds(currentSettings) * 1000;
+          }
+        } catch {
+          delayMs = 15_000;
+        }
+      }
+      if (cancelled) return;
+      nextTimer = window.setTimeout(() => {
+        void executeCycle();
+      }, Math.max(400, Math.min(delayMs, 3600 * 1000)));
+    };
 
     const executeCycle = async () => {
       if (cancelled || aiAutopilotInFlightRef.current) return;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        void scheduleNextRun(15_000);
+        return;
+      }
       aiAutopilotInFlightRef.current = true;
+      let retryDelayMs: number | undefined;
       try {
-        const { runAutopublishCycle } = await import('./services/aiAutoPublishService');
+        const { runAutopublishCycle, resolveKijiweniIntervalSeconds } = await import(
+          './services/aiAutoPublishService'
+        );
+        const currentSettings = aiAutopilotSettingsRef.current;
         const res = await runAutopublishCycle({
           user,
           authorDisplayName: userProfile?.displayName || user.displayName || 'Msaidizi wa Habari',
-          settings: aiAutopilotSettingsRef.current,
+          settings: currentSettings,
           existingTopics: topicsRef.current,
           isAdmin,
           isSuspended,
           isBanned,
         });
-        // If configured for fast sub-15s continuous feed or transient error occurred, schedule clean retry
-        const rawDailyCap = aiAutopilotSettingsRef.current.maxKijiweniPerDay || 1200;
-        const maxDailyCap =
-          aiAutopilotSettingsRef.current.alwaysSpinningRefresh !== false && rawDailyCap <= 800
-            ? 1200
-            : Math.max(1000, rawDailyCap);
+        if (res.status === 'published') {
+          topicsBoardCacheRef.current.ts = 0;
+          setTopicsRefreshTick((prev) => prev + 1);
+        }
+        const configuredCap = Math.max(
+          20,
+          Math.min(2000, Number(currentSettings.maxKijiweniPerDay || 1200))
+        );
+        const configuredMs = resolveKijiweniIntervalSeconds(currentSettings) * 1000;
         if (
           !cancelled &&
-          firestoreAiNewsTodayCountRef.current < maxDailyCap &&
+          firestoreAiNewsTodayCountRef.current < configuredCap &&
           res.status === 'error'
         ) {
-          const retryMs = Math.min(effectiveCadenceMs, 15000);
-          if (catchupTimer !== null) window.clearTimeout(catchupTimer);
-          catchupTimer = window.setTimeout(() => {
-            if (!cancelled) void executeCycle();
-          }, retryMs);
+          retryDelayMs = Math.min(configuredMs, 25_000);
         }
       } catch {
         // Non-fatal background helper; retries cleanly on next window
+        retryDelayMs = 25_000;
       } finally {
         aiAutopilotInFlightRef.current = false;
+        if (!cancelled) {
+          void scheduleNextRun(retryDelayMs);
+        }
       }
     };
 
-    const startupTimer = window.setTimeout(() => {
-      void executeCycle();
-    }, 900);
-    const pollInterval = window.setInterval(() => {
-      void executeCycle();
-    }, effectiveCadenceMs);
+    void scheduleNextRun();
 
     const handleResumeTrigger = () => {
+      if (cancelled || aiAutopilotInFlightRef.current) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      void executeCycle();
+      void (async () => {
+        try {
+          const { getKijiweniNextScheduledRunMs, isKijiweniAutoPublishActive } = await import(
+            './services/aiAutoPublishService'
+          );
+          if (cancelled || aiAutopilotInFlightRef.current) return;
+          const currentSettings = aiAutopilotSettingsRef.current;
+          if (!isKijiweniAutoPublishActive(currentSettings)) return;
+          if (Date.now() >= getKijiweniNextScheduledRunMs(currentSettings)) {
+            void executeCycle();
+          } else {
+            void scheduleNextRun();
+          }
+        } catch {
+          // ignore
+        }
+      })();
     };
     window.addEventListener('focus', handleResumeTrigger);
     window.addEventListener('online', handleResumeTrigger);
@@ -6522,9 +6588,7 @@ function ForumShell() {
 
     return () => {
       cancelled = true;
-      window.clearTimeout(startupTimer);
-      if (catchupTimer !== null) window.clearTimeout(catchupTimer);
-      window.clearInterval(pollInterval);
+      if (nextTimer !== null) window.clearTimeout(nextTimer);
       window.removeEventListener('focus', handleResumeTrigger);
       window.removeEventListener('online', handleResumeTrigger);
       document.removeEventListener('visibilitychange', handleResumeTrigger);
@@ -6537,12 +6601,16 @@ function ForumShell() {
     userProfile?.displayName,
     isSuspended,
     isBanned,
+    aiAutopilotSettings.enabled,
+    aiAutopilotSettings.kijiweniEnabled,
+    aiAutopilotSettings.makalaEnabled,
     aiAutopilotSettings.alwaysSpinningRefresh,
     aiAutopilotSettings.intervalSeconds,
     aiAutopilotSettings.kijiweniBatchSize,
     aiAutopilotSettings.intervalMinutes,
     aiAutopilotSettings.makalaIntervalMinutes,
     aiAutopilotSettings.maxKijiweniPerDay,
+    aiAutopilotSettings.maxMakalaPerDay,
     aiAutopilotSettings.blockedUids,
     platformLock.isLocked,
   ]);

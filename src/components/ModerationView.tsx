@@ -32,6 +32,7 @@ import {
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { useLanguage } from '../context/LanguageContext';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import { KijiweniScheduleCountdown } from './KijiweniScheduleCountdown';
 import {
   CONTENT_RETENTION_PERIOD_MS,
   DEFAULT_CONTENT_RETENTION_SETTINGS,
@@ -1613,12 +1614,16 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                 role="switch"
                 aria-checked={aiAutopilotSettings.enabled}
                 aria-label={tr('Washa au zima M-Ai Auto-Post', 'Toggle M-Ai Auto-Post')}
-                onClick={() =>
+                onClick={() => {
+                  const nextEnabled = !aiAutopilotSettings.enabled;
                   void onUpdateAiAutopilotSettings({
                     ...aiAutopilotSettings,
-                    enabled: !aiAutopilotSettings.enabled,
-                  })
-                }
+                    enabled: nextEnabled,
+                    alwaysSpinningRefresh: nextEnabled
+                      ? aiAutopilotSettings.kijiweniEnabled !== false
+                      : false,
+                  });
+                }}
                 className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4E89] ${
                   aiAutopilotSettings.enabled ? 'bg-emerald-600' : 'bg-slate-300'
                 }`}
@@ -1665,26 +1670,41 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={aiAutopilotSettings.kijiweniEnabled}
-                  onClick={() =>
+                  aria-checked={
+                    aiAutopilotSettings.kijiweniEnabled !== false &&
+                    aiAutopilotSettings.alwaysSpinningRefresh !== false
+                  }
+                  onClick={() => {
+                    const isCurrentlyOn =
+                      aiAutopilotSettings.kijiweniEnabled !== false &&
+                      aiAutopilotSettings.alwaysSpinningRefresh !== false;
+                    const nextVal = !isCurrentlyOn;
                     void onUpdateAiAutopilotSettings({
                       ...aiAutopilotSettings,
-                      kijiweniEnabled: !aiAutopilotSettings.kijiweniEnabled,
-                    })
-                  }
+                      enabled: nextVal ? true : aiAutopilotSettings.enabled,
+                      kijiweniEnabled: nextVal,
+                      alwaysSpinningRefresh: nextVal,
+                    });
+                  }}
                   className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                    aiAutopilotSettings.kijiweniEnabled ? 'bg-[#1D4E89]' : 'bg-slate-300'
+                    aiAutopilotSettings.kijiweniEnabled !== false &&
+                    aiAutopilotSettings.alwaysSpinningRefresh !== false
+                      ? 'bg-[#1D4E89]'
+                      : 'bg-slate-300'
                   }`}
                 >
                   <span
                     className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                      aiAutopilotSettings.kijiweniEnabled ? 'translate-x-5' : 'translate-x-0'
+                      aiAutopilotSettings.kijiweniEnabled !== false &&
+                      aiAutopilotSettings.alwaysSpinningRefresh !== false
+                        ? 'translate-x-5'
+                        : 'translate-x-0'
                     }`}
                   />
                 </button>
               </div>
 
-              <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700">
                     {tr('Muda wa Kuchapisha:', 'Publish Every:')}
@@ -1693,10 +1713,10 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                     value={
                       typeof aiAutopilotSettings.intervalSeconds === 'number' &&
                       aiAutopilotSettings.intervalSeconds > 0
-                        ? aiAutopilotSettings.intervalSeconds
+                        ? Math.max(8, Math.round(aiAutopilotSettings.intervalSeconds))
                         : (aiAutopilotSettings.intervalMinutes ?? 1) <= 1
                           ? 10
-                          : (aiAutopilotSettings.intervalMinutes ?? 1) * 60
+                          : Math.max(60, Math.round((aiAutopilotSettings.intervalMinutes ?? 1) * 60))
                     }
                     onChange={(e) => {
                       const nextSec = Math.max(8, Number(e.target.value) || 10);
@@ -1723,6 +1743,27 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700">
+                    {tr('Idadi Kila Mzunguko:', 'Posts Per Wave:')}
+                  </label>
+                  <select
+                    value={Math.max(1, Math.min(20, aiAutopilotSettings.kijiweniBatchSize ?? 15))}
+                    onChange={(e) =>
+                      void onUpdateAiAutopilotSettings({
+                        ...aiAutopilotSettings,
+                        kijiweniBatchSize: Math.max(1, Math.min(20, Number(e.target.value) || 15)),
+                      })
+                    }
+                    className="mt-1 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-[#1D4E89] focus:outline-none"
+                  >
+                    <option value={5}>{tr('Post 5 / mzunguko', '5 posts / wave')}</option>
+                    <option value={10}>{tr('Post 10 / mzunguko', '10 posts / wave')}</option>
+                    <option value={15}>{tr('Post 15 / mzunguko (Bora)', '15 posts / wave (Best)')}</option>
+                    <option value={20}>{tr('Post 20 / mzunguko (Kasi Zaidi)', '20 posts / wave (Max)')}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700">
                     {tr('Kikomo Kwa Siku:', 'Daily Target:')}
                   </label>
                   <select
@@ -1743,6 +1784,8 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                   </select>
                 </div>
               </div>
+
+              <KijiweniScheduleCountdown settings={aiAutopilotSettings} tr={tr} />
 
               {onRunAiAutopublishNow && (
                 <button

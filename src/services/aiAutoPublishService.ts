@@ -113,6 +113,80 @@ function isItemInActiveCycle(
   return pubMs >= rollingSourceWindowStartMs;
 }
 
+export interface AutopublishStatusSnapshot {
+  at: number;
+  status: 'running' | 'published' | 'skipped' | 'error';
+  count: number;
+  board?: 'Kijiweni' | 'Makala';
+  reason?: string;
+}
+
+export const AUTOPUBLISH_STATUS_STORAGE_KEY = 'malosha_ai_autopublish_status_v1';
+export const AUTOPUBLISH_STATUS_EVENT = 'malosha:autopublish-status';
+
+let workerComposeCooldownUntil = 0;
+let serverNewsFeedUnavailableUntil = 0;
+const xmlProxyCooldownUntil = new Map<string, number>();
+
+export function resolveKijiweniIntervalSeconds(settings: AiAutopilotSettings): number {
+  if (
+    typeof settings.intervalSeconds === 'number' &&
+    Number.isFinite(settings.intervalSeconds) &&
+    settings.intervalSeconds > 0
+  ) {
+    return Math.max(8, Math.round(settings.intervalSeconds));
+  }
+  const mins = Number(settings.intervalMinutes || 1);
+  if (!Number.isFinite(mins) || mins <= 1) return 10;
+  return Math.max(60, Math.round(mins * 60));
+}
+
+export function isKijiweniAutoPublishActive(settings: AiAutopilotSettings): boolean {
+  return (
+    settings.enabled !== false &&
+    settings.kijiweniEnabled !== false &&
+    settings.alwaysSpinningRefresh !== false
+  );
+}
+
+export function getKijiweniLastAttemptMs(): number {
+  return getLocalLastAttemptMs('Kijiweni');
+}
+
+export function getKijiweniNextScheduledRunMs(settings: AiAutopilotSettings): number {
+  const cadenceMs = resolveKijiweniIntervalSeconds(settings) * 1000;
+  const last = getLocalLastAttemptMs('Kijiweni');
+  if (!Number.isFinite(last) || last <= 0) return Date.now();
+  return last + cadenceMs;
+}
+
+export function getLastAutopublishStatus(): AutopublishStatusSnapshot | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(AUTOPUBLISH_STATUS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AutopublishStatusSnapshot;
+    if (!parsed || typeof parsed.at !== 'number' || !parsed.status) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function recordAutopublishStatus(snapshot: AutopublishStatusSnapshot): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(AUTOPUBLISH_STATUS_STORAGE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    window.dispatchEvent(new CustomEvent(AUTOPUBLISH_STATUS_EVENT, { detail: snapshot }));
+  } catch {
+    // ignore event dispatch errors
+  }
+}
+
 export function resetKijiweniPublishCooldown(): void {
   if (typeof window === 'undefined') return;
   try {
@@ -550,55 +624,58 @@ async function fetchRssFeedBrowserFallback(
     const resp = await fetchWithTimeout(
       endpoint,
       { method: 'GET', headers: { Accept: 'application/json' } },
-      5800
+      5200
     );
-    if (!resp.ok) return [];
-    const data = (await resp.json()) as { status?: string; items?: Rss2JsonEntry[] };
-    if (data.status === 'error' || !Array.isArray(data.items)) return [];
-
-    return data.items
-      .filter((it) => it?.title && (it.link || it.guid))
-      .slice(0, limit)
-      .map((it, idx) => {
-        const img =
-          normalizeImageCandidate(it.enclosure?.link) ||
-          normalizeImageCandidate(it.thumbnail) ||
-          extractInlineImgFromHtml(it.content || it.description);
-        const resolved = extractGoogleNewsTitleAndSource(it.title || '', source);
-        const rawSummary = stripHtmlSummary(it.content || it.description || '', 4800);
-        const cleanAuthor = stripHtmlSummary(it.author || '', 80).replace(/\n+/g, ' ');
-        let link = (it.link || it.guid || '').trim();
-        if (/bing\.com\/news\/apiclick\.aspx/i.test(link)) {
-          try {
-            const unwrapped = new URL(link).searchParams.get('url');
-            if (unwrapped && /^https?:\/\//i.test(unwrapped)) link = unwrapped;
-          } catch {
-            // keep link
-          }
-        }
-        return {
-          id: `${region}-${beat.toLowerCase().replace(/\s+/g, '-')}-${resolved.source.toLowerCase().replace(/\s+/g, '-')}-${idx}`,
-          title: resolved.title,
-          summary: rawSummary.length >= 20 ? rawSummary : resolved.title,
-          link,
-          source: resolved.source,
-          ...(cleanAuthor ? { author: cleanAuthor } : {}),
-          region,
-          beat,
-          imageUrl: img,
-          publishedAt: it.pubDate || new Date().toISOString(),
-        };
-      })
-      .filter(
-        (it) =>
-          it.title.length >= 10 &&
-          it.link.startsWith('http') &&
-          Boolean(it.imageUrl) &&
-          isItemInActiveCycle(it)
-      );
+    if (resp.ok) {
+      const data = (await resp.json()) as { status?: string; items?: Rss2JsonEntry[] };
+      if (data.status !== 'error' && Array.isArray(data.items) && data.items.length > 0) {
+        const parsed = data.items
+          .filter((it) => it?.title && (it.link || it.guid))
+          .slice(0, limit)
+          .map((it, idx) => {
+            const img =
+              normalizeImageCandidate(it.enclosure?.link) ||
+              normalizeImageCandidate(it.thumbnail) ||
+              extractInlineImgFromHtml(it.content || it.description);
+            const resolved = extractGoogleNewsTitleAndSource(it.title || '', source);
+            const rawSummary = stripHtmlSummary(it.content || it.description || '', 4800);
+            const cleanAuthor = stripHtmlSummary(it.author || '', 80).replace(/\n+/g, ' ');
+            let link = (it.link || it.guid || '').trim();
+            if (/bing\.com\/news\/apiclick\.aspx/i.test(link)) {
+              try {
+                const unwrapped = new URL(link).searchParams.get('url');
+                if (unwrapped && /^https?:\/\//i.test(unwrapped)) link = unwrapped;
+              } catch {
+                // keep link
+              }
+            }
+            return {
+              id: `${region}-${beat.toLowerCase().replace(/\s+/g, '-')}-${resolved.source.toLowerCase().replace(/\s+/g, '-')}-${idx}`,
+              title: resolved.title,
+              summary: rawSummary.length >= 20 ? rawSummary : resolved.title,
+              link,
+              source: resolved.source,
+              ...(cleanAuthor ? { author: cleanAuthor } : {}),
+              region,
+              beat,
+              imageUrl: img,
+              publishedAt: it.pubDate || new Date().toISOString(),
+            };
+          })
+          .filter(
+            (it) =>
+              it.title.length >= 10 &&
+              it.link.startsWith('http') &&
+              Boolean(it.imageUrl) &&
+              isItemInActiveCycle(it)
+          );
+        if (parsed.length > 0) return parsed;
+      }
+    }
   } catch {
-    return [];
+    // fall through to multi-proxy XML fallback
   }
+  return fetchDirectXmlRssFeed(rssUrl, source, region, beat, limit);
 }
 
 const FOOTBALL_ONLY_RE =
@@ -793,6 +870,92 @@ async function fetchWpJsonFeed(
   }
 }
 
+function parseRssXmlToNewsItems(
+  xmlText: string,
+  source: string,
+  region: NewsRegion,
+  beat: NewsBeat,
+  limit = 35
+): AutopublishNewsItem[] {
+  if (typeof DOMParser === 'undefined' || !xmlText || xmlText.length < 120) return [];
+  const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
+  if (doc.querySelector('parsererror')) return [];
+  const nodes = Array.from(doc.querySelectorAll('item, entry')).slice(0, limit);
+  const cycleStartMs = getAiNewsCycleStartMs();
+  const out: AutopublishNewsItem[] = [];
+  for (let idx = 0; idx < nodes.length; idx += 1) {
+    const node = nodes[idx];
+    const titleRaw = node.querySelector('title')?.textContent || '';
+    const title = stripHtmlSummary(titleRaw, 180).replace(/\n+/g, ' ');
+    let link = (node.querySelector('link')?.textContent || '').trim();
+    if (!link) {
+      const linkEl = node.querySelector('link[href]');
+      link = (linkEl?.getAttribute('href') || '').trim();
+    }
+    if (!link) link = (node.querySelector('guid')?.textContent || '').trim();
+    if (title.length < 10 || !link.startsWith('http')) continue;
+    const pubRaw =
+      node.querySelector('pubDate, published, updated')?.textContent?.trim() ||
+      node.getElementsByTagName('dc:date')[0]?.textContent?.trim() ||
+      '';
+    if (pubRaw && !isItemInActiveCycle({ publishedAt: pubRaw }, cycleStartMs)) continue;
+    const descRaw =
+      node.getElementsByTagName('content:encoded')[0]?.textContent ||
+      node.querySelector('description, summary, content')?.textContent ||
+      '';
+    const summary = stripHtmlSummary(descRaw, 3600);
+    if (isDisallowedNonFootballSport(title, summary, source)) continue;
+    let imgRaw = '';
+    const mediaContent =
+      node.getElementsByTagName('media:content')[0] ||
+      node.getElementsByTagName('media:thumbnail')[0];
+    if (mediaContent) {
+      imgRaw = mediaContent.getAttribute('url') || '';
+    }
+    if (!imgRaw) {
+      const enc = node.querySelector('enclosure[url]');
+      if (enc) {
+        const encType = enc.getAttribute('type') || '';
+        const encUrl = enc.getAttribute('url') || '';
+        if (encType.startsWith('image/') || /\.(jpe?g|png|webp)(\?|$)/i.test(encUrl)) {
+          imgRaw = encUrl;
+        }
+      }
+    }
+    const imageUrl = normalizeImageCandidate(imgRaw) || extractInlineImgFromHtml(descRaw);
+    if (!imageUrl) continue;
+    const resolvedBeat = classifySmartBeat(title, summary, beat, region);
+    if (
+      resolvedBeat === 'Michezo' &&
+      (!FOOTBALL_ONLY_RE.test(`${title} ${summary} ${source}`) ||
+        NON_FOOTBALL_SPORT_RE.test(`${title} ${summary}`))
+    ) {
+      continue;
+    }
+    const author = stripHtmlSummary(
+      node.getElementsByTagName('dc:creator')[0]?.textContent ||
+        node.querySelector('author name, author')?.textContent ||
+        '',
+      60
+    );
+    out.push({
+      id: `xml-${source.toLowerCase().replace(/\s+/g, '-')}-${idx}`,
+      title,
+      summary: summary.length >= 20 ? summary : title,
+      link,
+      source,
+      ...(author ? { author } : {}),
+      region,
+      beat: resolvedBeat,
+      imageUrl,
+      publishedAt: pubRaw
+        ? new Date(Date.parse(pubRaw) || Date.now()).toISOString()
+        : new Date().toISOString(),
+    });
+  }
+  return out;
+}
+
 async function fetchDirectXmlRssFeed(
   rssUrl: string,
   source: string,
@@ -801,88 +964,47 @@ async function fetchDirectXmlRssFeed(
   limit = 35
 ): Promise<AutopublishNewsItem[]> {
   if (typeof DOMParser === 'undefined') return [];
-  try {
-    const resp = await fetchWithTimeout(
-      rssUrl,
-      { method: 'GET', headers: { Accept: 'application/rss+xml, application/xml, text/xml, */*' } },
-      6500
-    );
-    if (!resp.ok) return [];
-    const xmlText = await resp.text();
-    if (!xmlText || xmlText.length < 120) return [];
-    const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
-    if (doc.querySelector('parsererror')) return [];
-    const nodes = Array.from(doc.querySelectorAll('item, entry')).slice(0, limit);
-    const cycleStartMs = getAiNewsCycleStartMs();
-    const out: AutopublishNewsItem[] = [];
-    for (let idx = 0; idx < nodes.length; idx += 1) {
-      const node = nodes[idx];
-      const titleRaw = node.querySelector('title')?.textContent || '';
-      const title = stripHtmlSummary(titleRaw, 180).replace(/\n+/g, ' ');
-      let link = (node.querySelector('link')?.textContent || '').trim();
-      if (!link) {
-        const linkEl = node.querySelector('link[href]');
-        link = (linkEl?.getAttribute('href') || '').trim();
-      }
-      if (!link) link = (node.querySelector('guid')?.textContent || '').trim();
-      if (title.length < 10 || !link.startsWith('http')) continue;
-      const pubRaw =
-        node.querySelector('pubDate, published, updated')?.textContent?.trim() ||
-        node.getElementsByTagName('dc:date')[0]?.textContent?.trim() ||
-        '';
-      if (pubRaw && !isItemInActiveCycle({ publishedAt: pubRaw }, cycleStartMs)) continue;
-      const descRaw =
-        node.getElementsByTagName('content:encoded')[0]?.textContent ||
-        node.querySelector('description, summary, content')?.textContent ||
-        '';
-      const summary = stripHtmlSummary(descRaw, 3600);
-      if (isDisallowedNonFootballSport(title, summary, source)) continue;
-      let imgRaw = '';
-      const mediaContent =
-        node.getElementsByTagName('media:content')[0] ||
-        node.getElementsByTagName('media:thumbnail')[0];
-      if (mediaContent) {
-        imgRaw = mediaContent.getAttribute('url') || '';
-      }
-      if (!imgRaw) {
-        const enc = node.querySelector('enclosure[url]');
-        if (enc) {
-          const encType = enc.getAttribute('type') || '';
-          const encUrl = enc.getAttribute('url') || '';
-          if (encType.startsWith('image/') || /\.(jpe?g|png|webp)(\?|$)/i.test(encUrl)) {
-            imgRaw = encUrl;
-          }
+  const candidates: Array<{ key: string; url: string; timeoutMs: number }> = [
+    { key: 'direct', url: rssUrl, timeoutMs: 4500 },
+    {
+      key: 'allorigins',
+      url: `https://api.allorigins.win/raw?url=${encodeURIComponent(rssUrl)}`,
+      timeoutMs: 6500,
+    },
+    {
+      key: 'codetabs',
+      url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(rssUrl)}`,
+      timeoutMs: 6500,
+    },
+  ];
+  const now = Date.now();
+  for (const cand of candidates) {
+    if (cand.key !== 'direct') {
+      const blockedUntil = xmlProxyCooldownUntil.get(cand.key) || 0;
+      if (now < blockedUntil) continue;
+    }
+    try {
+      const resp = await fetchWithTimeout(
+        cand.url,
+        { method: 'GET', headers: { Accept: 'application/rss+xml, application/xml, text/xml, */*' } },
+        cand.timeoutMs
+      );
+      if (!resp.ok) {
+        if (cand.key !== 'direct' && (resp.status === 429 || resp.status >= 500)) {
+          xmlProxyCooldownUntil.set(cand.key, Date.now() + 90 * 1000);
         }
-      }
-      const imageUrl = normalizeImageCandidate(imgRaw) || extractInlineImgFromHtml(descRaw);
-      if (!imageUrl) continue;
-      const resolvedBeat = classifySmartBeat(title, summary, beat, region);
-      if (resolvedBeat === 'Michezo' && (!FOOTBALL_ONLY_RE.test(`${title} ${summary} ${source}`) || NON_FOOTBALL_SPORT_RE.test(`${title} ${summary}`))) {
         continue;
       }
-      const author = stripHtmlSummary(
-        node.getElementsByTagName('dc:creator')[0]?.textContent ||
-          node.querySelector('author name, author')?.textContent ||
-          '',
-        60
-      );
-      out.push({
-        id: `xml-${source.toLowerCase().replace(/\s+/g, '-')}-${idx}`,
-        title,
-        summary: summary.length >= 20 ? summary : title,
-        link,
-        source,
-        ...(author ? { author } : {}),
-        region,
-        beat: resolvedBeat,
-        imageUrl,
-        publishedAt: pubRaw ? new Date(Date.parse(pubRaw) || Date.now()).toISOString() : new Date().toISOString(),
-      });
+      const xmlText = await resp.text();
+      const parsed = parseRssXmlToNewsItems(xmlText, source, region, beat, limit);
+      if (parsed.length > 0) return parsed;
+    } catch {
+      if (cand.key !== 'direct') {
+        xmlProxyCooldownUntil.set(cand.key, Date.now() + 60 * 1000);
+      }
     }
-    return out;
-  } catch {
-    return [];
   }
+  return [];
 }
 
 function mapMNewsCategoryToBeat(cat: MNewsCategoryKey): NewsBeat {
@@ -997,25 +1119,8 @@ async function fetchDirectCorsHostedNews(
     ].includes(s.id)
   );
 
-  // Rotating rss2json supplement across active requested sources (for static hosting browser fallback)
-  const rotatingRssSpecs = getNextRotatingMNewsRssSpecs(rssAndAtomSources, 8);
-  const rss2JsonTask = (async (): Promise<AutopublishNewsItem[]> => {
-    const collected: AutopublishNewsItem[] = [];
-    for (let i = 0; i < rotatingRssSpecs.length; i += 1) {
-      if (i > 0) await new Promise((r) => setTimeout(r, 260));
-      const spec = rotatingRssSpecs[i];
-      const batch = await fetchRssFeedBrowserFallback(
-        spec.feedUrl,
-        spec.name,
-        mapMNewsRegionToLegacy(spec),
-        mapMNewsCategoryToBeat(spec.defaultCategory),
-        Math.min(18, spec.limit || 15)
-      );
-      collected.push(...tagWithMeta(spec, batch));
-    }
-    return collected;
-  })();
-
+  // Rotating CORS XML + rss2json supplement across active requested sources (for static hosting browser fallback)
+  const rotatingRssSpecs = getNextRotatingMNewsRssSpecs(rssAndAtomSources, 12);
   const rot = getAndAdvancePageRotation(true);
   const wpRotatingPage = (rot % 8) + 2;
 
@@ -1061,7 +1166,21 @@ async function fetchDirectCorsHostedNews(
           )
         )
     ),
-    () => rss2JsonTask,
+    ...rotatingRssSpecs
+      .filter((s) => !directXmlCandidates.some((d) => d.id === s.id))
+      .map(
+        (spec) => async () =>
+          tagWithMeta(
+            spec,
+            await fetchRssFeedBrowserFallback(
+              spec.feedUrl,
+              spec.name,
+              mapMNewsRegionToLegacy(spec),
+              mapMNewsCategoryToBeat(spec.defaultCategory),
+              Math.min(20, spec.limit || 15)
+            )
+          )
+      ),
   ];
 
   const allBatches: AutopublishNewsItem[][] = [];
@@ -1190,7 +1309,7 @@ export async function fetchLiveAutopublishNews(
     try {
       let items: AutopublishNewsItem[] = [];
 
-      if (!isFirebaseHostingDomain()) {
+      if (!isFirebaseHostingDomain() && Date.now() >= serverNewsFeedUnavailableUntil) {
         try {
           const resp = await fetchWithTimeout(
             `/api/malosha-ai/news-feed${forceRefresh ? '?refresh=1' : ''}`,
@@ -1199,7 +1318,9 @@ export async function fetchLiveAutopublishNews(
           );
           const ct = resp.headers.get('content-type') || '';
           const raw = await resp.text();
-          if (resp.ok && !isHtmlSpaPayload(raw, ct)) {
+          if (resp.status === 404 || isHtmlSpaPayload(raw, ct)) {
+            serverNewsFeedUnavailableUntil = Date.now() + 10 * 60 * 1000;
+          } else if (resp.ok) {
             const parsed = JSON.parse(raw) as { items?: AutopublishNewsItem[] };
             if (Array.isArray(parsed.items) && parsed.items.length > 0) {
               items = parsed.items.filter(
@@ -1778,6 +1899,9 @@ function parseAiJsonBlock<T>(rawText: string): T | null {
 }
 
 async function callMaloshaWorkerForComposition(user: User, prompt: string): Promise<string> {
+  if (Date.now() < workerComposeCooldownUntil) {
+    throw new Error('Huduma ya uandishi inapumzika kwa muda mfupi.');
+  }
   const idToken = await user.getIdToken();
   const payload = {
     message: prompt,
@@ -1795,24 +1919,33 @@ async function callMaloshaWorkerForComposition(user: User, prompt: string): Prom
   };
 
   const targetUrl = isFirebaseHostingDomain() ? `${MALOSHA_AI_WORKER_URL}/` : '/api/malosha-ai';
-  let resp = await fetchWithTimeout(
-    targetUrl,
-    { method: 'POST', headers, body: JSON.stringify(payload) },
-    8500
-  );
-  let ct = resp.headers.get('content-type') || '';
-  let raw = await resp.text();
-  if (!isFirebaseHostingDomain() && (resp.status === 404 || isHtmlSpaPayload(raw, ct))) {
+  let resp: Response;
+  let ct = '';
+  let raw = '';
+  try {
     resp = await fetchWithTimeout(
-      `${MALOSHA_AI_WORKER_URL}/`,
+      targetUrl,
       { method: 'POST', headers, body: JSON.stringify(payload) },
-      8500
+      5500
     );
     ct = resp.headers.get('content-type') || '';
     raw = await resp.text();
-  }
-  if (!resp.ok || isHtmlSpaPayload(raw, ct)) {
-    throw new Error('Imeshindwa kupata maudhui kutoka huduma ya uandishi.');
+    if (!isFirebaseHostingDomain() && (resp.status === 404 || isHtmlSpaPayload(raw, ct))) {
+      resp = await fetchWithTimeout(
+        `${MALOSHA_AI_WORKER_URL}/`,
+        { method: 'POST', headers, body: JSON.stringify(payload) },
+        5500
+      );
+      ct = resp.headers.get('content-type') || '';
+      raw = await resp.text();
+    }
+    if (!resp.ok || isHtmlSpaPayload(raw, ct)) {
+      workerComposeCooldownUntil = Date.now() + 3 * 60 * 1000;
+      throw new Error('Imeshindwa kupata maudhui kutoka huduma ya uandishi.');
+    }
+  } catch (err) {
+    workerComposeCooldownUntil = Date.now() + 3 * 60 * 1000;
+    throw err;
   }
 
   try {
@@ -2606,16 +2739,11 @@ export async function runAutopublishCycle(params: {
   }
 
   if (!isManual) {
-    const spinActive = settings.alwaysSpinningRefresh !== false;
-    if (!spinActive && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-      return { status: 'skipped', reason: 'Programu imefichwa kwa sasa.' };
-    }
     if (isFirestoreQuotaCooldownActive()) {
       return { status: 'skipped', reason: 'Kikomo cha hifadhidata kinapumzika kwa muda.' };
     }
-    // alwaysSpinningRefresh === false is the authoritative stop switch; also respect blocked UIDs
-    if (!spinActive) {
-      return { status: 'skipped', reason: 'Mzunguko wa 24/7 umesimamishwa na mmiliki.' };
+    if (!isKijiweniAutoPublishActive(settings) && !(settings.enabled && settings.makalaEnabled)) {
+      return { status: 'skipped', reason: 'Uchapishaji wa automatic umezimwa na mmiliki.' };
     }
     if (settings.blockedUids.includes(user.uid)) {
       return { status: 'skipped', reason: 'Akaunti hii imezuiwa kwenye auto-post.' };
@@ -2634,15 +2762,11 @@ export async function runAutopublishCycle(params: {
       count: Math.max(1, Math.min(20, batchCount ?? (manualBoard === 'Kijiweni' ? 15 : 1))),
     });
   } else {
-    const isHiddenBg = typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const rawCap = Number(settings.maxKijiweniPerDay || 1200);
-    const kijiweniMaxPerDay =
-      settings.alwaysSpinningRefresh !== false && rawCap <= 800
-        ? 1200
-        : Math.max(20, Math.min(2000, rawCap));
-    const kijiweniPausedBySpin = settings.alwaysSpinningRefresh === false;
+    const kijiweniMaxPerDay = Math.max(20, Math.min(2000, Number.isFinite(rawCap) ? rawCap : 1200));
+    const kijiweniActive = isKijiweniAutoPublishActive(settings);
 
-    if (!kijiweniPausedBySpin) {
+    if (kijiweniActive) {
       const elapsed = Date.now() - getLocalLastAttemptMs('Kijiweni');
       const existingKijiweniToday = existingTopics.filter(
         (t) =>
@@ -2654,22 +2778,12 @@ export async function runAutopublishCycle(params: {
         getLocalDailyBoardCount(cycleDayKey, 'Kijiweni'),
         existingKijiweniToday
       );
-      const configuredSec =
-        typeof settings.intervalSeconds === 'number' &&
-        Number.isFinite(settings.intervalSeconds) &&
-        settings.intervalSeconds > 0
-          ? Math.max(8, settings.intervalSeconds)
-          : (settings.intervalMinutes || 1) <= 1
-            ? 10
-            : settings.intervalMinutes * 60;
-      const minGapMs = isHiddenBg
-        ? Math.max(35 * 1000, configuredSec * 1000)
-        : Math.max(8 * 1000, configuredSec * 1000 - 1500);
+      const configuredSec = resolveKijiweniIntervalSeconds(settings);
+      const minGapMs = Math.max(0, configuredSec * 1000 - 800);
       if (elapsed >= minGapMs && todayCount < kijiweniMaxPerDay) {
         const remaining = kijiweniMaxPerDay - todayCount;
         const configuredBatch = Math.max(1, Math.min(20, settings.kijiweniBatchSize ?? 15));
-        const defaultBatch = isHiddenBg ? Math.min(5, configuredBatch) : configuredBatch;
-        const desired = Math.min(remaining, Math.max(1, Math.min(20, batchCount ?? defaultBatch)));
+        const desired = Math.min(remaining, Math.max(1, Math.min(20, batchCount ?? configuredBatch)));
         dueBoards.push({ board: 'Kijiweni', slotLedgerId: undefined, count: desired });
       }
     }
@@ -2695,6 +2809,14 @@ export async function runAutopublishCycle(params: {
   }
 
   dueBoards.forEach((b) => setLocalLastAttemptMs(b.board));
+  if (dueBoards.some((b) => b.board === 'Kijiweni')) {
+    recordAutopublishStatus({
+      at: Date.now(),
+      status: 'running',
+      count: 0,
+      board: 'Kijiweni',
+    });
+  }
 
   let didForcePaginatedFeed = isManual;
   let newsItems = await fetchLiveAutopublishNews(
@@ -2713,8 +2835,9 @@ export async function runAutopublishCycle(params: {
     );
   }
   if (newsItems.length === 0) {
-    setLocalLastAttemptMs('Kijiweni', Date.now() - 45_000);
-    return { status: 'error', reason: 'Habari mpya hazikupatikana kwa sasa.' };
+    const reason = 'Habari mpya hazikupatikana kwa sasa.';
+    recordAutopublishStatus({ at: Date.now(), status: 'error', count: 0, board: 'Kijiweni', reason });
+    return { status: 'error', reason };
   }
 
   // Deduplicate strictly against loaded Firestore topics + shared Firestore active metadata + persistent local title/URL/image history
@@ -2846,7 +2969,6 @@ export async function runAutopublishCycle(params: {
           }
         }
         if (publishedForTarget === 0 && runResults.length === 0) {
-          setLocalLastAttemptMs(target.board, Date.now() - 4_000);
           runResults.push({
             status: 'skipped',
             board: target.board,
@@ -2892,15 +3014,37 @@ export async function runAutopublishCycle(params: {
     }
   }
 
-  const publishedResult = runResults.find((r) => r.status === 'published');
-  if (publishedResult) {
-    return { ...publishedResult, results: runResults };
+  const publishedResults = runResults.filter((r) => r.status === 'published');
+  if (publishedResults.length > 0) {
+    const first = publishedResults[0];
+    recordAutopublishStatus({
+      at: Date.now(),
+      status: 'published',
+      count: publishedResults.length,
+      board: first.board || 'Kijiweni',
+    });
+    return { ...first, results: runResults };
   }
   const errResult = runResults.find((r) => r.status === 'error');
   if (errResult) {
+    recordAutopublishStatus({
+      at: Date.now(),
+      status: 'error',
+      count: 0,
+      board: errResult.board || 'Kijiweni',
+      reason: errResult.reason,
+    });
     return { ...errResult, results: runResults };
   }
-  return runResults[0] || { status: 'skipped', reason: 'Hakuna chapisho jipya kwa sasa.' };
+  const skipped = runResults[0] || { status: 'skipped' as const, reason: 'Hakuna chapisho jipya kwa sasa.' };
+  recordAutopublishStatus({
+    at: Date.now(),
+    status: 'skipped',
+    count: 0,
+    board: skipped.board || 'Kijiweni',
+    reason: skipped.reason,
+  });
+  return skipped;
 }
 
 /**
