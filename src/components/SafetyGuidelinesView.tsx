@@ -14,6 +14,7 @@ import {
   Banknote,
   BarChart3,
   BellRing,
+  Bot,
   Calendar,
   Camera,
   Check,
@@ -45,6 +46,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Rss,
   Share2,
   ShieldAlert,
   ShieldCheck,
@@ -85,6 +87,7 @@ import {
   syncFcmTokenEnabledState,
 } from '../services/fcmService';
 import {
+  AiAccessSettings,
   AiAutopilotSettings,
   BusinessAd,
   COMMUNITY_SAFETY_RULES,
@@ -170,6 +173,12 @@ const KijiweniAppearanceStudio = lazyWithRetry(() =>
 );
 const StudentProgressPanel = lazyWithRetry(() =>
   import('./studio/StudentProgressPanel').then((m) => ({ default: m.StudentProgressPanel }))
+);
+const MNewsSourcesDashboard = lazyWithRetry(() =>
+  import('./MNewsSourcesDashboard').then((m) => ({ default: m.MNewsSourcesDashboard }))
+);
+const AiAccessManagerPanel = lazyWithRetry(() =>
+  import('./AiAccessManagerPanel').then((m) => ({ default: m.AiAccessManagerPanel }))
 );
 
 interface SafetyGuidelinesViewProps {
@@ -268,6 +277,8 @@ interface SafetyGuidelinesViewProps {
   onSaveEnabledModules?: (modules: AppModuleId[]) => Promise<void>;
   onReturnToPlatform?: () => void;
   openPosterStudioSignal?: number;
+  openAiAccessSignal?: number;
+  aiAccessSettings?: AiAccessSettings;
   onRequestReports?: () => void;
   onRefreshKijiweniNews?: () => Promise<void> | void;
   refreshingKijiweniNews?: boolean;
@@ -362,6 +373,8 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
   onSaveEnabledModules,
   onReturnToPlatform,
   openPosterStudioSignal = 0,
+  openAiAccessSignal = 0,
+  aiAccessSettings,
   onRequestReports,
   onRefreshKijiweniNews,
   refreshingKijiweniNews = false,
@@ -606,6 +619,16 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
       }));
     }
   }, [openAdminMembersSignal, isAdmin, onRequestReports]);
+
+  useEffect(() => {
+    if (openAiAccessSignal > 0 && isOwnerOrAssistant) {
+      setProfileTab('profile');
+      setOpenAccordions((prev) => ({
+        ...prev,
+        admin_ai_access: true,
+      }));
+    }
+  }, [openAiAccessSignal, isOwnerOrAssistant]);
 
   const hasPasswordProvider = useMemo(
     () => userProviders.includes('password') || passwordLinkedNow,
@@ -1910,6 +1933,66 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* M-NEWS Global & Local Source Management Dashboard Accordion (Owner & Assistant Only, Collapsed by default) */}
+          {isOwnerOrAssistant && onUpdateAiAutopilotSettings && aiAutopilotSettings && (
+            <section className="overflow-hidden rounded-xl border border-emerald-200 bg-white">
+              <button
+                type="button"
+                aria-expanded={Boolean(openAccordions.mnews_sources)}
+                onClick={() => toggleAccordion('mnews_sources')}
+                className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-emerald-50/50 sm:px-5"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-[#075E54] ring-1 ring-emerald-200">
+                    <Rss className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-extrabold tracking-wider text-emerald-800 uppercase">
+                      {tr('Dashibodi ya Vyanzo · M-NEWS', 'M-NEWS Source Control')}
+                    </p>
+                    <h2 className="font-display text-sm font-bold text-slate-900 sm:text-base">
+                      {tr(
+                        'Simamia Vyanzo vya Habari (Tanzania, Afrika & Dunia)',
+                        'Manage Verified News Sources (TZ, Africa & Global)'
+                      )}
+                    </h2>
+                    <p className="truncate text-xs text-slate-500">
+                      {tr(
+                        'Ongeza, futa, washa/zima na kagua RSS/API za vyombo vya habari katika mabara yote 6',
+                        'Add, delete, enable/disable and monitor RSS/API feeds across all 6 continents'
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-200 ${
+                    openAccordions.mnews_sources ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {Boolean(openAccordions.mnews_sources) && (
+                <div className="border-t border-slate-100 px-4 py-4 sm:px-5 sm:py-5">
+                  <Suspense
+                    fallback={
+                      <div className="flex items-center justify-center py-8 text-xs text-slate-500">
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#075E54]" aria-hidden="true" />
+                        <span>{tr('Inapakia dashibodi ya M-NEWS...', 'Loading M-NEWS dashboard...')}</span>
+                      </div>
+                    }
+                  >
+                    <MNewsSourcesDashboard
+                      aiAutopilotSettings={aiAutopilotSettings}
+                      onUpdateAiAutopilotSettings={onUpdateAiAutopilotSettings}
+                      onToast={onToast}
+                    />
+                  </Suspense>
                 </div>
               )}
             </section>
@@ -4748,6 +4831,79 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
               {openAccordions.admin_id_verifier && (
                 <div className="border-t border-slate-100 p-4 sm:p-5">
                   <MemberIdVerifier />
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Accordion 8B (Owner & Assistant): M-Ai Member Access Lock & Requests */}
+          {userUid && isOwnerOrAssistant && (
+            <section className="overflow-hidden rounded-xl border border-[#008069]/30 bg-white">
+              <button
+                type="button"
+                aria-expanded={Boolean(openAccordions.admin_ai_access)}
+                onClick={() => toggleAccordion('admin_ai_access')}
+                className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-emerald-50/40 sm:px-5"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-[#008069] ring-1 ring-emerald-200">
+                    <Bot className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="truncate font-display text-sm font-bold text-slate-900 sm:text-base">
+                        {tr('Udhibiti wa M-Ai Kwa Wanachama (Mmiliki & Msaidizi)', 'M-Ai Member Access Control (Owner & Assistant)')}
+                      </h2>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                          aiAccessSettings?.lockForOthers !== false
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {aiAccessSettings?.lockForOthers !== false
+                          ? tr('IMEFUNGWA', 'LOCKED')
+                          : tr('WAZI', 'OPEN')}
+                      </span>
+                    </div>
+                    <p className="truncate text-xs text-slate-500">
+                      {tr(
+                        'Funga M-Ai kwa watumiaji wengine, ruhusu kwa jina la mwanachama, na jibu maombi ya ruhusa',
+                        'Lock M-Ai for others, enable access by member name, and approve access requests'
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-5 w-5 shrink-0 text-slate-500 transition-transform duration-200 ${
+                    openAccordions.admin_ai_access ? 'rotate-180 text-[#008069]' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {openAccordions.admin_ai_access && (
+                <div className="border-t border-slate-100 p-4 sm:p-5">
+                  <Suspense
+                    fallback={
+                      <div className="py-6 text-center text-xs font-semibold text-slate-500">
+                        {tr('Inapakia udhibiti wa M-Ai...', 'Loading M-Ai access control...')}
+                      </div>
+                    }
+                  >
+                    <AiAccessManagerPanel
+                      actorUid={userUid}
+                      aiAccessSettings={
+                        aiAccessSettings || {
+                          lockForOthers: true,
+                          allowedUids: [],
+                          updatedBy: 'system',
+                          updatedAt: null,
+                        }
+                      }
+                      onToast={onToast}
+                    />
+                  </Suspense>
                 </div>
               )}
             </section>

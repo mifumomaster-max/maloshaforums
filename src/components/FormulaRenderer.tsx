@@ -584,10 +584,11 @@ export const SciencePlainText: React.FC<{ text: string; darkMode?: boolean }> = 
   return <>{nodes}</>;
 };
 
-export const RichInlineWithMath: React.FC<{ text: string; darkMode?: boolean }> = ({
-  text,
-  darkMode = false,
-}) => {
+export const RichInlineWithMath: React.FC<{
+  text: string;
+  darkMode?: boolean;
+  compactLinkPills?: boolean;
+}> = ({ text, darkMode = false, compactLinkPills = false }) => {
   const segments = useMemo(() => parseInlineSegmentsWithMath(text), [text]);
   return (
     <>
@@ -612,10 +613,14 @@ export const RichInlineWithMath: React.FC<{ text: string; darkMode?: boolean }> 
           return (
             <strong
               key={idx}
-              className={`font-semibold ${darkMode ? 'text-white' : 'text-slate-900'}`}
+              className={`font-semibold ${darkMode ? 'text-white' : 'text-[#111B21]'}`}
             >
               {hasInnerRich ? (
-                <RichInlineWithMath text={seg.value} darkMode={darkMode} />
+                <RichInlineWithMath
+                  text={seg.value}
+                  darkMode={darkMode}
+                  compactLinkPills={compactLinkPills}
+                />
               ) : (
                 seg.value
               )}
@@ -627,7 +632,11 @@ export const RichInlineWithMath: React.FC<{ text: string; darkMode?: boolean }> 
           return (
             <em key={idx} className="italic">
               {hasInnerRich ? (
-                <RichInlineWithMath text={seg.value} darkMode={darkMode} />
+                <RichInlineWithMath
+                  text={seg.value}
+                  darkMode={darkMode}
+                  compactLinkPills={compactLinkPills}
+                />
               ) : (
                 seg.value
               )}
@@ -635,6 +644,37 @@ export const RichInlineWithMath: React.FC<{ text: string; darkMode?: boolean }> 
           );
         }
         if (seg.type === 'link' && seg.href) {
+          if (compactLinkPills) {
+            return (
+              <a
+                key={idx}
+                href={seg.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={seg.value || seg.href}
+                aria-label={seg.value || seg.href}
+                className={`ml-1 inline-flex h-[19px] w-[19px] translate-y-[3px] items-center justify-center rounded-full transition-colors ${
+                  darkMode
+                    ? 'bg-white/15 text-slate-200 hover:bg-white/25'
+                    : 'bg-[#F0F2F5] text-[#54656F] hover:bg-slate-200'
+                }`}
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  className="h-3 w-3"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M6.75 9.25a2.5 2.5 0 0 0 3.536 0l2-2a2.5 2.5 0 0 0-3.536-3.536l-.875.875M9.25 6.75a2.5 2.5 0 0 0-3.536 0l-2 2a2.5 2.5 0 0 0 3.536 3.536l.875-.875"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </a>
+            );
+          }
           return (
             <a
               key={idx}
@@ -644,7 +684,7 @@ export const RichInlineWithMath: React.FC<{ text: string; darkMode?: boolean }> 
               className={`font-medium underline underline-offset-2 ${
                 darkMode
                   ? 'text-emerald-300 decoration-emerald-300/50 hover:decoration-emerald-300'
-                  : 'text-[#075E54] decoration-[#075E54]/40 hover:decoration-[#075E54]'
+                  : 'text-[#008069] decoration-[#008069]/40 hover:decoration-[#008069]'
               }`}
             >
               {seg.value}

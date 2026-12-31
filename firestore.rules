@@ -248,7 +248,7 @@ service cloud.firestore {
     // 4. Users + Isolated Private Info + Notifications + Followers
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow list: if isAdmin() || isAiNewsAssistant() || (isSignedIn() && resource.data.uid == request.auth.uid);
 
       allow create: if isSignedIn()
         && isValidId(userId)
@@ -948,14 +948,26 @@ service cloud.firestore {
       }
     }
 
+    function isValidAiAccessSettings(data) {
+      return data.keys().hasAll(['lockForOthers', 'allowedUids', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['lockForOthers', 'allowedUids', 'updatedBy', 'updatedAt'])
+        && data.lockForOthers is bool
+        && data.allowedUids is list && data.allowedUids.size() <= 500
+        && data.updatedBy is string && data.updatedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
     // 13. Site Settings (Simple Owner-Managed Platform Settings)
     match /site_settings/{settingId} {
       allow get: if isValidId(settingId);
       allow list: if isAdmin();
       allow create, update: if isValidId(settingId) && (
-        isAdmin() ||
-        (settingId == 'community_stats' && isSignedIn()) ||
-        (settingId in ['navigation', 'ai_autopilot'] && isAiNewsAssistant())
+        (settingId == 'ai_access' && (isAdmin() || isAiNewsAssistant()) && isValidAiAccessSettings(incoming())) ||
+        (settingId != 'ai_access' && (
+          isAdmin() ||
+          (settingId == 'community_stats' && isSignedIn()) ||
+          (settingId in ['navigation', 'ai_autopilot'] && isAiNewsAssistant())
+        ))
       );
       allow delete: if isAdmin() && isValidId(settingId);
     }
@@ -1512,6 +1524,63 @@ service cloud.firestore {
         && isValidId(entryId)
         && (isAdmin() || incoming().publisherUid == request.auth.uid);
       allow delete: if isAdmin() && isValidId(entryId);
+    }
+
+    function isValidAiAccessRequestCreate(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'status', 'reason', 'requestedAt', 'updatedAt', 'reviewedBy'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'status', 'reason', 'requestedAt', 'updatedAt', 'reviewedBy'])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.status == 'pending'
+        && data.reason is string && data.reason.size() <= 240
+        && data.reviewedBy == ''
+        && data.requestedAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAiAccessRequestResubmit(data, prev, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'status', 'reason', 'requestedAt', 'updatedAt', 'reviewedBy'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'status', 'reason', 'requestedAt', 'updatedAt', 'reviewedBy'])
+        && data.uid == prev.uid
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.status == 'pending'
+        && data.reason is string && data.reason.size() <= 240
+        && data.reviewedBy == ''
+        && data.requestedAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAiAccessRequestReview(data, prev, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'status', 'reason', 'requestedAt', 'updatedAt', 'reviewedBy'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'status', 'reason', 'requestedAt', 'updatedAt', 'reviewedBy'])
+        && data.uid == prev.uid
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.reason == prev.reason
+        && data.requestedAt == prev.requestedAt
+        && data.reviewedBy is string && data.reviewedBy.size() <= 128
+        && data.updatedAt == request.time;
+    }
+
+    // 24. M-Ai Member Access Requests (Owner & Official Assistant managed, zero PII)
+    match /ai_access_requests/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || isAiNewsAssistant());
+      allow list: if isAdmin() || isAiNewsAssistant();
+      allow create: if isNotSuspended()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidAiAccessRequestCreate(incoming(), userId);
+      allow update: if isValidId(userId) && (
+        ((isAdmin() || isAiNewsAssistant()) && isValidAiAccessRequestReview(incoming(), existing(), userId)) ||
+        (isNotSuspended() && isOwner(userId) && isValidAiAccessRequestResubmit(incoming(), existing(), userId))
+      );
+      allow delete: if isValidId(userId) && (isAdmin() || isAiNewsAssistant() || isOwner(userId));
     }
   }
 }

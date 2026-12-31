@@ -17,7 +17,15 @@ import { Timestamp } from 'firebase/firestore';
 import {
   fetchActiveKijiweniTopicsMetaForDedupe,
   publishAutopilotTopicAtomic,
+  readCachedAiAutopilotSettings,
 } from './forumService';
+import {
+  MNEWS_BUILTIN_SOURCES,
+  type MNewsCategoryKey,
+  type MNewsCustomSourceInput,
+  type MNewsSourceConfig,
+  mergeMNewsSources,
+} from '../data/mnewsSourcesRegistry';
 import { mirrorRemoteNewsImageToCloudinary } from './cloudinaryService';
 import { getAiNewsCycleDayKey, getAiNewsCycleStartMs } from '../utils/kijiweniNewsPrefs';
 
@@ -44,6 +52,10 @@ export interface AutopublishNewsItem {
   originalSummary?: string;
   link: string;
   source: string;
+  sourceId?: string;
+  mnewsRegion?: string;
+  continent?: string;
+  country?: string;
   author?: string;
   region: NewsRegion;
   beat: NewsBeat;
@@ -120,6 +132,45 @@ export function resetAutopublishCycleCooldowns(): void {
     window.localStorage.removeItem(LOCAL_IMAGE_HISTORY_KEY);
   } catch {
     // ignore storage errors
+  }
+}
+
+export function resetLiveNewsFeedCacheOnly(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(NEWS_CACHE_KEY);
+    window.localStorage.removeItem(`${LOCAL_COOLDOWN_KEY}:Kijiweni`);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function syncMNewsConfigToBackend(params: {
+  idToken: string;
+  disabledIds: string[];
+  customSources: MNewsCustomSourceInput[];
+  refresh?: boolean;
+}): Promise<void> {
+  if (typeof window === 'undefined' || isFirebaseHostingDomain() || !params.idToken) return;
+  try {
+    await fetchWithTimeout(
+      '/api/mnews/sources/sync',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${params.idToken}`,
+        },
+        body: JSON.stringify({
+          disabledIds: params.disabledIds,
+          customSources: params.customSources,
+          refresh: Boolean(params.refresh),
+        }),
+      },
+      params.refresh ? 18000 : 7000
+    );
+  } catch {
+    // non-fatal if running offline or static hosting
   }
 }
 const LOCAL_LEDGER_KEY = 'malosha_ai_local_ledger_v1';
@@ -742,64 +793,6 @@ async function fetchWpJsonFeed(
   }
 }
 
-interface EspnArticle {
-  id?: number | string;
-  headline?: string;
-  description?: string;
-  published?: string;
-  byline?: string;
-  links?: { web?: { href?: string } };
-  images?: Array<{ url?: string; width?: number }>;
-}
-
-async function fetchEspnNewsFeed(
-  apiUrl: string,
-  source: string,
-  limit = 40
-): Promise<AutopublishNewsItem[]> {
-  try {
-    const resp = await fetchWithTimeout(
-      `${apiUrl}${apiUrl.includes('?') ? '&' : '?'}limit=${Math.min(limit, 50)}`,
-      { method: 'GET', headers: { Accept: 'application/json' } },
-      6500
-    );
-    if (!resp.ok) return [];
-    const data = (await resp.json()) as { articles?: EspnArticle[] };
-    if (!Array.isArray(data.articles)) return [];
-    const cycleStartMs = getAiNewsCycleStartMs();
-    const out: AutopublishNewsItem[] = [];
-    for (const a of data.articles) {
-      const title = stripHtmlSummary(a.headline || '', 180).replace(/\n+/g, ' ');
-      const link = (a.links?.web?.href || '').trim();
-      if (title.length < 10 || !link.startsWith('http')) continue;
-      const summary = stripHtmlSummary(a.description || '', 2400);
-      if (NON_FOOTBALL_SPORT_RE.test(`${title} ${summary}`)) continue;
-      const publishedAt = a.published || '';
-      if (publishedAt && !isItemInActiveCycle({ publishedAt }, cycleStartMs)) continue;
-      const bestImg = (a.images || [])
-        .filter((im) => typeof im?.url === 'string' && im.url.startsWith('http'))
-        .sort((x, y) => (y.width || 0) - (x.width || 0))[0]?.url;
-      const imageUrl = normalizeImageCandidate(bestImg);
-      if (!imageUrl) continue;
-      out.push({
-        id: `espn-${source.toLowerCase().replace(/\s+/g, '-')}-${a.id || out.length}`,
-        title,
-        summary: summary.length >= 20 ? summary : title,
-        link,
-        source,
-        ...(a.byline ? { author: stripHtmlSummary(a.byline, 60) } : {}),
-        region: 'world',
-        beat: 'Michezo',
-        imageUrl,
-        publishedAt: publishedAt || new Date().toISOString(),
-      });
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-
 async function fetchDirectXmlRssFeed(
   rssUrl: string,
   source: string,
@@ -892,358 +885,182 @@ async function fetchDirectXmlRssFeed(
   }
 }
 
-async function fetchSpaceflightNewsApi(
-  apiUrl: string,
-  limit = 50,
-  offset = 0
-): Promise<AutopublishNewsItem[]> {
-  try {
-    const sep = apiUrl.includes('?') ? '&' : '?';
-    const resp = await fetchWithTimeout(
-      `${apiUrl}${sep}limit=${limit}&offset=${Math.max(0, offset)}`,
-      { method: 'GET', headers: { Accept: 'application/json' } },
-      6500
-    );
-    if (!resp.ok) return [];
-    const data = (await resp.json()) as {
-      results?: Array<{
-        id?: number;
-        title?: string;
-        summary?: string;
-        url?: string;
-        image_url?: string;
-        news_site?: string;
-        published_at?: string;
-      }>;
-    };
-    if (!Array.isArray(data.results)) return [];
-    const cycleStartMs = getAiNewsCycleStartMs();
-    return data.results
-      .filter((r) => r?.title && r?.url && r.url.startsWith('http'))
-      .filter((r) => !r.published_at || isItemInActiveCycle({ publishedAt: r.published_at }, cycleStartMs))
-      .map((r) => ({
-        id: `sf-${r.id || Math.random().toString(36).slice(2, 8)}`,
-        title: stripHtmlSummary(r.title || '', 180).replace(/\n+/g, ' '),
-        summary: stripHtmlSummary(r.summary || r.title || '', 2400),
-        link: (r.url || '').trim(),
-        source: (r.news_site || 'Spaceflight News').trim(),
-        region: 'world' as NewsRegion,
-        beat: 'Ugunduzi' as NewsBeat,
-        imageUrl: normalizeImageCandidate(r.image_url),
-        publishedAt: r.published_at || new Date().toISOString(),
-      }))
-      .filter((it) => Boolean(it.imageUrl));
-  } catch {
-    return [];
+function mapMNewsCategoryToBeat(cat: MNewsCategoryKey): NewsBeat {
+  switch (cat) {
+    case 'tanzania':
+      return 'Tanzania';
+    case 'magazeti':
+      return 'Magazeti';
+    case 'education_tz':
+      return 'Elimu TZ';
+    case 'tech':
+      return 'Teknolojia';
+    case 'politics':
+      return 'Siasa';
+    case 'economy':
+      return 'Uchumi';
+    case 'money_psychology':
+      return 'Money Psychology';
+    case 'motivation':
+      return 'Motivation';
+    case 'sports_tz':
+    case 'sports':
+      return 'Michezo';
+    case 'science':
+      return 'Ugunduzi';
+    default:
+      return 'Dunia';
   }
 }
 
-async function fetchGuardianOpenApi(
-  page = 1,
-  section?: 'world' | 'politics' | 'technology' | 'business' | 'money' | 'lifeandstyle' | 'education' | 'science' | 'football'
-): Promise<AutopublishNewsItem[]> {
-  try {
-    const params = new URLSearchParams({
-      'api-key': 'test',
-      'show-fields': 'thumbnail,trailText,bodyText,byline',
-      'page-size': '50',
-      page: String(Math.max(1, page)),
-      'order-by': 'newest',
-    });
-    if (section) params.set('section', section);
-    const resp = await fetchWithTimeout(
-      `https://content.guardianapis.com/search?${params.toString()}`,
-      { method: 'GET', headers: { Accept: 'application/json' } },
-      7000
-    );
-    if (!resp.ok) return [];
-    const json = (await resp.json()) as {
-      response?: {
-        results?: Array<{
-          id?: string;
-          sectionId?: string;
-          sectionName?: string;
-          webPublicationDate?: string;
-          webTitle?: string;
-          webUrl?: string;
-          fields?: {
-            thumbnail?: string;
-            trailText?: string;
-            bodyText?: string;
-            byline?: string;
-          };
-        }>;
-      };
-    };
-    const results = json.response?.results;
-    if (!Array.isArray(results)) return [];
-    const cycleStartMs = getAiNewsCycleStartMs();
-    const out: AutopublishNewsItem[] = [];
-    for (const r of results) {
-      const title = stripHtmlSummary(r.webTitle || '', 180).replace(/\n+/g, ' ');
-      const link = (r.webUrl || '').trim();
-      if (title.length < 10 || !link.startsWith('http')) continue;
-      const publishedAt = r.webPublicationDate || '';
-      if (publishedAt && !isItemInActiveCycle({ publishedAt }, cycleStartMs)) continue;
-      const imageUrl = normalizeImageCandidate(r.fields?.thumbnail);
-      if (!imageUrl) continue;
-      const rawBody = (r.fields?.bodyText || '').trim();
-      const rawTrail = (r.fields?.trailText || '').trim();
-      const summary = stripHtmlSummary(rawBody.length >= 120 ? rawBody : rawTrail || title, 3600);
-      if (isDisallowedNonFootballSport(title, summary, 'The Guardian')) continue;
-      const sec = (r.sectionId || section || '').toLowerCase();
-      if (sec === 'sport' || (sec !== 'football' && /\bsport\b/.test(sec))) {
-        if (NON_FOOTBALL_SPORT_RE.test(`${title} ${summary}`) || !FOOTBALL_ONLY_RE.test(`${title} ${summary}`)) {
-          continue;
-        }
-      }
-      const defaultBeat: NewsBeat =
-        sec === 'football'
-          ? 'Michezo'
-          : sec === 'politics'
-            ? 'Siasa'
-            : sec === 'technology'
-              ? 'Teknolojia'
-              : sec === 'money'
-                ? 'Money Psychology'
-                : sec === 'lifeandstyle'
-                  ? 'Motivation'
-                  : sec === 'business'
-                    ? 'Uchumi'
-                    : sec === 'science'
-                      ? 'Ugunduzi'
-                      : 'Dunia';
-      const region: NewsRegion = /\b(tanzania|dar es salaam|zanzibar|dodoma|arusha|simba|yanga|samia)\b/i.test(
-        `${title} ${summary}`
-      )
-        ? 'tanzania'
-        : /\b(africa|kenya|uganda|rwanda|nigeria|south africa|ethiopia|congo|ghana|auc|caf)\b/i.test(
-              `${title} ${summary}`
-            )
-          ? 'africa'
-          : 'world';
-      const beat = classifySmartBeat(title, summary, defaultBeat, region);
-      if (beat === 'Michezo' && (!FOOTBALL_ONLY_RE.test(`${title} ${summary}`) || NON_FOOTBALL_SPORT_RE.test(`${title} ${summary}`))) {
-        continue;
-      }
-      out.push({
-        id: `guardian-${(r.id || out.length).toString().slice(-40)}`,
-        title,
-        summary: summary.length >= 20 ? summary : title,
-        link,
-        source: 'The Guardian',
-        ...(r.fields?.byline ? { author: stripHtmlSummary(r.fields.byline, 55) } : {}),
-        region,
-        beat,
-        imageUrl,
-        publishedAt: publishedAt || new Date().toISOString(),
-      });
-    }
-    return out;
-  } catch {
-    return [];
+function mapMNewsRegionToLegacy(src: Pick<MNewsSourceConfig, 'region' | 'continent'>): NewsRegion {
+  if (src.region === 'tanzania') return 'tanzania';
+  if (src.region === 'east_africa' || src.region === 'africa' || src.continent === 'Afrika') {
+    return 'africa';
   }
+  return 'world';
 }
 
-async function fetchDevToTechApi(limit = 50, page = 1): Promise<AutopublishNewsItem[]> {
-  try {
-    const resp = await fetchWithTimeout(
-      `https://dev.to/api/articles?per_page=${Math.min(limit, 50)}&page=${page}&top=2`,
-      { method: 'GET', headers: { Accept: 'application/json' } },
-      6000
-    );
-    if (!resp.ok) return [];
-    const data = (await resp.json()) as Array<{
-      id?: number;
-      title?: string;
-      description?: string;
-      url?: string;
-      cover_image?: string;
-      social_image?: string;
-      published_at?: string;
-      user?: { name?: string };
-      tag_list?: string[];
-    }>;
-    if (!Array.isArray(data)) return [];
-    const cycleStartMs = getAiNewsCycleStartMs();
-    const noiseRe = /\b(pet corner|welcome thread|meme monday|discuss:|open thread|weekend|what was your win|sunday)\b/i;
-    return data
-      .filter((a) => a?.title && a?.url && !noiseRe.test(a.title))
-      .filter((a) => !a.published_at || isItemInActiveCycle({ publishedAt: a.published_at }, cycleStartMs))
-      .map((a) => ({
-        id: `devto-${a.id || Math.random().toString(36).slice(2, 8)}`,
-        title: stripHtmlSummary(a.title || '', 180).replace(/\n+/g, ' '),
-        summary: stripHtmlSummary(a.description || a.title || '', 2000),
-        link: (a.url || '').trim(),
-        source: 'DEV Tech',
-        ...(a.user?.name ? { author: stripHtmlSummary(a.user.name, 50) } : {}),
-        region: 'world' as NewsRegion,
-        beat: 'Teknolojia' as NewsBeat,
-        imageUrl: normalizeImageCandidate(a.cover_image || a.social_image),
-        publishedAt: a.published_at || new Date().toISOString(),
-      }))
-      .filter((it) => Boolean(it.imageUrl));
-  } catch {
-    return [];
-  }
+function isItemAllowedBySourceSettings(
+  item: Pick<AutopublishNewsItem, 'sourceId' | 'source'>,
+  disabledSourceIds: string[],
+  _customSources?: MNewsCustomSourceInput[]
+): boolean {
+  if (!disabledSourceIds || disabledSourceIds.length === 0) return true;
+  const disabledSet = new Set(disabledSourceIds);
+  if (item.sourceId && disabledSet.has(item.sourceId)) return false;
+  const disabledNameSet = new Set(
+    MNEWS_BUILTIN_SOURCES.filter((s) => disabledSet.has(s.id)).map((s) => s.name.toLowerCase())
+  );
+  if (item.source && disabledNameSet.has(item.source.toLowerCase())) return false;
+  return true;
 }
 
-const ROTATING_RSS2JSON_SPECS: Array<{
-  url: string;
-  source: string;
-  region: NewsRegion;
-  beat: NewsBeat;
-  limit: number;
-}> = [
-  { url: 'https://feeds.bbci.co.uk/swahili/rss.xml', source: 'BBC Swahili', region: 'tanzania', beat: 'Tanzania', limit: 15 },
-  { url: 'https://feeds.bbci.co.uk/news/world/africa/rss.xml', source: 'BBC Africa', region: 'africa', beat: 'Siasa', limit: 15 },
-  { url: 'https://feeds.bbci.co.uk/news/politics/rss.xml', source: 'BBC Politics', region: 'world', beat: 'Siasa', limit: 15 },
-  { url: 'https://www.aljazeera.com/xml/rss/all.xml', source: 'Al Jazeera', region: 'world', beat: 'Dunia', limit: 15 },
-  { url: 'https://feeds.bbci.co.uk/news/world/rss.xml', source: 'BBC World', region: 'world', beat: 'Dunia', limit: 15 },
-  { url: 'https://www.africanews.com/feed/', source: 'Africanews', region: 'africa', beat: 'Dunia', limit: 15 },
-  { url: 'https://www.itv.co.tz/rss.xml', source: 'ITV Tanzania', region: 'tanzania', beat: 'Tanzania', limit: 15 },
-  { url: 'https://www.eatv.tv/rss.xml', source: 'EATV Tanzania', region: 'tanzania', beat: 'Jamii', limit: 15 },
-  { url: 'https://techcrunch.com/feed/', source: 'TechCrunch', region: 'world', beat: 'Teknolojia', limit: 15 },
-  { url: 'https://www.theverge.com/rss/index.xml', source: 'The Verge', region: 'world', beat: 'Teknolojia', limit: 15 },
-  { url: 'https://feeds.bbci.co.uk/sport/football/rss.xml', source: 'BBC Football', region: 'world', beat: 'Michezo', limit: 10 },
-  { url: 'https://feeds.bbci.co.uk/news/business/rss.xml', source: 'BBC Business', region: 'world', beat: 'Uchumi', limit: 15 },
-  { url: 'https://www.sciencedaily.com/rss/all.xml', source: 'ScienceDaily', region: 'world', beat: 'Ugunduzi', limit: 15 },
-  { url: 'https://feeds.bbci.co.uk/news/science_and_environment/rss.xml', source: 'BBC Science', region: 'world', beat: 'Ugunduzi', limit: 15 },
-  { url: 'https://phys.org/rss-feed/', source: 'Phys.org', region: 'world', beat: 'Ugunduzi', limit: 15 },
-  { url: 'https://www.france24.com/en/africa/rss', source: 'France 24 Africa', region: 'africa', beat: 'Siasa', limit: 15 },
-  { url: 'https://www.rfi.fr/sw/rss', source: 'RFI Kiswahili', region: 'tanzania', beat: 'Tanzania', limit: 15 },
-  { url: 'https://feeds.bbci.co.uk/news/technology/rss.xml', source: 'BBC Tech', region: 'world', beat: 'Teknolojia', limit: 15 },
-  { url: 'https://fs.blog/feed/', source: 'Farnam Street', region: 'world', beat: 'Money Psychology', limit: 15 },
-  { url: 'https://zenhabits.net/feed/', source: 'Zen Habits', region: 'world', beat: 'Motivation', limit: 15 },
-  { url: 'https://tinybuddha.com/feed/', source: 'Tiny Buddha', region: 'world', beat: 'Motivation', limit: 15 },
-  { url: 'https://www.bing.com/news/search?q=Mwananchi+OR+Nipashe+OR+HabariLeo+magazeti+Tanzania&format=rss', source: 'Magazeti TZ', region: 'tanzania', beat: 'Magazeti', limit: 15 },
-  { url: 'https://www.bing.com/news/search?q=Tanzania+walimu+elimu+NECTA+TAMISEMI+HESLB&format=rss', source: 'Elimu TZ', region: 'tanzania', beat: 'Elimu TZ', limit: 15 },
-];
-
-function getNextRotatingRss2JsonSpecs(count = 4): typeof ROTATING_RSS2JSON_SPECS {
-  if (typeof window === 'undefined') return ROTATING_RSS2JSON_SPECS.slice(0, count);
+function getNextRotatingMNewsRssSpecs(
+  sources: MNewsSourceConfig[],
+  count = 8
+): MNewsSourceConfig[] {
+  if (sources.length === 0) return [];
+  if (typeof window === 'undefined') return sources.slice(0, count);
   try {
     const raw = window.localStorage.getItem(RSS2JSON_ROTATION_KEY);
     const cursor = raw ? Math.max(0, parseInt(raw, 10) || 0) : 0;
-    const picked: typeof ROTATING_RSS2JSON_SPECS = [];
-    for (let i = 0; i < count; i += 1) {
-      picked.push(ROTATING_RSS2JSON_SPECS[(cursor + i) % ROTATING_RSS2JSON_SPECS.length]);
+    const picked: MNewsSourceConfig[] = [];
+    const pickCount = Math.min(count, sources.length);
+    for (let i = 0; i < pickCount; i += 1) {
+      picked.push(sources[(cursor + i) % sources.length]);
     }
     window.localStorage.setItem(
       RSS2JSON_ROTATION_KEY,
-      String((cursor + count) % ROTATING_RSS2JSON_SPECS.length)
+      String((cursor + pickCount) % sources.length)
     );
     return picked;
   } catch {
-    return ROTATING_RSS2JSON_SPECS.slice(0, count);
+    return sources.slice(0, count);
   }
 }
 
-async function fetchDirectCorsHostedNews(): Promise<AutopublishNewsItem[]> {
-  const wpSpecs: Array<{
-    url: string;
-    source: string;
-    region: NewsRegion;
-    beat: NewsBeat;
-    limit: number;
-  }> = [
-    // Tanzania, Magazeti & Kiswahili (Direct WP REST API with native CORS + HD featured media!)
-    { url: 'https://dailynews.co.tz/wp-json/wp/v2/posts', source: 'Daily News TZ', region: 'tanzania', beat: 'Magazeti', limit: 50 },
-    { url: 'https://globalpublishers.co.tz/wp-json/wp/v2/posts', source: 'Global Publishers', region: 'tanzania', beat: 'Magazeti', limit: 50 },
-    { url: 'https://habarileo.co.tz/wp-json/wp/v2/posts', source: 'HabariLeo', region: 'tanzania', beat: 'Magazeti', limit: 45 },
-    { url: 'https://tanzaniatimes.net/wp-json/wp/v2/posts', source: 'Tanzania Times', region: 'tanzania', beat: 'Tanzania', limit: 45 },
-    { url: 'https://wasafimedia.co.tz/wp-json/wp/v2/posts', source: 'Wasafi Media', region: 'tanzania', beat: 'Jamii', limit: 35 },
-    { url: 'https://sw.globalvoices.org/wp-json/wp/v2/posts', source: 'Global Voices SW', region: 'africa', beat: 'Siasa', limit: 30 },
-    { url: 'https://www.salehjembe.co.tz/wp-json/wp/v2/posts', source: 'Saleh Jembe', region: 'tanzania', beat: 'Michezo', limit: 20 },
-    // Africa Politics, Economy, Tech & World
-    { url: 'https://furtherafrica.com/wp-json/wp/v2/posts', source: 'Further Africa', region: 'africa', beat: 'Uchumi', limit: 40 },
-    { url: 'https://theexchange.africa/wp-json/wp/v2/posts', source: 'The Exchange Africa', region: 'africa', beat: 'Uchumi', limit: 40 },
-    { url: 'https://nairametrics.com/wp-json/wp/v2/posts', source: 'Nairametrics', region: 'africa', beat: 'Uchumi', limit: 40 },
-    { url: 'https://techpoint.africa/wp-json/wp/v2/posts', source: 'TechPoint Africa', region: 'africa', beat: 'Teknolojia', limit: 40 },
-    { url: 'https://techtrendske.co.ke/wp-json/wp/v2/posts', source: 'TechTrendsKE', region: 'africa', beat: 'Teknolojia', limit: 40 },
-    { url: 'https://9to5mac.com/wp-json/wp/v2/posts', source: '9to5Mac', region: 'world', beat: 'Teknolojia', limit: 45 },
-    { url: 'https://awealthofcommonsense.com/wp-json/wp/v2/posts', source: 'A Wealth of Common Sense', region: 'world', beat: 'Money Psychology', limit: 25 },
-    { url: 'https://ofdollarsanddata.com/wp-json/wp/v2/posts', source: 'Of Dollars And Data', region: 'world', beat: 'Money Psychology', limit: 25 },
-    { url: 'https://zenhabits.net/wp-json/wp/v2/posts', source: 'Zen Habits', region: 'world', beat: 'Motivation', limit: 25 },
-    { url: 'https://tinybuddha.com/wp-json/wp/v2/posts', source: 'Tiny Buddha', region: 'world', beat: 'Motivation', limit: 25 },
-    { url: 'https://www.addicted2success.com/wp-json/wp/v2/posts', source: 'Addicted2Success', region: 'world', beat: 'Motivation', limit: 25 },
-    { url: 'https://www.nasa.gov/wp-json/wp/v2/posts', source: 'NASA', region: 'world', beat: 'Ugunduzi', limit: 35 },
-    { url: 'https://globalvoices.org/wp-json/wp/v2/posts', source: 'Global Voices', region: 'world', beat: 'Siasa', limit: 35 },
-  ];
+async function fetchDirectCorsHostedNews(
+  disabledSourceIds?: string[],
+  customSources?: MNewsCustomSourceInput[]
+): Promise<AutopublishNewsItem[]> {
+  const activeSources = mergeMNewsSources(disabledSourceIds, customSources).filter(
+    (s) => s.enabled && !s.knownUnavailableReason
+  );
+  const wpSources = activeSources.filter((s) => s.transport === 'wp_json');
+  const rssAndAtomSources = activeSources.filter((s) => s.transport !== 'wp_json');
 
-  // Football ONLY ESPN feeds (reduced volume, non-football sports removed)
-  const espnSpecs: Array<{ url: string; source: string; limit: number }> = [
-    { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/all/news', source: 'ESPN Soccer', limit: 20 },
-    { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/news', source: 'ESPN Premier League', limit: 15 },
-    { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.champions/news', source: 'ESPN Champions League', limit: 15 },
-    { url: 'https://site.api.espn.com/apis/site/v2/sports/soccer/caf.nations/news', source: 'ESPN Africa Soccer', limit: 15 },
-  ];
+  const tagWithMeta = (
+    src: MNewsSourceConfig,
+    list: AutopublishNewsItem[]
+  ): AutopublishNewsItem[] =>
+    list.map((it) => ({
+      ...it,
+      sourceId: src.id,
+      mnewsRegion: src.region,
+      continent: src.continent,
+      country: src.country,
+    }));
 
-  const xmlSpecs: Array<{
-    url: string;
-    source: string;
-    region: NewsRegion;
-    beat: NewsBeat;
-    limit: number;
-  }> = [
-    { url: 'https://www.wired.com/feed/rss', source: 'WIRED', region: 'world', beat: 'Teknolojia', limit: 40 },
-    { url: 'https://www.androidauthority.com/feed/', source: 'Android Authority', region: 'world', beat: 'Teknolojia', limit: 45 },
-    { url: 'https://www.cnbc.com/id/100003114/device/rss/rss.html', source: 'CNBC Economy', region: 'world', beat: 'Uchumi', limit: 30 },
-    { url: 'https://rss.dw.com/xml/rss-en-world', source: 'DW World', region: 'world', beat: 'Siasa', limit: 35 },
-    { url: 'https://www.nasa.gov/news-release/feed/', source: 'NASA Science', region: 'world', beat: 'Ugunduzi', limit: 30 },
-    { url: 'https://phys.org/rss-feed/', source: 'Phys.org', region: 'world', beat: 'Ugunduzi', limit: 35 },
-  ];
+  // Known CORS-friendly direct XML feeds from our verified M-NEWS registry
+  const directXmlCandidates = rssAndAtomSources.filter((s) =>
+    [
+      'tech_wired',
+      'tech_ars',
+      'intl_cnbc',
+      'intl_dw_world',
+      'intl_dw_africa',
+      'af_africanews',
+      'af_daily_maverick',
+      'ea_capital_fm',
+      'tz_mwananchi',
+    ].includes(s.id)
+  );
 
-  // Rotating rss2json supplement: fetch 5 rotating priority feeds smoothly per cycle
-  const rotatingRssSpecs = getNextRotatingRss2JsonSpecs(5);
+  // Rotating rss2json supplement across active requested sources (for static hosting browser fallback)
+  const rotatingRssSpecs = getNextRotatingMNewsRssSpecs(rssAndAtomSources, 8);
   const rss2JsonTask = (async (): Promise<AutopublishNewsItem[]> => {
     const collected: AutopublishNewsItem[] = [];
     for (let i = 0; i < rotatingRssSpecs.length; i += 1) {
-      if (i > 0) await new Promise((r) => setTimeout(r, 320));
+      if (i > 0) await new Promise((r) => setTimeout(r, 260));
       const spec = rotatingRssSpecs[i];
-      const batch = await fetchRssFeedBrowserFallback(spec.url, spec.source, spec.region, spec.beat, spec.limit);
-      collected.push(...batch);
+      const batch = await fetchRssFeedBrowserFallback(
+        spec.feedUrl,
+        spec.name,
+        mapMNewsRegionToLegacy(spec),
+        mapMNewsCategoryToBeat(spec.defaultCategory),
+        Math.min(18, spec.limit || 15)
+      );
+      collected.push(...tagWithMeta(spec, batch));
     }
     return collected;
   })();
 
   const rot = getAndAdvancePageRotation(true);
-  const wpRotatingPage = (rot % 16) + 2;
-  const guardianPageA = (rot % 18) + 1;
-  const guardianPageB = ((rot + 5) % 18) + 1;
-  const guardianSections: Array<
-    'politics' | 'technology' | 'science' | 'money' | 'lifeandstyle' | 'education' | 'world' | 'business' | 'football'
-  > = [
-    'politics',
-    'technology',
-    'science',
-    'money',
-    'lifeandstyle',
-    'education',
-    'world',
-    'business',
-    'politics',
-    'technology',
-    'science',
-    'football',
-  ];
-  const guardianSectionA = guardianSections[rot % guardianSections.length];
-  const guardianSectionB = guardianSections[(rot + 3) % guardianSections.length];
-  const sfOffset = (rot % 12) * 45;
-  const devToRotPage = (rot % 12) + 2;
+  const wpRotatingPage = (rot % 8) + 2;
 
   const tasks: Array<() => Promise<AutopublishNewsItem[]>> = [
-    ...wpSpecs.map((s) => () => fetchWpJsonFeed(s.url, s.source, s.region, s.beat, s.limit, 1)),
-    ...wpSpecs.map((s) => () => fetchWpJsonFeed(s.url, s.source, s.region, s.beat, s.limit, wpRotatingPage)),
-    () => fetchGuardianOpenApi(guardianPageA, guardianSectionA),
-    () => fetchGuardianOpenApi(guardianPageB, guardianSectionB),
-    ...espnSpecs.map((s) => () => fetchEspnNewsFeed(s.url, s.source, s.limit)),
-    ...xmlSpecs.map((s) => () => fetchDirectXmlRssFeed(s.url, s.source, s.region, s.beat, s.limit)),
-    () => fetchSpaceflightNewsApi('https://api.spaceflightnewsapi.net/v4/articles/', 50, sfOffset),
-    () => fetchSpaceflightNewsApi('https://api.spaceflightnewsapi.net/v4/blogs/', 40, (rot % 6) * 25),
-    () => fetchSpaceflightNewsApi('https://api.spaceflightnewsapi.net/v4/reports/', 30, 0),
-    () => fetchDevToTechApi(50, 1),
-    () => fetchDevToTechApi(50, devToRotPage),
+    ...wpSources.map(
+      (s) => async () =>
+        tagWithMeta(
+          s,
+          await fetchWpJsonFeed(
+            s.feedUrl,
+            s.name,
+            mapMNewsRegionToLegacy(s),
+            mapMNewsCategoryToBeat(s.defaultCategory),
+            Math.min(35, s.limit || 25),
+            1
+          )
+        )
+    ),
+    ...wpSources.slice(0, 6).map(
+      (s) => async () =>
+        tagWithMeta(
+          s,
+          await fetchWpJsonFeed(
+            s.feedUrl,
+            s.name,
+            mapMNewsRegionToLegacy(s),
+            mapMNewsCategoryToBeat(s.defaultCategory),
+            20,
+            wpRotatingPage
+          )
+        )
+    ),
+    ...directXmlCandidates.map(
+      (s) => async () =>
+        tagWithMeta(
+          s,
+          await fetchDirectXmlRssFeed(
+            s.feedUrl,
+            s.name,
+            mapMNewsRegionToLegacy(s),
+            mapMNewsCategoryToBeat(s.defaultCategory),
+            Math.min(35, s.limit || 25)
+          )
+        )
+    ),
     () => rss2JsonTask,
   ];
 
@@ -1291,10 +1108,13 @@ export function readCachedLiveAutopublishNews(): AutopublishNewsItem[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as { expiresAt?: number; items?: AutopublishNewsItem[] };
     const cycleStartMs = getAiNewsCycleStartMs();
+    const cachedSettings = readCachedAiAutopilotSettings();
+    const disabledIds = cachedSettings.disabledMnewsSourceIds || [];
     if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
       const freshWithPhotos: AutopublishNewsItem[] = [];
       for (const it of parsed.items) {
         if (!isItemInActiveCycle(it, cycleStartMs)) continue;
+        if (!isItemAllowedBySourceSettings(it, disabledIds, cachedSettings.customMnewsSources)) continue;
         const img = normalizeImageCandidate(it.imageUrl);
         if (!img) continue;
         freshWithPhotos.push(img === it.imageUrl ? it : { ...it, imageUrl: img });
@@ -1329,8 +1149,13 @@ function compactItemForPool(item: AutopublishNewsItem): AutopublishNewsItem {
 
 export async function fetchLiveAutopublishNews(
   forceRefresh = false,
-  includeDirectPaginated = false
+  includeDirectPaginated = false,
+  disabledSourceIds?: string[],
+  customSources?: MNewsCustomSourceInput[]
 ): Promise<AutopublishNewsItem[]> {
+  const cachedSettings = readCachedAiAutopilotSettings();
+  const effectiveDisabledIds = disabledSourceIds ?? cachedSettings.disabledMnewsSourceIds ?? [];
+  const effectiveCustomSources = customSources ?? cachedSettings.customMnewsSources ?? [];
   const cycleStartMs = getAiNewsCycleStartMs();
   if (!forceRefresh && !includeDirectPaginated && typeof window !== 'undefined') {
     try {
@@ -1339,7 +1164,10 @@ export async function fetchLiveAutopublishNews(
         const parsed = JSON.parse(raw) as { expiresAt: number; items: AutopublishNewsItem[] };
         const freshCached = Array.isArray(parsed?.items)
           ? parsed.items.filter(
-              (it) => isItemInActiveCycle(it, cycleStartMs) && Boolean(normalizeImageCandidate(it.imageUrl))
+              (it) =>
+                isItemInActiveCycle(it, cycleStartMs) &&
+                Boolean(normalizeImageCandidate(it.imageUrl)) &&
+                isItemAllowedBySourceSettings(it, effectiveDisabledIds, effectiveCustomSources)
             )
           : [];
         if (parsed && Date.now() < parsed.expiresAt && freshCached.length >= 40) {
@@ -1367,7 +1195,7 @@ export async function fetchLiveAutopublishNews(
           const resp = await fetchWithTimeout(
             `/api/malosha-ai/news-feed${forceRefresh ? '?refresh=1' : ''}`,
             { method: 'GET', headers: { Accept: 'application/json' } },
-            12000
+            14000
           );
           const ct = resp.headers.get('content-type') || '';
           const raw = await resp.text();
@@ -1377,32 +1205,19 @@ export async function fetchLiveAutopublishNews(
               items = parsed.items.filter(
                 (it) =>
                   Boolean(normalizeImageCandidate(it.imageUrl)) &&
-                  !isDisallowedNonFootballSport(it.title, it.summary || '', it.source)
+                  !isDisallowedNonFootballSport(it.title, it.summary || '', it.source) &&
+                  isItemAllowedBySourceSettings(it, effectiveDisabledIds, effectiveCustomSources)
               );
             }
           }
         } catch {
-          // fall through to direct CORS news aggregator immediately
+          // fall through to curated M-NEWS CORS fallback if server unreachable
         }
       }
 
-      if (includeDirectPaginated || forceRefresh || items.length < 350) {
-        const directItems = await fetchDirectCorsHostedNews();
-        if (items.length === 0) {
-          items = directItems;
-        } else if (directItems.length > 0) {
-          const seen = new Set(items.map((x) => canonicalizeUrl(x.link)));
-          const seenImg = new Set(items.map((x) => canonicalizeImageUrl(x.imageUrl)).filter(Boolean));
-          for (const d of directItems) {
-            const canon = canonicalizeUrl(d.link);
-            const imgKey = canonicalizeImageUrl(d.imageUrl);
-            if (canon && !seen.has(canon) && (!imgKey || !seenImg.has(imgKey))) {
-              seen.add(canon);
-              if (imgKey) seenImg.add(imgKey);
-              items.push(d);
-            }
-          }
-        }
+      // Only fall back to browser-direct M-NEWS feeds on static Firebase hosting or if server returned 0 items
+      if (items.length === 0) {
+        items = await fetchDirectCorsHostedNews(effectiveDisabledIds, effectiveCustomSources);
       }
 
       if (items.length > 0) {
@@ -1411,6 +1226,7 @@ export async function fetchLiveAutopublishNews(
         for (const it of items) {
           if (!isItemInActiveCycle(it, cycleStartMs)) continue;
           if (isDisallowedNonFootballSport(it.title, it.summary || '', it.source)) continue;
+          if (!isItemAllowedBySourceSettings(it, effectiveDisabledIds, effectiveCustomSources)) continue;
           const img = normalizeImageCandidate(it.imageUrl);
           if (!img) continue;
           const imgKey = canonicalizeImageUrl(img);
@@ -1525,11 +1341,14 @@ export function mergeIntoDailyNewsPool(
     if (normalizedEx.originalTitle) dedupeIndex.add(normalizedEx.originalTitle);
   }
 
+  const cachedPoolSettings = readCachedAiAutopilotSettings();
+  const disabledPoolSourceIds = cachedPoolSettings.disabledMnewsSourceIds || [];
   let metaUpdated = false;
   const addedItems: AutopublishNewsItem[] = [];
   for (const item of incomingItems || []) {
     if (!item?.title || !item?.link) continue;
     if (!isItemInActiveCycle(item, cycleStartMs)) continue;
+    if (!isItemAllowedBySourceSettings(item, disabledPoolSourceIds, cachedPoolSettings.customMnewsSources)) continue;
     if (isDisallowedNonFootballSport(item.title, item.summary || '', item.source)) continue;
     const validImg = normalizeImageCandidate(item.imageUrl);
     if (!validImg) continue;
@@ -2878,10 +2697,20 @@ export async function runAutopublishCycle(params: {
   dueBoards.forEach((b) => setLocalLastAttemptMs(b.board));
 
   let didForcePaginatedFeed = isManual;
-  let newsItems = await fetchLiveAutopublishNews(isManual, isManual);
+  let newsItems = await fetchLiveAutopublishNews(
+    isManual,
+    isManual,
+    settings.disabledMnewsSourceIds,
+    settings.customMnewsSources
+  );
   if (newsItems.length === 0 && !didForcePaginatedFeed) {
     didForcePaginatedFeed = true;
-    newsItems = await fetchLiveAutopublishNews(true, true);
+    newsItems = await fetchLiveAutopublishNews(
+      true,
+      true,
+      settings.disabledMnewsSourceIds,
+      settings.customMnewsSources
+    );
   }
   if (newsItems.length === 0) {
     setLocalLastAttemptMs('Kijiweni', Date.now() - 45_000);
@@ -2998,7 +2827,12 @@ export async function runAutopublishCycle(params: {
       if (wave.length === 0) {
         if (!didForcePaginatedFeed) {
           didForcePaginatedFeed = true;
-          const refreshedItems = await fetchLiveAutopublishNews(true, true);
+          const refreshedItems = await fetchLiveAutopublishNews(
+            true,
+            true,
+            settings.disabledMnewsSourceIds,
+            settings.customMnewsSources
+          );
           if (refreshedItems.length > 0) {
             newsItems = refreshedItems;
             continue;
@@ -3113,13 +2947,16 @@ export function buildLiveNewsTopicsFromFeed(
   const seenImages = new Set<string>();
   const result: Topic[] = [];
 
+  const cachedFeedSettings = readCachedAiAutopilotSettings();
+  const disabledFeedSourceIds = cachedFeedSettings.disabledMnewsSourceIds || [];
   // Prioritize newest items with real valid photos first across all priority beats
   const ranked = [...items]
     .filter(
       (it) =>
         isItemInActiveCycle(it, cycleStartMs) &&
         Boolean(normalizeImageCandidate(it.imageUrl)) &&
-        !isDisallowedNonFootballSport(it.title, it.summary || '', it.source)
+        !isDisallowedNonFootballSport(it.title, it.summary || '', it.source) &&
+        isItemAllowedBySourceSettings(it, disabledFeedSourceIds, cachedFeedSettings.customMnewsSources)
     )
     .sort((a, b) => {
       const ta = Date.parse(a.publishedAt || '') || 0;

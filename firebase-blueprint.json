@@ -1437,6 +1437,8 @@
         "maxKijiweniPerDay": { "type": "integer" },
         "maxMakalaPerDay": { "type": "integer" },
         "blockedUids": { "type": "array", "description": "Up to 200 member UIDs excluded from automatic AI post attribution/triggering." },
+        "disabledMnewsSourceIds": { "type": "array", "description": "List of M-NEWS source IDs toggled OFF by Owner or News Assistant." },
+        "customMnewsSources": { "type": "array", "description": "Up to 80 custom M-NEWS RSS/Atom/WP-JSON source configurations added by Owner or News Assistant." },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1475,6 +1477,34 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerId", "title", "messages", "pinned", "messageCount", "createdAtMs", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "AiAccessSettings": {
+      "title": "AiAccessSettings",
+      "description": "Owner & Assistant access control config governing whether M-Ai is locked to Owner/Assistant + specifically approved member UIDs.",
+      "type": "object",
+      "properties": {
+        "lockForOthers": { "type": "boolean" },
+        "allowedUids": { "type": "array", "description": "Up to 500 member UIDs explicitly enabled by Owner or Assistant." },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lockForOthers", "allowedUids", "updatedBy", "updatedAt"]
+    },
+    "AiAccessRequest": {
+      "title": "AiAccessRequest",
+      "description": "Member request to unlock M-Ai access while global M-Ai lock is active (zero PII: stores only uid, displayName, photoURL, status, and optional reason).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reason": { "type": "string", "maxLength": 240 },
+        "requestedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "reviewedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid", "displayName", "photoURL", "status", "reason", "requestedAt", "updatedAt", "reviewedBy"]
     }
   },
   "firestore": {
@@ -1705,6 +1735,10 @@
     "/ai_autopublish_ledger/{entryId}": {
       "schema": { "$ref": "#/entities/AiAutopublishLedger" },
       "description": "Immutable atomic deduplication ledger preventing duplicate AI news/article posts across sessions."
+    },
+    "/ai_access_requests/{userId}": {
+      "schema": { "$ref": "#/entities/AiAccessRequest" },
+      "description": "Member requests to enable M-Ai access managed by Owner and Official Assistant."
     }
   }
 }

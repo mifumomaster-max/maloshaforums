@@ -4,6 +4,7 @@ import {
   Award,
   Ban,
   Banknote,
+  Bot,
   Calendar,
   Check,
   CheckCircle2,
@@ -38,17 +39,21 @@ import {
   deleteVideoCascade,
   getAdminUserPrivateDetails,
   moderateVideoPost,
+  subscribeAiAccessSettings,
+  toggleMemberAiAccess,
   updateTopicStatus,
   updateUserAccountStatus,
   updateUserVerificationBadge,
 } from '../services/forumService';
 import {
   AccountStatus,
+  AiAccessSettings,
   AiAutopilotSettings,
   AuthorMetricsSummary,
   COMMUNITY_SAFETY_RULES,
   ContentRetentionPeriod,
   ContentRetentionSettings,
+  DEFAULT_AI_ACCESS_SETTINGS,
   DEFAULT_AI_AUTOPILOT_SETTINGS,
   MONETIZATION_PAYOUT_RATES,
   MONETIZATION_REQUIREMENTS,
@@ -213,6 +218,29 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
   const [confirmDeleteVideoId, setConfirmDeleteVideoId] = useState<string | null>(null);
 
   const pendingCount = reports.filter((r) => r.status === 'pending').length;
+
+  const [aiAccessSettings, setAiAccessSettings] = useState<AiAccessSettings>(DEFAULT_AI_ACCESS_SETTINGS);
+  useEffect(() => {
+    return subscribeAiAccessSettings((next) => setAiAccessSettings(next));
+  }, []);
+
+  const handleToggleMemberAiInline = async (member: UserProfile) => {
+    if (!currentUserUid || updatingUid) return;
+    setUpdatingUid(member.uid);
+    const enabledNow = (aiAccessSettings.allowedUids || []).includes(member.uid);
+    try {
+      await toggleMemberAiAccess(currentUserUid, member.uid, !enabledNow);
+      onToast(
+        !enabledNow
+          ? tr(`M-Ai imewashwa kwa ${member.displayName}.`, `M-Ai enabled for ${member.displayName}.`)
+          : tr(`M-Ai imefungwa kwa ${member.displayName}.`, `M-Ai locked for ${member.displayName}.`)
+      );
+    } catch {
+      onToast(tr('Imeshindwa kubadilisha ruhusa ya M-Ai.', 'Failed to update M-Ai access.'), 'error');
+    } finally {
+      setUpdatingUid(null);
+    }
+  };
 
   useEffect(() => {
     if (openPayoutsSignal > 0) {
@@ -2563,6 +2591,33 @@ export const ModerationView: React.FC<ModerationViewProps> = ({
                             </option>
                           ))}
                         </select>
+
+                        {!isSelf && (() => {
+                          const hasAiPerm = (aiAccessSettings.allowedUids || []).includes(member.uid);
+                          return (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleToggleMemberAiInline(member)}
+                              title={tr(
+                                'Washa au funga kipengele cha M-Ai kwa mwanachama huyu',
+                                'Enable or lock M-Ai for this member'
+                              )}
+                              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                                hasAiPerm
+                                  ? 'bg-[#008069] text-white hover:bg-[#016c58]'
+                                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>
+                                {hasAiPerm
+                                  ? tr('M-Ai: Wazi', 'M-Ai: ON')
+                                  : tr('Washa M-Ai', 'Enable M-Ai')}
+                              </span>
+                            </button>
+                          );
+                        })()}
 
                         {!isSelf &&
                           (isBanned || isSuspended ? (

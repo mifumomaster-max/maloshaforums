@@ -325,13 +325,75 @@ function sortPollsList(list: Poll[]): Poll[] {
 
 const POLLS_MEMORY_CACHE_TTL_MS = 3 * 60 * 1000;
 let pollsMemoryCache: { uid: string; ts: number; list: Poll[] } | null = null;
+const activePollsListeners = new Set<(polls: Poll[]) => void>();
+const optimisticPollOverrides = new Map<string, { poll: Poll; at: number }>();
+const recentlyDeletedPollIds = new Map<string, number>();
+
+function pruneOptimisticPollTracking(): void {
+  const now = Date.now();
+  optimisticPollOverrides.forEach((entry, id) => {
+    if (now - entry.at > 45_000) optimisticPollOverrides.delete(id);
+  });
+  recentlyDeletedPollIds.forEach((ts, id) => {
+    if (now - ts > 60_000) recentlyDeletedPollIds.delete(id);
+  });
+}
+
+function broadcastPollsList(list: Poll[]): void {
+  const clean = sortPollsList([...list]);
+  if (pollsMemoryCache) {
+    pollsMemoryCache = { ...pollsMemoryCache, ts: Date.now(), list: clean };
+  }
+  activePollsListeners.forEach((cb) => {
+    try {
+      cb(clean);
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+function notifyOptimisticPollUpsert(poll: Poll): void {
+  recentlyDeletedPollIds.delete(poll.id);
+  optimisticPollOverrides.set(poll.id, { poll, at: Date.now() });
+  const base = pollsMemoryCache?.list ? [...pollsMemoryCache.list] : [];
+  const idx = base.findIndex((p) => p.id === poll.id);
+  if (idx >= 0) {
+    base[idx] = poll;
+  } else {
+    base.unshift(poll);
+  }
+  if (!pollsMemoryCache && auth.currentUser?.uid) {
+    pollsMemoryCache = { uid: auth.currentUser.uid, ts: Date.now(), list: base };
+  }
+  broadcastPollsList(base);
+}
+
+function notifyOptimisticPollPatch(pollId: string, updater: (prev: Poll) => Poll): void {
+  const currentList = pollsMemoryCache?.list || [];
+  const existing =
+    optimisticPollOverrides.get(pollId)?.poll || currentList.find((p) => p.id === pollId);
+  if (!existing) {
+    invalidatePollsCache();
+    return;
+  }
+  const patched = updater(existing);
+  notifyOptimisticPollUpsert(patched);
+}
+
+function notifyOptimisticPollDelete(pollId: string): void {
+  optimisticPollOverrides.delete(pollId);
+  recentlyDeletedPollIds.set(pollId, Date.now());
+  const base = (pollsMemoryCache?.list || []).filter((p) => p.id !== pollId);
+  broadcastPollsList(base);
+}
 
 export function invalidatePollsCache(): void {
   pollsMemoryCache = null;
 }
 
 export function subscribePolls(
-  _isAdmin: boolean,
+  isAdmin: boolean,
   currentUserUid: string | null,
   onUpdate: (polls: Poll[]) => void,
   onError?: (err: unknown) => void,
@@ -343,64 +405,116 @@ export function subscribePolls(
     return () => {};
   }
 
+  pruneOptimisticPollTracking();
+  activePollsListeners.add(onUpdate);
+
+  // Instant seed from in-memory cache while real-time snapshots attach (zero refresh needed)
   if (
     !forceRefresh &&
     pollsMemoryCache &&
     pollsMemoryCache.uid === currentUserUid &&
     Date.now() - pollsMemoryCache.ts < POLLS_MEMORY_CACHE_TTL_MS
   ) {
-    onUpdate(pollsMemoryCache.list);
-    return () => {};
+    const seeded = pollsMemoryCache.list.filter((p) => !recentlyDeletedPollIds.has(p.id));
+    onUpdate(seeded);
   }
 
   if (isFirestoreQuotaCooldownActive()) {
     onError?.(new Error('quota-cooldown'));
-    return () => {};
+    return () => {
+      activePollsListeners.delete(onUpdate);
+    };
   }
 
   let cancelled = false;
-  void (async () => {
-    try {
-      const [publicSnap, ownSnap] = await Promise.all([
-        getDocs(
-          query(
-            collection(db, path),
-            where('status', 'in', ['open', 'closed']),
-            limit(15)
-          )
-        ),
-        getDocs(
-          query(
-            collection(db, path),
-            where('createdBy', '==', currentUserUid),
-            limit(10)
-          )
-        ).catch(() => null),
-      ]);
-      if (cancelled) return;
-      const merged = new Map<string, Poll>();
-      for (const d of publicSnap.docs) {
-        const p = mapPollDoc(d.id, d.data());
-        if (p.visibility === 'private' || p.status === 'private' || p.status === 'draft') continue;
-        merged.set(p.id, p);
+  const publicMap = new Map<string, Poll>();
+  const ownMap = new Map<string, Poll>();
+  let publicLoaded = false;
+  let ownLoaded = isAdmin;
+
+  const emitMerged = () => {
+    if (cancelled) return;
+    if (!publicLoaded && !ownLoaded) return;
+    pruneOptimisticPollTracking();
+    const merged = new Map<string, Poll>();
+    publicMap.forEach((p, id) => {
+      if (!recentlyDeletedPollIds.has(id)) {
+        merged.set(id, p);
       }
-      if (ownSnap) {
-        for (const d of ownSnap.docs) {
-          const p = mapPollDoc(d.id, d.data());
-          merged.set(p.id, p);
+    });
+    ownMap.forEach((p, id) => {
+      if (!recentlyDeletedPollIds.has(id)) {
+        merged.set(id, p);
+      }
+    });
+    optimisticPollOverrides.forEach(({ poll }, id) => {
+      if (!recentlyDeletedPollIds.has(id)) {
+        // Prefer server doc once timestamps stabilize, keep optimistic poll visible immediately
+        if (!merged.has(id) || !merged.get(id)?.updatedAt) {
+          merged.set(id, poll);
         }
       }
-      const sorted = sortPollsList(Array.from(merged.values()));
-      pollsMemoryCache = { uid: currentUserUid, ts: Date.now(), list: sorted };
-      onUpdate(sorted);
-    } catch (error) {
-      if (cancelled) return;
-      handleSnapshotObserverError(error, OperationType.LIST, path, onError);
+    });
+    const sorted = sortPollsList(Array.from(merged.values()));
+    pollsMemoryCache = { uid: currentUserUid, ts: Date.now(), list: sorted };
+    onUpdate(sorted);
+  };
+
+  const publicQuery = isAdmin
+    ? query(collection(db, path), orderBy('createdAt', 'desc'), limit(120))
+    : query(collection(db, path), where('status', 'in', ['open', 'closed']), limit(150));
+
+  const unsubPublic = onSnapshot(
+    publicQuery,
+    (snap) => {
+      publicMap.clear();
+      for (const d of snap.docs) {
+        const p = mapPollDoc(d.id, d.data());
+        if (!isAdmin && (p.visibility === 'private' || p.status === 'private' || p.status === 'draft')) {
+          continue;
+        }
+        publicMap.set(p.id, p);
+      }
+      publicLoaded = true;
+      emitMerged();
+    },
+    (error) => {
+      if (!cancelled) {
+        handleSnapshotObserverError(error, OperationType.LIST, path, onError);
+      }
     }
-  })();
+  );
+
+  let unsubOwn: (() => void) | null = null;
+  if (!isAdmin) {
+    const ownQuery = query(
+      collection(db, path),
+      where('createdBy', '==', currentUserUid),
+      limit(60)
+    );
+    unsubOwn = onSnapshot(
+      ownQuery,
+      (snap) => {
+        ownMap.clear();
+        for (const d of snap.docs) {
+          const p = mapPollDoc(d.id, d.data());
+          ownMap.set(p.id, p);
+        }
+        ownLoaded = true;
+        emitMerged();
+      },
+      () => {
+        ownLoaded = true;
+        emitMerged();
+      }
+    );
+  }
 
   return () => {
     cancelled = true;
+    activePollsListeners.delete(onUpdate);
+    unsubPublic();
+    if (unsubOwn) unsubOwn();
   };
 }
 
@@ -743,6 +857,14 @@ export async function createPoll(
   try {
     await commitBatchWithTokenRefreshRetry(buildBatch);
 
+    const nowTs = Timestamp.now();
+    const optimisticPoll = mapPollDoc(pollId, {
+      ...pollDocPayload,
+      createdAt: nowTs,
+      updatedAt: nowTs,
+    });
+    notifyOptimisticPollUpsert(optimisticPoll);
+
     if (effectiveStatus === 'open' && effectiveVisibility === 'public') {
       void dispatchBackgroundPush({
         eventId: `poll:${pollId}`,
@@ -883,6 +1005,36 @@ export async function updatePoll(
 
   try {
     await commitBatchWithTokenRefreshRetry(buildUpdateBatch);
+    notifyOptimisticPollPatch(pollId, (prev) => ({
+      ...prev,
+      question: cleanQuestion,
+      description: input.description.trim().slice(0, 5000),
+      imageUrl: validImageUrl || undefined,
+      category: input.category,
+      questionType: input.questionType,
+      pollStyle: input.pollStyle,
+      themeColor: normalizeThemeColor(input.themeColor, pollId, input.pollStyle),
+      institutionName: input.institutionName.trim().slice(0, 200),
+      options,
+      optionIds: options.map((o) => o.id),
+      maxChoices,
+      status: effectiveStatus,
+      visibility: effectiveVisibility,
+      publicStatusBeforeHide: nextPublicStatusBeforeHide,
+      resultsVisibility: input.resultsVisibility,
+      allowVoteChange: Boolean(input.allowVoteChange),
+      anonymousMode: Boolean(input.anonymousMode),
+      showVoterCount: Boolean(input.showVoterCount),
+      showLivePercentages: Boolean(input.showLivePercentages),
+      shuffleOptions: Boolean(input.shuffleOptions),
+      allowComments: Boolean(input.allowComments),
+      quorumTarget: safeQuorum,
+      allowShare: Boolean(input.allowShare),
+      isPinned: effectiveVisibility === 'private' ? false : Boolean(input.isPinned),
+      hasDeadline: Boolean(input.hasDeadline),
+      endsAt: endsAtTs,
+      updatedAt: Timestamp.now(),
+    }));
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
     throw error;
@@ -926,6 +1078,16 @@ export async function updatePollStatus(pollId: string, status: PollStatus): Prom
       patch.publicStatusBeforeHide = status;
     }
     await updateDocWithTokenRefreshRetry(() => updateDoc(doc(db, 'polls', pollId), patch));
+    notifyOptimisticPollPatch(pollId, (prev) => ({
+      ...prev,
+      status,
+      ...(status === 'private'
+        ? { visibility: 'private' as const, allowPublicAfterExpiry: false, isPinned: false }
+        : status === 'open' || status === 'closed'
+          ? { visibility: 'public' as const, publicStatusBeforeHide: status }
+          : {}),
+      updatedAt: Timestamp.now(),
+    }));
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
     throw error;
@@ -951,6 +1113,14 @@ export async function updatePollVisibility(poll: Poll, makePublic: boolean): Pro
           updatedAt: serverTimestamp(),
         })
       );
+      notifyOptimisticPollPatch(poll.id, (prev) => ({
+        ...prev,
+        visibility: 'public',
+        status: nextStatus,
+        publicStatusBeforeHide: nextStatus,
+        allowPublicAfterExpiry: expiredNow ? true : Boolean(prev.allowPublicAfterExpiry),
+        updatedAt: Timestamp.now(),
+      }));
     } else {
       const rememberedStatus: 'open' | 'closed' =
         poll.status === 'closed' || expiredNow
@@ -968,6 +1138,15 @@ export async function updatePollVisibility(poll: Poll, makePublic: boolean): Pro
           updatedAt: serverTimestamp(),
         })
       );
+      notifyOptimisticPollPatch(poll.id, (prev) => ({
+        ...prev,
+        visibility: 'private',
+        status: 'private',
+        publicStatusBeforeHide: rememberedStatus,
+        allowPublicAfterExpiry: false,
+        isPinned: false,
+        updatedAt: Timestamp.now(),
+      }));
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -984,6 +1163,11 @@ export async function togglePollPin(pollId: string, isPinned: boolean): Promise<
         updatedAt: serverTimestamp(),
       })
     );
+    notifyOptimisticPollPatch(pollId, (prev) => ({
+      ...prev,
+      isPinned,
+      updatedAt: Timestamp.now(),
+    }));
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
     throw error;
@@ -1002,7 +1186,6 @@ export async function deletePoll(poll: Poll, isAdmin = false): Promise<void> {
       }
     };
 
-    // Delete known tallies directly without requiring blanket list access on tallies
     for (const optId of poll.optionIds) {
       if (optId) {
         addRef(doc(db, 'polls', poll.id, 'tallies', optId));
@@ -1046,11 +1229,12 @@ export async function deletePoll(poll: Poll, isAdmin = false): Promise<void> {
           return batch;
         });
       } catch {
-        // Proceed to delete the main poll document cleanly even if a subcollection ref fails or was already removed
+        // Proceed to delete the main poll document cleanly even if a subcollection ref fails
       }
     }
 
     await updateDocWithTokenRefreshRetry(() => deleteDoc(doc(db, 'polls', poll.id)));
+    notifyOptimisticPollDelete(poll.id);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
     throw error;

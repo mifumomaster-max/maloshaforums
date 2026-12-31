@@ -376,21 +376,21 @@ export function writeLocalUserMchatTheme(uid: string | null | undefined, themeId
 
 export const MAI_CLASSIC_THEME: MchatThemePreset = {
   id: 'mai_classic',
-  nameSw: 'M-Ai Safi (Asilia)',
+  nameSw: 'M-Ai Asilia',
   nameEn: 'M-Ai Classic',
   isDark: false,
-  canvasBackground: '#F4F6F9',
-  footerBackground: '#FFFFFF',
-  doodleOpacity: 0,
-  ownBubbleBg: '#075E54',
-  ownBubbleText: '#FFFFFF',
-  ownMetaText: '#64748B',
+  canvasBackground: '#EFEAE2',
+  footerBackground: 'transparent',
+  doodleOpacity: 0.11,
+  ownBubbleBg: '#D9FDD3',
+  ownBubbleText: '#111B21',
+  ownMetaText: '#667781',
   peerBubbleBg: '#FFFFFF',
-  peerBubbleText: '#1E293B',
-  peerMetaText: '#64748B',
-  dateBadgeBg: '#F1F5F9',
-  dateBadgeText: '#475569',
-  previewSwatches: ['#F4F6F9', '#075E54', '#0E2640'],
+  peerBubbleText: '#111B21',
+  peerMetaText: '#667781',
+  dateBadgeBg: 'rgba(255,255,255,0.94)',
+  dateBadgeText: '#54656F',
+  previewSwatches: ['#EFEAE2', '#FFFFFF', '#008069'],
 };
 
 export const MAI_THEMES: readonly MchatThemePreset[] = [MAI_CLASSIC_THEME, ...MCHAT_THEMES];
@@ -424,3 +424,83 @@ export function writeLocalUserMAiTheme(uid: string | null | undefined, themeId: 
     // Ignore storage errors
   }
 }
+
+export type MAiDoodleLevel = 'faint' | 'medium' | 'none';
+
+function mAiDoodleLevelStorageKey(uid?: string | null): string {
+  return `malosha_mai_doodle_v1:${uid || 'guest'}`;
+}
+
+export function readLocalUserMAiDoodleLevel(uid?: string | null): MAiDoodleLevel {
+  if (typeof window === 'undefined') return 'faint';
+  try {
+    const val = window.localStorage.getItem(mAiDoodleLevelStorageKey(uid));
+    if (val === 'faint' || val === 'medium' || val === 'none') return val;
+    return 'faint';
+  } catch {
+    return 'faint';
+  }
+}
+
+export function writeLocalUserMAiDoodleLevel(
+  uid: string | null | undefined,
+  level: MAiDoodleLevel
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(mAiDoodleLevelStorageKey(uid), level);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export interface MAiCustomWallpaper {
+  dataUrl: string;
+  dimOpacity: number;
+  isDarkBackdrop: boolean;
+}
+
+function mAiWallpaperStorageKey(uid?: string | null): string {
+  return `malosha_mai_wallpaper_v1:${uid || 'guest'}`;
+}
+
+export function readLocalUserMAiWallpaper(uid?: string | null): MAiCustomWallpaper | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(mAiWallpaperStorageKey(uid));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<MAiCustomWallpaper>;
+    if (typeof parsed?.dataUrl !== 'string' || !parsed.dataUrl.startsWith('data:image/')) {
+      return null;
+    }
+    return {
+      dataUrl: parsed.dataUrl,
+      dimOpacity:
+        typeof parsed.dimOpacity === 'number' && parsed.dimOpacity >= 0 && parsed.dimOpacity <= 0.85
+          ? parsed.dimOpacity
+          : 0.35,
+      isDarkBackdrop: Boolean(parsed.isDarkBackdrop),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeLocalUserMAiWallpaper(
+  uid: string | null | undefined,
+  wallpaper: MAiCustomWallpaper | null
+): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const key = mAiWallpaperStorageKey(uid);
+    if (!wallpaper) {
+      window.localStorage.removeItem(key);
+      return true;
+    }
+    window.localStorage.setItem(key, JSON.stringify(wallpaper));
+    return true;
+  } catch {
+    return false;
+  }
+}
+

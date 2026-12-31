@@ -1,4 +1,5 @@
 import { Timestamp } from 'firebase/firestore';
+import type { MNewsCustomSourceInput } from './data/mnewsSourcesRegistry';
 
 export type PrimaryBoard = 'Kijiweni' | 'Fursa' | 'Makala';
 
@@ -2498,6 +2499,8 @@ export interface AiAutopilotSettings {
   maxMakalaPerDay: number;
   allowedUids: string[];
   blockedUids: string[];
+  disabledMnewsSourceIds?: string[];
+  customMnewsSources?: MNewsCustomSourceInput[];
   updatedBy: string;
   updatedAt: Timestamp | null;
 }
@@ -2515,8 +2518,57 @@ export const DEFAULT_AI_AUTOPILOT_SETTINGS: AiAutopilotSettings = {
   maxMakalaPerDay: 4,
   allowedUids: [],
   blockedUids: [],
+  disabledMnewsSourceIds: [],
+  customMnewsSources: [],
   updatedBy: '',
   updatedAt: null,
 };
 
+export const OWNER_ADMIN_EMAIL = 'mifumomaster@gmail.com';
 
+export interface AiAccessSettings {
+  lockForOthers: boolean;
+  allowedUids: string[];
+  updatedBy: string;
+  updatedAt: Timestamp | null;
+}
+
+export const DEFAULT_AI_ACCESS_SETTINGS: AiAccessSettings = {
+  lockForOthers: true,
+  allowedUids: [],
+  updatedBy: 'system',
+  updatedAt: null,
+};
+
+export type AiAccessRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface AiAccessRequest {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+  status: AiAccessRequestStatus;
+  reason: string;
+  requestedAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+  reviewedBy: string;
+}
+
+export function hasUserMaloshaAiAccess(
+  userEmail: string | null | undefined,
+  uid: string | null | undefined,
+  settings?: AiAccessSettings | null,
+  isAdminFlag?: boolean
+): boolean {
+  const cleanEmail = (userEmail || '').trim().toLowerCase();
+  if (isAdminFlag || cleanEmail === OWNER_ADMIN_EMAIL || isAiNewsAssistantEmail(cleanEmail)) {
+    return true;
+  }
+  if (!uid) {
+    return false;
+  }
+  const effective = settings || DEFAULT_AI_ACCESS_SETTINGS;
+  if (!effective.lockForOthers) {
+    return true;
+  }
+  return Array.isArray(effective.allowedUids) && effective.allowedUids.includes(uid);
+}

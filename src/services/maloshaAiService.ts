@@ -2243,6 +2243,10 @@ function isWorkerLengthError(text: string): boolean {
   return /mrefu sana|too long|exceeds.*limit|message.*length/i.test(text);
 }
 
+function isWorkerFailureReply(text: string): boolean {
+  return /malosha\s*ai\s*imeshindwa\s*kupata\s*jibu|imeshindwa\s*kupata\s*jibu/i.test(text);
+}
+
 function buildEmbeddedTranscriptPrompt(
   systemInstruction: string,
   cleanHistory: Array<{ role: 'user' | 'assistant'; content: string }>,
@@ -2718,6 +2722,21 @@ async function postWithTransportFallback(
     try {
       const result = await postWorkerPayload(mode, headers, payload, signal, onStreamText);
       cleanup();
+      const extractedText = extractReplyResult(result.parsed).text;
+      const workerSentFailureText =
+        typeof extractedText === 'string' && isWorkerFailureReply(extractedText);
+      if (workerSentFailureText) {
+        if (i === 0 && modes.length > 1) {
+          await waitMs(180, parentSignal);
+          continue;
+        }
+        return {
+          ok: false,
+          status: 502,
+          parsed: { error: extractedText },
+          usedMode: mode,
+        };
+      }
       if ((result.status === 502 || result.status === 503 || result.status === 504) && i === 0 && modes.length > 1) {
         await waitMs(180, parentSignal);
         continue;
@@ -2882,7 +2901,7 @@ export async function sendMaloshaAiMessage({
   let headers = buildHeaders(idToken);
   let result: { ok: boolean; status: number; parsed: unknown } | null = null;
   const backoffDelays = [0, 250];
-  const reqTimeoutMs = effectiveMode === 'deep' ? 48000 : hasAudioAttachments ? 36000 : 28000;
+  const reqTimeoutMs = effectiveMode === 'deep' ? 62000 : hasAudioAttachments ? 45000 : 38000;
 
   for (let retry = 0; retry < backoffDelays.length; retry += 1) {
     if (retry > 0) {
@@ -2978,11 +2997,15 @@ export async function sendMaloshaAiMessage({
   }
 
   const reply = extractReplyResult(result.parsed);
-  if (!reply.text && !reply.imageUrl) {
+  if ((!reply.text && !reply.imageUrl) || (reply.text && isWorkerFailureReply(reply.text))) {
     if (hasImageAttachments) {
       return { text: buildHelpfulImageFallbackText(attachments) };
     }
-    throw new Error('M-Ai imerudisha jibu tupu. Tafadhali bonyeza "Jaribu tena".');
+    throw new Error(
+      reply.text && isWorkerFailureReply(reply.text)
+        ? 'M-Ai imeshindwa kupata jibu kwa muda huu. Tafadhali bonyeza "Jaribu tena".'
+        : 'M-Ai imerudisha jibu tupu. Tafadhali bonyeza "Jaribu tena".'
+    );
   }
 
   // Replace confusing Worker text-only image refusal with honest OCR/guidance response

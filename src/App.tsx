@@ -39,6 +39,8 @@ import {
   whenFirestoreConnected,
 } from './firebase';
 import {
+  AiAccessRequest,
+  AiAccessSettings,
   AiAutopilotSettings,
   AuthPromptReason,
   BusinessAd,
@@ -46,6 +48,7 @@ import {
   ChatMessage,
   ContentRetentionPeriod,
   ContentRetentionSettings,
+  DEFAULT_AI_ACCESS_SETTINGS,
   DEFAULT_AI_AUTOPILOT_SETTINGS,
   DirectChatThread,
   HeaderThemeSettings,
@@ -79,6 +82,7 @@ import {
   UserProfile,
   VideoPost,
   findCommunityRule,
+  hasUserMaloshaAiAccess,
   isAiNewsAssistantEmail,
   normalizeAccountStatus,
   normalizeBoardCategory,
@@ -123,7 +127,9 @@ import {
   saveHeaderThemeSettings,
   saveKijiweniAppearanceSettings,
   seedStarterTopics,
+  submitAiAccessRequest,
   submitReport,
+  subscribeAiAccessSettings,
   subscribeAiAutopilotSettings,
   subscribeBusinessAds,
   subscribeBusinessShowcaseSettings,
@@ -132,6 +138,7 @@ import {
   subscribeKijiweniAppearanceSettings,
   subscribeMchartGroupReadCursors,
   subscribeMchartGroupSettings,
+  subscribeMyAiAccessRequest,
   subscribeNotificationSoundSettings,
   subscribePlatformLockSettings,
   subscribeSiteNavSettings,
@@ -1267,6 +1274,9 @@ function ForumShell() {
   const [aiAutopilotSettings, setAiAutopilotSettings] = useState<AiAutopilotSettings>(() =>
     readCachedAiAutopilotSettings()
   );
+  const [aiAccessSettings, setAiAccessSettings] = useState<AiAccessSettings>(DEFAULT_AI_ACCESS_SETTINGS);
+  const [myAiAccessRequest, setMyAiAccessRequest] = useState<AiAccessRequest | null>(null);
+  const [openAiAccessSignal, setOpenAiAccessSignal] = useState(0);
   const [aiAutopilotLoaded, setAiAutopilotLoaded] = useState(false);
   const [aiAutopilotRunningBoard, setAiAutopilotRunningBoard] = useState<'Kijiweni' | 'Makala' | null>(null);
   const [refreshingKijiweniNews, setRefreshingKijiweniNews] = useState(false);
@@ -5064,6 +5074,50 @@ function ForumShell() {
     return () => unsub();
   }, []);
 
+  // Real-time M-Ai Access Lock & Per-Member Permissions
+  useEffect(() => {
+    return subscribeAiAccessSettings((next) => setAiAccessSettings(next));
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !user?.uid) {
+      setMyAiAccessRequest(null);
+      return;
+    }
+    const allowed = hasUserMaloshaAiAccess(user.email, user.uid, aiAccessSettings, isAdmin);
+    if (allowed) {
+      setMyAiAccessRequest(null);
+      return;
+    }
+    return subscribeMyAiAccessRequest(user.uid, (req) => setMyAiAccessRequest(req));
+  }, [authReady, user?.uid, user?.email, aiAccessSettings, isAdmin]);
+
+  const initialMNewsSyncedForUidRef = useRef<string>('');
+  useEffect(() => {
+    if (!authReady || !user || !aiAutopilotLoaded) return;
+    if (!isAdmin && !isAiNewsAssistantEmail(user.email)) return;
+    const disabledIds = aiAutopilotSettings.disabledMnewsSourceIds || [];
+    const customSources = aiAutopilotSettings.customMnewsSources || [];
+    if (disabledIds.length === 0 && customSources.length === 0) return;
+    const sig = `${user.uid}:${disabledIds.join(',')}:${customSources.map((s) => `${s.id}:${s.enabled}`).join(',')}`;
+    if (initialMNewsSyncedForUidRef.current === sig) return;
+    initialMNewsSyncedForUidRef.current = sig;
+    void (async () => {
+      try {
+        const idToken = await user.getIdToken();
+        const { syncMNewsConfigToBackend } = await import('./services/aiAutoPublishService');
+        await syncMNewsConfigToBackend({
+          idToken,
+          disabledIds,
+          customSources,
+          refresh: false,
+        });
+      } catch {
+        // non-fatal
+      }
+    })();
+  }, [authReady, user, isAdmin, aiAutopilotLoaded, aiAutopilotSettings.disabledMnewsSourceIds, aiAutopilotSettings.customMnewsSources]);
+
   // Cached global platform lock check (ONLY when signed in)
   useEffect(() => {
     if (!authReady || !user) return;
@@ -5629,22 +5683,54 @@ function ForumShell() {
   const handleUpdateAiAutopilotSettings = useCallback(
     async (next: AiAutopilotSettings) => {
       if (!user || (!isAdmin && !isAiNewsAssistantEmail(user.email))) return;
+      const prev = aiAutopilotSettingsRef.current;
+      const mnewsSourcesChanged =
+        JSON.stringify(prev.disabledMnewsSourceIds || []) !==
+          JSON.stringify(next.disabledMnewsSourceIds || []) ||
+        JSON.stringify(prev.customMnewsSources || []) !==
+          JSON.stringify(next.customMnewsSources || []);
       const optimistic: AiAutopilotSettings = {
         ...next,
         updatedBy: user.uid,
-        updatedAt: aiAutopilotSettingsRef.current.updatedAt,
+        updatedAt: prev.updatedAt,
       };
       aiAutopilotSettingsRef.current = optimistic;
       setAiAutopilotSettings(optimistic);
       try {
-        const { resetKijiweniPublishCooldown } = await import('./services/aiAutoPublishService');
-        resetKijiweniPublishCooldown();
+        const {
+          resetKijiweniPublishCooldown,
+          resetLiveNewsFeedCacheOnly,
+          syncMNewsConfigToBackend,
+        } = await import('./services/aiAutoPublishService');
+        if (mnewsSourcesChanged) {
+          resetLiveNewsFeedCacheOnly();
+        } else {
+          resetKijiweniPublishCooldown();
+        }
         await updateAiAutopilotSettings(user.uid, next);
+        if (mnewsSourcesChanged) {
+          try {
+            const idToken = await user.getIdToken();
+            await syncMNewsConfigToBackend({
+              idToken,
+              disabledIds: next.disabledMnewsSourceIds || [],
+              customSources: next.customMnewsSources || [],
+              refresh: true,
+            });
+          } catch {
+            // non-fatal on static hosting
+          }
+        }
         showToast(
-          tr(
-            'Mipangilio ya mzunguko wa habari imehifadhiwa.',
-            'Live news sync settings saved.'
-          )
+          mnewsSourcesChanged
+            ? tr(
+                'Vyanzo vya habari vya M-NEWS vimesasishwa!',
+                'M-NEWS sources updated!'
+              )
+            : tr(
+                'Mipangilio ya mzunguko wa habari imehifadhiwa.',
+                'Live news sync settings saved.'
+              )
         );
       } catch (err) {
         showToast(
@@ -10490,6 +10576,8 @@ function ForumShell() {
             onSaveEnabledModules={handleSaveEnabledModules}
             onReturnToPlatform={() => handleSelectTab(firstEnabledTab)}
             openPosterStudioSignal={openPosterStudioSignal}
+            openAiAccessSignal={openAiAccessSignal}
+            aiAccessSettings={aiAccessSettings}
             onRequestReports={() => setReportsRequested(true)}
             onRefreshKijiweniNews={handleRefreshKijiweniNews}
             refreshingKijiweniNews={refreshingKijiweniNews}
@@ -10598,6 +10686,23 @@ function ForumShell() {
           <MaloshaAiView
             user={user}
             userDisplayName={userProfile?.displayName || user?.displayName || 'Mwanachama'}
+            hasAiAccess={hasUserMaloshaAiAccess(user?.email, user?.uid, aiAccessSettings, isAdmin)}
+            isAiManager={Boolean(user && (isAdmin || isAiNewsAssistantEmail(user.email)))}
+            aiAccessLockedGlobally={aiAccessSettings.lockForOthers}
+            myAiAccessRequest={myAiAccessRequest}
+            onSubmitAiAccessRequest={async (reason) => {
+              if (!user) throw new Error('Ingia kwanza.');
+              await submitAiAccessRequest(
+                user,
+                userProfile?.displayName || user.displayName || 'Mwanachama',
+                userProfile?.photoURL || user.photoURL || '',
+                reason
+              );
+            }}
+            onOpenAiAccessManager={() => {
+              setOpenAiAccessSignal((prev) => prev + 1);
+              handleSelectTab('safety');
+            }}
             onBack={() => handleSelectTab(firstEnabledTab)}
             onOpenAccountSettings={() => handleSelectTab('safety')}
             onSignIn={() => handleSignIn()}

@@ -5,7 +5,10 @@ import {
   BookOpen,
   Brain,
   Calculator,
+  Camera,
   Check,
+  ChevronsDown,
+  Clock,
   Code2,
   Copy,
   Download,
@@ -32,10 +35,12 @@ import {
   Send,
   Share2,
   SlidersHorizontal,
+  Smile,
   Sparkles,
   Square,
   Table2,
   Trash2,
+  UserCheck,
   Volume2,
   VolumeX,
   Wifi,
@@ -44,6 +49,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { useMaloshaSpeech } from '../hooks/useMaloshaSpeech';
+import type { AiAccessRequest } from '../types';
 import {
   MaloshaAiAttachmentMeta,
   MaloshaAiConversation,
@@ -93,7 +99,6 @@ import {
 import { MAiCodePreviewCard } from './MAiCodePreviewCard';
 import { MAiVisualStudioModal, VisualStudioTab } from './MAiVisualStudioModal';
 import { MaloshaAiPosterCard } from './MaloshaAiPosterCard';
-import { NavSectionIcon } from './NavIcons';
 import {
   MathFormula,
   RichInlineWithMath,
@@ -101,25 +106,135 @@ import {
 } from './FormulaRenderer';
 import {
   MAI_THEMES,
+  MAiCustomWallpaper,
+  MAiDoodleLevel,
   MchatThemePreset,
   getMAiThemeById,
+  readLocalUserMAiDoodleLevel,
   readLocalUserMAiTheme,
+  readLocalUserMAiWallpaper,
+  writeLocalUserMAiDoodleLevel,
   writeLocalUserMAiTheme,
+  writeLocalUserMAiWallpaper,
 } from '../utils/mchatThemes';
 
 interface MaloshaAiViewProps {
   user: User | null;
   userDisplayName: string;
+  hasAiAccess?: boolean;
+  isAiManager?: boolean;
+  aiAccessLockedGlobally?: boolean;
+  myAiAccessRequest?: AiAccessRequest | null;
+  onSubmitAiAccessRequest?: (reason: string) => Promise<void>;
+  onOpenAiAccessManager?: () => void;
   onBack: () => void;
   onOpenAccountSettings?: () => void;
   onSignIn: () => void;
   onToast?: (message: string, kind?: 'success' | 'error') => void;
 }
 
+const MAiOrbitalLogo: React.FC<{ className?: string }> = ({ className = 'h-8 w-8' }) => (
+  <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+    <defs>
+      <linearGradient id="maiEmblemBg" x1="3" y1="3" x2="37" y2="37" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#008069" />
+        <stop offset="55%" stopColor="#0D9488" />
+        <stop offset="100%" stopColor="#0284C7" />
+      </linearGradient>
+      <linearGradient id="maiEmblemHighlight" x1="8" y1="6" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.28" />
+        <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+      </linearGradient>
+    </defs>
+    <rect x="2" y="2" width="36" height="36" rx="12" fill="url(#maiEmblemBg)" />
+    <rect
+      x="2.75"
+      y="2.75"
+      width="34.5"
+      height="34.5"
+      rx="11.25"
+      stroke="url(#maiEmblemHighlight)"
+      strokeWidth="1.5"
+    />
+    {/* Crisp geometric M monogram */}
+    <path
+      d="M10.5 28V14.8c0-.95 1.15-1.42 1.82-.74L20 21.85l7.68-7.79c.67-.68 1.82-.21 1.82.74V28"
+      stroke="#FFFFFF"
+      strokeWidth="3.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    {/* Subtle AI precision star node */}
+    <path
+      d="M20 8.3l1.15 2.55 2.55 1.15-2.55 1.15L20 15.7l-1.15-2.55L16.3 12l2.55-1.15L20 8.3Z"
+      fill="#FDE68A"
+    />
+  </svg>
+);
+
+const MAiVerifiedBadge: React.FC<{ className?: string }> = ({ className = 'h-4 w-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <path
+      d="M12 2l2.1 1.6 2.6-.3 1.1 2.4 2.4 1.1-.3 2.6L21.5 12l-1.6 2.1.3 2.6-2.4 1.1-1.1 2.4-2.6-.3L12 22l-2.1-1.6-2.6.3-1.1-2.4-2.4-1.1.3-2.6L2.5 12l1.6-2.1-.3-2.6 2.4-1.1 1.1-2.4 2.6.3L12 2Z"
+      fill="#1D9BF0"
+    />
+    <path
+      d="M8.9 12.2l2 2 4.3-4.4"
+      stroke="#FFFFFF"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+const NewLockedChatIcon: React.FC<{ className?: string }> = ({ className = 'h-[21px] w-[21px]' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <path
+      d="M12 4a8 8 0 0 0-6.8 12.2L4 20l3.9-1.1A8 8 0 0 0 12 20"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M20 11.8a8 8 0 0 0-8-7.8"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+    />
+    <rect x="14" y="14" width="7.5" height="6.2" rx="1.6" fill="currentColor" />
+    <path
+      d="M15.8 14v-1.2a2 2 0 1 1 4 0V14"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+    />
+    <path
+      d="M17.75 16v2.2M16.65 17.1h2.2"
+      stroke="#FFFFFF"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+function buildWhatsAppDoodlePatternUrl(isDark: boolean, opacity?: number): string {
+  const safeOpacity =
+    typeof opacity === 'number' && Number.isFinite(opacity)
+      ? Math.max(0.02, Math.min(0.4, opacity))
+      : isDark
+        ? 0.06
+        : 0.11;
+  const stroke = isDark ? '%23FFFFFF' : '%237D7366';
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240' fill='none' stroke='${stroke}' stroke-opacity='${safeOpacity.toFixed(3)}' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'><circle cx='34' cy='34' r='11'/><path d='M34 28v6l4 2'/><rect x='98' y='20' width='24' height='18' rx='4'/><path d='M98 25l12 7 12-7'/><path d='M182 22l3 7 7 3-7 3-3 7-3-7-7-3 7-3 3-7Z'/><path d='M28 102h22c0 9-5 15-11 15s-11-6-11-15Z'/><path d='M50 104h4a3 3 0 0 1 0 6h-4'/><circle cx='122' cy='108' r='13'/><path d='M115 104h14M115 112h10'/><path d='M186 92c7 0 12 5 12 12 0 9-12 18-12 18s-12-9-12-18c0-7 5-12 12-12Z'/><path d='M32 180l12-16 8 10-12 16-8-10Z'/><rect x='96' y='168' width='26' height='22' rx='5'/><path d='M103 176h12M103 183h8'/><path d='M180 168l16 6-6 16-16-6 6-16Z'/><circle cx='68' cy='72' r='4'/><circle cx='154' cy='64' r='5'/><path d='M148 142l8-6 4 10-12-4Z'/></svg>`;
+  return `url("data:image/svg+xml,${svg}")`;
+}
+
 const InlineMarkdown: React.FC<{ text: string; darkMode?: boolean }> = ({
   text,
   darkMode = false,
-}) => <RichInlineWithMath text={text} darkMode={darkMode} />;
+}) => <RichInlineWithMath text={text} darkMode={darkMode} compactLinkPills />;
 
 interface CodeBlockCardProps {
   language: string;
@@ -715,6 +830,12 @@ interface SpeechRecognitionInstanceLike {
 export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   user,
   userDisplayName,
+  hasAiAccess = true,
+  isAiManager = false,
+  aiAccessLockedGlobally = false,
+  myAiAccessRequest = null,
+  onSubmitAiAccessRequest,
+  onOpenAiAccessManager,
   onBack,
   onOpenAccountSettings,
   onSignIn,
@@ -722,6 +843,10 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
 }) => {
   const { tr, lang } = useLanguage();
   const uid = user?.uid || null;
+  const [accessReasonDraft, setAccessReasonDraft] = useState('');
+  const [submittingAccessReq, setSubmittingAccessReq] = useState(false);
+  const [quickTrayOpen, setQuickTrayOpen] = useState(false);
+  const [showScrollDown, setShowScrollDown] = useState(false);
 
   const [conversations, setConversations] = useState<MaloshaAiConversation[]>(() =>
     loadAiConversations(uid)
@@ -748,9 +873,16 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   const [health, setHealth] = useState<MaloshaAiHealth | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
 
-  // Per-user customizable M-Ai theme (100% localStorage — zero Firestore read/write!)
+  // Per-user customizable M-Ai theme, faint doodle level & custom photo wallpaper (100% localStorage)
   const [mAiThemeId, setMAiThemeId] = useState<string>(() => readLocalUserMAiTheme(uid));
+  const [doodleLevel, setDoodleLevel] = useState<MAiDoodleLevel>(() =>
+    readLocalUserMAiDoodleLevel(uid)
+  );
+  const [customWallpaper, setCustomWallpaper] = useState<MAiCustomWallpaper | null>(() =>
+    readLocalUserMAiWallpaper(uid)
+  );
   const [themeDrawerOpen, setThemeDrawerOpen] = useState(false);
+  const wallpaperInputRef = useRef<HTMLInputElement>(null);
 
   // Depth mode (Standard vs Deep Article Mode) + Cross-chat Memory
   const [responseMode, setResponseMode] = useState<MaloshaAiResponseMode>(() =>
@@ -786,6 +918,8 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
 
   const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const activeConvIdRef = useRef<string | null>(activeConvId);
@@ -839,22 +973,118 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     };
   }, [cleanupVoiceResources, stopSpeechPlayback]);
 
-  const activeMAiTheme: MchatThemePreset = useMemo(
-    () => getMAiThemeById(mAiThemeId),
-    [mAiThemeId]
-  );
+  const activeMAiTheme: MchatThemePreset = useMemo(() => {
+    const base = getMAiThemeById(mAiThemeId);
+    if (!customWallpaper) return base;
+    return {
+      ...base,
+      isDark: customWallpaper.isDarkBackdrop,
+      dateBadgeBg: customWallpaper.isDarkBackdrop
+        ? 'rgba(15, 23, 42, 0.84)'
+        : 'rgba(255, 255, 255, 0.92)',
+      dateBadgeText: customWallpaper.isDarkBackdrop ? '#E2E8F0' : '#334155',
+    };
+  }, [mAiThemeId, customWallpaper]);
 
   const handleSelectMAiTheme = (nextThemeId: string) => {
     const resolved = getMAiThemeById(nextThemeId);
     setMAiThemeId(resolved.id);
     writeLocalUserMAiTheme(uid, resolved.id);
+    if (customWallpaper) {
+      setCustomWallpaper(null);
+      writeLocalUserMAiWallpaper(uid, null);
+    }
     onToast?.(
       tr(`Mandhari: ${resolved.nameSw}`, `Theme: ${resolved.nameEn}`)
     );
   };
 
+  const handleSelectDoodleLevel = (nextLevel: MAiDoodleLevel) => {
+    setDoodleLevel(nextLevel);
+    writeLocalUserMAiDoodleLevel(uid, nextLevel);
+  };
+
+  const handleUploadCustomWallpaper = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onToast?.(
+        tr('Tafadhali chagua faili la picha (JPG, PNG, WebP).', 'Please select an image file.'),
+        'error'
+      );
+      return;
+    }
+
+    try {
+      const objectUrl = URL.createObjectURL(file);
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const imageEl = new Image();
+        imageEl.onload = () => resolve(imageEl);
+        imageEl.onerror = () => reject(new Error('Image load failed'));
+        imageEl.src = objectUrl;
+      });
+      URL.revokeObjectURL(objectUrl);
+
+      const maxDim = 1360;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const targetW = Math.max(1, Math.round((img.width || maxDim) * scale));
+      const targetH = Math.max(1, Math.round((img.height || maxDim) * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable');
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+      let dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+      if (dataUrl.length > 900_000) {
+        dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+      }
+
+      const nextWallpaper: MAiCustomWallpaper = {
+        dataUrl,
+        dimOpacity: customWallpaper?.dimOpacity ?? 0.35,
+        isDarkBackdrop: customWallpaper?.isDarkBackdrop ?? activeMAiTheme.isDark,
+      };
+      const saved = writeLocalUserMAiWallpaper(uid, nextWallpaper);
+      if (!saved) {
+        onToast?.(
+          tr('Picha ni kubwa sana kuhifadhiwa. Jaribu picha ndogo zaidi.', 'Image is too large for browser storage. Try a smaller photo.'),
+          'error'
+        );
+        return;
+      }
+      setCustomWallpaper(nextWallpaper);
+      onToast?.(
+        tr('Picha yako binafsi imewekwa nyuma ya chat ya M-Ai.', 'Custom background photo applied to M-Ai.')
+      );
+    } catch {
+      onToast?.(
+        tr('Imeshindikana kupakia picha hii. Jaribu tena.', 'Could not load this image. Please try again.'),
+        'error'
+      );
+    }
+  };
+
+  const handleUpdateWallpaperSettings = (patch: Partial<MAiCustomWallpaper>) => {
+    if (!customWallpaper) return;
+    const updated: MAiCustomWallpaper = { ...customWallpaper, ...patch };
+    setCustomWallpaper(updated);
+    writeLocalUserMAiWallpaper(uid, updated);
+  };
+
+  const handleClearCustomWallpaper = () => {
+    setCustomWallpaper(null);
+    writeLocalUserMAiWallpaper(uid, null);
+    onToast?.(tr('Picha binafsi imeondolewa.', 'Custom background photo removed.'));
+  };
+
   useEffect(() => {
     setMAiThemeId(readLocalUserMAiTheme(uid));
+    setDoodleLevel(readLocalUserMAiDoodleLevel(uid));
+    setCustomWallpaper(readLocalUserMAiWallpaper(uid));
     setResponseMode(readStoredAiResponseMode(uid));
     setUserMemory(loadAiUserMemory(uid));
   }, [uid]);
@@ -1072,6 +1302,40 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     el.style.height = `${Math.min(el.scrollHeight, 136)}px`;
   }, [draft]);
 
+  const handleChatScroll = () => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollDown(distFromBottom > 120);
+  };
+
+  const scrollToBottom = () => {
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  };
+
+  const formatDayDividerLabel = (ts: number) => {
+    const now = new Date();
+    const d = new Date(ts);
+    const sameDay =
+      now.getFullYear() === d.getFullYear() &&
+      now.getMonth() === d.getMonth() &&
+      now.getDate() === d.getDate();
+    if (sameDay) return tr('Leo', 'Today');
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    if (
+      yesterday.getFullYear() === d.getFullYear() &&
+      yesterday.getMonth() === d.getMonth() &&
+      yesterday.getDate() === d.getDate()
+    ) {
+      return tr('Jana', 'Yesterday');
+    }
+    return new Intl.DateTimeFormat(lang === 'sw' ? 'sw-TZ' : 'en-US', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }).format(d);
+  };
+
   const formatMsgTime = (ts: number) => {
     try {
       return new Intl.DateTimeFormat(lang === 'sw' ? 'sw-TZ' : 'en-US', {
@@ -1161,32 +1425,42 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
   // STRICT ACCOUNT GATE: Completely block M-Ai until user signs in/registers
   if (!user) {
     return (
-      <div className="flex min-h-[100dvh] w-full flex-col bg-[#F4F6F9]">
-        <header className="flex h-[56px] shrink-0 items-center gap-2 border-b border-white/10 bg-[#075E54] px-3 text-white shadow-sm">
+      <div className="flex min-h-[100dvh] w-full flex-col bg-[#EFEAE2]">
+        <header className="flex h-[58px] shrink-0 items-center gap-2 border-b border-slate-200/80 bg-white px-3 text-[#111B21]">
           <button
             type="button"
             onClick={onBack}
             aria-label={tr('Rudi Kijiweni', 'Back to Forum')}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-[#111B21] transition-colors hover:bg-slate-100"
           >
             <ArrowLeft className="h-5 w-5" aria-hidden="true" />
           </button>
-          <NavSectionIcon section="ai" className="h-8 w-8 shrink-0" />
-          <h1 className="truncate font-display text-[16px] font-semibold text-white">M-Ai</h1>
+          <MAiOrbitalLogo className="h-8 w-8 shrink-0" />
+          <div className="flex items-center gap-1.5">
+            <h1 className="truncate font-display text-[17px] font-semibold text-[#111B21]">M-Ai</h1>
+            <MAiVerifiedBadge className="h-4 w-4 shrink-0" />
+          </div>
         </header>
 
-        <div className="flex flex-1 items-center justify-center px-4 py-10">
-          <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-sm">
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#075E54]/10 text-[#075E54]">
+        <div
+          className="flex flex-1 items-center justify-center px-4 py-10"
+          style={{
+            backgroundColor: '#EFEAE2',
+            backgroundImage: buildWhatsAppDoodlePatternUrl(false, 0.11),
+            backgroundSize: '240px 240px',
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-7 text-center shadow-sm">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-[#008069]/10 text-[#008069]">
               <Lock className="h-8 w-8" aria-hidden="true" />
             </div>
             <h2
-              className="mt-5 font-display text-[22px] font-semibold text-[#0E2640]"
+              className="mt-5 font-display text-[21px] font-semibold text-[#111B21]"
               style={{ textWrap: 'balance' }}
             >
               {tr('Ingia au Jisajili Kutumia M-Ai', 'Sign In or Register to Use M-Ai')}
             </h2>
-            <p className="mt-2.5 text-[14px] leading-relaxed text-slate-600">
+            <p className="mt-2.5 text-[14px] leading-relaxed text-[#54656F]">
               {tr(
                 'M-Ai inapatikana kwa wanachama waliosajiliwa pekee. Fungua akaunti au ingia ili kuuliza maswali, kuhariri picha, ku-preview code, na kupata habari za leo.',
                 'M-Ai is available only to registered members. Sign in or create an account to chat, edit photos, preview code, and read daily news.'
@@ -1196,7 +1470,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               <button
                 type="button"
                 onClick={onSignIn}
-                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#075E54] px-5 text-[14px] font-semibold text-white transition-colors hover:bg-[#064d45]"
+                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-[#008069] px-5 text-[14px] font-semibold text-white transition-colors hover:bg-[#016c58]"
               >
                 <LogIn className="h-4 w-4" aria-hidden="true" />
                 <span>{tr('Ingia / Jisajili Sasa', 'Sign In / Register')}</span>
@@ -1204,11 +1478,154 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               <button
                 type="button"
                 onClick={onBack}
-                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-5 text-[13.5px] font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-full border border-slate-200 bg-white px-5 text-[13.5px] font-medium text-slate-700 transition-colors hover:bg-slate-50"
               >
                 {tr('Rudi Kijiweni', 'Back to Forum')}
               </button>
             </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // OWNER / ASSISTANT PERMISSION LOCK SCREEN FOR OTHER MEMBERS
+  if (!hasAiAccess && !isAiManager) {
+    const isPendingReq = myAiAccessRequest?.status === 'pending';
+    const isRejectedReq = myAiAccessRequest?.status === 'rejected';
+    return (
+      <div className="flex min-h-[100dvh] w-full flex-col bg-[#EFEAE2]">
+        <header className="flex h-[58px] shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-3 text-[#111B21]">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label={tr('Rudi Kijiweni', 'Back to Forum')}
+              className="flex h-10 w-10 items-center justify-center rounded-full text-[#111B21] transition-colors hover:bg-slate-100"
+            >
+              <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <MAiOrbitalLogo className="h-8 w-8 shrink-0" />
+            <div className="flex items-center gap-1.5">
+              <h1 className="truncate font-display text-[17px] font-semibold text-[#111B21]">M-Ai</h1>
+              <MAiVerifiedBadge className="h-4 w-4 shrink-0" />
+            </div>
+          </div>
+        </header>
+
+        <div
+          className="flex flex-1 items-center justify-center px-4 py-8"
+          style={{
+            backgroundColor: '#EFEAE2',
+            backgroundImage: buildWhatsAppDoodlePatternUrl(false, 0.11),
+            backgroundSize: '240px 240px',
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 text-center shadow-sm sm:p-7">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-amber-50 text-amber-700 ring-1 ring-amber-200">
+              <Lock className="h-7 w-7" aria-hidden="true" />
+            </div>
+
+            <h2 className="mt-4 font-display text-[20px] font-semibold text-[#111B21]">
+              {tr('M-Ai Imefungwa Kwa Muda', 'M-Ai Access Locked')}
+            </h2>
+
+            <p className="mt-2 text-[13.5px] leading-relaxed text-[#54656F]">
+              {tr(
+                'Kipengele cha M-Ai kimefungwa na Mmiliki au Msaidizi kwa wanachama wengine. Omba ruhusa hapa chini ili wakuwashie kwenye jina lako.',
+                'M-Ai is currently restricted by the Owner or Official Assistant. Submit a quick request below so they can enable M-Ai for your account.'
+              )}
+            </p>
+
+            {isPendingReq ? (
+              <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-left">
+                <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
+                  <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{tr('Ombi lako linasubiri idhini', 'Your request is pending review')}</span>
+                </div>
+                <p className="mt-1.5 text-[12px] text-amber-800">
+                  {tr(
+                    'Mmiliki au Msaidizi atapokea ombi lako na akiwasha jina lako, M-Ai itafunguka moja kwa moja hapa.',
+                    'As soon as the Owner or Assistant turns on M-Ai for your name, this screen unlocks automatically.'
+                  )}
+                </p>
+              </div>
+            ) : (
+              <div className="mt-5 space-y-3 text-left">
+                {isRejectedReq && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
+                    {tr(
+                      'Ombi la awali lilikataliwa. Unaweza kuandika maelezo mafupi na kutuma ombi tena.',
+                      'Your previous request was declined. You can send another request below.'
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="mai-req-reason" className="block text-xs font-semibold text-[#111B21]">
+                    {tr('Sababu au matumizi unayoomba (hiari)', 'Short note / reason (optional)')}
+                  </label>
+                  <textarea
+                    id="mai-req-reason"
+                    rows={2}
+                    maxLength={220}
+                    value={accessReasonDraft}
+                    onChange={(e) => setAccessReasonDraft(e.target.value)}
+                    placeholder={tr(
+                      'Mfano: Naomba kutumia M-Ai kwa masomo na maandalizi ya kazi...',
+                      'e.g. Requesting M-Ai for study notes and research...'
+                    )}
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 bg-[#F7F8FA] px-3 py-2 text-sm text-[#111B21] placeholder:text-slate-400 focus:border-[#008069] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={submittingAccessReq}
+                  onClick={async () => {
+                    if (!onSubmitAiAccessRequest || submittingAccessReq) return;
+                    setSubmittingAccessReq(true);
+                    try {
+                      await onSubmitAiAccessRequest(
+                        accessReasonDraft.trim() ||
+                          tr('Naomba ruhusa ya kutumia M-Ai.', 'Requesting access to M-Ai.')
+                      );
+                      setAccessReasonDraft('');
+                      onToast?.(
+                        tr(
+                          'Ombi lako limetumwa kwa Mmiliki na Msaidizi!',
+                          'Your request has been sent to the Owner and Assistant!'
+                        )
+                      );
+                    } catch {
+                      onToast?.(tr('Imeshindwa kutuma ombi. Jaribu tena.', 'Failed to send request.'), 'error');
+                    } finally {
+                      setSubmittingAccessReq(false);
+                    }
+                  }}
+                  className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[#008069] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#016c58] disabled:opacity-60"
+                >
+                  {submittingAccessReq ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <UserCheck className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>
+                    {submittingAccessReq
+                      ? tr('Inatuma ombi...', 'Sending request...')
+                      : tr('Omba Ruhusa ya Kutumia M-Ai', 'Request M-Ai Access')}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onBack}
+              className="mt-3 inline-flex min-h-[42px] w-full items-center justify-center rounded-full border border-slate-200 bg-white px-5 text-[13px] font-medium text-[#54656F] hover:bg-slate-50"
+            >
+              {tr('Rudi Kijiweni', 'Back to Forum')}
+            </button>
           </div>
         </div>
       </div>
@@ -2024,7 +2441,46 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
     </div>
   );
 
-  const statusText = 'Malosha AI';
+  const effectiveDoodleOpacity =
+    doodleLevel === 'none'
+      ? 0
+      : doodleLevel === 'medium'
+        ? Math.min(0.22, Math.max(0.16, activeMAiTheme.doodleOpacity * 1.7))
+        : activeMAiTheme.doodleOpacity;
+
+  const whatsappWallpaperStyle: React.CSSProperties = customWallpaper?.dataUrl
+    ? {
+        backgroundColor: customWallpaper.isDarkBackdrop ? '#0B141A' : '#EFEAE2',
+        backgroundImage: `linear-gradient(${
+          customWallpaper.isDarkBackdrop
+            ? `rgba(11, 20, 26, ${customWallpaper.dimOpacity})`
+            : `rgba(239, 234, 226, ${customWallpaper.dimOpacity})`
+        }, ${
+          customWallpaper.isDarkBackdrop
+            ? `rgba(11, 20, 26, ${customWallpaper.dimOpacity})`
+            : `rgba(239, 234, 226, ${customWallpaper.dimOpacity})`
+        }), url("${customWallpaper.dataUrl}")`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+        backgroundRepeat: 'no-repeat',
+      }
+    : {
+        backgroundColor: activeMAiTheme.isDark ? '#0B141A' : activeMAiTheme.canvasBackground,
+        backgroundImage:
+          effectiveDoodleOpacity > 0
+            ? activeMAiTheme.canvasBackground.includes('gradient')
+              ? `${buildWhatsAppDoodlePatternUrl(activeMAiTheme.isDark, effectiveDoodleOpacity)}, ${activeMAiTheme.canvasBackground}`
+              : buildWhatsAppDoodlePatternUrl(activeMAiTheme.isDark, effectiveDoodleOpacity)
+            : activeMAiTheme.canvasBackground.includes('gradient')
+              ? activeMAiTheme.canvasBackground
+              : undefined,
+        backgroundSize:
+          effectiveDoodleOpacity > 0
+            ? activeMAiTheme.canvasBackground.includes('gradient')
+              ? '240px 240px, cover'
+              : '240px 240px'
+            : undefined,
+      };
 
   return (
     <div
@@ -2051,53 +2507,69 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Compact sticky top bar */}
+      <div className="relative flex min-w-0 flex-1 flex-col" style={whatsappWallpaperStyle}>
+        {/* Clean WhatsApp Meta AI Header */}
         <header
-          className="flex h-[56px] shrink-0 items-center justify-between gap-1 border-b border-white/10 px-1.5 text-white shadow-sm sm:gap-2 sm:px-4"
-          style={{
-            backgroundColor: activeMAiTheme.isDark
-              ? activeMAiTheme.footerBackground
-              : activeMAiTheme.previewSwatches[2] || '#075E54',
-          }}
+          className={`flex h-[58px] shrink-0 items-center justify-between gap-1 border-b px-1.5 sm:gap-2 sm:px-3 ${
+            activeMAiTheme.isDark
+              ? 'border-white/10 bg-[#111B21] text-white'
+              : 'border-slate-200/85 bg-white text-[#111B21]'
+          }`}
         >
-          <div className="flex shrink-0 items-center gap-1 sm:gap-2.5">
+          <div className="flex min-w-0 items-center gap-1 sm:gap-2">
             <button
               type="button"
               onClick={onBack}
               aria-label={tr('Rudi Kijiweni', 'Back to Forum')}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 sm:h-10 sm:w-10"
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors ${
+                activeMAiTheme.isDark ? 'text-white hover:bg-white/10' : 'text-[#111B21] hover:bg-slate-100'
+              }`}
             >
-              <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+              <ArrowLeft className="h-[21px] w-[21px]" aria-hidden="true" />
             </button>
 
-            <div className="flex shrink-0 items-center gap-2">
-              <NavSectionIcon section="ai" className="h-8 w-8 shrink-0 sm:h-9 sm:w-9" />
-              <div className="shrink-0 leading-tight">
-                <h1 className="whitespace-nowrap font-display text-[15px] font-semibold tracking-tight text-white sm:text-[16px]">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <MAiOrbitalLogo className="h-[34px] w-[34px] shrink-0" />
+              <div className="flex min-w-0 items-center gap-1.5">
+                <h1
+                  className={`truncate font-display text-[17px] font-semibold tracking-tight ${
+                    activeMAiTheme.isDark ? 'text-white' : 'text-[#111B21]'
+                  }`}
+                >
                   M-Ai
                 </h1>
-                <p className="whitespace-nowrap text-[11px] font-medium text-white/85">{statusText}</p>
+                <MAiVerifiedBadge className="h-[16px] w-[16px] shrink-0" />
               </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-0 sm:gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                setThemeDrawerOpen(false);
-                setMemoryPanelOpen((v) => !v);
-                setUserMemory(loadAiUserMemory(uid));
-              }}
-              aria-label={tr('Kumbukumbu ya M-Ai', 'M-Ai Memory')}
-              title={tr('Kumbukumbu ya M-Ai', 'M-Ai Memory')}
-              className={`relative flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors sm:h-10 sm:w-10 ${
-                memoryPanelOpen ? 'bg-white/25' : 'hover:bg-white/15'
-              }`}
-            >
-              <Brain className="h-[18px] w-[18px]" aria-hidden="true" />
-            </button>
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+            {isAiManager && onOpenAiAccessManager && (
+              <button
+                type="button"
+                onClick={onOpenAiAccessManager}
+                title={
+                  aiAccessLockedGlobally
+                    ? tr('M-Ai Imefungwa · Bonyeza Kudhibiti Wanachama', 'M-Ai Locked · Tap to Manage Members')
+                    : tr('Dhibiti Ruhusa za M-Ai', 'Manage M-Ai Access')
+                }
+                aria-label={tr('Dhibiti Ruhusa za M-Ai', 'Manage M-Ai Access')}
+                className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold transition-colors ${
+                  aiAccessLockedGlobally
+                    ? activeMAiTheme.isDark
+                      ? 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                      : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100'
+                    : activeMAiTheme.isDark
+                      ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                      : 'bg-emerald-50 text-[#008069] ring-1 ring-emerald-200 hover:bg-emerald-100'
+                }`}
+              >
+                <Lock className="h-3 w-3" aria-hidden="true" />
+                <span className="hidden sm:inline">
+                  {aiAccessLockedGlobally ? tr('Ruhusa', 'Access') : tr('Wazi', 'Open')}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -2105,23 +2577,17 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                 setMemoryPanelOpen(false);
                 setThemeDrawerOpen((v) => !v);
               }}
-              aria-label={tr('Badili Mandhari ya M-Ai', 'Change M-Ai Theme')}
-              title={tr('Mandhari ya M-Ai (Themes)', 'M-Ai Themes')}
-              className={`flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors sm:h-10 sm:w-10 ${
-                themeDrawerOpen ? 'bg-white/25' : 'hover:bg-white/15'
+              aria-label={tr('Badili Mandhari & Picha ya Nyuma', 'Change Theme & Background Photo')}
+              title={tr('Mandhari & Picha', 'Themes & Photo')}
+              className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
+                themeDrawerOpen
+                  ? 'bg-[#008069]/12 text-[#008069]'
+                  : activeMAiTheme.isDark
+                    ? 'text-white hover:bg-white/10'
+                    : 'text-[#54656F] hover:bg-slate-100'
               }`}
             >
-              <Palette className="h-[18px] w-[18px]" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleShareMAiLink()}
-              aria-label={tr('Shiriki link ya M-Ai', 'Share M-Ai link')}
-              title={tr('Shiriki link ya M-Ai', 'Share M-Ai link')}
-              className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 sm:h-10 sm:w-10"
-            >
-              <Share2 className="h-[18px] w-[18px]" aria-hidden="true" />
+              <Palette className="h-[19px] w-[19px]" aria-hidden="true" />
             </button>
 
             <button
@@ -2129,9 +2595,11 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               onClick={handleStartNewChat}
               aria-label={tr('Mazungumzo mapya', 'New chat')}
               title={tr('Mazungumzo mapya', 'New chat')}
-              className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 sm:h-10 sm:w-10"
+              className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
+                activeMAiTheme.isDark ? 'text-white hover:bg-white/10' : 'text-[#111B21] hover:bg-slate-100'
+              }`}
             >
-              <MessageSquarePlus className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" aria-hidden="true" />
+              <NewLockedChatIcon className="h-[22px] w-[22px]" />
             </button>
 
             <button
@@ -2139,9 +2607,11 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               onClick={() => setDrawerOpen(true)}
               aria-label={tr('Historia ya mazungumzo', 'Conversation history')}
               title={tr('Historia', 'History')}
-              className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 sm:h-10 sm:w-10 lg:hidden"
+              className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors lg:hidden ${
+                activeMAiTheme.isDark ? 'text-white hover:bg-white/10' : 'text-[#54656F] hover:bg-slate-100'
+              }`}
             >
-              <History className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" aria-hidden="true" />
+              <History className="h-[19px] w-[19px]" aria-hidden="true" />
             </button>
 
             <div className="relative" ref={menuRef}>
@@ -2150,22 +2620,53 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                 onClick={() => setMenuOpen((prev) => !prev)}
                 aria-label={tr('Chaguo zaidi', 'More options')}
                 aria-expanded={menuOpen}
-                className="flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors hover:bg-white/15 sm:h-10 sm:w-10"
+                className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
+                  activeMAiTheme.isDark ? 'text-white hover:bg-white/10' : 'text-[#111B21] hover:bg-slate-100'
+                }`}
               >
-                <MoreVertical className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" aria-hidden="true" />
+                <MoreVertical className="h-[20px] w-[20px]" aria-hidden="true" />
               </button>
 
               {menuOpen && (
-                <div className="absolute right-0 top-full z-40 mt-1.5 w-60 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-slate-800 shadow-xl">
+                <div className="absolute right-0 top-full z-40 mt-1.5 w-64 overflow-hidden rounded-2xl border border-slate-200 bg-white py-1.5 text-[#111B21] shadow-xl">
+                  {isAiManager && onOpenAiAccessManager && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenAiAccessManager();
+                      }}
+                      className="flex min-h-[42px] w-full items-center gap-2.5 bg-amber-50/60 px-3.5 text-left text-[13px] font-semibold text-amber-900 hover:bg-amber-100/70"
+                    >
+                      <UserCheck className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                      <span>{tr('Dhibiti Ruhusa za M-Ai (Wanachama)', 'Manage M-Ai Member Access')}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
+                      setThemeDrawerOpen(false);
+                      setMemoryPanelOpen((v) => !v);
+                      setUserMemory(loadAiUserMemory(uid));
+                    }}
+                    className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium hover:bg-slate-50"
+                  >
+                    <Brain className="h-4 w-4 text-[#008069]" aria-hidden="true" />
+                    <span>{tr('Kumbukumbu ya M-Ai (Memory)', 'M-Ai Memory')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setMemoryPanelOpen(false);
                       setThemeDrawerOpen((v) => !v);
                     }}
                     className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium hover:bg-slate-50"
                   >
-                    <Palette className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                    <Palette className="h-4 w-4 text-[#008069]" aria-hidden="true" />
                     <span>{tr('Badili Mandhari (Themes)', 'Change M-Ai Theme')}</span>
                   </button>
 
@@ -2174,7 +2675,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                     onClick={() => void handleShareMAiLink()}
                     className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium hover:bg-slate-50"
                   >
-                    <Share2 className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                    <Share2 className="h-4 w-4 text-[#008069]" aria-hidden="true" />
                     <span>{tr('Shiriki / Nakili Link ya M-Ai', 'Share / Copy M-Ai Link')}</span>
                   </button>
 
@@ -2183,7 +2684,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                     onClick={() => openStudio('editor')}
                     className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium hover:bg-slate-50"
                   >
-                    <SlidersHorizontal className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                    <SlidersHorizontal className="h-4 w-4 text-[#008069]" aria-hidden="true" />
                     <span>{tr('M-Ai Studio (Picha/Katuni)', 'M-Ai Visual Studio')}</span>
                   </button>
 
@@ -2208,9 +2709,9 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                       className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium hover:bg-slate-50"
                     >
                       {activeConversation.pinned ? (
-                        <PinOff className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                        <PinOff className="h-4 w-4 text-[#008069]" aria-hidden="true" />
                       ) : (
-                        <Pin className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                        <Pin className="h-4 w-4 text-[#008069]" aria-hidden="true" />
                       )}
                       <span>
                         {activeConversation.pinned
@@ -2228,10 +2729,12 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                     }}
                     className="flex min-h-[42px] w-full items-center gap-2.5 px-3.5 text-left text-[13px] font-medium hover:bg-slate-50"
                   >
-                    {health?.online === false ? (
+                    {checkingHealth ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-[#008069]" aria-hidden="true" />
+                    ) : health?.online === false ? (
                       <WifiOff className="h-4 w-4 text-rose-600" aria-hidden="true" />
                     ) : (
-                      <Wifi className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                      <Wifi className="h-4 w-4 text-[#008069]" aria-hidden="true" />
                     )}
                     <span>{tr('Kagua hali ya mtandao', 'Check connection')}</span>
                   </button>
@@ -2263,20 +2766,27 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
           </div>
         </header>
 
-        {/* Inline M-Ai Theme Strip (NOT a popup!) */}
+        {/* Inline M-Ai Theme & Personal Wallpaper Strip */}
         {themeDrawerOpen && (
           <div
             className={`shrink-0 border-b px-3 py-2.5 transition-colors sm:px-5 ${
               activeMAiTheme.isDark
-                ? 'border-white/10 bg-slate-900/95 text-slate-100'
+                ? 'border-white/10 bg-[#111B21]/95 text-slate-100'
                 : 'border-slate-200 bg-white/95 text-slate-800'
             }`}
           >
+            <input
+              ref={wallpaperInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => void handleUploadCustomWallpaper(e)}
+            />
             <div className="flex items-center justify-between gap-2 pb-2">
               <div className="flex min-w-0 items-center gap-2">
                 <Palette className="h-4 w-4 shrink-0 text-[#00A884]" aria-hidden="true" />
                 <span className="truncate text-xs font-bold">
-                  {tr('Chagua Mandhari ya M-Ai (Yanahifadhiwa kwako tu)', 'Choose M-Ai Theme (Saved locally)')}
+                  {tr('Mandhari & Picha ya Nyuma ya M-Ai', 'M-Ai Theme & Custom Background')}
                 </span>
               </div>
               <button
@@ -2290,9 +2800,10 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
-            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+
+            <div className="flex items-center gap-2 overflow-x-auto pb-2">
               {MAI_THEMES.map((preset) => {
-                const selected = preset.id === activeMAiTheme.id;
+                const selected = !customWallpaper && preset.id === activeMAiTheme.id;
                 return (
                   <button
                     key={preset.id}
@@ -2312,7 +2823,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                     >
                       {selected && (
                         <Check
-                          className={`h-3.5 w-3.5 ${preset.isDark ? 'text-emerald-300' : 'text-[#075E54]'}`}
+                          className={`h-3.5 w-3.5 ${preset.isDark ? 'text-emerald-300' : 'text-[#008069]'}`}
                           strokeWidth={3}
                         />
                       )}
@@ -2333,6 +2844,113 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                 );
               })}
             </div>
+
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 border-t pt-2 ${
+                activeMAiTheme.isDark ? 'border-white/10' : 'border-slate-100'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => wallpaperInputRef.current?.click()}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#008069] px-3 py-1.5 text-[11.5px] font-semibold text-white transition-colors hover:bg-[#016b58]"
+                >
+                  <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    {customWallpaper
+                      ? tr('Badili Picha Binafsi', 'Change Photo')
+                      : tr('Weka Picha Binafsi', 'Upload Photo')}
+                  </span>
+                </button>
+
+                {customWallpaper ? (
+                  <>
+                    <img
+                      src={customWallpaper.dataUrl}
+                      alt={tr('Picha ya nyuma', 'Custom wallpaper')}
+                      className="h-8 w-8 rounded-md border border-slate-300 object-cover"
+                    />
+                    <div className="flex items-center gap-1">
+                      <span className="text-[11px] font-medium opacity-75">
+                        {tr('Ufifishaji:', 'Fade:')}
+                      </span>
+                      {[
+                        { label: tr('Angavu', 'Clear'), val: 0.14 },
+                        { label: tr('Fifivu', 'Soft'), val: 0.35 },
+                        { label: tr('Zito', 'Deep'), val: 0.62 },
+                      ].map((opt) => (
+                        <button
+                          key={opt.val}
+                          type="button"
+                          onClick={() => handleUpdateWallpaperSettings({ dimOpacity: opt.val })}
+                          className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                            Math.abs(customWallpaper.dimOpacity - opt.val) < 0.08
+                              ? 'bg-[#008069] text-white'
+                              : activeMAiTheme.isDark
+                                ? 'bg-white/10 text-slate-200 hover:bg-white/20'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateWallpaperSettings({
+                            isDarkBackdrop: !customWallpaper.isDarkBackdrop,
+                          })
+                        }
+                        className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                          activeMAiTheme.isDark
+                            ? 'bg-white/10 text-slate-200 hover:bg-white/20'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {customWallpaper.isDarkBackdrop ? tr('Modi: Giza', 'Dark') : tr('Modi: Nuru', 'Light')}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleClearCustomWallpaper}
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tr('Ondoa Picha', 'Remove Photo')}</span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="flex items-center gap-1">
+                    <span className="text-[11px] font-medium opacity-75">
+                      {tr('Michoro ya nyuma:', 'Pattern:')}
+                    </span>
+                    {(
+                      [
+                        { id: 'faint', label: tr('Fifivu (Mbali)', 'Faint') },
+                        { id: 'medium', label: tr('Kawaida', 'Medium') },
+                        { id: 'none', label: tr('Zima', 'Off') },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSelectDoodleLevel(opt.id)}
+                        className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                          doodleLevel === opt.id
+                            ? 'bg-[#008069] text-white'
+                            : activeMAiTheme.isDark
+                              ? 'bg-white/10 text-slate-200 hover:bg-white/20'
+                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -2347,7 +2965,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
           >
             <div className="flex items-center justify-between gap-2 pb-2">
               <div className="inline-flex items-center gap-1.5 text-xs font-bold">
-                <Brain className="h-3.5 w-3.5 text-[#075E54]" aria-hidden="true" />
+                <Brain className="h-3.5 w-3.5 text-[#008069]" aria-hidden="true" />
                 <span>
                   {tr('Kumbukumbu ya M-Ai', 'M-Ai Memory')} ({userMemory.facts.length + userMemory.entries.length})
                 </span>
@@ -2415,107 +3033,134 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
         {/* FULL-PAGE Scrollable Chat Stage */}
         <div className="relative flex min-h-0 flex-1 flex-col">
         <div
+          ref={chatScrollRef}
+          onScroll={handleChatScroll}
           className="flex-1 overflow-y-auto overscroll-contain"
         >
-          <div className="flex min-h-full w-full flex-col px-1.5 py-3 sm:px-4 lg:px-6">
+          <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col px-2.5 py-3 sm:px-5 lg:px-7">
             {messages.length === 0 ? (
               <div className="my-auto flex w-full flex-col items-center justify-center py-6">
-                <div className="flex w-full max-w-4xl flex-col items-center text-center">
-                  <NavSectionIcon section="ai" className="h-14 w-14 shadow-sm" />
-                  <h2
-                    className={`mt-3 font-display text-[24px] font-semibold leading-tight sm:text-[28px] ${
-                      activeMAiTheme.isDark ? 'text-white' : 'text-[#0E2640]'
-                    }`}
-                    style={{ textWrap: 'balance' }}
-                  >
-                    {(() => {
-                      const firstName =
-                        userDisplayName && userDisplayName.trim().toLowerCase() !== 'mwanachama'
-                          ? userDisplayName.trim().split(/\s+/)[0]
-                          : '';
-                      return firstName
-                        ? tr(
-                            `Habari ${firstName}! Nikusaidie nini leo?`,
-                            `Hey ${firstName}! How can I help today?`
-                          )
-                        : tr('Nikusaidie nini leo?', 'How can I help today?');
-                    })()}
-                  </h2>
-                  <p
-                    className={`mt-1.5 max-w-2xl text-[14px] leading-relaxed ${
-                      activeMAiTheme.isDark ? 'text-slate-300' : 'text-slate-600'
-                    }`}
-                  >
-                    {tr(
-                      'Uliza chochote, tatua maswali na fomula za Hisabati, Kemia, Fizikia na Biolojia, pakia picha/PDF, andika code zenye live preview, au hamisha PDF na Excel.',
-                      'Ask anything, solve Math, Chemistry, Physics, and Biology formulas step by step, upload images/PDFs, write code with live preview, or export PDF and Excel.'
-                    )}
-                  </p>
+                <div className="flex w-full max-w-2xl flex-col items-center text-center">
+                  <div className="mb-3 rounded-lg px-3 py-1 text-[11.5px] font-medium shadow-2xs" style={{ backgroundColor: activeMAiTheme.dateBadgeBg, color: activeMAiTheme.dateBadgeText }}>
+                    {tr('Leo', 'Today')}
+                  </div>
+                  <div className="w-full rounded-[20px] px-5 py-6 shadow-[0_1px_2px_rgba(11,20,26,0.08)]" style={{ backgroundColor: activeMAiTheme.peerBubbleBg, color: activeMAiTheme.peerBubbleText }}>
+                    <div className="mx-auto flex justify-center">
+                      <MAiOrbitalLogo className="h-12 w-12" />
+                    </div>
+                    <h2
+                      className={`mt-3 font-display text-[21px] font-semibold leading-tight sm:text-[25px] ${
+                        activeMAiTheme.isDark ? 'text-white' : 'text-[#111B21]'
+                      }`}
+                      style={{ textWrap: 'balance' }}
+                    >
+                      {(() => {
+                        const firstName =
+                          userDisplayName && userDisplayName.trim().toLowerCase() !== 'mwanachama'
+                            ? userDisplayName.trim().split(/\s+/)[0]
+                            : '';
+                        return firstName
+                          ? tr(
+                              `Habari ${firstName}! Nikusaidie nini leo?`,
+                              `Hey ${firstName}! How can I help today?`
+                            )
+                          : tr('Nikusaidie nini leo?', 'How can I help today?');
+                      })()}
+                    </h2>
+                    <p
+                      className={`mx-auto mt-1.5 max-w-xl text-[13.5px] leading-relaxed ${
+                        activeMAiTheme.isDark ? 'text-slate-300' : 'text-[#54656F]'
+                      }`}
+                    >
+                      {tr(
+                        'Uliza chochote, tatua maswali na fomula za Hisabati, Kemia, Fizikia na Biolojia, pakia picha/PDF, andika code zenye live preview, au hamisha PDF na Excel.',
+                        'Ask anything, solve Math, Chemistry, Physics, and Biology formulas step by step, upload images/PDFs, write code with live preview, or export PDF and Excel.'
+                      )}
+                    </p>
 
-                  <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                    {quickPrompts.map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <button
-                          key={item.title}
-                          type="button"
-                          onClick={() =>
-                            void dispatchMessage(item.prompt, activeConvId, messages, [], true)
-                          }
-                          className={`flex min-h-[72px] items-start gap-3 rounded-2xl border p-3.5 text-left transition-colors active:scale-[0.99] ${
-                            activeMAiTheme.isDark
-                              ? 'border-white/15 bg-white/5 hover:border-emerald-400/50 hover:bg-white/10'
-                              : 'border-slate-200 bg-white hover:border-[#075E54]/40 hover:bg-emerald-50/40'
-                          }`}
-                        >
-                          <span
-                            className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                    <div className="mt-5 grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
+                      {quickPrompts.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <button
+                            key={item.title}
+                            type="button"
+                            onClick={() =>
+                              void dispatchMessage(item.prompt, activeConvId, messages, [], true)
+                            }
+                            className={`flex items-start gap-2.5 rounded-2xl p-3 text-left transition-colors active:scale-[0.99] ${
                               activeMAiTheme.isDark
-                                ? 'bg-emerald-500/15 text-emerald-300'
-                                : 'bg-[#075E54]/10 text-[#075E54]'
+                                ? 'bg-white/5 hover:bg-white/10'
+                                : 'bg-[#F7F8FA] hover:bg-[#EFEAE2]/70'
                             }`}
                           >
-                            <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
-                          </span>
-                          <span className="min-w-0">
                             <span
-                              className={`block text-[13.5px] font-semibold ${
-                                activeMAiTheme.isDark ? 'text-white' : 'text-[#0E2640]'
+                              className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+                                activeMAiTheme.isDark
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-[#008069]/10 text-[#008069]'
                               }`}
                             >
-                              {item.title}
+                              <Icon className="h-4 w-4" aria-hidden="true" />
                             </span>
-                            <span
-                              className={`mt-0.5 line-clamp-2 block text-[12px] leading-snug ${
-                                activeMAiTheme.isDark ? 'text-slate-300' : 'text-slate-600'
-                              }`}
-                            >
-                              {item.prompt}
+                            <span className="min-w-0">
+                              <span
+                                className={`block text-[13px] font-semibold ${
+                                  activeMAiTheme.isDark ? 'text-white' : 'text-[#111B21]'
+                                }`}
+                              >
+                                {item.title}
+                              </span>
+                              <span
+                                className={`mt-0.5 line-clamp-2 block text-[11.5px] leading-snug ${
+                                  activeMAiTheme.isDark ? 'text-slate-300' : 'text-[#54656F]'
+                                }`}
+                              >
+                                {item.prompt}
+                              </span>
                             </span>
-                          </span>
-                        </button>
-                      );
-                    })}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="w-full space-y-4">
+              <div className="w-full space-y-3">
                 {messages.map((msg, idx) => {
                   const isUser = msg.role === 'user';
                   const isLastAssistant = !isUser && idx === messages.length - 1;
                   const hasTables = !isUser && parseMarkdownTables(msg.content).length > 0;
+                  const prevMsg = idx > 0 ? messages[idx - 1] : null;
+                  const prevDay = prevMsg ? formatDayDividerLabel(prevMsg.createdAt) : '';
+                  const curDay = formatDayDividerLabel(msg.createdAt);
+                  const showDayPill = idx === 0 || curDay !== prevDay;
 
                   if (isUser) {
                     return (
-                      <div key={msg.id} className="flex w-full flex-col items-end">
-                        <div
-                          className="max-w-[82%] rounded-2xl rounded-tr-md px-4 py-2.5 text-[14.5px] leading-relaxed shadow-sm sm:max-w-[66%]"
-                          style={{
-                            backgroundColor: activeMAiTheme.ownBubbleBg,
-                            color: activeMAiTheme.ownBubbleText,
-                          }}
-                        >
+                      <React.Fragment key={msg.id}>
+                        {showDayPill && (
+                          <div className="flex justify-center py-1">
+                            <span
+                              className="rounded-lg px-3 py-1 text-[11.5px] font-medium shadow-2xs"
+                              style={{
+                                backgroundColor: activeMAiTheme.dateBadgeBg,
+                                color: activeMAiTheme.dateBadgeText,
+                              }}
+                            >
+                              {curDay}
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex w-full flex-col items-end">
+                          <div
+                            className="max-w-[84%] rounded-[18px] rounded-tr-[4px] px-3.5 py-2.5 text-[14.5px] leading-relaxed shadow-[0_1px_1.5px_rgba(11,20,26,0.08)] sm:max-w-[70%]"
+                            style={{
+                              backgroundColor: activeMAiTheme.ownBubbleBg,
+                              color: activeMAiTheme.ownBubbleText,
+                            }}
+                          >
                           {msg.attachments && msg.attachments.length > 0 && (
                             <div className="mb-2 flex flex-wrap gap-1.5">
                               {msg.attachments.map((att, aIdx) =>
@@ -2580,6 +3225,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                           {formatMsgTime(msg.createdAt)}
                         </span>
                       </div>
+                      </React.Fragment>
                     );
                   }
 
@@ -2589,14 +3235,28 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                     : msg.content;
 
                   return (
-                    <div key={msg.id} className="w-full">
+                    <React.Fragment key={msg.id}>
+                      {showDayPill && (
+                        <div className="flex justify-center py-1">
+                          <span
+                            className="rounded-lg px-3 py-1 text-[11.5px] font-medium shadow-2xs"
+                            style={{
+                              backgroundColor: activeMAiTheme.dateBadgeBg,
+                              color: activeMAiTheme.dateBadgeText,
+                            }}
+                          >
+                            {curDay}
+                          </span>
+                        </div>
+                      )}
+                    <div className="w-full">
                       <div
-                        className={`w-full overflow-hidden rounded-2xl border px-3.5 py-3.5 shadow-xs sm:px-6 ${
+                        className={`w-full overflow-hidden rounded-[18px] px-4 py-3.5 shadow-[0_1px_1.5px_rgba(11,20,26,0.08)] sm:px-5 ${
                           msg.error
-                            ? 'border-rose-200 bg-rose-50 text-rose-800'
+                            ? 'border border-rose-200 bg-rose-50 text-rose-800'
                             : activeMAiTheme.isDark
-                              ? 'border-white/10'
-                              : 'border-slate-200/90'
+                              ? 'border border-white/10'
+                              : ''
                         }`}
                         style={
                           msg.error
@@ -2944,6 +3604,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                         );
                       })()}
                     </div>
+                    </React.Fragment>
                   );
                 })}
 
@@ -3003,21 +3664,98 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
             <div ref={scrollEndRef} className="h-2 shrink-0" />
           </div>
         </div>
+
+        {/* Floating WhatsApp Scroll-to-Bottom Button */}
+        {showScrollDown && (
+          <button
+            type="button"
+            onClick={scrollToBottom}
+            aria-label={tr('Shuka chini', 'Scroll to bottom')}
+            className="absolute right-3.5 bottom-3 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/70 bg-white text-[#54656F] shadow-md transition-transform hover:scale-105 active:scale-95"
+          >
+            <ChevronsDown className="h-[18px] w-[18px]" aria-hidden="true" />
+          </button>
+        )}
         </div>
 
-        {/* FULL-PAGE Sticky mobile-safe composer */}
+        {/* WhatsApp-Style Floating Bottom Composer */}
         <div
-          className={`shrink-0 border-t px-2.5 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:px-5 lg:px-7 ${
-            activeMAiTheme.isDark ? 'border-white/10 text-slate-100' : 'border-slate-200'
-          }`}
-          style={{ backgroundColor: activeMAiTheme.footerBackground }}
+          className="shrink-0 px-2 pt-1.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] sm:px-5 lg:px-7"
+          style={{
+            backgroundColor:
+              activeMAiTheme.footerBackground && activeMAiTheme.footerBackground !== 'transparent'
+                ? activeMAiTheme.footerBackground
+                : 'transparent',
+          }}
         >
+          {quickTrayOpen && (
+            <div className="mb-2 rounded-2xl border border-slate-200/80 bg-white p-2.5 shadow-md">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <div
+                  className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100/90 p-0.5 text-[11px] font-semibold text-slate-600"
+                  role="group"
+                  aria-label={tr('Urefu wa majibu', 'Answer depth')}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleSelectResponseMode('standard')}
+                    className={`rounded-md px-2.5 py-1 transition-colors ${
+                      responseMode === 'standard'
+                        ? 'bg-[#008069] text-white shadow-xs'
+                        : 'hover:text-slate-900'
+                    }`}
+                  >
+                    {tr('Kawaida', 'Standard')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectResponseMode('deep')}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors ${
+                      responseMode === 'deep'
+                        ? 'bg-[#008069] text-white shadow-xs'
+                        : 'hover:text-slate-900'
+                    }`}
+                  >
+                    <BookOpen className="h-3 w-3" aria-hidden="true" />
+                    <span>{tr('Kina / Article', 'Deep Article')}</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickTrayOpen(false);
+                    openStudio('editor');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-[#008069] hover:bg-emerald-100"
+                >
+                  <Palette className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('M-Ai Studio (Picha/Poster)', 'M-Ai Studio')}</span>
+                </button>
+              </div>
+              <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {quickPrompts.map((item) => (
+                  <button
+                    key={item.title}
+                    type="button"
+                    onClick={() => {
+                      setQuickTrayOpen(false);
+                      void dispatchMessage(item.prompt, activeConvId, messages, [], true);
+                    }}
+                    className="shrink-0 rounded-full border border-slate-200 bg-[#F7F8FA] px-3 py-1 text-[11.5px] font-medium text-[#111B21] hover:bg-emerald-50 hover:text-[#008069]"
+                  >
+                    {item.title}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {pendingAttachments.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-2">
               {pendingAttachments.map((att, idx) => (
                 <div
                   key={`${att.name}-${idx}`}
-                  className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[12px] text-slate-800"
+                  className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[12px] text-slate-800 shadow-xs"
                 >
                   {att.kind === 'image' && att.previewUrl ? (
                     <img
@@ -3026,9 +3764,9 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                       className="h-7 w-7 rounded object-cover"
                     />
                   ) : att.kind === 'audio' ? (
-                    <Mic className="h-4 w-4 text-rose-600 shrink-0" aria-hidden="true" />
+                    <Mic className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
                   ) : (
-                    <FileText className="h-4 w-4 text-[#075E54]" aria-hidden="true" />
+                    <FileText className="h-4 w-4 text-[#008069]" aria-hidden="true" />
                   )}
                   <div className="min-w-0 leading-tight">
                     <p className="max-w-[160px] truncate font-medium">{att.name}</p>
@@ -3057,7 +3795,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
           )}
 
           {isListeningVoice && (
-            <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2 text-rose-900">
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2 text-rose-900 shadow-xs">
               <div className="flex items-center gap-2 text-[13px] font-semibold">
                 <span className="h-2.5 w-2.5 animate-ping rounded-full bg-rose-600" aria-hidden="true" />
                 <span>{tr('Inarekodi Voice Note…', 'Recording voice note…')}</span>
@@ -3085,7 +3823,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
                 <button
                   type="button"
                   onClick={() => stopVoiceNoteRecording('send')}
-                  className="inline-flex h-8 items-center gap-1 rounded-full bg-[#075E54] px-3 text-[11.5px] font-semibold text-white hover:bg-[#064d45]"
+                  className="inline-flex h-8 items-center gap-1 rounded-full bg-[#008069] px-3 text-[11.5px] font-semibold text-white hover:bg-[#016c58]"
                 >
                   <Send className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{tr('Tuma', 'Send')}</span>
@@ -3094,47 +3832,7 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
             </div>
           )}
 
-          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
-            <div
-              className={`inline-flex items-center rounded-lg border p-0.5 text-[11px] font-semibold ${
-                activeMAiTheme.isDark
-                  ? 'border-white/15 bg-white/5 text-slate-300'
-                  : 'border-slate-200 bg-slate-100/90 text-slate-600'
-              }`}
-              role="group"
-              aria-label={tr('Urefu wa majibu', 'Answer depth')}
-            >
-              <button
-                type="button"
-                onClick={() => handleSelectResponseMode('standard')}
-                className={`rounded-md px-2.5 py-1 transition-colors ${
-                  responseMode === 'standard'
-                    ? 'bg-[#075E54] text-white shadow-xs'
-                    : activeMAiTheme.isDark
-                      ? 'hover:text-white'
-                      : 'hover:text-slate-900'
-                }`}
-              >
-                {tr('Kawaida', 'Standard')}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectResponseMode('deep')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-colors ${
-                  responseMode === 'deep'
-                    ? 'bg-[#075E54] text-white shadow-xs'
-                    : activeMAiTheme.isDark
-                      ? 'hover:text-white'
-                      : 'hover:text-slate-900'
-                }`}
-              >
-                <BookOpen className="h-3 w-3" aria-hidden="true" />
-                <span>{tr('Kina / Article', 'Deep Article')}</span>
-              </button>
-            </div>
-          </div>
-
-          <form onSubmit={handleSubmit} className="flex w-full items-end gap-1.5 sm:gap-2">
+          <form onSubmit={handleSubmit} className="mx-auto flex w-full max-w-4xl items-end gap-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -3143,101 +3841,132 @@ export const MaloshaAiView: React.FC<MaloshaAiViewProps> = ({
               onChange={(e) => void handleFileChange(e)}
               className="hidden"
             />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={(e) => void handleFileChange(e)}
+              className="hidden"
+            />
 
-            <button
-              type="button"
-              disabled={processingFile || isSending}
-              onClick={() => fileInputRef.current?.click()}
-              aria-label={tr('Ambatanisha picha au faili', 'Attach image or document')}
-              title={tr('Pakia picha, sauti au PDF/faili', 'Upload image, audio, or PDF/document')}
-              className={`flex h-[46px] w-[42px] shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
-                activeMAiTheme.isDark
-                  ? 'text-slate-200 hover:bg-white/10 hover:text-emerald-300'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#075E54]'
-              }`}
-            >
-              {processingFile ? (
-                <Loader2 className="h-5 w-5 animate-spin text-[#00A884]" aria-hidden="true" />
-              ) : (
-                <Paperclip className="h-5 w-5" aria-hidden="true" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openStudio('editor')}
-              aria-label={tr('M-Ai Studio', 'M-Ai Studio')}
-              title={tr('Hariri Picha, Katuni & Poster', 'Edit Photos, Cartoons & Posters')}
-              className={`flex h-[46px] w-[42px] shrink-0 items-center justify-center rounded-full transition-colors ${
-                activeMAiTheme.isDark
-                  ? 'text-slate-200 hover:bg-white/10 hover:text-emerald-300'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#075E54]'
-              }`}
-            >
-              <Palette className="h-5 w-5" aria-hidden="true" />
-            </button>
-
+            {/* Single White Pill Composer Input Matching WhatsApp Meta AI */}
             <div
-              className={`flex min-h-[46px] flex-1 items-end rounded-2xl border px-3.5 py-2 transition-colors ${
+              className={`flex min-h-[48px] flex-1 items-end gap-1 rounded-[26px] px-2 py-1.5 shadow-[0_1px_2px_rgba(11,20,26,0.12)] ${
                 activeMAiTheme.isDark
-                  ? 'border-white/15 bg-white/10 focus-within:border-emerald-400 focus-within:bg-white/15'
-                  : 'border-slate-300 bg-[#F8FAFC] focus-within:border-[#075E54] focus-within:bg-white'
+                  ? 'border border-white/10 bg-[#202C33]'
+                  : 'bg-white'
               }`}
             >
+              <button
+                type="button"
+                onClick={() => setQuickTrayOpen((prev) => !prev)}
+                aria-label={tr('Msaada wa haraka & mtindo', 'Quick prompts & mode')}
+                title={tr('Vidokezo & Mtindo wa Majibu', 'Quick Prompts & Answer Mode')}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
+                  quickTrayOpen
+                    ? 'text-[#008069]'
+                    : activeMAiTheme.isDark
+                      ? 'text-slate-300 hover:bg-white/10'
+                      : 'text-[#54656F] hover:bg-slate-100'
+                }`}
+              >
+                <Smile className="h-[22px] w-[22px]" aria-hidden="true" />
+              </button>
+
               <textarea
                 ref={textareaRef}
                 rows={1}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder={tr('Andika swali lako hapa…', 'Ask M-Ai anything…')}
+                placeholder={tr('Ujumbe', 'Message')}
                 disabled={isSending}
-                className={`max-h-[136px] min-h-[26px] w-full resize-none bg-transparent text-[15px] leading-snug focus:outline-none disabled:opacity-60 ${
+                className={`max-h-[136px] min-h-[34px] w-full resize-none bg-transparent py-1.5 text-[15.5px] leading-snug focus:outline-none disabled:opacity-60 ${
                   activeMAiTheme.isDark
-                    ? 'text-white placeholder:text-slate-300'
-                    : 'text-slate-900 placeholder:text-slate-500'
+                    ? 'text-white placeholder:text-slate-400'
+                    : 'text-[#111B21] placeholder:text-[#667781]'
                 }`}
               />
+
+              <button
+                type="button"
+                disabled={processingFile || isSending}
+                onClick={() => fileInputRef.current?.click()}
+                aria-label={tr('Ambatanisha faili au sauti', 'Attach file or audio')}
+                title={tr('Pakia picha, sauti au PDF/faili', 'Upload image, audio, or PDF/document')}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
+                  activeMAiTheme.isDark
+                    ? 'text-slate-300 hover:bg-white/10'
+                    : 'text-[#54656F] hover:bg-slate-100'
+                }`}
+              >
+                {processingFile ? (
+                  <Loader2 className="h-5 w-5 animate-spin text-[#008069]" aria-hidden="true" />
+                ) : (
+                  <Paperclip className="h-[20px] w-[20px]" aria-hidden="true" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={processingFile || isSending}
+                onClick={() => cameraInputRef.current?.click()}
+                aria-label={tr('Piga picha au chagua picha', 'Take or attach photo')}
+                title={tr('Piga / Pakia Picha', 'Camera / Photo')}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
+                  activeMAiTheme.isDark
+                    ? 'text-slate-300 hover:bg-white/10'
+                    : 'text-[#54656F] hover:bg-slate-100'
+                }`}
+              >
+                <Camera className="h-[20px] w-[20px]" aria-hidden="true" />
+              </button>
             </div>
 
-            <button
-              type="button"
-              disabled={isSending}
-              onClick={() => void handleToggleVoiceDictation()}
-              aria-label={isListeningVoice ? tr('Simamisha Voice Note', 'Stop voice note') : tr('Rekodi Voice Note', 'Record voice note')}
-              title={isListeningVoice ? tr('Inarekodi… bonyeza kumalizia', 'Recording… tap to finish') : tr('Rekodi Voice Note', 'Record Voice Note')}
-              className={`flex h-[46px] w-[42px] shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
-                isListeningVoice
-                  ? 'animate-pulse bg-rose-600 text-white'
-                  : activeMAiTheme.isDark
-                    ? 'text-slate-200 hover:bg-white/10 hover:text-emerald-300'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-[#075E54]'
-              }`}
-            >
-              {isListeningVoice ? (
-                <MicOff className="h-5 w-5" aria-hidden="true" />
-              ) : (
-                <Mic className="h-5 w-5" aria-hidden="true" />
-              )}
-            </button>
-
+            {/* Right Circular WhatsApp Dark Green Mic / Send / Stop Action Button */}
             {isSending || streamingState ? (
               <button
                 type="button"
                 onClick={handleStop}
                 aria-label={tr('Simamisha', 'Stop')}
-                className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-rose-600 text-white shadow-sm transition-colors hover:bg-rose-700 active:scale-[0.97]"
+                className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full bg-rose-600 text-white shadow-sm transition-transform hover:bg-rose-700 active:scale-[0.96]"
               >
                 <Square className="h-4 w-4 fill-current" aria-hidden="true" />
               </button>
-            ) : (
+            ) : draft.trim() || pendingAttachments.length > 0 ? (
               <button
                 type="submit"
-                disabled={!draft.trim() && pendingAttachments.length === 0}
                 aria-label={tr('Tuma swali', 'Send message')}
-                className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white shadow-sm transition-colors hover:bg-[#064d45] active:scale-[0.97] disabled:bg-slate-300 disabled:text-slate-500"
+                className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full bg-[#008069] text-white shadow-sm transition-transform hover:bg-[#016c58] active:scale-[0.96]"
               >
-                <Send className="h-[19px] w-[19px]" aria-hidden="true" />
+                <Send className="h-[20px] w-[20px]" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleToggleVoiceDictation()}
+                aria-label={
+                  isListeningVoice
+                    ? tr('Simamisha Voice Note', 'Stop voice note')
+                    : tr('Rekodi Voice Note', 'Record voice note')
+                }
+                title={
+                  isListeningVoice
+                    ? tr('Inarekodi… bonyeza kumalizia', 'Recording… tap to finish')
+                    : tr('Rekodi Voice Note', 'Record Voice Note')
+                }
+                className={`flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-full shadow-sm transition-transform active:scale-[0.96] ${
+                  isListeningVoice
+                    ? 'animate-pulse bg-rose-600 text-white'
+                    : 'bg-[#008069] text-white hover:bg-[#016c58]'
+                }`}
+              >
+                {isListeningVoice ? (
+                  <MicOff className="h-[21px] w-[21px]" aria-hidden="true" />
+                ) : (
+                  <Mic className="h-[21px] w-[21px]" aria-hidden="true" />
+                )}
               </button>
             )}
           </form>

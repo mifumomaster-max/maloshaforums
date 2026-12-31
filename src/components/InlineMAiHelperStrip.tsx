@@ -3,8 +3,10 @@ import type { User } from 'firebase/auth';
 import {
   Bot,
   Check,
+  Clock,
   Copy,
   ListChecks,
+  Lock,
   Plus,
   Replace,
   Send,
@@ -13,7 +15,18 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import {
+  submitAiAccessRequest,
+  subscribeAiAccessSettings,
+  subscribeMyAiAccessRequest,
+} from '../services/forumService';
 import { sendMaloshaAiMessage } from '../services/maloshaAiService';
+import {
+  AiAccessRequest,
+  AiAccessSettings,
+  DEFAULT_AI_ACCESS_SETTINGS,
+  hasUserMaloshaAiAccess,
+} from '../types';
 import { CompactScienceMarkdown } from './FormulaRenderer';
 
 export type InlineMAiMode = 'mchat' | 'slide' | 'diary';
@@ -121,10 +134,28 @@ export const InlineMAiHelperStrip: React.FC<InlineMAiHelperStripProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [copied, setCopied] = useState(false);
   const [lastActionId, setLastActionId] = useState<string>('');
+  const [aiAccessSettings, setAiAccessSettings] = useState<AiAccessSettings>(DEFAULT_AI_ACCESS_SETTINGS);
+  const [myAiRequest, setMyAiRequest] = useState<AiAccessRequest | null>(null);
+  const [requestBusy, setRequestBusy] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const revealTimerRef = useRef<number | null>(null);
   const isMountedRef = useRef(true);
+
+  const hasAiAccess = hasUserMaloshaAiAccess(user?.email, user?.uid, aiAccessSettings);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return subscribeAiAccessSettings((next) => setAiAccessSettings(next));
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !user?.uid || hasAiAccess) {
+      setMyAiRequest(null);
+      return;
+    }
+    return subscribeMyAiAccessRequest(user.uid, (req) => setMyAiRequest(req));
+  }, [isOpen, user?.uid, hasAiAccess]);
 
   const stopRevealAnimation = () => {
     if (revealTimerRef.current !== null) {
@@ -152,6 +183,74 @@ export const InlineMAiHelperStrip: React.FC<InlineMAiHelperStripProps> = ({
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  if (user && !hasAiAccess) {
+    const isPending = myAiRequest?.status === 'pending';
+    return (
+      <section
+        aria-label={tr('M-Ai Imefungwa', 'M-Ai Locked')}
+        className="mb-2.5 overflow-hidden rounded-2xl border border-amber-200 bg-amber-50/70 p-3 shadow-xs"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-600 text-white">
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+            <p className="truncate text-xs font-bold text-slate-900">
+              {tr('M-Ai imefungwa na Mmiliki/Msaidizi kwa sasa.', 'M-Ai is currently locked by Owner/Assistant.')}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-500 hover:bg-white"
+            aria-label={tr('Funga', 'Close')}
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          {isPending ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-800">
+              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+              {tr('Ombi lako linasubiri idhini ya Mmiliki au Msaidizi.', 'Your request is pending approval.')}
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={requestBusy}
+              onClick={async () => {
+                if (!user || requestBusy) return;
+                setRequestBusy(true);
+                try {
+                  await submitAiAccessRequest(
+                    user,
+                    userDisplayName,
+                    user.photoURL || '',
+                    tr('Naomba ruhusa ya kutumia M-Ai.', 'Requesting permission to use M-Ai.')
+                  );
+                  onToast(
+                    tr(
+                      'Ombi lako la kutumia M-Ai limetumwa kwa Mmiliki na Msaidizi.',
+                      'Your M-Ai access request has been sent to Owner and Assistant.'
+                    )
+                  );
+                } catch {
+                  onToast(tr('Imeshindwa kutuma ombi. Jaribu tena.', 'Failed to send request.'), 'error');
+                } finally {
+                  setRequestBusy(false);
+                }
+              }}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-[#008069] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#016c58] disabled:opacity-60"
+            >
+              <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tr('Omba Ruhusa ya M-Ai', 'Request M-Ai Access')}</span>
+            </button>
+          )}
+        </div>
+      </section>
+    );
+  }
 
   const stopGeneration = () => {
     stopRevealAnimation();

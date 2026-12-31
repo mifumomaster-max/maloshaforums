@@ -43,6 +43,9 @@ import {
 import { isFirestoreChatFileUrl } from './chatFileStorage';
 import {
   AccountStatus,
+  AiAccessRequest,
+  AiAccessRequestStatus,
+  AiAccessSettings,
   AiAutopilotSettings,
   BusinessAd,
   BusinessShowcaseSettings,
@@ -52,6 +55,7 @@ import {
   ContentRetentionSettings,
   CourseFolderColor,
   CourseLevelLockConfig,
+  DEFAULT_AI_ACCESS_SETTINGS,
   DEFAULT_AI_AUTOPILOT_SETTINGS,
   DirectChatThread,
   HeaderThemeSettings,
@@ -6825,6 +6829,91 @@ function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined):
     20
   );
 
+  const cleanDisabledMnewsSourceIds = Array.isArray(data.disabledMnewsSourceIds)
+    ? Array.from(
+        new Set(
+          data.disabledMnewsSourceIds
+            .map((v) => String(v || '').trim())
+            .filter((v) => /^[a-zA-Z0-9_-]{2,80}$/.test(v))
+        )
+      ).slice(0, 120)
+    : [];
+
+  const cleanCustomMnewsSources = Array.isArray(data.customMnewsSources)
+    ? data.customMnewsSources
+        .map((entry) => {
+          if (!entry || typeof entry !== 'object') return null;
+          const obj = entry as Record<string, unknown>;
+          const id = String(obj.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+          const name = String(obj.name || '').trim().slice(0, 80);
+          const feedUrl = String(obj.feedUrl || '').trim().slice(0, 500);
+          const siteUrl = String(obj.siteUrl || feedUrl).trim().slice(0, 500);
+          if (!id || !name || !/^https?:\/\//i.test(feedUrl)) return null;
+          const regionRaw = String(obj.region || 'international');
+          const region =
+            regionRaw === 'tanzania' ||
+            regionRaw === 'east_africa' ||
+            regionRaw === 'africa' ||
+            regionRaw === 'international' ||
+            regionRaw === 'tech_ai'
+              ? regionRaw
+              : 'international';
+          const continentRaw = String(obj.continent || 'Afrika');
+          const continent =
+            continentRaw === 'Afrika' ||
+            continentRaw === 'Asia' ||
+            continentRaw === 'Ulaya' ||
+            continentRaw === 'Amerika Kaskazini' ||
+            continentRaw === 'Amerika Kusini' ||
+            continentRaw === 'Australia & Oceania'
+              ? continentRaw
+              : 'Afrika';
+          const transportRaw = String(obj.transport || 'rss');
+          const transport =
+            transportRaw === 'rss' ||
+            transportRaw === 'atom' ||
+            transportRaw === 'wp_json' ||
+            transportRaw === 'json_api'
+              ? transportRaw
+              : 'rss';
+          const catRaw = String(obj.defaultCategory || 'world');
+          const validCats = new Set([
+            'tanzania',
+            'magazeti',
+            'education_tz',
+            'tech',
+            'politics',
+            'economy',
+            'money_psychology',
+            'motivation',
+            'sports_tz',
+            'sports',
+            'science',
+            'world',
+          ]);
+          const defaultCategory = (validCats.has(catRaw) ? catRaw : 'world') as NonNullable<
+            AiAutopilotSettings['customMnewsSources']
+          >[number]['defaultCategory'];
+          const language =
+            obj.language === 'sw' || obj.language === 'fr' ? obj.language : 'en';
+          return {
+            id,
+            name,
+            siteUrl,
+            feedUrl,
+            region,
+            continent,
+            country: String(obj.country || continent).trim().slice(0, 60) || continent,
+            defaultCategory,
+            transport,
+            language,
+            enabled: obj.enabled !== false,
+          } as NonNullable<AiAutopilotSettings['customMnewsSources']>[number];
+        })
+        .filter((x): x is NonNullable<AiAutopilotSettings['customMnewsSources']>[number] => Boolean(x))
+        .slice(0, 80)
+    : [];
+
   return {
     enabled: data.enabled !== undefined ? Boolean(data.enabled) : DEFAULT_AI_AUTOPILOT_SETTINGS.enabled,
     kijiweniEnabled:
@@ -6862,6 +6951,8 @@ function sanitizeAiAutopilotSettings(data: Record<string, unknown> | undefined):
     ),
     allowedUids,
     blockedUids,
+    disabledMnewsSourceIds: cleanDisabledMnewsSourceIds,
+    customMnewsSources: cleanCustomMnewsSources,
     updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : '',
     updatedAt: (data.updatedAt as Timestamp | null) || null,
   };
@@ -6897,6 +6988,8 @@ export function writeCachedAiAutopilotSettings(settings: AiAutopilotSettings): v
         maxMakalaPerDay: settings.maxMakalaPerDay,
         allowedUids: settings.allowedUids,
         blockedUids: settings.blockedUids,
+        disabledMnewsSourceIds: settings.disabledMnewsSourceIds ?? [],
+        customMnewsSources: settings.customMnewsSources ?? [],
         updatedBy: settings.updatedBy,
       })
     );
@@ -6960,6 +7053,8 @@ export async function updateAiAutopilotSettings(
       maxMakalaPerDay: clean.maxMakalaPerDay,
       allowedUids: clean.allowedUids,
       blockedUids: clean.blockedUids,
+      disabledMnewsSourceIds: clean.disabledMnewsSourceIds ?? [],
+      customMnewsSources: clean.customMnewsSources ?? [],
       updatedBy: ownerUid,
       updatedAt: serverTimestamp(),
     });
@@ -10178,4 +10273,324 @@ export async function listAllUserReadReceiptsForOwner(): Promise<MchartUserReadS
   }
 }
 
+// ============================================================================
+// M-Ai Access Lock, Member Whitelist & Request Management (Owner & Assistant)
+// ============================================================================
+
+const AI_ACCESS_CACHE_KEY = 'malosha_ai_access_cache_v1';
+
+function sanitizeAiAccessSettings(raw: unknown): AiAccessSettings {
+  const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const lockForOthers = typeof data.lockForOthers === 'boolean' ? data.lockForOthers : true;
+  const rawAllowed = Array.isArray(data.allowedUids) ? data.allowedUids : [];
+  const allowedSet = new Set<string>();
+  for (const item of rawAllowed) {
+    if (typeof item === 'string' && item.trim() && item.trim().length <= 128) {
+      allowedSet.add(item.trim());
+    }
+    if (allowedSet.size >= 500) break;
+  }
+  return {
+    lockForOthers,
+    allowedUids: Array.from(allowedSet),
+    updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy.slice(0, 128) : 'system',
+    updatedAt: (data.updatedAt as Timestamp | null) || null,
+  };
+}
+
+function readCachedAiAccessSettings(): AiAccessSettings {
+  if (typeof window === 'undefined') return { ...DEFAULT_AI_ACCESS_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(AI_ACCESS_CACHE_KEY);
+    if (!raw) return { ...DEFAULT_AI_ACCESS_SETTINGS };
+    return sanitizeAiAccessSettings(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_AI_ACCESS_SETTINGS };
+  }
+}
+
+function writeCachedAiAccessSettings(settings: AiAccessSettings) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      AI_ACCESS_CACHE_KEY,
+      JSON.stringify({
+        lockForOthers: settings.lockForOthers,
+        allowedUids: settings.allowedUids,
+        updatedBy: settings.updatedBy,
+      })
+    );
+  } catch {
+    // ignore storage quota
+  }
+}
+
+let sharedAiAccessCurrent: AiAccessSettings = readCachedAiAccessSettings();
+const sharedAiAccessSubscribers = new Set<(settings: AiAccessSettings) => void>();
+let sharedAiAccessUnsub: (() => void) | null = null;
+
+function broadcastAiAccessSettings(next: AiAccessSettings) {
+  sharedAiAccessCurrent = next;
+  writeCachedAiAccessSettings(next);
+  writeCachedSettingEntry('site_settings/ai_access', next);
+  sharedAiAccessSubscribers.forEach((cb) => {
+    try {
+      cb(next);
+    } catch {
+      // isolate subscriber errors
+    }
+  });
+}
+
+function ensureSharedAiAccessListener() {
+  if (sharedAiAccessUnsub || isFirestoreQuotaCooldownActive()) return;
+  sharedAiAccessUnsub = onSnapshot(
+    doc(db, 'site_settings', 'ai_access'),
+    (snap) => {
+      const next = snap.exists()
+        ? sanitizeAiAccessSettings(snap.data())
+        : { ...DEFAULT_AI_ACCESS_SETTINGS };
+      broadcastAiAccessSettings(next);
+    },
+    (error) => {
+      if (isQuotaExceededError(error)) {
+        markFirestoreQuotaExceeded(error);
+      }
+      broadcastAiAccessSettings(readCachedAiAccessSettings());
+    }
+  );
+}
+
+export function subscribeAiAccessSettings(
+  onUpdate: (settings: AiAccessSettings) => void
+): () => void {
+  sharedAiAccessSubscribers.add(onUpdate);
+  try {
+    onUpdate(sharedAiAccessCurrent);
+  } catch {
+    // ignore
+  }
+  ensureSharedAiAccessListener();
+  return () => {
+    sharedAiAccessSubscribers.delete(onUpdate);
+    if (sharedAiAccessSubscribers.size === 0 && sharedAiAccessUnsub) {
+      sharedAiAccessUnsub();
+      sharedAiAccessUnsub = null;
+    }
+  };
+}
+
+export async function updateAiAccessSettings(
+  actorUid: string,
+  next: Pick<AiAccessSettings, 'lockForOthers' | 'allowedUids'>
+): Promise<AiAccessSettings> {
+  const path = 'site_settings/ai_access';
+  const clean = sanitizeAiAccessSettings({
+    lockForOthers: next.lockForOthers,
+    allowedUids: next.allowedUids,
+    updatedBy: actorUid,
+  });
+  const cachedNext: AiAccessSettings = { ...clean, updatedBy: actorUid };
+  broadcastAiAccessSettings(cachedNext);
+  try {
+    await commitWithRetry(() =>
+      setDoc(doc(db, 'site_settings', 'ai_access'), {
+        lockForOthers: clean.lockForOthers,
+        allowedUids: clean.allowedUids.slice(0, 500),
+        updatedBy: sanitizeTextInput(actorUid, 128),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    return cachedNext;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function toggleMemberAiAccess(
+  actorUid: string,
+  memberUid: string,
+  enable: boolean
+): Promise<AiAccessSettings> {
+  const cleanMemberUid = sanitizeTextInput(memberUid, 128);
+  if (!cleanMemberUid) throw new Error('Kitambulisho cha mwanachama hakipo.');
+  const base = sharedAiAccessCurrent || readCachedAiAccessSettings();
+  const nextSet = new Set(base.allowedUids || []);
+  if (enable) nextSet.add(cleanMemberUid);
+  else nextSet.delete(cleanMemberUid);
+  return await updateAiAccessSettings(actorUid, {
+    lockForOthers: base.lockForOthers,
+    allowedUids: Array.from(nextSet).slice(0, 500),
+  });
+}
+
+function mapAiAccessRequestDoc(id: string, raw: Record<string, unknown>): AiAccessRequest {
+  const rawStatus = raw.status;
+  const status: AiAccessRequestStatus =
+    rawStatus === 'approved' || rawStatus === 'rejected' ? rawStatus : 'pending';
+  return {
+    uid: typeof raw.uid === 'string' && raw.uid ? raw.uid : id,
+    displayName: sanitizeTextInput(String(raw.displayName || 'Mwanachama'), 80) || 'Mwanachama',
+    photoURL: typeof raw.photoURL === 'string' ? raw.photoURL.slice(0, 500) : '',
+    status,
+    reason: typeof raw.reason === 'string' ? raw.reason.slice(0, 240) : '',
+    requestedAt: (raw.requestedAt as Timestamp | null) || null,
+    updatedAt: (raw.updatedAt as Timestamp | null) || null,
+    reviewedBy: typeof raw.reviewedBy === 'string' ? raw.reviewedBy.slice(0, 128) : '',
+  };
+}
+
+export function subscribeMyAiAccessRequest(
+  uid: string,
+  onUpdate: (req: AiAccessRequest | null) => void
+): () => void {
+  const cleanUid = sanitizeTextInput(uid, 128);
+  if (!cleanUid || isFirestoreQuotaCooldownActive()) {
+    onUpdate(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'ai_access_requests', cleanUid),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      onUpdate(mapAiAccessRequestDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      if (isQuotaExceededError(error)) markFirestoreQuotaExceeded(error);
+      onUpdate(null);
+    }
+  );
+}
+
+export async function submitAiAccessRequest(
+  user: User,
+  displayName: string,
+  photoURL: string,
+  reason = ''
+): Promise<void> {
+  const path = `ai_access_requests/${user.uid}`;
+  const cleanName = sanitizeTextInput(displayName || user.displayName || 'Mwanachama', 80) || 'Mwanachama';
+  const cleanPhoto = sanitizeTextInput(photoURL || user.photoURL || '', 500);
+  const cleanReason = sanitizeTextInput(reason, 240);
+  try {
+    await commitWithRetry(() =>
+      setDoc(doc(db, 'ai_access_requests', user.uid), {
+        uid: user.uid,
+        displayName: cleanName,
+        photoURL: cleanPhoto,
+        status: 'pending',
+        reason: cleanReason,
+        reviewedBy: '',
+        requestedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export function subscribeAllAiAccessRequests(
+  onUpdate: (list: AiAccessRequest[]) => void
+): () => void {
+  const path = 'ai_access_requests';
+  if (isFirestoreQuotaCooldownActive()) {
+    onUpdate([]);
+    return () => {};
+  }
+  return onSnapshot(
+    query(collection(db, path), limit(150)),
+    (snap) => {
+      const list = snap.docs.map((d) =>
+        mapAiAccessRequestDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      list.sort((a, b) => {
+        const orderA = a.status === 'pending' ? 0 : a.status === 'approved' ? 1 : 2;
+        const orderB = b.status === 'pending' ? 0 : b.status === 'approved' ? 1 : 2;
+        if (orderA !== orderB) return orderA - orderB;
+        const ta = a.updatedAt ? a.updatedAt.toMillis() : 0;
+        const tb = b.updatedAt ? b.updatedAt.toMillis() : 0;
+        return tb - ta;
+      });
+      onUpdate(list);
+    },
+    (error) => {
+      if (isQuotaExceededError(error)) markFirestoreQuotaExceeded(error);
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function resolveAiAccessRequest(
+  requestUid: string,
+  reviewerUid: string,
+  decision: 'approved' | 'rejected'
+): Promise<void> {
+  const cleanUid = sanitizeTextInput(requestUid, 128);
+  const cleanReviewer = sanitizeTextInput(reviewerUid, 128);
+  if (!cleanUid || !cleanReviewer) return;
+  const path = `ai_access_requests/${cleanUid}`;
+  try {
+    await commitWithRetry(() =>
+      updateDoc(doc(db, 'ai_access_requests', cleanUid), {
+        status: decision,
+        reviewedBy: cleanReviewer,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await toggleMemberAiAccess(cleanReviewer, cleanUid, decision === 'approved');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export function subscribeMembersForAccessControl(
+  onUpdate: (members: UserProfile[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const path = 'users';
+  if (isFirestoreQuotaCooldownActive()) {
+    onUpdate([]);
+    return () => {};
+  }
+  return onSnapshot(
+    query(collection(db, path), limit(350)),
+    (snapshot) => {
+      const list: UserProfile[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          uid: String(data.uid || d.id),
+          displayName: String(data.displayName || 'Mwanachama'),
+          username: typeof data.username === 'string' ? data.username : undefined,
+          photoURL: String(data.photoURL || ''),
+          bio: String(data.bio || ''),
+          role: (data.role as UserProfile['role']) || 'member',
+          verificationBadge: normalizeVerificationBadge(data.verificationBadge),
+          accountStatus: normalizeAccountStatus(data.accountStatus),
+          suspendedReason: typeof data.suspendedReason === 'string' ? data.suspendedReason : '',
+          suspendedRuleNumber: Number(data.suspendedRuleNumber || 0),
+          bannedReason: typeof data.bannedReason === 'string' ? data.bannedReason : '',
+          topicsCount: Number(data.topicsCount || 0),
+          repliesCount: Number(data.repliesCount || 0),
+          followersCount: Number(data.followersCount || 0),
+          profileDetailsPublic: Boolean(data.profileDetailsPublic),
+          createdAt: (data.createdAt as Timestamp | null) || null,
+          updatedAt: (data.updatedAt as Timestamp | null) || null,
+        };
+      });
+      list.sort((a, b) => a.displayName.localeCompare(b.displayName));
+      onUpdate(list);
+    },
+    (error) => {
+      if (isQuotaExceededError(error)) markFirestoreQuotaExceeded(error);
+      onError?.(error);
+    }
+  );
+}
 

@@ -1011,7 +1011,7 @@ interface InlinePollBuilderProps {
   userPhoto: string;
   isAdmin: boolean;
   onCancel: () => void;
-  onSaved: (pollId: string, isEdit: boolean) => void;
+  onSaved: (pollId: string, isEdit: boolean, savedVisibility?: PollVisibility) => void;
   onOpenTournamentStudio?: () => void;
   onToast: (text: string, kind?: 'success' | 'error') => void;
 }
@@ -1474,14 +1474,14 @@ const InlinePollBuilder: React.FC<InlinePollBuilderProps> = ({
       if (editingPoll) {
         await updatePoll(editingPoll.id, editingPoll, payload);
         onToast(tr('Mpoll imesasishwa!', 'Mpoll updated!'), 'success');
-        onSaved(editingPoll.id, true);
+        onSaved(editingPoll.id, true, visibility);
       } else {
         const newId = await createPoll(user, userDisplayName, userPhoto, payload);
         onToast(
           tr('Mpoll mpya imeundwa na link fupi ipo tayari!', 'Mpoll created with a short share link!'),
           'success'
         );
-        onSaved(newId, false);
+        onSaved(newId, false, visibility);
       }
     } catch (err) {
       onToast(formatFriendlyPollError(err, tr), 'error');
@@ -8298,7 +8298,15 @@ export const VotingPollsView: React.FC<VotingPollsViewProps> = ({
             setViewMode('list');
             scrollToTop();
           }}
-          onSaved={() => {
+          onSaved={(_pollId, isEdit, savedVisibility) => {
+            if (!isEdit) {
+              setSelectedTournamentIdFilter(null);
+              setCategoryFilter('all');
+              setStatusFilter('all');
+              setSearchQuery('');
+              setFeedTab(savedVisibility === 'private' ? 'vault' : 'public');
+              onClearSelectedPoll?.();
+            }
             setEditingPoll(null);
             setViewMode('list');
             scrollToTop();
