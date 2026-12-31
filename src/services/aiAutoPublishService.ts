@@ -971,7 +971,8 @@ async function fetchDirectXmlRssFeed(
   source: string,
   region: NewsRegion,
   beat: NewsBeat,
-  limit = 35
+  limit = 35,
+  allowProxy = true
 ): Promise<AutopublishNewsItem[]> {
   if (typeof DOMParser === 'undefined') return [];
 
@@ -980,7 +981,7 @@ async function fetchDirectXmlRssFeed(
     const directResp = await fetchWithTimeout(
       rssUrl,
       { method: 'GET', headers: { Accept: 'application/rss+xml, application/xml, text/xml, */*' } },
-      2800
+      3200
     );
     if (directResp.ok) {
       const xmlText = await directResp.text();
@@ -988,8 +989,10 @@ async function fetchDirectXmlRssFeed(
       if (parsed.length > 0) return parsed;
     }
   } catch {
-    // fall through to parallel CORS proxies
+    // fall through to optional proxy if allowed
   }
+
+  if (!allowProxy) return [];
 
   const now = Date.now();
   const rawProxySpecs: Array<{
@@ -1002,19 +1005,13 @@ async function fetchDirectXmlRssFeed(
       key: 'allorigins_raw',
       url: `https://api.allorigins.win/raw?url=${encodeURIComponent(rssUrl)}`,
       mode: 'raw',
-      timeoutMs: 4800,
+      timeoutMs: 1800,
     },
     {
       key: 'codetabs',
       url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(rssUrl)}`,
       mode: 'raw',
-      timeoutMs: 4800,
-    },
-    {
-      key: 'allorigins_get',
-      url: `https://api.allorigins.win/get?url=${encodeURIComponent(rssUrl)}`,
-      mode: 'allorigins_json',
-      timeoutMs: 4800,
+      timeoutMs: 1800,
     },
   ];
   const proxySpecs = rawProxySpecs.filter((p) => now >= (xmlProxyCooldownUntil.get(p.key) || 0));
@@ -1024,27 +1021,31 @@ async function fetchDirectXmlRssFeed(
   try {
     return await Promise.any(
       proxySpecs.map(async (spec) => {
-        const resp = await fetchWithTimeout(
-          spec.url,
-          { method: 'GET', headers: { Accept: 'application/rss+xml, application/xml, text/xml, application/json, */*' } },
-          spec.timeoutMs
-        );
-        if (!resp.ok) {
-          if (resp.status === 429 || resp.status >= 500) {
-            xmlProxyCooldownUntil.set(spec.key, Date.now() + 75 * 1000);
+        try {
+          const resp = await fetchWithTimeout(
+            spec.url,
+            {
+              method: 'GET',
+              headers: {
+                Accept: 'application/rss+xml, application/xml, text/xml, application/json, */*',
+              },
+            },
+            spec.timeoutMs
+          );
+          if (!resp.ok) {
+            if (resp.status === 429 || resp.status >= 500) {
+              xmlProxyCooldownUntil.set(spec.key, Date.now() + 15 * 60 * 1000);
+            }
+            throw new Error(`proxy_${spec.key}_${resp.status}`);
           }
-          throw new Error(`proxy_${spec.key}_${resp.status}`);
+          const xmlText = await resp.text();
+          const parsed = parseRssXmlToNewsItems(xmlText, source, region, beat, limit);
+          if (parsed.length === 0) throw new Error(`proxy_${spec.key}_empty`);
+          return parsed;
+        } catch (err) {
+          xmlProxyCooldownUntil.set(spec.key, Date.now() + 10 * 60 * 1000);
+          throw err;
         }
-        let xmlText = '';
-        if (spec.mode === 'allorigins_json') {
-          const json = (await resp.json().catch(() => ({}))) as { contents?: string };
-          xmlText = typeof json.contents === 'string' ? json.contents : '';
-        } else {
-          xmlText = await resp.text();
-        }
-        const parsed = parseRssXmlToNewsItems(xmlText, source, region, beat, limit);
-        if (parsed.length === 0) throw new Error(`proxy_${spec.key}_empty`);
-        return parsed;
       })
     );
   } catch {
@@ -1127,10 +1128,215 @@ function getNextRotatingMNewsRssSpecs(
   }
 }
 
+async function fetchWpPublicSiteOrTagPosts(params: {
+  url: string;
+  defaultSource: string;
+  defaultRegion: NewsRegion;
+  defaultBeat: NewsBeat;
+  sourceId: string;
+  mnewsRegion: string;
+  continent: string;
+  country: string;
+}): Promise<AutopublishNewsItem[]> {
+  try {
+    const resp = await fetchWithTimeout(
+      params.url,
+      { method: 'GET', headers: { Accept: 'application/json' } },
+      4800
+    );
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as {
+      posts?: Array<{
+        ID?: number;
+        title?: string;
+        URL?: string;
+        date?: string;
+        site_name?: string;
+        site_language?: string;
+        language?: string;
+        featured_image?: string;
+        excerpt?: string;
+        content?: string;
+        author?: { name?: string };
+      }>;
+    };
+    if (!Array.isArray(data.posts)) return [];
+    const cycleStartMs = getAiNewsCycleStartMs();
+    const spamTitleRe = /\b(happy new year|merry christmas|good morning|test post|hello world)\b/i;
+    const out: AutopublishNewsItem[] = [];
+    for (const p of data.posts) {
+      const lang = String(p.site_language || p.language || '').toLowerCase();
+      if (lang && !lang.startsWith('en') && !lang.startsWith('sw')) continue;
+      const title = stripHtmlSummary(p.title || '', 180).replace(/\n+/g, ' ');
+      const link = String(p.URL || '').trim();
+      if (title.length < 18 || !link.startsWith('http') || spamTitleRe.test(title)) continue;
+      const publishedAt = p.date ? new Date(Date.parse(p.date) || Date.now()).toISOString() : '';
+      if (publishedAt && !isItemInActiveCycle({ publishedAt }, cycleStartMs)) continue;
+      const rawHtml =
+        (p.content || '').length > (p.excerpt || '').length + 80
+          ? p.content || ''
+          : p.excerpt || p.content || '';
+      const summary = stripHtmlSummary(rawHtml, 3200);
+      if (summary.length < 45) continue;
+      const sourceName =
+        stripHtmlSummary(p.site_name || params.defaultSource, 60).replace(/\n+/g, ' ') ||
+        params.defaultSource;
+      if (isDisallowedNonFootballSport(title, summary, sourceName)) continue;
+      const imageUrl =
+        normalizeImageCandidate(p.featured_image) || extractInlineImgFromHtml(rawHtml);
+      if (!imageUrl) continue;
+      const resolvedBeat = classifySmartBeat(
+        title,
+        summary,
+        params.defaultBeat,
+        params.defaultRegion
+      );
+      if (
+        resolvedBeat === 'Michezo' &&
+        (!FOOTBALL_ONLY_RE.test(`${title} ${summary} ${sourceName}`) ||
+          NON_FOOTBALL_SPORT_RE.test(`${title} ${summary}`))
+      ) {
+        continue;
+      }
+      const author = stripHtmlSummary(p.author?.name || '', 60).replace(/\n+/g, ' ');
+      out.push({
+        id: `wpcom-${params.sourceId}-${p.ID || out.length}`,
+        title,
+        summary,
+        link,
+        source: sourceName,
+        sourceId: params.sourceId,
+        mnewsRegion: params.mnewsRegion,
+        continent: params.continent,
+        country: params.country,
+        ...(author ? { author } : {}),
+        region: params.defaultRegion,
+        beat: resolvedBeat,
+        imageUrl,
+        publishedAt: publishedAt || new Date().toISOString(),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchSpaceflightCorsNews(offset = 0, limit = 35): Promise<AutopublishNewsItem[]> {
+  try {
+    const resp = await fetchWithTimeout(
+      `https://api.spaceflightnewsapi.net/v4/articles/?limit=${limit}&offset=${offset}`,
+      { method: 'GET', headers: { Accept: 'application/json' } },
+      4500
+    );
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as {
+      results?: Array<{
+        id?: number;
+        title?: string;
+        url?: string;
+        image_url?: string;
+        news_site?: string;
+        summary?: string;
+        published_at?: string;
+        authors?: Array<{ name?: string }>;
+      }>;
+    };
+    if (!Array.isArray(data.results)) return [];
+    const cycleStartMs = getAiNewsCycleStartMs();
+    const out: AutopublishNewsItem[] = [];
+    for (const r of data.results) {
+      const title = stripHtmlSummary(r.title || '', 180).replace(/\n+/g, ' ');
+      const link = String(r.url || '').trim();
+      const imageUrl = normalizeImageCandidate(r.image_url);
+      if (title.length < 14 || !link.startsWith('http') || !imageUrl) continue;
+      if (r.published_at && !isItemInActiveCycle({ publishedAt: r.published_at }, cycleStartMs)) {
+        continue;
+      }
+      const summary = stripHtmlSummary(r.summary || '', 2800) || title;
+      const source = (r.news_site || 'Spaceflight News').trim();
+      const author = stripHtmlSummary(r.authors?.[0]?.name || '', 60).replace(/\n+/g, ' ');
+      out.push({
+        id: `snapi-${r.id || out.length}`,
+        title,
+        summary,
+        link,
+        source,
+        sourceId: 'cors_spaceflight',
+        mnewsRegion: 'tech_ai',
+        continent: 'Amerika Kaskazini',
+        country: 'Global',
+        ...(author ? { author } : {}),
+        region: 'world',
+        beat: classifySmartBeat(title, summary, 'Ugunduzi', 'world'),
+        imageUrl,
+        publishedAt: r.published_at || new Date().toISOString(),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchDevToCorsNews(page = 1, limit = 30): Promise<AutopublishNewsItem[]> {
+  try {
+    const resp = await fetchWithTimeout(
+      `https://dev.to/api/articles?per_page=${limit}&page=${page}`,
+      { method: 'GET', headers: { Accept: 'application/json' } },
+      4500
+    );
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as Array<{
+      id?: number;
+      title?: string;
+      description?: string;
+      url?: string;
+      cover_image?: string;
+      social_image?: string;
+      published_at?: string;
+      user?: { name?: string };
+    }>;
+    if (!Array.isArray(data)) return [];
+    const cycleStartMs = getAiNewsCycleStartMs();
+    const out: AutopublishNewsItem[] = [];
+    for (const a of data) {
+      const title = stripHtmlSummary(a.title || '', 180).replace(/\n+/g, ' ');
+      const link = String(a.url || '').trim();
+      const imageUrl = normalizeImageCandidate(a.cover_image || a.social_image);
+      if (title.length < 14 || !link.startsWith('http') || !imageUrl) continue;
+      if (a.published_at && !isItemInActiveCycle({ publishedAt: a.published_at }, cycleStartMs)) {
+        continue;
+      }
+      const summary = stripHtmlSummary(a.description || '', 2400) || title;
+      out.push({
+        id: `devto-${a.id || out.length}`,
+        title,
+        summary,
+        link,
+        source: 'DEV Tech',
+        sourceId: 'cors_devto',
+        mnewsRegion: 'tech_ai',
+        continent: 'Amerika Kaskazini',
+        country: 'Global',
+        ...(a.user?.name ? { author: stripHtmlSummary(a.user.name, 60) } : {}),
+        region: 'world',
+        beat: 'Teknolojia',
+        imageUrl,
+        publishedAt: a.published_at || new Date().toISOString(),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 async function fetchDirectCorsHostedNews(
   disabledSourceIds?: string[],
   customSources?: MNewsCustomSourceInput[]
 ): Promise<AutopublishNewsItem[]> {
+  const disabledSet = new Set(disabledSourceIds || []);
   const activeSources = mergeMNewsSources(disabledSourceIds, customSources).filter(
     (s) => s.enabled && !s.knownUnavailableReason
   );
@@ -1149,55 +1355,323 @@ async function fetchDirectCorsHostedNews(
       country: src.country,
     }));
 
-  // Known CORS-friendly direct XML feeds from our verified M-NEWS registry
+  // Verified CORS-friendly direct XML feeds in M-NEWS registry (no proxy needed!)
   const directXmlCandidates = rssAndAtomSources.filter((s) =>
     [
       'tech_wired',
-      'tech_ars',
-      'intl_cnbc',
+      'af_vanguard',
+      'intl_cna',
+      'tech_google_ai',
       'intl_dw_world',
       'intl_dw_africa',
-      'af_africanews',
-      'af_daily_maverick',
-      'ea_capital_fm',
-      'tz_mwananchi',
+      'intl_cnbc',
     ].includes(s.id)
   );
 
-  // Rotating parallel CORS XML + rss2json supplement across all active sources (for static hosting browser fallback)
-  const rotatingRssSpecs = getNextRotatingMNewsRssSpecs(rssAndAtomSources, 24);
+  // Verified CORS-enabled NYTimes official RSS feeds (350+ HD-photo articles directly in browser!)
+  const nyTimesCorsFeedDefs: Array<{
+    id: string;
+    url: string;
+    source: string;
+    region: NewsRegion;
+    beat: NewsBeat;
+    mnewsRegion: string;
+    continent: string;
+    country: string;
+  }> = [
+    {
+      id: 'intl_nytimes_world',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/World.xml',
+      source: 'New York Times',
+      region: 'world',
+      beat: 'Dunia',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'Global',
+    },
+    {
+      id: 'af_nytimes_africa',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Africa.xml',
+      source: 'NYTimes Africa',
+      region: 'africa',
+      beat: 'Dunia',
+      mnewsRegion: 'africa',
+      continent: 'Afrika',
+      country: 'Africa',
+    },
+    {
+      id: 'tech_nytimes',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml',
+      source: 'NYTimes Tech',
+      region: 'world',
+      beat: 'Teknolojia',
+      mnewsRegion: 'tech_ai',
+      continent: 'Amerika Kaskazini',
+      country: 'USA',
+    },
+    {
+      id: 'intl_nytimes_biz',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Business.xml',
+      source: 'NYTimes Business',
+      region: 'world',
+      beat: 'Uchumi',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'USA',
+    },
+    {
+      id: 'intl_nytimes_econ',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Economy.xml',
+      source: 'NYTimes Economy',
+      region: 'world',
+      beat: 'Uchumi',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'USA',
+    },
+    {
+      id: 'intl_nytimes_politics',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Politics.xml',
+      source: 'NYTimes Politics',
+      region: 'world',
+      beat: 'Siasa',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'USA',
+    },
+    {
+      id: 'intl_nytimes_science',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Science.xml',
+      source: 'NYTimes Science',
+      region: 'world',
+      beat: 'Ugunduzi',
+      mnewsRegion: 'tech_ai',
+      continent: 'Amerika Kaskazini',
+      country: 'Global',
+    },
+    {
+      id: 'intl_nytimes_health',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Health.xml',
+      source: 'NYTimes Health',
+      region: 'world',
+      beat: 'Jamii',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'Global',
+    },
+    {
+      id: 'intl_nytimes_soccer',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Soccer.xml',
+      source: 'NYTimes Football',
+      region: 'world',
+      beat: 'Michezo',
+      mnewsRegion: 'international',
+      continent: 'Ulaya',
+      country: 'Global',
+    },
+    {
+      id: 'intl_nytimes_home',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml',
+      source: 'New York Times',
+      region: 'world',
+      beat: 'Dunia',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'Global',
+    },
+    {
+      id: 'intl_nytimes_americas',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Americas.xml',
+      source: 'NYTimes Americas',
+      region: 'world',
+      beat: 'Dunia',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'Global',
+    },
+    {
+      id: 'intl_nytimes_europe',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Europe.xml',
+      source: 'NYTimes Europe',
+      region: 'world',
+      beat: 'Dunia',
+      mnewsRegion: 'international',
+      continent: 'Ulaya',
+      country: 'Global',
+    },
+    {
+      id: 'intl_nytimes_asia',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/AsiaPacific.xml',
+      source: 'NYTimes Asia',
+      region: 'world',
+      beat: 'Dunia',
+      mnewsRegion: 'international',
+      continent: 'Asia',
+      country: 'Global',
+    },
+    {
+      id: 'intl_nytimes_mideast',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/MiddleEast.xml',
+      source: 'NYTimes Middle East',
+      region: 'world',
+      beat: 'Dunia',
+      mnewsRegion: 'international',
+      continent: 'Asia',
+      country: 'Global',
+    },
+    {
+      id: 'intl_nytimes_climate',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Climate.xml',
+      source: 'NYTimes Climate',
+      region: 'world',
+      beat: 'Ugunduzi',
+      mnewsRegion: 'tech_ai',
+      continent: 'Amerika Kaskazini',
+      country: 'Global',
+    },
+    {
+      id: 'intl_nytimes_space',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Space.xml',
+      source: 'NYTimes Space',
+      region: 'world',
+      beat: 'Ugunduzi',
+      mnewsRegion: 'tech_ai',
+      continent: 'Amerika Kaskazini',
+      country: 'Global',
+    },
+    {
+      id: 'intl_nytimes_dealbook',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/DealBook.xml',
+      source: 'NYTimes DealBook',
+      region: 'world',
+      beat: 'Uchumi',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'USA',
+    },
+    {
+      id: 'intl_nytimes_smallbiz',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/SmallBusiness.xml',
+      source: 'NYTimes Business',
+      region: 'world',
+      beat: 'Money Psychology',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'USA',
+    },
+    {
+      id: 'intl_nytimes_education',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Education.xml',
+      source: 'NYTimes Education',
+      region: 'world',
+      beat: 'Motivation',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'USA',
+    },
+    {
+      id: 'intl_nytimes_upshot',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/Upshot.xml',
+      source: 'NYTimes Upshot',
+      region: 'world',
+      beat: 'Siasa',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'USA',
+    },
+    {
+      id: 'intl_nytimes_yourmoney',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/YourMoney.xml',
+      source: 'NYTimes Finance',
+      region: 'world',
+      beat: 'Money Psychology',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'USA',
+    },
+    {
+      id: 'intl_nytimes_energy',
+      url: 'https://rss.nytimes.com/services/xml/rss/nyt/EnergyEnvironment.xml',
+      source: 'NYTimes Energy',
+      region: 'world',
+      beat: 'Uchumi',
+      mnewsRegion: 'international',
+      continent: 'Amerika Kaskazini',
+      country: 'Global',
+    },
+  ];
+  const nyTimesCorsFeeds = nyTimesCorsFeedDefs.filter((f) => !disabledSet.has(f.id));
+
   const rot = getAndAdvancePageRotation(true);
   const wpRotatingPage = (rot % 8) + 2;
+  const wpBeforeHours = (rot % 5) * 6;
+  const wpBeforeParam =
+    wpBeforeHours > 0
+      ? `&before=${encodeURIComponent(new Date(Date.now() - wpBeforeHours * 3600 * 1000).toISOString())}`
+      : '';
+
+  const wpTagConfigs: Array<{
+    tag: string;
+    source: string;
+    region: NewsRegion;
+    beat: NewsBeat;
+    continent: string;
+    country: string;
+  }> = [
+    { tag: 'tanzania', source: 'Tanzania Web Desk', region: 'tanzania', beat: 'Tanzania', continent: 'Afrika', country: 'Tanzania' },
+    { tag: 'africa', source: 'Africa Web Desk', region: 'africa', beat: 'Dunia', continent: 'Afrika', country: 'Africa' },
+    { tag: 'kenya', source: 'Kenya Web Desk', region: 'africa', beat: 'Dunia', continent: 'Afrika', country: 'Kenya' },
+    { tag: 'technology', source: 'Tech Web Desk', region: 'world', beat: 'Teknolojia', continent: 'Amerika Kaskazini', country: 'Global' },
+    { tag: 'science', source: 'Science Web Desk', region: 'world', beat: 'Ugunduzi', continent: 'Ulaya', country: 'Global' },
+    { tag: 'world', source: 'World Web Desk', region: 'world', beat: 'Dunia', continent: 'Ulaya', country: 'Global' },
+    { tag: 'health', source: 'Health Web Desk', region: 'world', beat: 'Jamii', continent: 'Ulaya', country: 'Global' },
+    { tag: 'business', source: 'Business Desk', region: 'world', beat: 'Uchumi', continent: 'Ulaya', country: 'Global' },
+    { tag: 'politics', source: 'Politics Desk', region: 'world', beat: 'Siasa', continent: 'Ulaya', country: 'Global' },
+    { tag: 'football', source: 'Football Desk', region: 'world', beat: 'Michezo', continent: 'Ulaya', country: 'Global' },
+  ];
+  // Rotate 4 verified fast WP Global Reader tags per cycle for fast < 1.5s diversity
+  const activeWpTags = [
+    wpTagConfigs[rot % wpTagConfigs.length],
+    wpTagConfigs[(rot + 1) % wpTagConfigs.length],
+    wpTagConfigs[(rot + 2) % wpTagConfigs.length],
+    wpTagConfigs[(rot + 3) % wpTagConfigs.length],
+  ];
+
+  // Gently pace up to 2 TZ/EA/global RSS feeds per cycle via rss2json (never burst 24 at once!)
+  const prioritizedForRss2Json = [
+    ...rssAndAtomSources.filter(
+      (s) =>
+        (s.region === 'tanzania' || s.region === 'east_africa' || s.id === 'intl_bbc_swahili') &&
+        !directXmlCandidates.some((d) => d.id === s.id)
+    ),
+    ...rssAndAtomSources.filter(
+      (s) =>
+        s.region !== 'tanzania' &&
+        s.region !== 'east_africa' &&
+        !directXmlCandidates.some((d) => d.id === s.id)
+    ),
+  ];
+  const rss2JsonSlice = getNextRotatingMNewsRssSpecs(prioritizedForRss2Json, 2);
+  const pacedRss2JsonTask = async (): Promise<AutopublishNewsItem[]> => {
+    if (Date.now() < rss2jsonCooldownUntil || rss2JsonSlice.length === 0) return [];
+    const out: AutopublishNewsItem[] = [];
+    for (let i = 0; i < rss2JsonSlice.length; i += 1) {
+      if (i > 0) await new Promise((r) => setTimeout(r, 450));
+      if (Date.now() < rss2jsonCooldownUntil) break;
+      const spec = rss2JsonSlice[i];
+      const items = await fetchRssFeedBrowserFallback(
+        spec.feedUrl,
+        spec.name,
+        mapMNewsRegionToLegacy(spec),
+        mapMNewsCategoryToBeat(spec.defaultCategory),
+        Math.min(20, spec.limit || 15)
+      );
+      out.push(...tagWithMeta(spec, items));
+    }
+    return out;
+  };
 
   const tasks: Array<() => Promise<AutopublishNewsItem[]>> = [
-    ...wpSources.map(
-      (s) => async () =>
-        tagWithMeta(
-          s,
-          await fetchWpJsonFeed(
-            s.feedUrl,
-            s.name,
-            mapMNewsRegionToLegacy(s),
-            mapMNewsCategoryToBeat(s.defaultCategory),
-            Math.min(35, s.limit || 25),
-            1
-          )
-        )
-    ),
-    ...wpSources.slice(0, 6).map(
-      (s) => async () =>
-        tagWithMeta(
-          s,
-          await fetchWpJsonFeed(
-            s.feedUrl,
-            s.name,
-            mapMNewsRegionToLegacy(s),
-            mapMNewsCategoryToBeat(s.defaultCategory),
-            20,
-            wpRotatingPage
-          )
-        )
-    ),
     ...directXmlCandidates.map(
       (s) => async () =>
         tagWithMeta(
@@ -1207,29 +1681,72 @@ async function fetchDirectCorsHostedNews(
             s.name,
             mapMNewsRegionToLegacy(s),
             mapMNewsCategoryToBeat(s.defaultCategory),
-            Math.min(35, s.limit || 25)
+            Math.min(45, s.limit || 35),
+            false
           )
         )
     ),
-    ...rotatingRssSpecs
-      .filter((s) => !directXmlCandidates.some((d) => d.id === s.id))
-      .map(
-        (spec) => async () =>
-          tagWithMeta(
-            spec,
-            await fetchRssFeedBrowserFallback(
-              spec.feedUrl,
-              spec.name,
-              mapMNewsRegionToLegacy(spec),
-              mapMNewsCategoryToBeat(spec.defaultCategory),
-              Math.min(25, spec.limit || 20)
-            )
+    ...nyTimesCorsFeeds.map(
+      (f) => async () => {
+        const items = await fetchDirectXmlRssFeed(f.url, f.source, f.region, f.beat, 40, false);
+        return items.map((it) => ({
+          ...it,
+          sourceId: f.id,
+          mnewsRegion: f.mnewsRegion,
+          continent: f.continent,
+          country: f.country,
+        }));
+      }
+    ),
+    ...(!disabledSet.has('tz_jamhuri_media')
+      ? [
+          () =>
+            fetchWpPublicSiteOrTagPosts({
+              url: `https://public-api.wordpress.com/rest/v1.1/sites/jamhurimedia.co.tz/posts?number=25&page=${(rot % 4) + 1}`,
+              defaultSource: 'Jamhuri Media',
+              defaultRegion: 'tanzania',
+              defaultBeat: 'Tanzania',
+              sourceId: 'tz_jamhuri_media',
+              mnewsRegion: 'tanzania',
+              continent: 'Afrika',
+              country: 'Tanzania',
+            }),
+        ]
+      : []),
+    ...activeWpTags.map(
+      (t) => () =>
+        fetchWpPublicSiteOrTagPosts({
+          url: `https://public-api.wordpress.com/rest/v1.1/read/tags/${encodeURIComponent(t.tag)}/posts?number=35${wpBeforeParam}`,
+          defaultSource: t.source,
+          defaultRegion: t.region,
+          defaultBeat: t.beat,
+          sourceId: `wp_tag_${t.tag}`,
+          mnewsRegion: t.region,
+          continent: t.continent,
+          country: t.country,
+        })
+    ),
+    () => fetchSpaceflightCorsNews((rot % 2) * 15, 40),
+    () => fetchDevToCorsNews((rot % 3) + 1, 35),
+    ...wpSources.slice(0, 2).map(
+      (s) => async () =>
+        tagWithMeta(
+          s,
+          await fetchWpJsonFeed(
+            s.feedUrl,
+            s.name,
+            mapMNewsRegionToLegacy(s),
+            mapMNewsCategoryToBeat(s.defaultCategory),
+            20,
+            rot % 2 === 0 ? 1 : wpRotatingPage
           )
-      ),
+        )
+    ),
+    pacedRss2JsonTask,
   ];
 
   const allBatches: AutopublishNewsItem[][] = [];
-  const concurrency = 10;
+  const concurrency = 12;
   for (let i = 0; i < tasks.length; i += concurrency) {
     const chunk = tasks.slice(i, i + concurrency);
     const settled = await Promise.all(chunk.map((fn) => fn()));
@@ -1977,7 +2494,7 @@ async function callMaloshaWorkerForComposition(user: User, prompt: string): Prom
     resp = await fetchWithTimeout(
       targetUrl,
       { method: 'POST', headers, body: JSON.stringify(payload) },
-      5500
+      4200
     );
     ct = resp.headers.get('content-type') || '';
     raw = await resp.text();
@@ -1985,7 +2502,7 @@ async function callMaloshaWorkerForComposition(user: User, prompt: string): Prom
       resp = await fetchWithTimeout(
         `${MALOSHA_AI_WORKER_URL}/`,
         { method: 'POST', headers, body: JSON.stringify(payload) },
-        5500
+        4200
       );
       ct = resp.headers.get('content-type') || '';
       raw = await resp.text();
