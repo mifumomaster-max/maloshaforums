@@ -138,6 +138,7 @@ import {
   serializeProjectToEditableJson,
   setActiveProjectId,
 } from '../utils/studio/studioProjectDb';
+import { requestPersistentStudioStorage } from '../utils/studioDraftStorage';
 import {
   BrushStrokePoint,
   PAINTING_BRUSH_IDS,
@@ -484,33 +485,81 @@ export const EditorialCartoonStudio: React.FC<EditorialCartoonStudioProps> = ({
   const currentFrame: ExtendedAnimationFrame = snap.frames[safeFrameIndex] || snap.frames[0];
   const currentLayer = snap.layers.find((l) => l.id === snap.activeLayerId) || snap.layers[0];
 
-  // Auto-save debounced to IndexedDB (Zero Firestore writes!)
+  const latestActiveProjectRef = useRef(activeProject);
+  latestActiveProjectRef.current = activeProject;
+  const latestSyncRasterRef = useRef(syncRasterCanvasesToSnapshot);
+  latestSyncRasterRef.current = syncRasterCanvasesToSnapshot;
+
+  // Request persistent storage on mount so phone OS never evicts saved cartoon/photo edits
   useEffect(() => {
+    void requestPersistentStudioStorage();
+  }, []);
+
+  const persistCurrentCartoonProject = useCallback(async (updateMetaList = true) => {
     if (!hydratedRef.current) return;
-    const timer = window.setTimeout(async () => {
-      const thumbCanvas = displayCanvasRef.current;
-      let thumbUrl = activeProject.thumbnailDataUrl;
-      if (thumbCanvas) {
-        const tc = document.createElement('canvas');
-        tc.width = 240;
-        tc.height = Math.max(120, Math.round((240 * snap.artboard.height) / Math.max(1, snap.artboard.width)));
-        const tctx = tc.getContext('2d');
-        if (tctx) {
-          tctx.drawImage(thumbCanvas, 0, 0, tc.width, tc.height);
-          thumbUrl = tc.toDataURL('image/jpeg', 0.65);
-        }
+    const syncedSnapshot = latestSyncRasterRef.current(latestSnapshotRef.current);
+    latestSnapshotRef.current = syncedSnapshot;
+    const baseProj = latestActiveProjectRef.current;
+    const thumbCanvas = displayCanvasRef.current;
+    let thumbUrl = baseProj.thumbnailDataUrl;
+    if (thumbCanvas) {
+      const tc = document.createElement('canvas');
+      tc.width = 240;
+      tc.height = Math.max(
+        120,
+        Math.round((240 * syncedSnapshot.artboard.height) / Math.max(1, syncedSnapshot.artboard.width))
+      );
+      const tctx = tc.getContext('2d');
+      if (tctx) {
+        tctx.drawImage(thumbCanvas, 0, 0, tc.width, tc.height);
+        thumbUrl = tc.toDataURL('image/jpeg', 0.65);
       }
-      const nextProj: StudioProjectRecord = {
-        ...activeProject,
-        thumbnailDataUrl: thumbUrl,
-      };
-      await saveStudioProject(nextProj);
-      setActiveProjectId(nextProj.id, userUid);
+    }
+    const nextProj: StudioProjectRecord = {
+      ...baseProj,
+      snapshot: syncedSnapshot,
+      updatedAtMs: Date.now(),
+      thumbnailDataUrl: thumbUrl,
+    };
+    await saveStudioProject(nextProj);
+    setActiveProjectId(nextProj.id, userUid);
+    if (updateMetaList) {
       const metas = await listStudioProjects();
       setProjects(metas);
-    }, 950);
+    }
+  }, [userUid]);
+
+  const latestPersistCartoonRef = useRef(persistCurrentCartoonProject);
+  latestPersistCartoonRef.current = persistCurrentCartoonProject;
+
+  // Fast auto-save debounced to IndexedDB (Zero Firestore writes, flushes raster layers!)
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const timer = window.setTimeout(() => {
+      void persistCurrentCartoonProject(true);
+    }, 300);
     return () => window.clearTimeout(timer);
-  }, [activeProject, canvasRevision, snap.artboard.height, snap.artboard.width, userUid]);
+  }, [activeProject, canvasRevision, snap, persistCurrentCartoonProject]);
+
+  // Immediate flush on tab switch, phone sleep, pagehide, beforeunload, and unmount
+  useEffect(() => {
+    const flushNow = () => {
+      if (!hydratedRef.current) return;
+      void latestPersistCartoonRef.current(false);
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
+      flushNow();
+    };
+  }, []);
 
   // Undo / Redo Handlers
   const handleUndo = useCallback(() => {

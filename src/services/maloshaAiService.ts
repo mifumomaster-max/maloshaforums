@@ -13,6 +13,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import { MaloshaAiAgentId, getMaloshaAiAgent } from '../utils/maloshaAiAgents';
 import type {
   NoteQuizMatchPair,
   NoteQuizQuestion,
@@ -22,6 +23,7 @@ import {
   getRelevantDavidMaloshaSnippet,
   isDavidMaloshaKnowledgeQuery,
 } from '../data/davidMaloshaKnowledge.ts';
+import { buildActiveKnowledgeContext } from './aiKnowledgeService';
 
 export const DEFAULT_MALOSHA_AI_WORKER_URL =
   'https://malosha-forums-ai.mifumomaster.workers.dev';
@@ -59,6 +61,7 @@ export function getShareableMAiUrl(): string {
   return `${window.location.origin}/ai`;
 }
 
+
 export interface MaloshaAiMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -67,6 +70,8 @@ export interface MaloshaAiMessage {
   error?: boolean;
   attachments?: MaloshaAiAttachmentMeta[];
   imageUrl?: string;
+  agentId?: MaloshaAiAgentId;
+  sources?: MaloshaAiReplySource[];
 }
 
 export interface MaloshaAiConversation {
@@ -1667,6 +1672,21 @@ function sanitizeMessagesForFirestore(messages: MaloshaAiMessage[]): MaloshaAiMe
             size: Number.isFinite(a.size) ? Math.max(0, Math.round(a.size)) : 0,
           }))
         : undefined;
+      const safeSources = Array.isArray(m.sources) && m.sources.length > 0
+        ? m.sources
+            .slice(0, 10)
+            .filter(
+              (s) =>
+                s &&
+                typeof s.url === 'string' &&
+                /^https?:\/\//i.test(s.url) &&
+                s.url.length <= 500
+            )
+            .map((s) => ({
+              label: String(s.label || s.url).slice(0, 100),
+              url: s.url,
+            }))
+        : undefined;
       const base: MaloshaAiMessage = {
         id: m.id.slice(0, 128),
         role: m.role,
@@ -1676,6 +1696,8 @@ function sanitizeMessagesForFirestore(messages: MaloshaAiMessage[]): MaloshaAiMe
       if (m.error) base.error = true;
       if (safeImageUrl) base.imageUrl = safeImageUrl;
       if (safeAttachments) base.attachments = safeAttachments;
+      if (m.agentId) base.agentId = m.agentId;
+      if (safeSources && safeSources.length > 0) base.sources = safeSources;
       return base;
     });
 
@@ -1760,6 +1782,27 @@ export async function deleteAiConversationFromFirestore(
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
+}
+
+export function renameAiConversation(
+  uid: string | null,
+  convId: string,
+  newTitle: string
+): MaloshaAiConversation[] {
+  const cleanTitle = newTitle.replace(/\s+/g, ' ').trim().slice(0, 120);
+  const current = loadAiConversations(uid);
+  if (!cleanTitle) return current;
+  const updated = sortConversations(
+    current.map((c) =>
+      c.id === convId ? { ...c, title: cleanTitle, updatedAt: Date.now() } : c
+    )
+  );
+  saveAiConversations(uid, updated);
+  const target = updated.find((c) => c.id === convId);
+  if (uid && target) {
+    void upsertAiConversationToFirestore(uid, target);
+  }
+  return updated;
 }
 
 export async function clearAllAiConversationsInFirestore(uid: string | null): Promise<void> {
@@ -2559,6 +2602,7 @@ export interface SendMaloshaAiParams {
   user: User | null;
   userDisplayName?: string;
   responseMode?: MaloshaAiResponseMode;
+  agentId?: MaloshaAiAgentId;
   userMemoryContext?: string;
   signal?: AbortSignal;
   onStreamText?: (partialText: string) => void;
@@ -2763,6 +2807,7 @@ export async function sendMaloshaAiMessage({
   user,
   userDisplayName = '',
   responseMode = 'standard',
+  agentId = 'auto',
   userMemoryContext = '',
   signal,
   onStreamText,
@@ -2872,13 +2917,36 @@ export async function sendMaloshaAiMessage({
     .map((m) => `${m.role === 'assistant' ? 'M-Ai' : 'Mtumiaji'}: ${m.content.slice(0, 750)}`)
     .join('\n\n');
 
+  const activeAgent = getMaloshaAiAgent(agentId);
+  const agentHintPrefix =
+    activeAgent.id !== 'auto'
+      ? `[Active Agent: ${activeAgent.labelEn}] ${activeAgent.systemDirective}\n\n`
+      : '';
+
+  let trainedKnowledgeContext = '';
+  try {
+    trainedKnowledgeContext = await buildActiveKnowledgeContext(trimmed || userTurnText, 3800);
+  } catch {
+    trainedKnowledgeContext = '';
+  }
+
+  const compactTrainedPrefix = trainedKnowledgeContext
+    ? `[MAARIFA RASMI YALIYOFUNDISHWA NA MMILIKI — Yatumie kama kipaumbele cha kwanza]\n${trainedKnowledgeContext.slice(0, 1400)}\n\n`
+    : '';
+
   const fastPayload: Record<string, unknown> = {
-    message: embeddedPrompt,
+    message: `${compactTrainedPrefix}${agentHintPrefix}${embeddedPrompt}`.slice(
+      0,
+      MAX_WORKER_MESSAGE_CHARS
+    ),
     rawUserMessage: trimmed,
     responseMode: effectiveMode,
+    agentId: activeAgent.id,
+    userUid: user.uid,
     userDisplayName,
     shouldGreetByName,
     userMemoryContext,
+    trainedKnowledgeContext,
     conversationContext,
   };
   if (hasImageAttachments) {
@@ -2909,11 +2977,14 @@ export async function sendMaloshaAiMessage({
     }
     try {
       const retryPayload: Record<string, unknown> = {
-        message: buildMinimalRetryPrompt(),
+        message: `${compactTrainedPrefix}${buildMinimalRetryPrompt()}`.slice(0, 2600),
         rawUserMessage: trimmed,
         responseMode: effectiveMode,
+        agentId: activeAgent.id,
+        userUid: user.uid,
         userDisplayName,
         shouldGreetByName,
+        trainedKnowledgeContext,
       };
       if (hasAudioAttachments) {
         retryPayload.audios = audioPayload;
@@ -3119,6 +3190,7 @@ export interface StartBackgroundAiParams {
   user: User;
   userDisplayName: string;
   responseMode?: MaloshaAiResponseMode;
+  agentId?: MaloshaAiAgentId;
   isPosterIntent?: boolean;
 }
 
@@ -3164,6 +3236,7 @@ export function startBackgroundAiRequest({
   user,
   userDisplayName,
   responseMode = 'standard',
+  agentId = 'auto',
   isPosterIntent = false,
 }: StartBackgroundAiParams): void {
   // Prevent duplicate concurrent requests for the same conversation
@@ -3189,6 +3262,7 @@ export function startBackgroundAiRequest({
         user,
         userDisplayName,
         responseMode,
+        agentId,
         userMemoryContext,
         signal: controller.signal,
         onStreamText: (partialText) => {
@@ -3210,6 +3284,8 @@ export function startBackgroundAiRequest({
       const hasPosterBlock = /```poster\s*[\s\S]*?```/i.test(reply.text);
       const aiMsg = createAiMessage('assistant', reply.text, {
         imageUrl: reply.imageUrl,
+        agentId,
+        sources: reply.sources,
       });
       appendMessageToStoredConversation(uid, convId, aiMsg);
       activeJobsByConv.delete(convId);

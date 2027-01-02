@@ -14,6 +14,7 @@ import {
   Banknote,
   BarChart3,
   BellRing,
+  BookOpen,
   Bot,
   Calendar,
   Camera,
@@ -180,6 +181,12 @@ const MNewsSourcesDashboard = lazyWithRetry(() =>
 );
 const AiAccessManagerPanel = lazyWithRetry(() =>
   import('./AiAccessManagerPanel').then((m) => ({ default: m.AiAccessManagerPanel }))
+);
+const AiKnowledgeTrainerPanel = lazyWithRetry(() =>
+  import('./AiKnowledgeTrainerPanel').then((m) => ({ default: m.AiKnowledgeTrainerPanel }))
+);
+const AiResearchStudioPanel = lazyWithRetry(() =>
+  import('./AiResearchStudioPanel').then((m) => ({ default: m.AiResearchStudioPanel }))
 );
 
 interface SafetyGuidelinesViewProps {
@@ -4910,6 +4917,116 @@ export const SafetyGuidelinesView: React.FC<SafetyGuidelinesViewProps> = ({
                         }
                       }
                       onToast={onToast}
+                    />
+                  </Suspense>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Accordion 8C (Owner & Assistant): Kujifunza AI (Global Knowledge Base) */}
+          {userUid && isOwnerOrAssistant && (
+            <section className="overflow-hidden rounded-xl border border-emerald-300/60 bg-white">
+              <button
+                type="button"
+                aria-expanded={Boolean(openAccordions.admin_ai_knowledge)}
+                onClick={() => toggleAccordion('admin_ai_knowledge')}
+                className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-emerald-50/40 sm:px-5"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">
+                    <BookOpen className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="truncate font-display text-sm font-bold text-slate-900 sm:text-base">
+                      {tr(
+                        'Kujifunza AI — Maarifa ya M-Ai',
+                        'Train M-Ai — Global Knowledge Base'
+                      )}
+                    </h2>
+                    <p className="truncate text-xs text-slate-500">
+                      {tr(
+                        'Ongeza ukweli, FAQ na maelekezo — M-Ai itayatumia kujibu popote pale',
+                        'Add facts, FAQs and guidelines — M-Ai uses them anywhere users ask'
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-5 w-5 shrink-0 text-slate-500 transition-transform duration-200 ${
+                    openAccordions.admin_ai_knowledge ? 'rotate-180 text-emerald-700' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {openAccordions.admin_ai_knowledge && (
+                <div className="border-t border-slate-100 p-3 sm:p-4">
+                  <Suspense
+                    fallback={
+                      <div className="py-6 text-center text-xs font-semibold text-slate-500">
+                        {tr('Inapakia Kujifunza AI...', 'Loading AI Knowledge Trainer...')}
+                      </div>
+                    }
+                  >
+                    <AiKnowledgeTrainerPanel
+                      authorUid={userUid}
+                      authorName={userProfile?.displayName || 'Msimamizi'}
+                    />
+                  </Suspense>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Accordion 8D (Owner & Assistant): Utafiti wa AI (Multi-Agent Scholarly Research Studio) */}
+          {userUid && isOwnerOrAssistant && auth.currentUser && (
+            <section className="overflow-hidden rounded-xl border border-teal-300/60 bg-white">
+              <button
+                type="button"
+                aria-expanded={Boolean(openAccordions.admin_ai_research)}
+                onClick={() => toggleAccordion('admin_ai_research')}
+                className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-teal-50/40 sm:px-5"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-800 ring-1 ring-teal-200">
+                    <BarChart3 className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="truncate font-display text-sm font-bold text-slate-900 sm:text-base">
+                      {tr(
+                        'Utafiti wa AI — Ripoti, Michoro 12+ & PDF',
+                        'AI Research Studio — Reports, 12+ Charts & PDF'
+                      )}
+                    </h2>
+                    <p className="truncate text-xs text-slate-500">
+                      {tr(
+                        'Panga muda wa utafiti, mawakala 6, maktaba ya PDF na link za kushare tafiti pekee',
+                        'Schedule multi-agent research, save PDF reports, and share read-only links'
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-5 w-5 shrink-0 text-slate-500 transition-transform duration-200 ${
+                    openAccordions.admin_ai_research ? 'rotate-180 text-teal-700' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {openAccordions.admin_ai_research && (
+                <div className="border-t border-slate-100 p-3 sm:p-4">
+                  <Suspense
+                    fallback={
+                      <div className="py-6 text-center text-xs font-semibold text-slate-500">
+                        {tr('Inapakia Studio ya Utafiti...', 'Loading AI Research Studio...')}
+                      </div>
+                    }
+                  >
+                    <AiResearchStudioPanel
+                      user={auth.currentUser}
+                      authorName={userProfile?.displayName || 'Msimamizi'}
                     />
                   </Suspense>
                 </div>

@@ -3,6 +3,7 @@ import { PrimaryBoard } from '../types';
 export type PosterTemplateId =
   | 'poster_1'
   | 'poster_2'
+  | 'bbc_card'
   | 'quote_editorial'
   | 'letter_family'
   | 'letter_official';
@@ -280,6 +281,14 @@ export const POSTER_TEMPLATE_CARDS: {
     descSw: 'Navy, kadi nyeupe & mstari wa dhahabu',
     descEn: 'Navy & gold press card',
     badgeSw: 'Press Card',
+  },
+  {
+    id: 'bbc_card',
+    nameSw: 'BBC News Swahili',
+    nameEn: 'BBC News Swahili Card',
+    descSw: 'Picha juu, mstari mwekundu, nyeusi chini & nembo ya BBC NEWS SWAHILI',
+    descEn: 'Top photo, red divider, black headline box & boxed monogram footer',
+    badgeSw: 'BBC Style',
   },
   {
     id: 'quote_editorial',
@@ -944,6 +953,63 @@ export function createDefaultTemplateState(templateId: PosterTemplateId): Templa
     };
   }
 
+  if (templateId === 'bbc_card') {
+    const bbcPalette: PosterPalette = {
+      id: 'bbc_swahili_exact',
+      nameSw: 'BBC News Swahili',
+      nameEn: 'BBC News Swahili',
+      topBarBg: '#000000',
+      topBarText: '#FFFFFF',
+      blockBg: '#000000',
+      blockText: '#FFFFFF',
+      ribbonBg: '#CC0000',
+      ribbonText: '#FFFFFF',
+      accentColor: '#CC0000',
+      cardSurfaceBg: '#000000',
+      headlineColor: '#FFFFFF',
+      subheadlineColor: '#FFFFFF',
+      footerBg: '#000000',
+      footerText: '#FFFFFF',
+      studioBgTop: '#000000',
+      studioBgBottom: '#000000',
+      promoBg: '#CC0000',
+      promoText: '#FFFFFF',
+    };
+    return {
+      ...base,
+      posterTemplate: 'bbc_card',
+      paletteId: bbcPalette.id,
+      colors: bbcPalette,
+      aspect: '1:1',
+      fontStyle: 'sans',
+      headlineAlign: 'center',
+      headlineSize: 'large',
+      headlineLineSpacing: 'normal',
+      headlineUppercase: false,
+      headlineTextShadow: false,
+      mastheadUppercase: true,
+      showHeaderBar: false,
+      showMonogram: true,
+      monogramText: 'BBC',
+      channelLabel: 'NEWS',
+      footerHandle: 'SWAHILI',
+      footerLink: '',
+      photoCredit: 'BLOOMBERG VIA GETTY',
+      showLivePill: false,
+      showVerifiedMasthead: false,
+      showRibbon: false,
+      showResultsBanner: false,
+      showWatermarkMark: false,
+      showOuterBorder: false,
+      enabledSocials: [],
+      headline: 'Mfahamu Saeed Jalili aliyeuawa Iran ni nani',
+      subheadline: '',
+      bylineText: '',
+      locationTag: '',
+      dateStamp: '',
+    };
+  }
+
   if (templateId === 'quote_editorial') {
     return {
       ...base,
@@ -1035,6 +1101,7 @@ export function createAllDefaultTemplatesMap(): Record<PosterTemplateId, Templat
   return {
     poster_1: createDefaultTemplateState('poster_1'),
     poster_2: createDefaultTemplateState('poster_2'),
+    bbc_card: createDefaultTemplateState('bbc_card'),
     quote_editorial: createDefaultTemplateState('quote_editorial'),
     letter_family: createDefaultTemplateState('letter_family'),
     letter_official: createDefaultTemplateState('letter_official'),

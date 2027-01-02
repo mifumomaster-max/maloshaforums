@@ -281,6 +281,11 @@ const VideosFeedView = lazyWithRetry(() =>
 const StandaloneSharedNoteView = lazyWithRetry(() =>
   import('./components/StandaloneSharedNoteView').then((m) => ({ default: m.StandaloneSharedNoteView }))
 );
+const StandaloneSharedResearchView = lazyWithRetry(() =>
+  import('./components/StandaloneSharedResearchView').then((m) => ({
+    default: m.StandaloneSharedResearchView,
+  }))
+);
 const SafetyGuidelinesView = lazyWithRetry(() =>
   preloadSafetyGuidelines().then((m) => ({ default: m.SafetyGuidelinesView }))
 );
@@ -1682,6 +1687,17 @@ function ForumShell() {
     if (paramNote && paramNote.trim()) return paramNote.trim();
     const noteMatch = window.location.pathname.match(/^\/n\/([a-zA-Z0-9_-]+)\/?$/);
     if (noteMatch) return noteMatch[1];
+    return null;
+  });
+  const [standaloneResearchId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const paramResearch = params.get('research');
+    if (paramResearch && /^[a-zA-Z0-9_-]{3,128}$/.test(paramResearch.trim())) {
+      return paramResearch.trim();
+    }
+    const rMatch = window.location.pathname.match(/^\/r\/([a-zA-Z0-9_-]{3,128})\/?$/);
+    if (rMatch) return rMatch[1];
     return null;
   });
   const [authPromptReason, setAuthPromptReason] = useState<AuthPromptReason | null>(null);
@@ -10082,6 +10098,14 @@ function ForumShell() {
           </div>
         </div>
       </div>
+    );
+  }
+
+  if (standaloneResearchId && !isAuthView) {
+    return (
+      <Suspense fallback={null}>
+        <StandaloneSharedResearchView reportId={standaloneResearchId} />
+      </Suspense>
     );
   }
 

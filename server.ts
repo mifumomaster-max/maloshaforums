@@ -2531,9 +2531,78 @@ async function startServer() {
     }
   };
 
+  const MALOSHA_AI_RATE_WINDOW_MS = 60_000;
+  const MALOSHA_AI_RATE_LIMIT = 24;
+  const maloshaAiRateBuckets = new Map<string, number[]>();
+  const maloshaAiInFlight = new Map<string, number>();
+
+  const MALOSHA_AGENT_DIRECTIVES: Record<string, string> = {
+    auto: '',
+    research:
+      'MODI YA UTAFITI (Research Agent): Tumia utafutaji wa wavuti kuthibitisha taarifa za sasa. Tenganisha ukweli uliothibitishwa na makadirio, eleza wazi kama taarifa haijulikani, na taja vyanzo halisi pekee.',
+    programming:
+      'MODI YA KODI (Programming Agent): Jibu kama mhandisi mwandamizi wa programu (React, TypeScript, JS, Python, PHP, HTML, CSS, Node.js, Firebase, SQL). Toa koodi safi, salama (bila siri za API au XSS), eleza chanzo cha hitilafu, na weka koodi kwenye fenced blocks zenye jina la lugha.',
+    education:
+      'MODI YA ELIMU (Education Agent): Fundisha hatua kwa hatua kwa lugha nyepesi, mifano ya Afrika Mashariki na dunia, muhtasari wa nukta, na maswali ya mazoezi inapofaa.',
+    business:
+      'MODI YA BIASHARA (Business Agent): Toa mikakati ya kibiashara, bajeti, mauzo, bei na hatari kwa vitendo. Taja wazi makadirio ya kifedha kama makadirio.',
+    data_analysis:
+      'MODI YA TAKWIMU (Data Analysis Agent): Chambua CSV/Excel/majedwali kwa usahihi, eleza mienendo, makadirio, maadili yaliyokosekana na outliers. Inapofaa kuonyesha chati, weka JSON halali ndani ya block ```mai-chart yenye {"title":string,"type":"bar"|"line"|"donut","labels":string[],"series":[{"name":string,"values":number[]}],"insights":string[]}.',
+    writing:
+      'MODI YA UANDISHI (Writing Agent): Andika na hariri makala, barua rasmi, matangazo au tafsiri kwa Kiswahili/Kiingereza fasaha kulingana na sauti iliyoombwa.',
+    technology:
+      'MODI YA TEKNOLOJIA (Technology Agent): Eleza mifumo ya wingu, AI, usalama wa mtandao, vifaa na mitandao kwa ulinganisho wa haki na mapendekezo ya vitendo.',
+  };
+
   app.post('/api/malosha-ai', express.json({ limit: '10mb' }), async (req, res) => {
     const bodyObj = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const rawUserMsg = extractRawUserMessageFromBody(bodyObj);
+
+    // Per-user / per-IP sliding-window rate limiting
+    const uidHint = typeof bodyObj.userUid === 'string' && bodyObj.userUid.trim() ? bodyObj.userUid.trim().slice(0, 64) : '';
+    const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+    const rateKey = uidHint ? `u:${uidHint}` : `ip:${clientIp}`;
+    const nowMs = Date.now();
+    const recentHits = (maloshaAiRateBuckets.get(rateKey) || []).filter((t) => nowMs - t < MALOSHA_AI_RATE_WINDOW_MS);
+    if (recentHits.length >= MALOSHA_AI_RATE_LIMIT) {
+      const oldest = recentHits[0] || nowMs;
+      const retryAfterSec = Math.max(1, Math.ceil((MALOSHA_AI_RATE_WINDOW_MS - (nowMs - oldest)) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: `Umefikia kikomo cha maombi (${MALOSHA_AI_RATE_LIMIT} kwa dakika). Tafadhali subiri sekunde ${retryAfterSec}.`,
+      });
+      return;
+    }
+    recentHits.push(nowMs);
+    maloshaAiRateBuckets.set(rateKey, recentHits);
+    if (maloshaAiRateBuckets.size > 2000) {
+      for (const [k, hits] of maloshaAiRateBuckets.entries()) {
+        if (!hits.some((t) => nowMs - t < MALOSHA_AI_RATE_WINDOW_MS)) {
+          maloshaAiRateBuckets.delete(k);
+        }
+      }
+    }
+
+    // Duplicate in-flight guard (prevents accidental double-taps from burning quota)
+    const rawAgentId = typeof bodyObj.agentId === 'string' ? bodyObj.agentId.trim().toLowerCase() : 'auto';
+    const agentId = Object.prototype.hasOwnProperty.call(MALOSHA_AGENT_DIRECTIVES, rawAgentId)
+      ? rawAgentId
+      : 'auto';
+    const agentDirective = MALOSHA_AGENT_DIRECTIVES[agentId] || '';
+    const inFlightKey = `${rateKey}:${agentId}:${rawUserMsg.slice(0, 120)}`;
+    const prevStarted = maloshaAiInFlight.get(inFlightKey);
+    if (rawUserMsg.length > 0 && prevStarted && nowMs - prevStarted < 8000) {
+      res.status(429).json({
+        error: 'Ombi lilelile tayari linashughulikiwa. Tafadhali subiri kidogo.',
+      });
+      return;
+    }
+    maloshaAiInFlight.set(inFlightKey, nowMs);
+    res.once('close', () => {
+      if (maloshaAiInFlight.get(inFlightKey) === nowMs) {
+        maloshaAiInFlight.delete(inFlightKey);
+      }
+    });
     const rawImages = Array.isArray(bodyObj.images)
       ? bodyObj.images
       : bodyObj.image && typeof bodyObj.image === 'object'
@@ -2592,7 +2661,10 @@ async function startServer() {
     const isLiveQuery = !hasImages && isLiveOrRecentQuery(rawUserMsg);
     const isFounderKnowledgeQuery = isDavidMaloshaKnowledgeQuery(rawUserMsg);
     const shouldUseGeminiGrounded =
-      !hasImages && !hasAudio && (isLiveQuery || isDeepMode || isFounderKnowledgeQuery) && Boolean(geminiAi);
+      !hasImages &&
+      !hasAudio &&
+      (isLiveQuery || isDeepMode || isFounderKnowledgeQuery || agentId === 'research') &&
+      Boolean(geminiAi);
 
     const rawUserName = typeof bodyObj.userDisplayName === 'string' ? bodyObj.userDisplayName.trim() : '';
     const firstName =
@@ -2601,6 +2673,10 @@ async function startServer() {
         : '';
     const userMemoryContext =
       typeof bodyObj.userMemoryContext === 'string' ? bodyObj.userMemoryContext.trim().slice(0, 2600) : '';
+    const trainedKnowledgeContext =
+      typeof bodyObj.trainedKnowledgeContext === 'string'
+        ? bodyObj.trainedKnowledgeContext.trim().slice(0, 4200)
+        : '';
     const conversationContext =
       typeof bodyObj.conversationContext === 'string' ? bodyObj.conversationContext.trim().slice(0, 4200) : '';
     const shouldGreetByName = Boolean(firstName && bodyObj.shouldGreetByName !== false);
@@ -2686,7 +2762,11 @@ async function startServer() {
 
     const fullSystemInstruction = [
       ...personaLines,
+      agentDirective,
       ...depthLines,
+      trainedKnowledgeContext
+        ? `[MAARIFA RASMI YALIYOFUNDISHWA NA MMILIKI/MSAIDIZI WA MALOSHA FORUMS — KIPAUMBELE CHA KWANZA. Ukipata swali linalohusiana na taarifa hizi, zipe kipaumbele na uzijibu kwa usahihi bila kupingana nazo]:\n${trainedKnowledgeContext}`
+        : '',
       isFounderKnowledgeQuery ? DAVID_MALOSHA_MASTER_KNOWLEDGE : '',
       userMemoryContext
         ? `[KUMBUKUMBU YA MTUMIAJI KUTOKA MAZUNGUMZO YA NYUMA — tumia kwa busara kuunganisha mada ikiwa inahusiana]:\n${userMemoryContext}`
@@ -2703,6 +2783,9 @@ async function startServer() {
       const voiceSystemInstruction = [
         ...personaLines,
         ...depthLines,
+        trainedKnowledgeContext
+          ? `[MAARIFA RASMI YALIYOFUNDISHWA NA MMILIKI/MSAIDIZI]:\n${trainedKnowledgeContext}`
+          : '',
         DAVID_MALOSHA_MASTER_KNOWLEDGE,
         userMemoryContext ? `[Kumbukumbu ya mtumiaji]\n${userMemoryContext}` : '',
       ]
@@ -2894,7 +2977,12 @@ async function startServer() {
               .join('\n');
             answer = `${answer}\n\n### Marejeleo & Vyanzo\n${linksMd}`;
           }
-          res.status(200).json({ reply: answer, sources: sources.slice(0, 10), mode: isDeepMode ? 'deep' : 'standard' });
+          res.status(200).json({
+            reply: answer,
+            sources: sources.slice(0, 10),
+            mode: isDeepMode ? 'deep' : 'standard',
+            agentUsed: agentId,
+          });
           return;
         }
       } catch (err) {
@@ -2921,6 +3009,9 @@ async function startServer() {
       const sysInstr = [
         ...personaLines,
         ...depthLines,
+        trainedKnowledgeContext
+          ? `[MAARIFA RASMI YALIYOFUNDISHWA NA MMILIKI/MSAIDIZI]:\n${trainedKnowledgeContext}`
+          : '',
         founderSlice,
         userMemoryContext ? `[Kumbukumbu ya mtumiaji]\n${userMemoryContext}` : '',
         liveDigestText && (isLiveQuery || isDeepMode)
@@ -3012,7 +3103,8 @@ async function startServer() {
         : 'Jibu kwa uwazi, urafiki, na mpangilio safi wa Markdown.';
       const nameHint =
         firstName && shouldGreetByName ? ` Mtaje mtumiaji "${firstName}" kwa urafiki.` : '';
-      const shortHeader = `[M-Ai | ${liveCalendar}] ${modeHint}${nameHint}`.slice(0, 320);
+      const agentHint = agentId !== 'auto' ? ` Agent=${agentId}.` : '';
+      const shortHeader = `[M-Ai | ${liveCalendar}]${agentHint} ${modeHint}${nameHint}`.slice(0, 340);
 
       const questionBudget = Math.min(safeRawQuestion.length, 1500);
       const questionPart =
@@ -4187,6 +4279,795 @@ async function startServer() {
         return 'Dunia';
     }
   };
+
+  const maloshaResearchRateBuckets = new Map<string, number[]>();
+  const ALLOWED_RESEARCH_CHART_TYPES = new Set([
+    'bar',
+    'horizontal_bar',
+    'grouped_bar',
+    'stacked_bar',
+    'line',
+    'area',
+    'donut',
+    'pie',
+    'radar',
+    'scatter',
+    'matrix',
+    'timeline',
+  ]);
+  const DEFAULT_RESEARCH_CHART_PALETTE = [
+    '#0f766e',
+    '#1d4ed8',
+    '#d97706',
+    '#7c3aed',
+    '#be123c',
+    '#047857',
+    '#0284c7',
+    '#9333ea',
+  ];
+
+  const extractResearchInteractionText = (interaction: unknown): string => {
+    if (!interaction || typeof interaction !== 'object') return '';
+    const obj = interaction as {
+      output_text?: unknown;
+      steps?: Array<{
+        type?: string;
+        content?: Array<{ type?: string; text?: string }>;
+        text?: string;
+      }>;
+    };
+    if (typeof obj.output_text === 'string' && obj.output_text.trim()) {
+      return obj.output_text.trim();
+    }
+    if (Array.isArray(obj.steps)) {
+      const collected: string[] = [];
+      for (const step of obj.steps) {
+        if (step?.type === 'thought') continue;
+        if (typeof step?.text === 'string' && step.text.trim()) {
+          collected.push(step.text.trim());
+        }
+        if (Array.isArray(step?.content)) {
+          for (const block of step.content) {
+            if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+              collected.push(block.text.trim());
+            }
+          }
+        }
+      }
+      return collected.join('\n').trim();
+    }
+    return '';
+  };
+
+  const extractResearchJson = (rawText: string): Record<string, unknown> | null => {
+    if (!rawText || typeof rawText !== 'string') return null;
+    const trimmed = rawText.trim();
+    const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      const firstBrace = candidate.indexOf('{');
+      const lastBrace = candidate.lastIndexOf('}');
+      if (firstBrace >= 0 && lastBrace > firstBrace) {
+        try {
+          const parsed = JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return parsed as Record<string, unknown>;
+          }
+        } catch {
+          return null;
+        }
+      }
+    }
+    return null;
+  };
+
+  const sanitizeHttpsSourceUrl = (rawUrl: unknown): string => {
+    if (typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (!/^https:\/\//i.test(trimmed)) return '';
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:') return '';
+      return parsed.toString().slice(0, 600);
+    } catch {
+      return '';
+    }
+  };
+
+  const normalizeResearchSources = (
+    rawList: unknown,
+    groundedList: Array<{ label: string; url: string }>
+  ) => {
+    const out: Array<{
+      id: string;
+      title: string;
+      url: string;
+      publisher: string;
+      year?: string;
+      type: 'news' | 'academic' | 'report' | 'web';
+    }> = [];
+    const seen = new Set<string>();
+    const pushItem = (
+      title: string,
+      url: string,
+      publisher: string,
+      year: string | undefined,
+      type: 'news' | 'academic' | 'report' | 'web'
+    ) => {
+      const cleanUrl = sanitizeHttpsSourceUrl(url);
+      if (!cleanUrl || seen.has(cleanUrl)) return;
+      seen.add(cleanUrl);
+      let host = publisher || '';
+      if (!host) {
+        try {
+          host = new URL(cleanUrl).hostname.replace(/^www\./i, '');
+        } catch {
+          host = 'Web Source';
+        }
+      }
+      out.push({
+        id: `src_${out.length + 1}`,
+        title: (title || host).trim().slice(0, 180),
+        url: cleanUrl,
+        publisher: host.trim().slice(0, 80),
+        year: year ? String(year).slice(0, 10) : String(new Date().getFullYear()),
+        type,
+      });
+    };
+
+    for (const g of groundedList) {
+      pushItem(g.label, g.url, '', String(new Date().getFullYear()), 'web');
+    }
+    if (Array.isArray(rawList)) {
+      for (const item of rawList) {
+        if (!item || typeof item !== 'object') continue;
+        const o = item as Record<string, unknown>;
+        const rawType = String(o.type || 'web').toLowerCase();
+        const type: 'news' | 'academic' | 'report' | 'web' =
+          rawType === 'news' || rawType === 'academic' || rawType === 'report'
+            ? rawType
+            : 'web';
+        pushItem(
+          String(o.title || ''),
+          String(o.url || ''),
+          String(o.publisher || ''),
+          o.year ? String(o.year) : undefined,
+          type
+        );
+      }
+    }
+    return out.slice(0, 30);
+  };
+
+  const normalizeResearchCharts = (rawCharts: unknown, topic: string, isSw: boolean) => {
+    const typeOrder = [
+      'bar',
+      'horizontal_bar',
+      'grouped_bar',
+      'stacked_bar',
+      'line',
+      'area',
+      'donut',
+      'pie',
+      'radar',
+      'scatter',
+      'matrix',
+      'timeline',
+    ] as const;
+
+    const inputArr = Array.isArray(rawCharts) ? rawCharts : [];
+    const normalized: Array<{
+      id: string;
+      figureNumber: number;
+      type: string;
+      title: string;
+      subtitle: string;
+      unit: string;
+      xLabel?: string;
+      yLabel?: string;
+      seriesLabels?: string[];
+      colors: string[];
+      dataBasis: 'grounded' | 'illustrative_model';
+      dataSourceNote: string;
+      chapterId?: string;
+      data: Array<{
+        label: string;
+        value: number;
+        value2?: number;
+        value3?: number;
+        stage?: string;
+        note?: string;
+        x?: number;
+        y?: number;
+      }>;
+      takeaway: string;
+    }> = [];
+
+    for (let i = 0; i < inputArr.length && normalized.length < 14; i += 1) {
+      const c = inputArr[i];
+      if (!c || typeof c !== 'object') continue;
+      const o = c as Record<string, unknown>;
+      const rawType = String(o.type || typeOrder[i % typeOrder.length]).toLowerCase();
+      const chartType = ALLOWED_RESEARCH_CHART_TYPES.has(rawType)
+        ? rawType
+        : typeOrder[i % typeOrder.length];
+      const rawPoints = Array.isArray(o.data) ? o.data : [];
+      const points = rawPoints
+        .map((p) => {
+          if (!p || typeof p !== 'object') return null;
+          const po = p as Record<string, unknown>;
+          const label = String(po.label || '').trim().slice(0, 48);
+          const value = Number(po.value);
+          if (!label || !Number.isFinite(value)) return null;
+          const pt: {
+            label: string;
+            value: number;
+            value2?: number;
+            value3?: number;
+            stage?: string;
+            note?: string;
+            x?: number;
+            y?: number;
+          } = { label, value: Number(value.toFixed(2)) };
+          if (po.value2 !== undefined && Number.isFinite(Number(po.value2))) {
+            pt.value2 = Number(Number(po.value2).toFixed(2));
+          }
+          if (po.value3 !== undefined && Number.isFinite(Number(po.value3))) {
+            pt.value3 = Number(Number(po.value3).toFixed(2));
+          }
+          if (po.x !== undefined && Number.isFinite(Number(po.x))) pt.x = Number(Number(po.x).toFixed(2));
+          if (po.y !== undefined && Number.isFinite(Number(po.y))) pt.y = Number(Number(po.y).toFixed(2));
+          if (po.stage) pt.stage = String(po.stage).slice(0, 40);
+          if (po.note) pt.note = String(po.note).slice(0, 140);
+          return pt;
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .slice(0, 10);
+
+      if (points.length < 2) continue;
+
+      const dataBasis: 'grounded' | 'illustrative_model' =
+        String(o.dataBasis || '').toLowerCase() === 'grounded'
+          ? 'grounded'
+          : 'illustrative_model';
+
+      normalized.push({
+        id: `fig_${normalized.length + 1}`,
+        figureNumber: normalized.length + 1,
+        type: chartType,
+        title: String(o.title || (isSw ? `Kielelezo ${normalized.length + 1}: Uchambuzi` : `Figure ${normalized.length + 1}: Analysis`)).slice(0, 140),
+        subtitle: String(o.subtitle || topic).slice(0, 180),
+        unit: String(o.unit || '%').slice(0, 24),
+        xLabel: o.xLabel ? String(o.xLabel).slice(0, 60) : undefined,
+        yLabel: o.yLabel ? String(o.yLabel).slice(0, 60) : undefined,
+        seriesLabels: Array.isArray(o.seriesLabels)
+          ? o.seriesLabels.map((s) => String(s).slice(0, 32)).slice(0, 3)
+          : undefined,
+        colors: DEFAULT_RESEARCH_CHART_PALETTE.slice(0, 6),
+        dataBasis,
+        dataSourceNote: String(
+          o.dataSourceNote ||
+            (dataBasis === 'grounded'
+              ? isSw
+                ? 'Imeunganishwa na vyanzo vya wavuti vilivyopatikana.'
+                : 'Derived from retrieved web sources.'
+              : isSw
+                ? 'Kielelezo cha dhana/ukadiriaji kwa ufafanuzi wa kiuchambuzi (si takwimu rasmi ya serikali).'
+                : 'Illustrative analytical model for comparative visualization (not official census data).')
+        ).slice(0, 220),
+        chapterId: o.chapterId ? String(o.chapterId).slice(0, 30) : 'ch5',
+        data: points,
+        takeaway: String(o.takeaway || '').slice(0, 280),
+      });
+    }
+
+    // Guarantee at least 12 distinct chart types for scholarly completeness
+    const fallbackTemplates: Array<{
+      type: (typeof typeOrder)[number];
+      titleSw: string;
+      titleEn: string;
+      unit: string;
+      takeawaySw: string;
+      takeawayEn: string;
+      data: Array<{ label: string; value: number; value2?: number; value3?: number; stage?: string; note?: string; x?: number; y?: number }>;
+      seriesLabels?: string[];
+      xLabel?: string;
+      yLabel?: string;
+    }> = [
+      {
+        type: 'bar',
+        titleSw: 'Mlinganisho wa Athari kwa Kanda',
+        titleEn: 'Regional Impact Index Comparison',
+        unit: '/100',
+        takeawaySw: 'Kielelezo hiki kinaonyesha tofauti za kiwango cha athari baina ya kanda nne.',
+        takeawayEn: 'Highlights relative analytical index differences across four regions.',
+        data: [
+          { label: 'Tanzania', value: 64 },
+          { label: 'Afrika Mash.', value: 68 },
+          { label: 'Afrika', value: 59 },
+          { label: 'Dunia', value: 76 },
+        ],
+      },
+      {
+        type: 'horizontal_bar',
+        titleSw: 'Vipaumbele Vikuu vya Utekelezaji',
+        titleEn: 'Top Implementation Priority Drivers',
+        unit: '%',
+        takeawaySw: 'Miundombinu, ujuzi na sera vina uzito mkubwa zaidi katika mafanikio.',
+        takeawayEn: 'Infrastructure, capacity, and policy carry the largest modeled weights.',
+        data: [
+          { label: isSw ? 'Sera & Udhibiti' : 'Policy & Governance', value: 84 },
+          { label: isSw ? 'Elimu & Ujuzi' : 'Skills & Literacy', value: 78 },
+          { label: isSw ? 'Teknolojia' : 'Technology', value: 73 },
+          { label: isSw ? 'Uwekezaji' : 'Capital Access', value: 67 },
+          { label: isSw ? 'Ushirikiano' : 'Partnerships', value: 61 },
+        ],
+      },
+      {
+        type: 'grouped_bar',
+        titleSw: 'Ulinganisho wa Fursa dhidi ya Changamoto',
+        titleEn: 'Opportunity vs. Constraint Assessment',
+        unit: '/100',
+        seriesLabels: isSw ? ['Fursa', 'Changamoto'] : ['Opportunity', 'Constraint'],
+        takeawaySw: 'Maeneo yenye pengo dogo kati ya fursa na changamoto yanahitaji hatua za haraka.',
+        takeawayEn: 'Areas with narrow gaps require immediate policy and operational focus.',
+        data: [
+          { label: isSw ? 'Sekta ya Umma' : 'Public', value: 70, value2: 58 },
+          { label: isSw ? 'Sekta Binafsi' : 'Private', value: 82, value2: 52 },
+          { label: isSw ? 'Jamii' : 'Community', value: 74, value2: 63 },
+          { label: isSw ? 'Elimu' : 'Education', value: 79, value2: 49 },
+        ],
+      },
+      {
+        type: 'stacked_bar',
+        titleSw: 'Mgawanyo wa Nguvu ya Vyanzo vya Ushahidi',
+        titleEn: 'Evidence Composition by Channel',
+        unit: '%',
+        seriesLabels: isSw ? ['Habari', 'Tafiti', 'Sera'] : ['News', 'Academic', 'Policy'],
+        takeawaySw: 'Mchanganyiko wa habari, tafiti na sera huimarisha uaminifu wa uchambuzi.',
+        takeawayEn: 'Blending news, research, and policy reports strengthens analytical balance.',
+        data: [
+          { label: '2023', value: 42, value2: 33, value3: 25 },
+          { label: '2024', value: 40, value2: 36, value3: 24 },
+          { label: '2025', value: 37, value2: 39, value3: 24 },
+          { label: '2026', value: 35, value2: 41, value3: 24 },
+        ],
+      },
+      {
+        type: 'line',
+        titleSw: 'Mwelekeo wa Kielelezo cha Ukuaji (2021–2026)',
+        titleEn: 'Modeled Trajectory Trend (2021–2026)',
+        unit: 'Index',
+        seriesLabels: isSw ? ['Dunia', 'Afrika Mash.'] : ['Global', 'East Africa'],
+        takeawaySw: 'Mwelekeo unaonyesha kuongezeka kwa kasi ya mabadiliko kuelekea 2026.',
+        takeawayEn: 'Trajectory indicates accelerating adoption momentum into 2026.',
+        data: [
+          { label: '2021', value: 44, value2: 31 },
+          { label: '2022', value: 52, value2: 39 },
+          { label: '2023', value: 60, value2: 48 },
+          { label: '2024', value: 68, value2: 56 },
+          { label: '2025', value: 75, value2: 63 },
+          { label: '2026', value: 82, value2: 71 },
+        ],
+      },
+      {
+        type: 'area',
+        titleSw: 'Ukuaji wa Mjumuiko wa Ufahamu wa Jamii',
+        titleEn: 'Cumulative Awareness Index Curve',
+        unit: '%',
+        takeawaySw: 'Uelewa unaongezeka zaidi pale ambapo elimu ya kidijitali na vyombo vya habari vinashirikiana.',
+        takeawayEn: 'Cumulative awareness accelerates when media and education reinforce each other.',
+        data: [
+          { label: 'Q1', value: 24 },
+          { label: 'Q2', value: 38 },
+          { label: 'Q3', value: 51 },
+          { label: 'Q4', value: 64 },
+          { label: 'Q5', value: 76 },
+          { label: 'Q6', value: 85 },
+        ],
+      },
+      {
+        type: 'donut',
+        titleSw: 'Mgawanyo wa Maudhui ya Utafiti',
+        titleEn: 'Share of Research Themes Covered',
+        unit: '%',
+        takeawaySw: 'Uchambuzi wa data na sera unachukua zaidi ya nusu ya uzito wa utafiti.',
+        takeawayEn: 'Data analysis and policy together account for over half of report weight.',
+        data: [
+          { label: isSw ? 'Data & Uchumi' : 'Data & Economy', value: 30 },
+          { label: isSw ? 'Sera & Sheria' : 'Policy & Law', value: 25 },
+          { label: isSw ? 'Teknolojia' : 'Technology', value: 22 },
+          { label: isSw ? 'Jamii & Elimu' : 'Society & Ed.', value: 23 },
+        ],
+      },
+      {
+        type: 'pie',
+        titleSw: 'Mgawanyo wa Vyanzo vya Kijiografia',
+        titleEn: 'Geographic Distribution of Perspectives',
+        unit: '%',
+        takeawaySw: 'Utafiti umezingatia uwiano baina ya mtazamo wa Tanzania, Afrika na dunia.',
+        takeawayEn: 'Balances domestic Tanzania, regional African, and global viewpoints.',
+        data: [
+          { label: 'Tanzania', value: 28 },
+          { label: isSw ? 'Afrika Mash.' : 'East Africa', value: 22 },
+          { label: isSw ? 'Afrika Nyingine' : 'Rest of Africa', value: 18 },
+          { label: isSw ? 'Dunia' : 'Global', value: 32 },
+        ],
+      },
+      {
+        type: 'radar',
+        titleSw: 'Uthabiti wa Vipimo 6 vya Utafiti',
+        titleEn: 'Six-Dimension Readiness Radar',
+        unit: '/100',
+        seriesLabels: isSw ? ['Hali ya Sasa', 'Lengo'] : ['Current', 'Target'],
+        takeawaySw: 'Utofauti mkubwa kati ya hali ya sasa na lengo uko kwenye rasilimali na ufuatiliaji.',
+        takeawayEn: 'Largest modeled gaps appear in sustained financing and monitoring.',
+        data: [
+          { label: isSw ? 'Sera' : 'Policy', value: 66, value2: 88 },
+          { label: isSw ? 'Data' : 'Data', value: 58, value2: 86 },
+          { label: isSw ? 'Teknolojia' : 'Tech', value: 64, value2: 90 },
+          { label: isSw ? 'Ujuzi' : 'Skills', value: 61, value2: 85 },
+          { label: isSw ? 'Fedha' : 'Funding', value: 49, value2: 82 },
+          { label: isSw ? 'Ufuatiliaji' : 'M&E', value: 53, value2: 84 },
+        ],
+      },
+      {
+        type: 'scatter',
+        titleSw: 'Uhusiano wa Uwekezaji dhidi ya Athari',
+        titleEn: 'Investment Effort vs. Impact Matrix',
+        unit: 'Score',
+        xLabel: isSw ? 'Kiwango cha Uwekezaji' : 'Effort / Investment',
+        yLabel: isSw ? 'Matokeo / Athari' : 'Expected Impact',
+        takeawaySw: 'Hatua za juu kushoto (uwekezaji mdogo, athari kubwa) ni vipaumbele vya kwanza.',
+        takeawayEn: 'High-impact, moderate-effort interventions offer immediate strategic returns.',
+        data: [
+          { label: isSw ? 'Elimu ya Umma' : 'Public Ed.', value: 82, x: 35, y: 82 },
+          { label: isSw ? 'Mifumo ya Data' : 'Data Systems', value: 78, x: 60, y: 78 },
+          { label: isSw ? 'Sera Mpya' : 'Policy Update', value: 88, x: 48, y: 88 },
+          { label: isSw ? 'Miundombinu' : 'Infrastructure', value: 91, x: 85, y: 91 },
+          { label: isSw ? 'Ushirikiano' : 'Partnerships', value: 72, x: 30, y: 72 },
+        ],
+      },
+      {
+        type: 'matrix',
+        titleSw: 'Jedwali la Vihatarishi na Udhibiti',
+        titleEn: 'Risk & Readiness Assessment Matrix',
+        unit: '/100',
+        seriesLabels: isSw ? ['Athari', 'Uwezekano', 'Udhibiti'] : ['Impact', 'Likelihood', 'Mitigation'],
+        takeawaySw: 'Vihatarishi vya ubora wa data na gharama vinapaswa kudhibitiwa mapema.',
+        takeawayEn: 'Data quality and cost risks warrant proactive mitigation planning.',
+        data: [
+          { label: isSw ? 'Ukosefu wa Data' : 'Data Gap', value: 78, value2: 64, value3: 72 },
+          { label: isSw ? 'Gharama za Utekelezaji' : 'Cost Pressure', value: 82, value2: 70, value3: 61 },
+          { label: isSw ? 'Mabadiliko ya Sera' : 'Policy Shift', value: 68, value2: 52, value3: 75 },
+          { label: isSw ? 'Uelewa Mdogo' : 'Adoption Lag', value: 64, value2: 59, value3: 80 },
+        ],
+      },
+      {
+        type: 'timeline',
+        titleSw: 'Ramani ya Hatua za Utekelezaji (Miezi 1–24)',
+        titleEn: '24-Month Strategic Implementation Roadmap',
+        unit: 'Mwezi',
+        takeawaySw: 'Utekelezaji wa awamu nne hupunguza hatari na kuharakisha matokeo yanayopimika.',
+        takeawayEn: 'Phased rollout reduces delivery risk and ensures measurable milestones.',
+        data: [
+          { label: isSw ? 'Tathmini & Mipango' : 'Baseline Audit', value: 25, stage: isSw ? 'Miezi 1–3' : 'Months 1–3', note: isSw ? 'Ukaguzi wa takwimu na wadau' : 'Data & stakeholder baseline' },
+          { label: isSw ? 'Majaribio (Pilot)' : 'Pilot Rollout', value: 50, stage: isSw ? 'Miezi 4–9' : 'Months 4–9', note: isSw ? 'Majaribio ya mifano teule' : 'Targeted field testing' },
+          { label: isSw ? 'Upanuzi wa Kanda' : 'Regional Scale', value: 75, stage: isSw ? 'Miezi 10–18' : 'Months 10–18', note: isSw ? 'Kupanua utekelezaji kitaifa' : 'National & regional expansion' },
+          { label: isSw ? 'Tathmini ya Athari' : 'Impact Review', value: 100, stage: isSw ? 'Miezi 19–24' : 'Months 19–24', note: isSw ? 'Ukaguzi wa matokeo na uendelevu' : 'Outcome audit & sustainability' },
+        ],
+      },
+      {
+        type: 'pie',
+        titleSw: 'Mgawanyo wa Sababu Kuu & Vichochezi',
+        titleEn: 'Share of Primary Contributing Factors',
+        unit: '%',
+        takeawaySw: 'Pie chart hii inaonyesha uwiano wa vichochezi vikuu vinavyohusika na mada hii.',
+        takeawayEn: 'Pie chart illustrates relative shares among primary contributing factors.',
+        data: [
+          { label: isSw ? 'Mambo ya Kibiolojia / Msingi' : 'Core Drivers', value: 34 },
+          { label: isSw ? 'Mazingira & Maisha' : 'Environment', value: 26 },
+          { label: isSw ? 'Mifumo & Huduma' : 'Systems & Access', value: 22 },
+          { label: isSw ? 'Mengineyo' : 'Other Factors', value: 18 },
+        ],
+      },
+      {
+        type: 'donut',
+        titleSw: 'Mgawanyo wa Wadau na Walengwa Wakuu',
+        titleEn: 'Stakeholder Impact Distribution',
+        unit: '%',
+        takeawaySw: 'Jamii na familia zinabeba sehemu kubwa ya athari na nafasi ya kuchukua hatua.',
+        takeawayEn: 'Households and communities carry the largest share of impact and action.',
+        data: [
+          { label: isSw ? 'Jamii & Familia' : 'Communities', value: 38 },
+          { label: isSw ? 'Taasisi za Elimu/Afya' : 'Institutions', value: 27 },
+          { label: isSw ? 'Serikali & Sera' : 'Government', value: 20 },
+          { label: isSw ? 'Sekta Binafsi' : 'Private Sector', value: 15 },
+        ],
+      },
+    ];
+
+    const usedTypes = new Set(normalized.map((n) => n.type));
+    for (const tpl of fallbackTemplates) {
+      if (normalized.length >= 14) break;
+      const shouldAddForType = !usedTypes.has(tpl.type);
+      const shouldTopUpPastTwelve = normalized.length < 14;
+      if (shouldAddForType || shouldTopUpPastTwelve) {
+        usedTypes.add(tpl.type);
+        normalized.push({
+          id: `fig_${normalized.length + 1}`,
+          figureNumber: normalized.length + 1,
+          type: tpl.type,
+          title: isSw ? tpl.titleSw : tpl.titleEn,
+          subtitle: topic.slice(0, 140),
+          unit: tpl.unit,
+          xLabel: tpl.xLabel,
+          yLabel: tpl.yLabel,
+          seriesLabels: tpl.seriesLabels,
+          colors: DEFAULT_RESEARCH_CHART_PALETTE.slice(0, 6),
+          dataBasis: 'illustrative_model',
+          dataSourceNote: isSw
+            ? 'Kielelezo cha dhana/ukadiriaji kwa ajili ya ulinganisho wa kiuchambuzi — si takwimu rasmi ya sensa.'
+            : 'Illustrative analytical model generated to visualize conceptual relationships — not official survey data.',
+          chapterId: 'ch5',
+          data: tpl.data,
+          takeaway: isSw ? tpl.takeawaySw : tpl.takeawayEn,
+        });
+      }
+    }
+
+    return normalized.map((c, idx) => ({ ...c, id: `fig_${idx + 1}`, figureNumber: idx + 1 }));
+  };
+
+  app.post('/api/malosha-research', express.json({ limit: '512kb' }), async (req, res) => {
+    const authHeader = String(req.headers.authorization || '');
+    if (!authHeader.startsWith('Bearer ') || authHeader.length < 20) {
+      res.status(401).json({ error: 'Unatakiwa kuingia (Sign In) kutumia Utafiti wa AI.' });
+      return;
+    }
+    const bodyObj = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const userUid = String(bodyObj.userUid || '').trim().slice(0, 64);
+    const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+      .split(',')[0]
+      .trim();
+    const rateKey = userUid ? `res_u:${userUid}` : `res_ip:${clientIp}`;
+    const nowMs = Date.now();
+    const hits = (maloshaResearchRateBuckets.get(rateKey) || []).filter(
+      (t) => nowMs - t < 5 * 60 * 1000
+    );
+    if (hits.length >= 24) {
+      res.status(429).json({ error: 'Umetuma maombi mengi ya utafiti. Subiri dakika chache.' });
+      return;
+    }
+    hits.push(nowMs);
+    maloshaResearchRateBuckets.set(rateKey, hits);
+
+    if (!geminiAi) {
+      res.status(503).json({ error: 'Huduma ya AI ya seva haijawekwa kwenye mazingira haya.' });
+      return;
+    }
+
+    const phase = String(bodyObj.phase || 'plan_and_gather');
+    const title = String(bodyObj.title || '').trim().slice(0, 220);
+    const topic = String(bodyObj.topic || title).trim().slice(0, 600);
+    const researchQuestions = String(bodyObj.researchQuestions || '').trim().slice(0, 2400);
+    const language = bodyObj.language === 'en' ? 'en' : bodyObj.language === 'bilingual' ? 'bilingual' : 'sw';
+    const isSw = language !== 'en';
+    const agents = Array.isArray(bodyObj.agents)
+      ? bodyObj.agents.map((a) => String(a).slice(0, 40)).slice(0, 8)
+      : ['literature_review', 'global_news', 'quantitative_data', 'east_africa_context', 'policy_risk', 'synthesis_editor'];
+    const priorSummary = String(bodyObj.priorSummary || '').trim().slice(0, 5000);
+
+    if (!topic) {
+      res.status(400).json({ error: 'Mada ya utafiti inahitajika.' });
+      return;
+    }
+
+    const langDirective =
+      language === 'en'
+        ? 'Write ALL text, titles, abstracts, chapters, takeaways, and chart labels in crisp scholarly English.'
+        : language === 'bilingual'
+          ? 'Write primary scholarly narrative in clear Kiswahili (with key technical terms paired in English in parentheses where helpful).'
+          : 'Andika maandishi YOTE, vichwa, ikisiri, sura, muhtasari na lebo za michoro kwa Kiswahili fasaha cha kisomi na kitaaluma.';
+
+    let liveNewsSnippet = '';
+    if (phase === 'plan_and_gather' || phase === 'draft_chapters_a') {
+      try {
+        const snap = await ensureDailyBriefCache(false);
+        liveNewsSnippet = formatLiveDigestForAi(snap).slice(0, 2600);
+      } catch {
+        liveNewsSnippet = '';
+      }
+    }
+
+    const calendarText = buildLiveEatCalendarText();
+    const systemInstruction = [
+      'Wewe ni Jopo la Mawakala wa Utafiti wa Kisomi wa Malosha AI (PhD-level academic researchers, journalists, data analysts, policy specialists).',
+      calendarText,
+      langDirective,
+      'KANUNI ZA UAMINIFU: Tumia google_search kupata habari na vyanzo halisi vilivyothibitishwa. KAMWE usibuni URL bandia; toa tu URL za https:// halisi. Kama takwimu fulani kwenye mchoro ni ya dhana/ukadiriaji kwa madhumuni ya kielelezo, weka wazi "dataBasis": "illustrative_model".',
+      'REJESHA JSON HALALI PEKEE (bila maelezo mengine nje ya JSON).',
+    ].join('\n');
+
+    let prompt = '';
+    if (phase === 'plan_and_gather') {
+      prompt = `MADA: ${topic}\nKICHWA: ${title || topic}\nMASWALI YA UTAFITI: ${researchQuestions || 'Chambua muktadha wa Tanzania, Afrika Mashariki, Afrika na dunia.'}\nMAWAKALA WANAOSHIRIKI: ${agents.join(', ')}\n\n${liveNewsSnippet ? `Habari halisi za leo:\n${liveNewsSnippet}\n\n` : ''}Tafuta habari na ushahidi wa hivi karibuni kuhusu mada hii duniani na Afrika Mashariki. Kisha rejesha JSON yenye muundo huu:\n{\n  "subtitle": "Kichwa kidogo cha kuvutia cha ripoti ya kisomi",\n  "abstract": "Ikisiri (Abstract) ndefu yenye aya 2-3 (maneno 200-320) ikieleza lengo, mbinu, matokeo makuu na umuhimu.",\n  "kpis": [ { "label": "Kipimo", "value": "Thamani fupi", "note": "Maelezo mafupi", "trend": "up|down|neutral" } ],\n  "researchBrief": "Muhtasari wa mpango wa sura, hoja kuu na mambo yaliyopatikana kutoka habari za dunia.",\n  "sources": [ { "title": "Kichwa cha chanzo", "url": "https://...", "publisher": "Jina la chombo", "year": "2026", "type": "news|academic|report|web" } ]\n}`;
+    } else if (phase === 'draft_chapters_a') {
+      prompt = `MADA: ${topic}\nMASWALI: ${researchQuestions}\nMUHTASARI WA AWAMU YA 1:\n${priorSummary}\n\nAndika SURA 4 za kwanza za ripoti NDEFU YA KISOMI (kila sura iwe na maneno 350–600, aya fupi zenye nafasi tupu, vichwa vidogo ###, orodha za nukta, na blockquote > **Dondoo Muhimu:** ...). Rejesha JSON yenye muundo:\n{\n  "sections": [\n    {\n      "id": "ch1",\n      "chapterNumber": "1",\n      "title": "${isSw ? 'Utangulizi na Usuli wa Utafiti' : 'Introduction and Background'}",\n      "agentUsed": "literature_review",\n      "contentMarkdown": "...",\n      "keyTakeaways": ["...", "...", "..."]\n    },\n    {\n      "id": "ch2",\n      "chapterNumber": "2",\n      "title": "${isSw ? 'Tatizo la Utafiti, Malengo na Maswali' : 'Problem Statement, Objectives & Questions'}",\n      "agentUsed": "synthesis_editor",\n      "contentMarkdown": "...",\n      "keyTakeaways": ["...", "...", "..."]\n    },\n    {\n      "id": "ch3",\n      "chapterNumber": "3",\n      "title": "${isSw ? 'Mapitio ya Tafiti na Habari za Dunia' : 'Literature Review & Global News Synthesis'}",\n      "agentUsed": "global_news",\n      "contentMarkdown": "...",\n      "keyTakeaways": ["...", "...", "..."],\n      "table": { "caption": "...", "headers": ["...", "...", "..."], "rows": [["...","...","..."]] }\n    },\n    {\n      "id": "ch4",\n      "chapterNumber": "4",\n      "title": "${isSw ? 'Mbinu za Utafiti na Mfumo wa Uchambuzi' : 'Methodology & Analytical Framework'}",\n      "agentUsed": "quantitative_data",\n      "contentMarkdown": "...",\n      "keyTakeaways": ["...", "...", "..."]\n    }\n  ],\n  "sources": [ { "title": "...", "url": "https://...", "publisher": "...", "year": "2026", "type": "news|academic|report|web" } ]\n}`;
+    } else if (phase === 'draft_chapters_b') {
+      prompt = `MADA: ${topic}\nMASWALI: ${researchQuestions}\nMUHTASARI WA AWALI:\n${priorSummary}\n\nAndika SURA 4 za mwisho za ripoti NDEFU YA KISOMI (kila sura maneno 350–600, aya fupi, ### vichwa vidogo, nukta, blockquote). Hakikisha Sura ya 6 inalinganisha Tanzania, Afrika Mashariki, Afrika na Dunia; Sura ya 7 inaeleza kwa uaminifu mipaka na uthibitishaji wa ukweli. Rejesha JSON:\n{\n  "sections": [\n    {\n      "id": "ch5",\n      "chapterNumber": "5",\n      "title": "${isSw ? 'Uchambuzi wa Data na Matokeo Makuu' : 'Data Analysis & Key Findings'}",\n      "agentUsed": "quantitative_data",\n      "contentMarkdown": "...",\n      "keyTakeaways": ["...", "...", "..."],\n      "table": { "caption": "...", "headers": ["...", "...", "..."], "rows": [["...","...","..."]] }\n    },\n    {\n      "id": "ch6",\n      "chapterNumber": "6",\n      "title": "${isSw ? 'Mjadala na Ulinganisho wa Kikanda & Kimataifa' : 'Discussion & Comparative Analysis'}",\n      "agentUsed": "east_africa_context",\n      "contentMarkdown": "...",\n      "keyTakeaways": ["...", "...", "..."],\n      "table": { "caption": "...", "headers": ["Kanda", "Hali", "Fursa", "Changamoto"], "rows": [["Tanzania","...","...","..."],["Afrika Mashariki","...","...","..."],["Afrika","...","...","..."],["Dunia","...","...","..."]] }\n    },\n    {\n      "id": "ch7",\n      "chapterNumber": "7",\n      "title": "${isSw ? 'Mipaka ya Utafiti, Maadili na Uthibitishaji' : 'Limitations, Ethics & Fact Verification'}",\n      "agentUsed": "policy_risk",\n      "contentMarkdown": "...",\n      "keyTakeaways": ["...", "...", "..."]\n    },\n    {\n      "id": "ch8",\n      "chapterNumber": "8",\n      "title": "${isSw ? 'Hitimisho na Mapendekezo ya Kimkakati' : 'Conclusions & Strategic Recommendations'}",\n      "agentUsed": "synthesis_editor",\n      "contentMarkdown": "...",\n      "keyTakeaways": ["...", "...", "..."]\n    }\n  ],\n  "sources": [ { "title": "...", "url": "https://...", "publisher": "...", "year": "2026", "type": "report|academic|news|web" } ]\n}`;
+    } else {
+      prompt = `MADA: ${topic}\nMUHTASARI:\n${priorSummary.slice(0, 2200)}\n\nTengeneza MICHORO 14 TOFAUTI YA KISOMI (zaidi ya 12, ikiwemo pie chart na donut!) inayofafanua mada hii. Tumia aina: bar, horizontal_bar, grouped_bar, stacked_bar, line, area, donut, pie, radar, scatter, matrix, timeline, pie, donut. Kila mchoro uwe na data 4 fupi. Weka "dataBasis":"illustrative_model" kwa makadirio ya uchambuzi.\nRejesha JSON FUPI & HALALI PEKEE:\n{\n  "charts": [\n    { "type":"pie", "title":"...", "unit":"%", "dataBasis":"illustrative_model", "takeaway":"...", "data":[{"label":"...","value":35},{"label":"...","value":25},{"label":"...","value":22},{"label":"...","value":18}] }\n  ],\n  "closingSection": {\n    "id": "ch9",\n    "chapterNumber": "9",\n    "title": "${isSw ? 'Muhtasari wa Utekelezaji na Kamusi ya Istilahi' : 'Executive Summary & Glossary'}",\n    "agentUsed": "synthesis_editor",\n    "contentMarkdown": "Andika muhtasari mfupi (maneno 220-350) na kamusi ya istilahi 5 kuu.",\n    "keyTakeaways": ["...", "...", "..."]\n  }\n}`;
+    }
+
+    let rawReply = '';
+    let groundedSources: Array<{ label: string; url: string }> = [];
+
+    const useSearch = phase === 'plan_and_gather' || phase === 'draft_chapters_a' || phase === 'draft_chapters_b';
+    try {
+      if (useSearch && Date.now() >= geminiSearchCooldownUntil && Date.now() >= geminiHeliumCooldownUntil) {
+        const interaction = await runWithTimeout(
+          geminiAi.interactions.create({
+            model: 'gemini-helium',
+            input: prompt,
+            system_instruction: systemInstruction,
+            tools: [{ type: 'google_search' }],
+            generation_config: { thinking_level: 'low' },
+            store: false,
+          }),
+          38000
+        );
+        rawReply = extractResearchInteractionText(interaction);
+        groundedSources = extractGroundedSources(interaction);
+      }
+    } catch (err) {
+      markGeminiModelFailure('gemini-helium', err);
+    }
+
+    if (!rawReply) {
+      for (const modelName of getFastTextModels()) {
+        try {
+          const interaction = await runWithTimeout(
+            geminiAi.interactions.create({
+              model: modelName,
+              input: prompt,
+              system_instruction: systemInstruction,
+              store: false,
+            }),
+            32000
+          );
+          rawReply = extractResearchInteractionText(interaction);
+          if (rawReply) break;
+        } catch (err) {
+          markGeminiModelFailure(modelName, err);
+        }
+      }
+    }
+
+    const parsed = extractResearchJson(rawReply);
+    if (!parsed && phase !== 'synthesize_charts_and_refs') {
+      res.status(502).json({
+        error: 'Wakala wa AI hakurudisha muundo kamili wa JSON. Tafadhali jaribu awamu hii tena.',
+      });
+      return;
+    }
+
+    const safeParsed = parsed || {};
+
+    const sources = normalizeResearchSources(safeParsed.sources, groundedSources);
+
+    if (phase === 'plan_and_gather') {
+      const kpisRaw = Array.isArray(safeParsed.kpis) ? safeParsed.kpis : [];
+      const kpis = kpisRaw
+        .map((k) => {
+          if (!k || typeof k !== 'object') return null;
+          const ko = k as Record<string, unknown>;
+          return {
+            label: String(ko.label || '').slice(0, 64),
+            value: String(ko.value || '').slice(0, 32),
+            note: String(ko.note || '').slice(0, 120),
+            trend: ko.trend === 'up' || ko.trend === 'down' ? ko.trend : 'neutral',
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x && x.label && x.value))
+        .slice(0, 6);
+
+      res.status(200).json({
+        phase,
+        subtitle: String(safeParsed.subtitle || topic).slice(0, 320),
+        abstract: String(safeParsed.abstract || '').slice(0, 5500),
+        kpis,
+        researchBrief: String(safeParsed.researchBrief || '').slice(0, 4000),
+        sources,
+      });
+      return;
+    }
+
+    if (phase === 'draft_chapters_a' || phase === 'draft_chapters_b') {
+      const sectionsRaw = Array.isArray(safeParsed.sections) ? safeParsed.sections : [];
+      const sections = sectionsRaw
+        .map((s, idx) => {
+          if (!s || typeof s !== 'object') return null;
+          const so = s as Record<string, unknown>;
+          const rawTable = so.table && typeof so.table === 'object' ? (so.table as Record<string, unknown>) : null;
+          const table =
+            rawTable && Array.isArray(rawTable.headers) && Array.isArray(rawTable.rows)
+              ? {
+                  caption: String(rawTable.caption || '').slice(0, 160),
+                  headers: rawTable.headers.map((h) => String(h).slice(0, 60)).slice(0, 6),
+                  rows: rawTable.rows
+                    .filter((r): r is unknown[] => Array.isArray(r))
+                    .map((r) => r.map((cell) => String(cell).slice(0, 120)).slice(0, 6))
+                    .slice(0, 10),
+                }
+              : undefined;
+          return {
+            id: String(so.id || `${phase}_${idx + 1}`).slice(0, 32),
+            chapterNumber: String(so.chapterNumber || idx + 1).slice(0, 10),
+            title: String(so.title || `Sura ${idx + 1}`).slice(0, 160),
+            agentUsed: String(so.agentUsed || 'synthesis_editor').slice(0, 40),
+            contentMarkdown: String(so.contentMarkdown || '').slice(0, 18000),
+            keyTakeaways: Array.isArray(so.keyTakeaways)
+              ? so.keyTakeaways.map((t) => String(t).slice(0, 220)).slice(0, 6)
+              : [],
+            ...(table ? { table } : {}),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x && x.contentMarkdown.trim()));
+
+      res.status(200).json({ phase, sections, sources });
+      return;
+    }
+
+    const charts = normalizeResearchCharts(safeParsed.charts, topic, isSw);
+    const closingRaw =
+      safeParsed.closingSection && typeof safeParsed.closingSection === 'object'
+        ? (safeParsed.closingSection as Record<string, unknown>)
+        : null;
+    const closingSection = closingRaw
+      ? {
+          id: 'ch9',
+          chapterNumber: '9',
+          title: String(closingRaw.title || (isSw ? 'Muhtasari wa Utekelezaji na Kamusi' : 'Executive Summary & Glossary')).slice(0, 160),
+          agentUsed: 'synthesis_editor',
+          contentMarkdown: String(closingRaw.contentMarkdown || '').slice(0, 12000),
+          keyTakeaways: Array.isArray(closingRaw.keyTakeaways)
+            ? closingRaw.keyTakeaways.map((t) => String(t).slice(0, 220)).slice(0, 6)
+            : [],
+        }
+      : {
+          id: 'ch9',
+          chapterNumber: '9',
+          title: isSw ? 'Muhtasari wa Utekelezaji na Kamusi ya Istilahi' : 'Executive Summary & Glossary',
+          agentUsed: 'synthesis_editor',
+          contentMarkdown: isSw
+            ? `### Muhtasari wa Ripoti\n\nRipoti hii kuhusu **${topic}** imeunganisha sura zote za utafiti na jumla ya **vielelezo ${charts.length} vya uchambuzi** (ikiwemo *pie charts*, *donut charts*, *bar/grouped/stacked charts*, *line/area trends*, *radar*, *scatter*, *risk matrix*, na *roadmap timeline*).\n\n> **Angalizo la Uaminifu:** Kila mchoro uliowekwa alama ya *Kielelezo cha Dhana* unawakilisha mfano wa kiuchambuzi wa kusaidia uelewa na ulinganisho, si takwimu rasmi ya sensa.`
+            : `### Report Synthesis\n\nThis monograph on **${topic}** consolidates all research chapters alongside **${charts.length} analytical figures** (including pie, donut, bar, grouped, stacked, line, area, radar, scatter, risk matrix, and implementation timeline visuals).`,
+          keyTakeaways: isSw
+            ? [
+                `Ripoti imekamilika kama faili moja yenye michoro ${charts.length}.`,
+                'Kila mchoro umewekewa lebo ya uaminifu na tafsiri fupi.',
+                'Inaweza kusomwa ukurasa kwa ukurasa au kuchapishwa kama PDF.',
+              ]
+            : [
+                `Single consolidated report containing ${charts.length} figures.`,
+                'Each chart includes clear data-basis labeling and takeaway text.',
+                'Supports page-by-page reading and clean PDF printing.',
+              ],
+        };
+
+    res.status(200).json({
+      phase: 'synthesize_charts_and_refs',
+      charts,
+      closingSection,
+      sources,
+    });
+  });
 
   app.get('/api/malosha-ai/news-feed', async (req, res) => {
     const force = req.query.refresh === '1';

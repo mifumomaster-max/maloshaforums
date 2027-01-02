@@ -72,8 +72,14 @@ import { parseTagsInput } from '../utils/formatters';
 import {
   blobToImageElement,
   clearStudioDraft,
+  deleteStudioMediaBlob,
+  isReadableBlob,
   loadStudioDraft,
+  loadStudioMediaBlob,
+  materializeToStableBlob,
+  requestPersistentStudioStorage,
   saveStudioDraft,
+  saveStudioMediaBlob,
 } from '../utils/studioDraftStorage';
 import {
   buildStudioMakalaBody,
@@ -1990,9 +1996,63 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     latestDraftBuilderRef.current = buildDraftPayload;
   }, [buildDraftPayload]);
 
+  const mediaSlotKey = useCallback(
+    (tplId: PosterTemplateId, slot: string) => `${posterDraftKey}__${tplId}__${slot}`,
+    [posterDraftKey]
+  );
+
   const persistPosterDraft = useCallback(
     async (payload: PosterStudioDraftV2Payload) => {
       await saveStudioDraft(posterDraftKey, payload);
+      // Redundantly persist every template's active media blobs in the dedicated media_blobs store
+      const templateIds: PosterTemplateId[] = [
+        'poster_1',
+        'poster_2',
+        'bbc_card',
+        'quote_editorial',
+        'letter_family',
+        'letter_official',
+      ];
+      const mediaTasks: Promise<unknown>[] = [];
+      for (const tplId of templateIds) {
+        const snap = payload.templates[tplId];
+        if (!snap) continue;
+        if (isReadableBlob(snap.mainPhotoBlob)) {
+          mediaTasks.push(
+            saveStudioMediaBlob(mediaSlotKey(tplId, 'main'), snap.mainPhotoBlob)
+          );
+        }
+        if (isReadableBlob(snap.emblemBlob)) {
+          mediaTasks.push(
+            saveStudioMediaBlob(mediaSlotKey(tplId, 'emblem'), snap.emblemBlob)
+          );
+        }
+        if (isReadableBlob(snap.signatureBlob)) {
+          mediaTasks.push(
+            saveStudioMediaBlob(mediaSlotKey(tplId, 'signature'), snap.signatureBlob)
+          );
+        }
+        if (isReadableBlob(snap.xCard?.avatarBlob)) {
+          mediaTasks.push(
+            saveStudioMediaBlob(mediaSlotKey(tplId, 'xavatar'), snap.xCard!.avatarBlob!)
+          );
+        }
+        if (Array.isArray(snap.circles)) {
+          for (const circle of snap.circles) {
+            if (isReadableBlob(circle.blob)) {
+              mediaTasks.push(
+                saveStudioMediaBlob(
+                  mediaSlotKey(tplId, `circle_${circle.id}`),
+                  circle.blob
+                )
+              );
+            }
+          }
+        }
+      }
+      if (mediaTasks.length > 0) {
+        await Promise.allSettled(mediaTasks);
+      }
       setDraftSavedAt(payload.savedAt);
       if (userUid) {
         void saveUserStudioDraftCloud(
@@ -2006,7 +2066,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         ).catch(() => {});
       }
     },
-    [posterDraftKey, userUid]
+    [mediaSlotKey, posterDraftKey, userUid]
   );
 
   const latestPersistRef = useRef(persistPosterDraft);
@@ -2095,6 +2155,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           const baseMap: Record<PosterTemplateId, TemplateSnapshotState> = {
             poster_1: { ...defaults.poster_1, ...(localTemplates?.poster_1 || {}) },
             poster_2: { ...defaults.poster_2, ...(localTemplates?.poster_2 || {}) },
+            bbc_card: { ...defaults.bbc_card, ...(localTemplates?.bbc_card || {}) },
             quote_editorial: { ...defaults.quote_editorial, ...(localTemplates?.quote_editorial || {}) },
             letter_family: { ...defaults.letter_family, ...(localTemplates?.letter_family || {}) },
             letter_official: { ...defaults.letter_official, ...(localTemplates?.letter_official || {}) },
@@ -2103,11 +2164,53 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
             ? {
                 poster_1: mergeSnap(baseMap.poster_1, cloudTemplates?.poster_1),
                 poster_2: mergeSnap(baseMap.poster_2, cloudTemplates?.poster_2),
+                bbc_card: mergeSnap(baseMap.bbc_card, cloudTemplates?.bbc_card),
                 quote_editorial: mergeSnap(baseMap.quote_editorial, cloudTemplates?.quote_editorial),
                 letter_family: mergeSnap(baseMap.letter_family, cloudTemplates?.letter_family),
                 letter_official: mergeSnap(baseMap.letter_official, cloudTemplates?.letter_official),
               }
             : baseMap;
+
+          const templateIds: PosterTemplateId[] = [
+            'poster_1',
+            'poster_2',
+            'bbc_card',
+            'quote_editorial',
+            'letter_family',
+            'letter_official',
+          ];
+          await Promise.all(
+            templateIds.map(async (tplId) => {
+              const snap = mergedMap[tplId];
+              if (!isReadableBlob(snap.mainPhotoBlob)) {
+                const recovered = await loadStudioMediaBlob(mediaSlotKey(tplId, 'main'));
+                if (isReadableBlob(recovered)) snap.mainPhotoBlob = recovered;
+              }
+              if (!isReadableBlob(snap.emblemBlob)) {
+                const recovered = await loadStudioMediaBlob(mediaSlotKey(tplId, 'emblem'));
+                if (isReadableBlob(recovered)) snap.emblemBlob = recovered;
+              }
+              if (!isReadableBlob(snap.signatureBlob)) {
+                const recovered = await loadStudioMediaBlob(mediaSlotKey(tplId, 'signature'));
+                if (isReadableBlob(recovered)) snap.signatureBlob = recovered;
+              }
+              if (snap.xCard && !isReadableBlob(snap.xCard.avatarBlob)) {
+                const recovered = await loadStudioMediaBlob(mediaSlotKey(tplId, 'xavatar'));
+                if (isReadableBlob(recovered)) snap.xCard.avatarBlob = recovered;
+              }
+              if (Array.isArray(snap.circles) && snap.circles.length > 0) {
+                for (const c of snap.circles) {
+                  if (!isReadableBlob(c.blob)) {
+                    const recovered = await loadStudioMediaBlob(
+                      mediaSlotKey(tplId, `circle_${c.id}`)
+                    );
+                    if (isReadableBlob(recovered)) c.blob = recovered;
+                  }
+                }
+              }
+            })
+          );
+          if (cancelled) return;
 
           templateVaultRef.current = mergedMap;
           const activeId =
@@ -2122,6 +2225,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
           );
           if (effectiveSavedAt > 0) setDraftSavedAt(effectiveSavedAt);
         }
+        void requestPersistentStudioStorage();
       } finally {
         if (!cancelled) {
           draftHydratedRef.current = true;
@@ -2138,7 +2242,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     return () => {
       cancelled = true;
     };
-  }, [posterDraftKey, posterVideoBlobKey, savedPresetsKey, userUid, hydrateTemplateState]);
+  }, [mediaSlotKey, posterDraftKey, posterVideoBlobKey, savedPresetsKey, userUid, hydrateTemplateState]);
 
   const applyKijiweniPostToPoster = useCallback(
     async (item: LikedKijiweniStudioPost) => {
@@ -2156,13 +2260,15 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         if (item.imageUrl) {
           const blob = await fetchImageBlobForCanvas(item.imageUrl);
           if (blob) {
+            const stableBlob = (await materializeToStableBlob(blob)) || blob;
             // Atomically replace any existing photo or video in Studio with the imported Kijiweni image
             mainVideoBlobRef.current = null;
             setVideoObjectUrl(null);
             setVideoFileName('');
-            mainPhotoBlobRef.current = blob;
+            mainPhotoBlobRef.current = stableBlob;
+            void saveStudioMediaBlob(mediaSlotKey(posterTemplate, 'main'), stableBlob);
             setLoadedPhoto(null);
-            setPhotoObjectUrl(URL.createObjectURL(blob));
+            setPhotoObjectUrl(URL.createObjectURL(stableBlob));
             setPhotoZoom(1);
             setPhotoOffsetX(0);
             setPhotoOffsetY(0);
@@ -2188,7 +2294,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
         setImportingKijiweniId((curr) => (curr === item.id ? null : curr));
       }
     },
-    [hasCustomPostTitle, onToast, tr]
+    [hasCustomPostTitle, mediaSlotKey, onToast, posterTemplate, tr]
   );
   const applyKijiweniPostToPosterRef = useRef(applyKijiweniPostToPoster);
   applyKijiweniPostToPosterRef.current = applyKijiweniPostToPoster;
@@ -2237,9 +2343,11 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
     };
     document.addEventListener('visibilitychange', onVisChange);
     window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
     return () => {
       document.removeEventListener('visibilitychange', onVisChange);
       window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
       flushNow();
     };
   }, []);
@@ -2703,19 +2811,30 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       onToast(tr('Tafadhali chagua faili la picha pekee.', 'Please choose an image file only.'), 'error');
       return;
     }
-    if (photoObjectUrl) URL.revokeObjectURL(photoObjectUrl);
-    mainPhotoBlobRef.current = file;
-    setPhotoObjectUrl(URL.createObjectURL(file));
-    setMediaMode('image');
-    setPhotoZoom(1);
-    setPhotoOffsetX(0);
-    setPhotoOffsetY(0);
-    setPublishedResult(null);
+    const targetTpl = posterTemplate;
+    void (async () => {
+      const stableBlob = (await materializeToStableBlob(file)) || file;
+      if (photoObjectUrl) URL.revokeObjectURL(photoObjectUrl);
+      mainPhotoBlobRef.current = stableBlob;
+      void saveStudioMediaBlob(mediaSlotKey(targetTpl, 'main'), stableBlob);
+      setPhotoObjectUrl(URL.createObjectURL(stableBlob));
+      setMediaMode('image');
+      setPhotoZoom(1);
+      setPhotoOffsetX(0);
+      setPhotoOffsetY(0);
+      setPublishedResult(null);
+      window.setTimeout(() => {
+        if (draftHydratedRef.current) {
+          void latestPersistRef.current(latestDraftBuilderRef.current());
+        }
+      }, 60);
+    })();
   };
 
   const handleClearMainPhoto = () => {
     if (photoObjectUrl) URL.revokeObjectURL(photoObjectUrl);
     mainPhotoBlobRef.current = null;
+    void deleteStudioMediaBlob(mediaSlotKey(posterTemplate, 'main'));
     setPhotoObjectUrl(null);
     setLoadedPhoto(null);
     setPhotoZoom(1);
@@ -2730,16 +2849,22 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       if (file) onToast(tr('Chagua faili la picha pekee.', 'Choose an image file only.'), 'error');
       return;
     }
-    if (emblemObjectUrl) URL.revokeObjectURL(emblemObjectUrl);
-    emblemBlobRef.current = file;
-    setEmblemObjectUrl(URL.createObjectURL(file));
-    setDocConfig((prev) => ({ ...prev, emblemStyle: 'custom' }));
-    onToast(tr('Nembo yako maalum imepakiwa!', 'Custom emblem uploaded!'));
+    const targetTpl = posterTemplate;
+    void (async () => {
+      const stableBlob = (await materializeToStableBlob(file)) || file;
+      if (emblemObjectUrl) URL.revokeObjectURL(emblemObjectUrl);
+      emblemBlobRef.current = stableBlob;
+      void saveStudioMediaBlob(mediaSlotKey(targetTpl, 'emblem'), stableBlob);
+      setEmblemObjectUrl(URL.createObjectURL(stableBlob));
+      setDocConfig((prev) => ({ ...prev, emblemStyle: 'custom' }));
+      onToast(tr('Nembo yako maalum imepakiwa!', 'Custom emblem uploaded!'));
+    })();
   };
 
   const handleClearCustomEmblem = () => {
     if (emblemObjectUrl) URL.revokeObjectURL(emblemObjectUrl);
     emblemBlobRef.current = null;
+    void deleteStudioMediaBlob(mediaSlotKey(posterTemplate, 'emblem'));
     setEmblemObjectUrl(null);
     setLoadedEmblemImg(null);
     setDocConfig((prev) => ({
@@ -2755,15 +2880,21 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       if (file) onToast(tr('Chagua picha ya sahihi (PNG/JPG).', 'Choose signature image (PNG/JPG).'), 'error');
       return;
     }
-    if (signatureObjectUrl) URL.revokeObjectURL(signatureObjectUrl);
-    signatureBlobRef.current = file;
-    setSignatureObjectUrl(URL.createObjectURL(file));
-    onToast(tr('Picha ya sahihi imewekwa kwenye barua!', 'Custom signature attached!'));
+    const targetTpl = posterTemplate;
+    void (async () => {
+      const stableBlob = (await materializeToStableBlob(file)) || file;
+      if (signatureObjectUrl) URL.revokeObjectURL(signatureObjectUrl);
+      signatureBlobRef.current = stableBlob;
+      void saveStudioMediaBlob(mediaSlotKey(targetTpl, 'signature'), stableBlob);
+      setSignatureObjectUrl(URL.createObjectURL(stableBlob));
+      onToast(tr('Picha ya sahihi imewekwa kwenye barua!', 'Custom signature attached!'));
+    })();
   };
 
   const handleClearCustomSignature = () => {
     if (signatureObjectUrl) URL.revokeObjectURL(signatureObjectUrl);
     signatureBlobRef.current = null;
+    void deleteStudioMediaBlob(mediaSlotKey(posterTemplate, 'signature'));
     setSignatureObjectUrl(null);
     setLoadedSignatureImg(null);
   };
@@ -2832,40 +2963,45 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       onToast(tr('Chagua faili la picha pekee.', 'Choose an image file only.'), 'error');
       return;
     }
-    const objUrl = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const id = `circle-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      circleBlobsRef.current.set(id, file);
-      const colSlot = circlePhotos.length % 3;
-      const newItem: CirclePhotoItem = {
-        id,
-        objectUrl: objUrl,
-        img,
-        xPct: colSlot === 0 ? 80 : colSlot === 1 ? 20 : 50,
-        yPct: colSlot === 2 ? 20 : 25,
-        sizePct: 24,
-        borderWidth: 6,
-        borderColor: '#FFFFFF',
-        caption: '',
+    const targetTpl = posterTemplate;
+    void (async () => {
+      const stableBlob = (await materializeToStableBlob(file)) || file;
+      const objUrl = URL.createObjectURL(stableBlob);
+      const img = new Image();
+      img.onload = () => {
+        const id = `circle-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        circleBlobsRef.current.set(id, stableBlob);
+        void saveStudioMediaBlob(mediaSlotKey(targetTpl, `circle_${id}`), stableBlob);
+        const colSlot = circlePhotos.length % 3;
+        const newItem: CirclePhotoItem = {
+          id,
+          objectUrl: objUrl,
+          img,
+          xPct: colSlot === 0 ? 80 : colSlot === 1 ? 20 : 50,
+          yPct: colSlot === 2 ? 20 : 25,
+          sizePct: 24,
+          borderWidth: 6,
+          borderColor: '#FFFFFF',
+          caption: '',
+        };
+        setCirclePhotos((prev) => [...prev, newItem]);
+        setSelectedCircleId(id);
+        setSelectedTarget(id);
+        setPositionsLocked(false);
+        setDragModeEnabled(true);
+        onToast(
+          tr(
+            'Picha ya duara imeongezwa juu! Iburute popote kisha bofya "Funga Nafasi" ikishakaa sawa.',
+            'Circle photo added! Drag anywhere then lock position when ready.'
+          )
+        );
       };
-      setCirclePhotos((prev) => [...prev, newItem]);
-      setSelectedCircleId(id);
-      setSelectedTarget(id);
-      setPositionsLocked(false);
-      setDragModeEnabled(true);
-      onToast(
-        tr(
-          'Picha ya duara imeongezwa juu! Iburute popote kisha bofya "Funga Nafasi" ikishakaa sawa.',
-          'Circle photo added! Drag anywhere then lock position when ready.'
-        )
-      );
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(objUrl);
-      onToast(tr('Imeshindwa kupakia picha ya duara.', 'Failed to load circle photo.'), 'error');
-    };
-    img.src = objUrl;
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        onToast(tr('Imeshindwa kupakia picha ya duara.', 'Failed to load circle photo.'), 'error');
+      };
+      img.src = objUrl;
+    })();
   };
 
   const updateCirclePhoto = (id: string, patch: Partial<CirclePhotoItem>) => {
@@ -2874,6 +3010,7 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
   const removeCirclePhoto = (id: string) => {
     circleBlobsRef.current.delete(id);
+    void deleteStudioMediaBlob(mediaSlotKey(posterTemplate, `circle_${id}`));
     setCirclePhotos((prev) => {
       const target = prev.find((c) => c.id === id);
       if (target) URL.revokeObjectURL(target.objectUrl);
@@ -2895,20 +3032,25 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
       onToast(tr('Chagua faili la picha pekee.', 'Choose an image file only.'), 'error');
       return;
     }
-    const objUrl = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      xAvatarBlobRef.current = file;
-      setXCard((prev) => {
-        if (prev.avatarUrl) URL.revokeObjectURL(prev.avatarUrl);
-        return { ...prev, avatarUrl: objUrl, avatarImg: img, enabled: true };
-      });
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(objUrl);
-      onToast(tr('Imeshindwa kupakia picha ya akaunti ya X.', 'Failed to load X avatar.'), 'error');
-    };
-    img.src = objUrl;
+    const targetTpl = posterTemplate;
+    void (async () => {
+      const stableBlob = (await materializeToStableBlob(file)) || file;
+      const objUrl = URL.createObjectURL(stableBlob);
+      const img = new Image();
+      img.onload = () => {
+        xAvatarBlobRef.current = stableBlob;
+        void saveStudioMediaBlob(mediaSlotKey(targetTpl, 'xavatar'), stableBlob);
+        setXCard((prev) => {
+          if (prev.avatarUrl) URL.revokeObjectURL(prev.avatarUrl);
+          return { ...prev, avatarUrl: objUrl, avatarImg: img, enabled: true };
+        });
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        onToast(tr('Imeshindwa kupakia picha ya akaunti ya X.', 'Failed to load X avatar.'), 'error');
+      };
+      img.src = objUrl;
+    })();
   };
 
   const handleToggleSocial = (key: SocialPlatformKey) => {
@@ -3911,6 +4053,214 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
 
         drawCircleCutoutsLayer(bounds.stageTop, bounds.stageBottom);
         drawXCardOverlay(bounds.stageTop, bounds.stageBottom);
+        drawFactStampOverlay(showSelectionGuide);
+        finishPosterCanvas();
+        return;
+      }
+
+      // =========================================================================
+      // BBC NEWS SWAHILI TEMPLATE (Exact Faithful Replica, 100% Editable)
+      // =========================================================================
+      if (posterTemplate === 'bbc_card') {
+        const photoZoneH = Math.round(H * 0.632);
+        const dividerH = Math.max(8, Math.round(H * 0.0155));
+        const bottomZoneY = photoZoneH + dividerH;
+        const bottomZoneH = H - bottomZoneY;
+        const redAccent = colors.accentColor || '#CC0000';
+        const bottomBg = colors.blockBg || '#000000';
+        const headTextColor = colors.headlineColor || '#FFFFFF';
+
+        if (!isExportCanvas) {
+          stageBoundsRef.current = { top: 0, bottom: photoZoneH, width: W, height: H };
+        }
+
+        // 1. Solid black base
+        ctx.fillStyle = bottomBg;
+        ctx.fillRect(0, 0, W, H);
+
+        // 2. Top edge-to-edge full-bleed photo
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, W, photoZoneH);
+        ctx.clip();
+        if (activeMedia) {
+          drawCoverImageInRect(
+            ctx,
+            activeMedia,
+            0,
+            0,
+            W,
+            photoZoneH,
+            photoZoom,
+            photoOffsetX,
+            photoOffsetY,
+            mediaFilterCss,
+            mediaFitMode,
+            false,
+            mediaFitMode === 'contain_solid' ? '#0B0F17' : '#090D16'
+          );
+        } else {
+          // Subtle studio placeholder when no photo uploaded yet
+          const phGrad = ctx.createLinearGradient(0, 0, W, photoZoneH);
+          phGrad.addColorStop(0, '#1F2937');
+          phGrad.addColorStop(1, '#0F172A');
+          ctx.fillStyle = phGrad;
+          ctx.fillRect(0, 0, W, photoZoneH);
+          ctx.fillStyle = 'rgba(255,255,255,0.45)';
+          ctx.font = `600 ${Math.round(W * 0.032)}px system-ui, -apple-system, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(
+            tr('Pakia picha ya habari hapa juu', 'Upload news photo here'),
+            W / 2,
+            photoZoneH / 2
+          );
+        }
+
+        // Optional subtle vignette on top-right so credit stays crisp
+        const creditText = photoCredit.trim();
+        if (creditText) {
+          const topGrad = ctx.createLinearGradient(0, 0, 0, Math.round(photoZoneH * 0.22));
+          topGrad.addColorStop(0, 'rgba(0,0,0,0.42)');
+          topGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = topGrad;
+          ctx.fillRect(0, 0, W, Math.round(photoZoneH * 0.22));
+
+          ctx.save();
+          ctx.fillStyle = 'rgba(255,255,255,0.92)';
+          ctx.font = `500 ${Math.round(W * 0.0245)}px system-ui, -apple-system, sans-serif`;
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'top';
+          ctx.shadowColor = 'rgba(0,0,0,0.6)';
+          ctx.shadowBlur = 4;
+          ctx.fillText(creditText.toUpperCase(), W - Math.round(W * 0.068), Math.round(W * 0.064));
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // 3. Signature full-width red divider bar
+        ctx.fillStyle = redAccent;
+        ctx.fillRect(0, photoZoneH, W, dividerH);
+
+        // 4. Pitch-black bottom section with centered crisp white headline
+        ctx.fillStyle = bottomBg;
+        ctx.fillRect(0, bottomZoneY, W, bottomZoneH);
+
+        const rawHead = (headline || '').trim();
+        const displayHead = headlineUppercase ? rawHead.toUpperCase() : rawHead;
+        if (displayHead) {
+          const padX = Math.round(W * 0.088);
+          const maxHeadW = W - padX * 2;
+          const sizeScale =
+            headlineSize === 'small'
+              ? 0.044
+              : headlineSize === 'normal'
+                ? 0.052
+                : headlineSize === 'xlarge'
+                  ? 0.066
+                  : 0.0585;
+          let headPx = Math.round(W * sizeScale);
+          const minHeadPx = Math.round(W * 0.036);
+          const lineHeightMul =
+            headlineLineSpacing === 'tight'
+              ? 1.15
+              : headlineLineSpacing === 'relaxed'
+                ? 1.38
+                : 1.24;
+
+          let lines: string[] = [];
+          while (headPx >= minHeadPx) {
+            ctx.font = `${headlineItalic ? 'italic ' : ''}800 ${headPx}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+            lines = wrapCanvasText(ctx, displayHead, maxHeadW).slice(0, 4);
+            if (lines.length <= 3) break;
+            headPx -= 2;
+          }
+
+          const lineStep = Math.round(headPx * lineHeightMul);
+          const textBlockH = lines.length * lineStep;
+          const badgeReserveH = Math.round(bottomZoneH * 0.28);
+          const availHeadH = Math.max(textBlockH, bottomZoneH - badgeReserveH);
+          const startY = bottomZoneY + Math.round((availHeadH - textBlockH) / 2) + Math.round(headPx * 0.14);
+
+          ctx.save();
+          ctx.fillStyle = headTextColor;
+          ctx.textBaseline = 'top';
+          ctx.textAlign =
+            headlineAlign === 'left'
+              ? 'left'
+              : headlineAlign === 'right'
+                ? 'right'
+                : 'center';
+          const textX =
+            headlineAlign === 'left'
+              ? padX
+              : headlineAlign === 'right'
+                ? W - padX
+                : W / 2;
+          if (headlineTextShadow) {
+            ctx.shadowColor = 'rgba(0,0,0,0.65)';
+            ctx.shadowBlur = 10;
+          }
+          lines.forEach((ln, idx) => {
+            ctx.fillText(ln, textX, startY + idx * lineStep);
+          });
+          ctx.restore();
+        }
+
+        // 5. Bottom-left iconic boxed monogram + red brand word + white subtitle (100% editable!)
+        const badgeLeftX = Math.round(W * 0.098);
+        const badgeCenterY = H - Math.round(bottomZoneH * 0.21);
+        const letters = (monogramText || 'BBC')
+          .toUpperCase()
+          .replace(/\s+/g, '')
+          .slice(0, 4)
+          .split('');
+        let cursorX = badgeLeftX;
+
+        if (showMonogram && letters.length > 0) {
+          const boxSize = Math.round(W * 0.0365);
+          const boxGap = Math.round(W * 0.0085);
+          const boxTopY = badgeCenterY - Math.round(boxSize / 2);
+
+          ctx.save();
+          ctx.font = `900 ${Math.round(boxSize * 0.72)}px system-ui, -apple-system, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          letters.forEach((ch) => {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(cursorX, boxTopY, boxSize, boxSize);
+            ctx.fillStyle = '#000000';
+            ctx.fillText(ch, cursorX + boxSize / 2, boxTopY + boxSize / 2 + 1);
+            cursorX += boxSize + boxGap;
+          });
+          ctx.restore();
+          cursorX += Math.round(W * 0.01);
+        }
+
+        const primaryBrandWord = (channelLabel || 'NEWS').trim();
+        const secondaryBrandWord = (footerHandle || 'SWAHILI').trim();
+        const brandFontPx = Math.round(W * 0.0345);
+        ctx.save();
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        if (primaryBrandWord) {
+          const word1 = mastheadUppercase ? primaryBrandWord.toUpperCase() : primaryBrandWord;
+          ctx.font = `800 ${brandFontPx}px system-ui, -apple-system, sans-serif`;
+          ctx.fillStyle = redAccent;
+          ctx.fillText(word1, cursorX, badgeCenterY + 1);
+          cursorX += Math.ceil(ctx.measureText(word1).width) + Math.round(W * 0.016);
+        }
+        if (secondaryBrandWord) {
+          const word2 = mastheadUppercase ? secondaryBrandWord.toUpperCase() : secondaryBrandWord;
+          ctx.font = `600 ${Math.round(brandFontPx * 0.94)}px system-ui, -apple-system, sans-serif`;
+          ctx.fillStyle = headTextColor;
+          ctx.fillText(word2, cursorX, badgeCenterY + 1);
+        }
+        ctx.restore();
+
+        // Allow full draggable overlays, circle cutouts, X card & stamp just like every other template
+        drawCircleCutoutsLayer(0, photoZoneH);
+        drawXCardOverlay(0, photoZoneH);
         drawFactStampOverlay(showSelectionGuide);
         finishPosterCanvas();
         return;
@@ -7187,6 +7537,16 @@ export const BreakingNewsPosterStudio: React.FC<BreakingNewsPosterStudioProps> =
                               <span className="block h-full w-1 bg-[#F5A623]" />
                             </span>
                             <span className="h-2 bg-[#082147]" />
+                          </span>
+                        )}
+                        {card.id === 'bbc_card' && (
+                          <span className="flex h-10 w-10 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-800 bg-black">
+                            <span className="h-6 bg-gradient-to-br from-slate-400 to-slate-700" />
+                            <span className="h-0.5 w-full bg-[#CC0000]" />
+                            <span className="flex flex-1 flex-col items-center justify-center gap-0.5 px-0.5">
+                              <span className="h-0.5 w-7 bg-white" />
+                              <span className="h-0.5 w-5 bg-white/80" />
+                            </span>
                           </span>
                         )}
                         {card.id === 'quote_editorial' && (

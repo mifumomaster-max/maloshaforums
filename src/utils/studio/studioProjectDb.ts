@@ -1,4 +1,4 @@
-import { loadStudioDraft } from '../studioDraftStorage';
+import { loadStudioDraft, requestPersistentStudioStorage } from '../studioDraftStorage';
 import { createHousePlanPreset } from '../housePlanEngine';
 import type { AnimationFrameData } from './cartoonOverlays';
 import {
@@ -23,6 +23,7 @@ function openStudioDB(): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || !('indexedDB' in window)) {
     return Promise.resolve(null);
   }
+  void requestPersistentStudioStorage();
   return new Promise((resolve) => {
     try {
       const req = window.indexedDB.open(STUDIO_DB_NAME, STUDIO_DB_VERSION);

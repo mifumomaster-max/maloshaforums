@@ -1582,5 +1582,99 @@ service cloud.firestore {
       );
       allow delete: if isValidId(userId) && (isAdmin() || isAiNewsAssistant() || isOwner(userId));
     }
+
+    function isValidAiKnowledgeEntry(data, entryId) {
+      return data.keys().hasAll(['id', 'title', 'questionTrigger', 'content', 'category', 'priority', 'isActive', 'authorId', 'authorName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'questionTrigger', 'content', 'category', 'priority', 'isActive', 'authorId', 'authorName', 'createdAt', 'updatedAt'])
+        && data.id == entryId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.questionTrigger is string && data.questionTrigger.size() <= 400
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 12000
+        && data.category in ['general', 'tanzania', 'brand', 'policy', 'faq', 'tech', 'education', 'business', 'news']
+        && data.priority is int && data.priority >= 1 && data.priority <= 5
+        && data.isActive is bool
+        && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // 25. M-Ai Global Trained Knowledge Base (Owner & Official Assistant managed, signed-in read)
+    match /ai_knowledge/{entryId} {
+      allow get, list: if isSignedIn();
+      allow create: if (isAdmin() || isAiNewsAssistant())
+        && isValidId(entryId)
+        && isValidAiKnowledgeEntry(incoming(), entryId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if (isAdmin() || isAiNewsAssistant())
+        && isValidId(entryId)
+        && isValidAiKnowledgeEntry(incoming(), entryId)
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if (isAdmin() || isAiNewsAssistant()) && isValidId(entryId);
+    }
+
+    function isValidResearchReport(data, reportId) {
+      return data.keys().hasAll([
+          'id', 'title', 'subtitle', 'topic', 'researchQuestions', 'language',
+          'status', 'agents', 'startAtIso', 'endAtIso', 'currentPhase',
+          'progressPercent', 'isPublic', 'abstract', 'kpisJson', 'sectionsJson',
+          'chartsJson', 'sourcesJson', 'summaryStatsJson', 'authorId',
+          'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'subtitle', 'topic', 'researchQuestions', 'language',
+          'status', 'agents', 'startAtIso', 'endAtIso', 'currentPhase',
+          'progressPercent', 'isPublic', 'abstract', 'kpisJson', 'sectionsJson',
+          'chartsJson', 'sourcesJson', 'summaryStatsJson', 'authorId',
+          'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.id == reportId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.subtitle is string && data.subtitle.size() <= 360
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 600
+        && data.researchQuestions is string && data.researchQuestions.size() <= 3000
+        && data.language in ['sw', 'en', 'bilingual']
+        && data.status in ['scheduled', 'running', 'completed', 'stopped', 'error']
+        && data.agents is list && data.agents.size() >= 1 && data.agents.size() <= 10
+        && data.startAtIso is string && data.startAtIso.size() <= 60
+        && data.endAtIso is string && data.endAtIso.size() <= 60
+        && data.currentPhase is string && data.currentPhase.size() <= 160
+        && data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100
+        && data.isPublic is bool
+        && data.abstract is string && data.abstract.size() <= 6000
+        && data.kpisJson is string && data.kpisJson.size() <= 20000
+        && data.sectionsJson is string && data.sectionsJson.size() <= 450000
+        && data.chartsJson is string && data.chartsJson.size() <= 220000
+        && data.sourcesJson is string && data.sourcesJson.size() <= 80000
+        && data.summaryStatsJson is string && data.summaryStatsJson.size() <= 10000
+        && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // 26. Multi-Agent Scholarly Research Reports (Owner & Official Assistant managed, per-report public share link)
+    match /research_reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        resource == null ||
+        resource.data.isPublic == true ||
+        isAdmin() ||
+        isAiNewsAssistant()
+      );
+      allow list: if isAdmin() || isAiNewsAssistant();
+      allow create: if (isAdmin() || isAiNewsAssistant())
+        && isValidId(reportId)
+        && isValidResearchReport(incoming(), reportId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if (isAdmin() || isAiNewsAssistant())
+        && isValidId(reportId)
+        && isValidResearchReport(incoming(), reportId)
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if (isAdmin() || isAiNewsAssistant()) && isValidId(reportId);
+    }
   }
 }

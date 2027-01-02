@@ -1505,6 +1505,56 @@
         "reviewedBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["uid", "displayName", "photoURL", "status", "reason", "requestedAt", "updatedAt", "reviewedBy"]
+    },
+    "AiKnowledgeEntry": {
+      "title": "AiKnowledgeEntry",
+      "description": "Global knowledge entry trained by Owner or Official Assistant that M-Ai uses whenever answering any member anywhere.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 180 },
+        "questionTrigger": { "type": "string", "maxLength": 400 },
+        "content": { "type": "string", "maxLength": 12000 },
+        "category": { "type": "string", "enum": ["general", "tanzania", "brand", "policy", "faq", "tech", "education", "business", "news"] },
+        "priority": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "isActive": { "type": "boolean" },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "questionTrigger", "content", "category", "priority", "isActive", "authorId", "authorName", "createdAt", "updatedAt"]
+    },
+    "ResearchReport": {
+      "title": "ResearchReport",
+      "description": "Multi-agent scholarly AI research report with scheduled runtime, 12+ interactive SVG charts, PDF printing, and optional read-only public share link.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 240 },
+        "subtitle": { "type": "string", "maxLength": 360 },
+        "topic": { "type": "string", "maxLength": 600 },
+        "researchQuestions": { "type": "string", "maxLength": 3000 },
+        "language": { "type": "string", "enum": ["sw", "en", "bilingual"] },
+        "status": { "type": "string", "enum": ["scheduled", "running", "completed", "stopped", "error"] },
+        "agents": { "type": "array", "items": { "type": "string" }, "maxItems": 10 },
+        "startAtIso": { "type": "string", "maxLength": 60 },
+        "endAtIso": { "type": "string", "maxLength": 60 },
+        "currentPhase": { "type": "string", "maxLength": 160 },
+        "progressPercent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "isPublic": { "type": "boolean" },
+        "abstract": { "type": "string", "maxLength": 6000 },
+        "kpisJson": { "type": "string", "maxLength": 20000 },
+        "sectionsJson": { "type": "string", "maxLength": 450000 },
+        "chartsJson": { "type": "string", "maxLength": 220000 },
+        "sourcesJson": { "type": "string", "maxLength": 80000 },
+        "summaryStatsJson": { "type": "string", "maxLength": 10000 },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "subtitle", "topic", "researchQuestions", "language", "status", "agents", "startAtIso", "endAtIso", "currentPhase", "progressPercent", "isPublic", "abstract", "kpisJson", "sectionsJson", "chartsJson", "sourcesJson", "summaryStatsJson", "authorId", "authorName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1739,6 +1789,14 @@
     "/ai_access_requests/{userId}": {
       "schema": { "$ref": "#/entities/AiAccessRequest" },
       "description": "Member requests to enable M-Ai access managed by Owner and Official Assistant."
+    },
+    "/ai_knowledge/{entryId}": {
+      "schema": { "$ref": "#/entities/AiKnowledgeEntry" },
+      "description": "Owner and Official Assistant managed global knowledge base used by M-Ai across the entire platform."
+    },
+    "/research_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ResearchReport" },
+      "description": "Owner and Official Assistant multi-agent scholarly research reports with optional read-only public share links."
     }
   }
 }
